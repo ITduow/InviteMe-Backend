@@ -15,6 +15,7 @@ internal static class GuestPlanningEndpoints
         var receptions = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}/guest-planning")
             .RequireAuthorization().WithTags("Reception Guests").AddEndpointFilter<ReceptionScopeFilter>();
         MapGuestRoutes(receptions, "Reception");
+        MapSeatingRoutes(receptions);
         return endpoints;
     }
 

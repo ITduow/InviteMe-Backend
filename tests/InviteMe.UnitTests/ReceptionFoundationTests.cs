@@ -71,7 +71,14 @@ public sealed class ReceptionFoundationTests
     public void ExpansionKeepsLegacySingletonKeysAndOptionalTenantOwnership()
     {
         using var db = Context();
-        foreach (var type in new[] { typeof(PlanningSeatingPlan), typeof(PlanningRsvpSettings), typeof(InvitationDraft), typeof(InvitationWordingSettings) })
+        var seatingEntity = db.Model.FindEntityType(typeof(PlanningSeatingPlan))!;
+        Assert.Equal("Id", Assert.Single(seatingEntity.FindPrimaryKey()!.Properties).Name);
+        Assert.True(seatingEntity.FindProperty("ReceptionId")!.IsNullable);
+        var seatingReceptionFk = Assert.Single(seatingEntity.GetForeignKeys(), f => f.PrincipalEntityType.ClrType == typeof(WeddingReception));
+        Assert.Equal(new[] { "WeddingId", "ReceptionId" }, seatingReceptionFk.Properties.Select(p => p.Name));
+        Assert.Equal(DeleteBehavior.Restrict, seatingReceptionFk.DeleteBehavior);
+
+        foreach (var type in new[] { typeof(PlanningRsvpSettings), typeof(InvitationDraft), typeof(InvitationWordingSettings) })
         {
             var entity = db.Model.FindEntityType(type)!;
             Assert.Equal("WeddingId", Assert.Single(entity.FindPrimaryKey()!.Properties).Name);

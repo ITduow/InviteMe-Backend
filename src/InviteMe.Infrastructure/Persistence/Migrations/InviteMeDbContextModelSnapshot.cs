@@ -2796,7 +2796,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("InviteMe.Domain.Seating.PlanningSeatingPlan", b =>
                 {
-                    b.Property<Guid>("WeddingId")
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
                     b.Property<int>("BrideTablesPerRow")
@@ -2829,9 +2830,18 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
 
-                    b.HasKey("WeddingId");
+                    b.Property<Guid>("WeddingId")
+                        .HasColumnType("uuid");
 
-                    b.HasIndex("WeddingId", "ReceptionId");
+                    b.HasKey("Id");
+
+                    b.HasIndex("WeddingId")
+                        .IsUnique()
+                        .HasFilter("reception_id IS NULL");
+
+                    b.HasIndex("WeddingId", "ReceptionId")
+                        .IsUnique()
+                        .HasFilter("reception_id IS NOT NULL");
 
                     b.ToTable("planning_seating_plans", "inviteme", t =>
                         {
@@ -2883,7 +2893,12 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.HasIndex("WeddingId", "ReceptionId");
 
                     b.HasIndex("WeddingId", "Side", "Row", "Column")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("reception_id IS NULL");
+
+                    b.HasIndex("WeddingId", "ReceptionId", "Side", "Row", "Column")
+                        .IsUnique()
+                        .HasFilter("reception_id IS NOT NULL");
 
                     b.ToTable("planning_tables", "inviteme", t =>
                         {

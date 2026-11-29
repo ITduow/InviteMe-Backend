@@ -41,16 +41,10 @@ internal static class GuestAccessEndpoints
             .Produces<GuestSeatsDto>().ProducesProblem(StatusCodes.Status404NotFound);
 
         var host = endpoints.MapGroup("/api/weddings/{weddingId:guid}/guest-planning").RequireAuthorization().WithTags("Guest Planning v2");
-        host.MapGet("/seating-plan/publication", (Guid weddingId, GuestAccessHandler h, CancellationToken ct) => h.PublicationAsync(weddingId, ct))
-            .WithName("GetSeatingPublication").WithSummary("Whether guests can see their tables (SEATING_VIEW).")
-            .Produces<SeatingPublicationDto>().ProducesProblem(StatusCodes.Status403Forbidden);
-        host.MapPost("/seating-plan/publish", (Guid weddingId, GuestAccessHandler h, CancellationToken ct) => h.SetPublishedAsync(weddingId, true, ct))
-            .WithName("PublishSeatingPlan")
-            .WithSummary("Show tables to guests (wedding-wide SEATING_EDIT). The plan stays editable; guests always see the latest seats.")
-            .Produces<SeatingPublicationDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
-        host.MapDelete("/seating-plan/publish", (Guid weddingId, GuestAccessHandler h, CancellationToken ct) => h.SetPublishedAsync(weddingId, false, ct))
-            .WithName("UnpublishSeatingPlan").WithSummary("Hide tables from guests again (wedding-wide SEATING_EDIT).")
-            .Produces<SeatingPublicationDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+        MapSeatingPublicationRoutes(host, "");
+        var receptionSeating = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}/guest-planning")
+            .RequireAuthorization().WithTags("Reception Seating").AddEndpointFilter<ReceptionScopeFilter>();
+        MapSeatingPublicationRoutes(receptionSeating, "Reception");
 
         // Cohost04/Cohost05: reception counter. CHECKIN_MANAGE covers every guest of the wedding, whatever the co-host's guest groups.
         var reception = endpoints.MapGroup("/api/weddings/{weddingId:guid}/guest-planning").RequireAuthorization().WithTags("Reception (Check-in)");
@@ -91,5 +85,19 @@ internal static class GuestAccessEndpoints
             .WithSummary("Actual attendance, RSVP snapshot, check-in method, unassigned seats and totals by side. Refetch on GuestCheckedIn.")
             .Produces<CheckInSummaryDto>().ProducesProblem(StatusCodes.Status403Forbidden);
         return endpoints;
+    }
+
+    private static void MapSeatingPublicationRoutes(RouteGroupBuilder group, string namePrefix)
+    {
+        group.MapGet("/seating-plan/publication", (Guid weddingId, GuestAccessHandler h, CancellationToken ct) => h.PublicationAsync(weddingId, ct))
+            .WithName(namePrefix + "GetSeatingPublication").WithSummary("Whether guests can see their tables (SEATING_VIEW).")
+            .Produces<SeatingPublicationDto>().ProducesProblem(StatusCodes.Status403Forbidden);
+        group.MapPost("/seating-plan/publish", (Guid weddingId, GuestAccessHandler h, CancellationToken ct) => h.SetPublishedAsync(weddingId, true, ct))
+            .WithName(namePrefix + "PublishSeatingPlan")
+            .WithSummary("Show tables to guests (wedding-wide SEATING_EDIT). The plan stays editable; guests always see the latest seats.")
+            .Produces<SeatingPublicationDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+        group.MapDelete("/seating-plan/publish", (Guid weddingId, GuestAccessHandler h, CancellationToken ct) => h.SetPublishedAsync(weddingId, false, ct))
+            .WithName(namePrefix + "UnpublishSeatingPlan").WithSummary("Hide tables from guests again (wedding-wide SEATING_EDIT).")
+            .Produces<SeatingPublicationDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
     }
 }

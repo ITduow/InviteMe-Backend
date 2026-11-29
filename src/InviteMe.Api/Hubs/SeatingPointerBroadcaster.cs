@@ -17,7 +17,7 @@ public sealed class SeatingPointerBroadcaster(ISeatingDragLeaseService leases, I
             {
                 try
                 {
-                    await hub.Clients.GroupExcept(WeddingHub.SeatingGroupName(pointer.WeddingId), [pointer.ConnectionId])
+                    await hub.Clients.GroupExcept(WeddingHub.SeatingGroupName(pointer.WeddingId, pointer.ReceptionId), [pointer.ConnectionId])
                         .SendAsync("SeatingDragPointer", pointer, stoppingToken);
                 }
                 catch (Exception error) when (!stoppingToken.IsCancellationRequested)

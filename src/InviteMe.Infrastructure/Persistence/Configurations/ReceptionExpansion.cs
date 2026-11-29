@@ -58,6 +58,17 @@ internal static class ReceptionExpansion
         // Legacy NULL ownership and keys remain; the approved workflow skips old-data migration.
         Scope<PlanningGuest>(model); Scope<PlanningRequestReceipt>(model); Scope<PlanningImportTask>(model);
         Scope<PlanningTable>(model); Scope<PlanningSeatingPlan>(model);
+        model.Entity<PlanningSeatingPlan>(b =>
+        {
+            b.HasIndex(x => x.WeddingId).IsUnique().HasFilter("reception_id IS NULL");
+            b.HasIndex("WeddingId", "ReceptionId").IsUnique().HasFilter("reception_id IS NOT NULL");
+        });
+        model.Entity<PlanningTable>(b =>
+        {
+            b.HasIndex(x => new { x.WeddingId, x.Side, x.Row, x.Column }).IsUnique().HasFilter("reception_id IS NULL");
+            b.HasIndex("WeddingId", "ReceptionId", nameof(PlanningTable.Side), nameof(PlanningTable.Row), nameof(PlanningTable.Column))
+                .IsUnique().HasFilter("reception_id IS NOT NULL");
+        });
         Scope<PlanningRsvp>(model); Scope<PlanningRsvpSettings>(model); Scope<PlanningRsvpRequest>(model);
         Scope<PlanningRsvpLock>(model); Scope<PlanningRsvpReminder>(model); Scope<PlanningCheckIn>(model);
         Scope<InvitationDraft>(model); Scope<InvitationSendBatch>(model); Scope<InvitationSendJob>(model);
