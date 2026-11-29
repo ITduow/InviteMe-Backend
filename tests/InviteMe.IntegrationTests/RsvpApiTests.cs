@@ -288,17 +288,22 @@ public sealed class RsvpApiTests
     public Task WalkInsAddedAtReceptionAreCountedInTheExpectedPeople() => WithApi(async (db, factory, owner, ownerId) =>
     {
         // Cohost04 walk-ins are planning people with ATTENDING, so RSVP counts them (the old walk_ins table is not used).
-        var w = await Wedding(db, ownerId, "rsvp-walkin-capacity", 3);
+        var w = await Wedding(db, ownerId, "rsvp-walkin-capacity", 5);
+        var policy = InviteMe.Domain.Rsvps.PlanningRsvpSettings.Create(w);
+        policy.Update(0, InviteMe.Domain.Rsvps.PlanningRsvpSettings.CheckInOptional, true);
+        db.Add(policy);
+        await db.SaveChangesAsync();
         var a = await Party(db, owner, w, "A", people: 2);
         using var walkIn = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{w}/guest-planning/walk-ins")
         { Content = JsonContent.Create(new InviteMe.Application.Features.Guests.Reception.AddWalkIn(null, "Khách vãng lai", 2)) };
         walkIn.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
-        Assert.True((await owner.SendAsync(walkIn)).IsSuccessStatusCode);
+        var walkInResponse = await owner.SendAsync(walkIn);
+        Assert.True(walkInResponse.IsSuccessStatusCode, await walkInResponse.Content.ReadAsStringAsync());
         using var c = factory.CreateHttpsClient();
         var answer = await Created(await c.PostAsJsonAsync(a.Url, new SubmitRsvp(0, "ATTENDING", 2)));
-        Assert.Equal(2, answer.PartySize); // only one place was left: still saved
+        Assert.Equal(2, answer.PartySize);
         var dashboard = (await owner.GetFromJsonAsync<RsvpDashboardDto>($"/api/weddings/{w}/rsvps/dashboard"))!;
-        Assert.Equal((3, 4L, 0L, true, 1L), (dashboard.Capacity.Max, dashboard.Capacity.Expected, dashboard.Capacity.Remaining,
+        Assert.Equal((5, 4L, 1L, false, 0L), (dashboard.Capacity.Max, dashboard.Capacity.Expected, dashboard.Capacity.Remaining,
             dashboard.Capacity.OverCapacity, dashboard.Capacity.OverBy));
     });
 

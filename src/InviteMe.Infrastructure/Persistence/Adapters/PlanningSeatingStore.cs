@@ -108,7 +108,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         // Reserve only for the mutation, never a database transaction across the drag itself.
         // Admission stays reserved until commit so an expiring lease cannot be reassigned mid-write.
         using var write = leases.BeginWrite(weddingId, user.UserId ?? throw new InvalidOperationException("Authenticated user required."),
-            input.DragToken, affected, input.Action is "UPDATE_TABLE" or "DELETE_TABLE" ? input.TableId : null);
+            input.DragToken, affected, input.Action is "UPDATE_TABLE" or "DELETE_TABLE" ? input.TableId : null, db.CurrentReceptionId);
         if (input.Action == "UPDATE_CANVAS_LAYOUT")
         {
             if (scopeIds is not null) throw Rule("SEATING_LAYOUT_REQUIRES_WEDDING_SCOPE", "Layout requires wedding-wide access.");
@@ -224,7 +224,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
-        using var write = leases.BeginWrite(weddingId, user.UserId ?? throw new InvalidOperationException("Authenticated user required."), null, null, null);
+        using var write = leases.BeginWrite(weddingId, user.UserId ?? throw new InvalidOperationException("Authenticated user required."), null, null, null, db.CurrentReceptionId);
         var source = await Snapshot(weddingId, ct);
         if (input.AlgorithmVersion != SeatingArranger.AlgorithmVersion || !string.Equals(input.SourceFingerprint, SeatingSnapshot.Fingerprint(source), StringComparison.OrdinalIgnoreCase))
             throw Conflict("SEATING_SOURCE_CHANGED");
@@ -255,7 +255,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
-        using var write = leases.BeginWrite(weddingId, user.UserId ?? throw new InvalidOperationException("Authenticated user required."), null, null, null);
+        using var write = leases.BeginWrite(weddingId, user.UserId ?? throw new InvalidOperationException("Authenticated user required."), null, null, null, db.CurrentReceptionId);
         var source = await Snapshot(weddingId, ct);
         if (input.AlgorithmVersion != SeatingPlanner.AlgorithmVersion || !string.Equals(input.SourceFingerprint, SeatingSnapshot.Fingerprint(source), StringComparison.OrdinalIgnoreCase))
             throw Conflict("SEATING_SOURCE_CHANGED");

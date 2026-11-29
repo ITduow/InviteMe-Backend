@@ -8,6 +8,7 @@ using InviteMe.Application.Features.Identity.Accounts;
 using InviteMe.Application.Features.Rsvps;
 using InviteMe.Domain.CheckIn;
 using InviteMe.Domain.Guests;
+using InviteMe.Domain.Rsvps;
 using InviteMe.Domain.Weddings;
 using Microsoft.EntityFrameworkCore;
 
@@ -25,6 +26,7 @@ public sealed class ReceptionWalkInApiTests
         var account = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
         var wedding = Wedding.Create(account.Id, "Walk-in Wedding", "walk-in", 3);
         db.Weddings.Add(wedding);
+        var policy = PlanningRsvpSettings.Create(wedding.Id); policy.Update(0, PlanningRsvpSettings.CheckInRequired, true); db.Add(policy);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
@@ -53,19 +55,22 @@ public sealed class ReceptionWalkInApiTests
         Assert.Equal(1, await db.Set<PlanningGuest>().CountAsync(x => x.RecipientName == "Phạm Thị Dung"));
         await Problem(HttpStatusCode.Conflict, "IDEMPOTENCY_KEY_REUSED", await Send(owner, path, key, stranger with { People = 1, Names = null }));
 
-        // Capacity is full (3/3): one more person needs a reason, then is added to Cường's invitation at position 3.
+        // Physical capacity is hard: an old-client override reason cannot bypass it.
+        // Increase the venue capacity legitimately before adding the companion.
         var extra = new AddWalkIn(cuong.Id, null, 1);
-        await Problem(HttpStatusCode.UnprocessableEntity, "WALK_IN_OVER_CAPACITY", await Send(owner, path, Guid.NewGuid().ToString(), extra));
-        var added = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), extra with { OverrideReason = "Con của anh Cường" }));
+        await Problem(HttpStatusCode.UnprocessableEntity, "CAPACITY_EXCEEDED", await Send(owner, path, Guid.NewGuid().ToString(), extra));
+        await Problem(HttpStatusCode.UnprocessableEntity, "CAPACITY_EXCEEDED", await Send(owner, path, Guid.NewGuid().ToString(), extra with { OverrideReason = "Con của anh Cường" }));
+        await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 4));
+        var added = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), extra));
         var cuongExtra = Assert.Single(added.Places);
-        Assert.Equal((false, true, 3, "Người đi cùng 3"), (added.NewGuest, added.OverCapacity, cuongExtra.Position, cuongExtra.PersonName));
-        Assert.Equal("Con của anh Cường", (await db.Set<PlanningCheckIn>().SingleAsync(x => x.PlaceId == cuongExtra.PlaceId)).ExceptionReason);
+        Assert.Equal((false, false, 3, "Người đi cùng 3"), (added.NewGuest, added.OverCapacity, cuongExtra.Position, cuongExtra.PersonName));
+        Assert.Null((await db.Set<PlanningCheckIn>().SingleAsync(x => x.PlaceId == cuongExtra.PlaceId)).ExceptionReason);
         var lookup = await Read<SeatLookupDto>(await owner.GetAsync(path + $"/seat-lookup?code={cuong.InvitationToken}"));
-        Assert.Equal(new[] { null, null, PlanningCheckInKind.WalkIn }, lookup.Seats.Select(x => x.CheckInKind));
+        Assert.Equal(new[] { null, null, PlanningCheckInKind.InvitedCompanion }, lookup.Seats.Select(x => x.CheckInKind));
         await Problem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path, Guid.NewGuid().ToString(), extra with { GuestId = Guid.NewGuid() }));
 
         var summary = await Read<CheckInSummaryDto>(await owner.GetAsync(path + "/check-ins/summary"));
-        Assert.Equal((1, 3, 3, 0), (summary.ExpectedPlaces, summary.CheckedIn, summary.CheckedInWalkIns, summary.CheckedInConfirmed));
+        Assert.Equal((2, 3, 2, 1), (summary.ExpectedPlaces, summary.CheckedIn, summary.CheckedInWalkIns, summary.CheckedInConfirmed));
 
         // Undo: a reason is required; a walk-in person stops attending and frees the capacity; voiding twice is 404.
         var na = dung.Places[1].PlaceId;
@@ -86,7 +91,8 @@ public sealed class ReceptionWalkInApiTests
             new CheckInGuests(null, first, [cuongMain])))).Places).Result);
 
         var audits = await db.AuditLogs.AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
-        Assert.Equal(2, audits.Count(x => x.Action == "GUEST_WALK_IN"));
+        Assert.Equal(1, audits.Count(x => x.Action == "GUEST_WALK_IN"));
+        Assert.Equal(1, audits.Count(x => x.Action == "INVITED_COMPANIONS_ADDED"));
         Assert.Equal(2, audits.Count(x => x.Action == "GUEST_CHECK_IN_VOIDED"));
         Assert.All(audits, x => Assert.DoesNotContain(cuong.InvitationToken!, x.Metadata ?? ""));
 
@@ -104,6 +110,7 @@ public sealed class ReceptionWalkInApiTests
         var account = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
         var wedding = Wedding.Create(account.Id, "Archived Walk-in Wedding", "walk-in-archived", 2);
         db.Weddings.Add(wedding);
+        var policy = PlanningRsvpSettings.Create(wedding.Id); policy.Update(0, PlanningRsvpSettings.CheckInRequired, true); db.Add(policy);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")

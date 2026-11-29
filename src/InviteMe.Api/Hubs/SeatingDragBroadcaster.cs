@@ -8,26 +8,27 @@ public sealed class SeatingDragBroadcaster(ISeatingDragLeaseService leases, IHub
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var pending = new Dictionary<Guid, SeatingDragSnapshot>();
-        var retryAfter = new Dictionary<Guid, DateTimeOffset>();
+        var pending = new Dictionary<(Guid WeddingId, Guid? ReceptionId), SeatingDragSnapshot>();
+        var retryAfter = new Dictionary<(Guid WeddingId, Guid? ReceptionId), DateTimeOffset>();
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
             foreach (var snapshot in leases.DrainChanges())
-                pending[snapshot.WeddingId] = snapshot;
+                pending[(snapshot.WeddingId, snapshot.ReceptionId)] = snapshot;
             foreach (var snapshot in pending.Values.ToArray())
             {
-                if (retryAfter.GetValueOrDefault(snapshot.WeddingId) > DateTimeOffset.UtcNow) continue;
+                var key = (snapshot.WeddingId, snapshot.ReceptionId);
+                if (retryAfter.GetValueOrDefault(key) > DateTimeOffset.UtcNow) continue;
                 try
                 {
-                    await hub.Clients.Group(WeddingHub.SeatingGroupName(snapshot.WeddingId))
+                    await hub.Clients.Group(WeddingHub.SeatingGroupName(snapshot.WeddingId, snapshot.ReceptionId))
                         .SendAsync("SeatingDragSnapshot", snapshot, stoppingToken);
-                    pending.Remove(snapshot.WeddingId);
-                    retryAfter.Remove(snapshot.WeddingId);
+                    pending.Remove(key);
+                    retryAfter.Remove(key);
                 }
                 catch (Exception error) when (!stoppingToken.IsCancellationRequested)
                 {
-                    retryAfter[snapshot.WeddingId] = DateTimeOffset.UtcNow.AddSeconds(1);
+                    retryAfter[key] = DateTimeOffset.UtcNow.AddSeconds(1);
                     logger.LogWarning("Seating drag broadcast failed. ExceptionType={ExceptionType}", error.GetType().Name);
                 }
             }

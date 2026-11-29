@@ -3,15 +3,18 @@ using InviteMe.Domain.Weddings;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using InviteMe.Application.Features.Seating.Planning;
+using InviteMe.Application.Features.Weddings.Receptions;
 using InviteMe.Application.Ports.Authentication;
 using InviteMe.Application.Ports.Authorization;
+using InviteMe.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 
 namespace InviteMe.Api.Hubs;
 
 [Authorize]
 public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDragLeaseService leases,
     IPlanningSeatingStore seating, IAccountStore accounts, IWeddingAccessReader access,
-    BuilderPresenceRegistry builderPresence) : Hub
+    BuilderPresenceRegistry builderPresence, ReceptionExecutionContext? receptionContext = null, InviteMeDbContext? db = null, ReceptionRealtimeRegistry? receptionRegistry = null) : Hub
 {
     public async Task JoinWedding(Guid weddingId)
     {
@@ -79,16 +82,34 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
             .SendAsync("builderPresenceLeft", sessionId, Context.ConnectionAborted);
     }
 
-    public async Task<SeatingDragSnapshot> GetSeatingDrags(Guid weddingId)
+    public Task<SeatingDragSnapshot> GetSeatingDrags(Guid weddingId) => GetSeatingDragsCore(weddingId, null);
+    public Task<SeatingDragSnapshot> GetReceptionSeatingDrags(Guid weddingId, Guid receptionId) => GetSeatingDragsCore(weddingId, receptionId);
+
+    public async Task LeaveReceptionSeating(Guid weddingId, Guid receptionId)
     {
-        await RequireSeating(weddingId, false);
-        await Groups.AddToGroupAsync(Context.ConnectionId, SeatingGroupName(weddingId), Context.ConnectionAborted);
-        return leases.Snapshot(weddingId);
+        leases.Disconnect(Context.ConnectionId, weddingId, receptionId);
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, SeatingGroupName(weddingId, receptionId), Context.ConnectionAborted);
     }
 
-    public async Task<SeatingDragLease> StartSeatingDrag(Guid weddingId, IReadOnlyList<Guid> placeIds)
+    private async Task<SeatingDragSnapshot> GetSeatingDragsCore(Guid weddingId, Guid? receptionId)
     {
-        await RequireSeating(weddingId, true);
+        await RequireSeating(weddingId, false, receptionId);
+        if (receptionRegistry?.Join(SeatingGroupName(weddingId, receptionId), Context.ConnectionId) == false) throw new HubException("RECEPTION_UNAVAILABLE");
+        await Groups.AddToGroupAsync(Context.ConnectionId, SeatingGroupName(weddingId, receptionId), Context.ConnectionAborted);
+        if (receptionRegistry?.IsClosed(SeatingGroupName(weddingId, receptionId)) == true)
+        {
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, SeatingGroupName(weddingId, receptionId), Context.ConnectionAborted);
+            throw new HubException("RECEPTION_UNAVAILABLE");
+        }
+        return leases.Snapshot(weddingId, receptionId);
+    }
+
+    public Task<SeatingDragLease> StartSeatingDrag(Guid weddingId, IReadOnlyList<Guid> placeIds) => StartSeatingDragCore(weddingId, null, placeIds);
+    public Task<SeatingDragLease> StartReceptionSeatingDrag(Guid weddingId, Guid receptionId, IReadOnlyList<Guid> placeIds) => StartSeatingDragCore(weddingId, receptionId, placeIds);
+
+    private async Task<SeatingDragLease> StartSeatingDragCore(Guid weddingId, Guid? receptionId, IReadOnlyList<Guid> placeIds)
+    {
+        await RequireSeating(weddingId, true, receptionId);
         if (placeIds.Count is < 1 or > 500) throw new HubException("INVALID_DRAG_PLACES");
         // Only places inside the caller's seating edit scope can be locked: a group co-host cannot hold other groups' guests.
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.SEATING_EDIT, Context.ConnectionAborted);
@@ -104,37 +125,53 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
             throw new HubException("PLACE_NOT_FOUND");
         }
         var account = await accounts.GetAsync(UserId, Context.ConnectionAborted);
-        return Lease(() => leases.Acquire(weddingId, UserId, Context.ConnectionId, account?.DisplayName ?? "Cohost", placeIds));
+        return Lease(() => leases.Acquire(weddingId, UserId, Context.ConnectionId, account?.DisplayName ?? "Cohost", placeIds, receptionId));
     }
 
-    public async Task<SeatingDragLease> RenewSeatingDrag(Guid weddingId, Guid token)
+    public Task<SeatingDragLease> RenewSeatingDrag(Guid weddingId, Guid token) => RenewSeatingDragCore(weddingId, null, token);
+    public Task<SeatingDragLease> RenewReceptionSeatingDrag(Guid weddingId, Guid receptionId, Guid token) => RenewSeatingDragCore(weddingId, receptionId, token);
+
+    private async Task<SeatingDragLease> RenewSeatingDragCore(Guid weddingId, Guid? receptionId, Guid token)
     {
-        await RequireSeating(weddingId, true);
-        return Lease(() => leases.Renew(weddingId, token, UserId, Context.ConnectionId));
+        await RequireSeating(weddingId, true, receptionId);
+        return Lease(() => leases.Renew(weddingId, token, UserId, Context.ConnectionId, receptionId));
     }
 
-    public async Task TargetSeatingDrag(Guid weddingId, Guid token, Guid? tableId, int? seatNumber)
+    public Task TargetSeatingDrag(Guid weddingId, Guid token, Guid? tableId, int? seatNumber) => TargetSeatingDragCore(weddingId, null, token, tableId, seatNumber);
+    public Task TargetReceptionSeatingDrag(Guid weddingId, Guid receptionId, Guid token, Guid? tableId, int? seatNumber) => TargetSeatingDragCore(weddingId, receptionId, token, tableId, seatNumber);
+
+    private async Task TargetSeatingDragCore(Guid weddingId, Guid? receptionId, Guid token, Guid? tableId, int? seatNumber)
     {
-        await RequireSeating(weddingId, true);
+        await RequireSeating(weddingId, true, receptionId);
         if (tableId == Guid.Empty || seatNumber is < 1 or > 20 || (seatNumber != null && tableId == null))
             throw new HubException("INVALID_DRAG_TARGET");
-        Lease(() => { leases.Target(weddingId, token, UserId, Context.ConnectionId, tableId, seatNumber); return true; });
+        Lease(() => { leases.Target(weddingId, token, UserId, Context.ConnectionId, tableId, seatNumber, receptionId); return true; });
     }
 
-    public Task EndSeatingDrag(Guid weddingId, Guid token)
+    public Task EndSeatingDrag(Guid weddingId, Guid token) => EndSeatingDragCore(weddingId, null, token);
+    public Task EndReceptionSeatingDrag(Guid weddingId, Guid receptionId, Guid token) => EndSeatingDragCore(weddingId, receptionId, token);
+
+    private Task EndSeatingDragCore(Guid weddingId, Guid? receptionId, Guid token)
     {
-        Lease(() => { leases.Release(weddingId, token, UserId, Context.ConnectionId); return true; });
+        Lease(() => { leases.Release(weddingId, token, UserId, Context.ConnectionId, receptionId); return true; });
         return Task.CompletedTask;
     }
 
     public Task MoveSeatingPointer(Guid weddingId, Guid token, string anchor, double x, double y, long sequence)
-        => QueuePointer(weddingId, token, anchor, x, y, sequence, null, null, false);
+        => QueuePointer(weddingId, null, token, anchor, x, y, sequence, null, null, false);
 
     public Task MoveSeatingPointerWithTarget(Guid weddingId, Guid token, string anchor, double x, double y, long sequence,
         Guid? tableId, int? seatNumber)
-        => QueuePointer(weddingId, token, anchor, x, y, sequence, tableId, seatNumber, true);
+        => QueuePointer(weddingId, null, token, anchor, x, y, sequence, tableId, seatNumber, true);
 
-    private Task QueuePointer(Guid weddingId, Guid token, string anchor, double x, double y, long sequence,
+    public Task MoveReceptionSeatingPointer(Guid weddingId, Guid receptionId, Guid token, string anchor, double x, double y, long sequence)
+        => QueuePointer(weddingId, receptionId, token, anchor, x, y, sequence, null, null, false);
+
+    public Task MoveReceptionSeatingPointerWithTarget(Guid weddingId, Guid receptionId, Guid token, string anchor, double x, double y, long sequence,
+        Guid? tableId, int? seatNumber)
+        => QueuePointer(weddingId, receptionId, token, anchor, x, y, sequence, tableId, seatNumber, true);
+
+    private Task QueuePointer(Guid weddingId, Guid? receptionId, Guid token, string anchor, double x, double y, long sequence,
         Guid? tableId, int? seatNumber, bool hasTarget)
     {
         if (anchor is null || !double.IsFinite(x) || !double.IsFinite(y) || x is < 0 or > 1 || y is < 0 or > 1 || sequence < 0 ||
@@ -143,12 +180,13 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
         if (tableId == Guid.Empty || seatNumber is < 1 or > 20 || (seatNumber != null && tableId == null))
             throw new HubException("INVALID_DRAG_TARGET");
         // The live lease already establishes permission and tab ownership. No DB lookup on pointer movement.
-        Lease(() => { leases.QueuePointer(weddingId, token, UserId, Context.ConnectionId, anchor, x, y, sequence, tableId, seatNumber, hasTarget); return true; });
+        Lease(() => { leases.QueuePointer(weddingId, token, UserId, Context.ConnectionId, anchor, x, y, sequence, tableId, seatNumber, hasTarget, receptionId); return true; });
         return Task.CompletedTask;
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        receptionRegistry?.Forget(Context.ConnectionId);
         leases.Disconnect(Context.ConnectionId);
         if (builderPresence.LeaveConnection(Context.ConnectionId) is { } presence)
             await Clients.Group(GroupName(presence.WeddingId)).SendAsync("builderPresenceLeft", presence.SessionId);
@@ -156,7 +194,7 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
     }
 
     private Guid UserId => Guid.Parse(Context.User!.FindFirst("sub")!.Value);
-    private async Task RequireSeating(Guid weddingId, bool edit)
+    private async Task RequireSeating(Guid weddingId, bool edit, Guid? receptionId = null)
     {
         try
         {
@@ -165,6 +203,15 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
             if (edit) await permissions.RequireAsync(weddingId, WeddingPermission.SEATING_EDIT, Context.ConnectionAborted);
         }
         catch (ApplicationProblemException) { throw new HubException("SEATING_ACCESS_DENIED"); }
+        if (receptionId is { } rid)
+        {
+            if (receptionContext is not { Enabled: true } || db is null) throw new HubException("RECEPTION_NOT_FOUND");
+            var active = await db.Set<WeddingReception>().AsNoTracking().AnyAsync(
+                x => x.WeddingId == weddingId && x.Id == rid && x.Status == WeddingReceptionStatus.ACTIVE,
+                Context.ConnectionAborted);
+            if (!active) throw new HubException("RECEPTION_NOT_FOUND");
+            receptionContext.Bind(weddingId, rid);
+        }
     }
 
     private async Task RequireBuilderOwner(Guid weddingId)
@@ -208,5 +255,6 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
     }
 
     internal static string GroupName(Guid weddingId) => $"wedding:{weddingId:D}";
-    internal static string SeatingGroupName(Guid weddingId) => $"seating:{weddingId:D}";
+    internal static string SeatingGroupName(Guid weddingId, Guid? receptionId = null) =>
+        receptionId is { } rid ? $"seating:{weddingId:D}:{rid:D}" : $"seating:{weddingId:D}";
 }

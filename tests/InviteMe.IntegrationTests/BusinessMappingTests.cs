@@ -37,11 +37,13 @@ public sealed class BusinessMappingTests
             "ai_generations", "check_ins", "gift_messages", "guest_groups", "guest_notes", "guest_participants",
             "guests", "invitation_deliveries", "invitations", "love_stories", "rsvp_history", "rsvps",
             "seating_assignments", "seating_change_logs", "seats", "table_status_history", "tables",
-            "template_sections", "waitlist_entries", "walk_ins", "wedding_events", "wedding_media", "wedding_slug_history", "venues"
+            "template_sections", "waitlist_entries", "walk_ins", "wedding_media", "wedding_slug_history", "venues"
         };
         foreach (var table in legacyTables) Assert.DoesNotContain(columns.Keys, x => x.StartsWith(table + ".", StringComparison.Ordinal));
         Assert.Contains(columns.Keys, x => x.StartsWith("wedding_settings.", StringComparison.Ordinal));
         Assert.Contains("notifications.notifications_pkey", constraints);
+        Assert.Contains("wedding_events.event_key", columns.Keys);
+        Assert.Contains("wedding_events.wedding_events_pkey", constraints);
 
         foreach (var entity in db.Model.GetEntityTypes())
         {

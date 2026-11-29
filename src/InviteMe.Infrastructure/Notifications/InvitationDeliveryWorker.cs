@@ -36,6 +36,8 @@ public sealed class InvitationDeliveryWorker(
         {
             try
             {
+                // Leave fenced leases for controlled reconciliation; never treat a skipped dispatch as delivered.
+                if (!await store.CanDispatchAsync(message.JobId, leaseId, ct)) continue;
                 var receipt = await sender.SendAsync(message, ct);
                 if (receipt.Status == "ACCEPTED")
                     await store.MarkAcceptedAsync(message.JobId, leaseId, receipt.ProviderName, receipt.ProviderMessageId!, ct);

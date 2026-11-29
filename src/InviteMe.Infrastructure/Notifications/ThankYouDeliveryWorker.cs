@@ -35,6 +35,7 @@ public sealed class ThankYouDeliveryWorker(IServiceScopeFactory scopeFactory) : 
         {
             try
             {
+                if (!await store.CanDispatchAsync(job.JobId, leaseId, ct)) continue;
                 var receipt = await sender.SendAsync(new InvitationOutboundMessage(job.JobId, job.WeddingId, job.Channel,
                     job.Recipient, job.Subject, job.Content, "", "", "THANK_YOU", job.PublicLink), ct);
                 if (receipt.Status == "ACCEPTED")

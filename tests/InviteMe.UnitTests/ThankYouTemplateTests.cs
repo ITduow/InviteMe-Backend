@@ -141,7 +141,7 @@ public sealed class ThankYouTemplateTests
     }
 
     [Fact]
-    public async Task InvitationPurposeUsesSeparateEmailAndSmsPrompt()
+    public async Task InvitationPurposeUsesEmailOnlyCopyWithoutDuplicatingEventDetails()
     {
         string? instructions = null;
         string? serializedInput = null;
@@ -159,8 +159,10 @@ public sealed class ThankYouTemplateTests
         var result = await Generator(transport).GenerateAsync(new("WARM", "vi", null, "WEDDING_INVITATION"), default);
 
         Assert.Contains("emailContent", instructions);
-        Assert.Contains("smsContent", instructions);
-        Assert.Contains("at most 40 UTF-16 code units", instructions);
+        Assert.DoesNotContain("smsContent", instructions);
+        Assert.Contains("35–90 word", instructions);
+        Assert.Contains("Never output HTML, Markdown, URLs, placeholders, tokens, QR references", instructions);
+        Assert.Contains("The email layout displays verified event details separately", instructions);
         Assert.Contains("QR references", instructions);
         Assert.DoesNotContain("tone", serializedInput, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("\"smsContent\":", result.Text);

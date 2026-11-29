@@ -118,9 +118,9 @@ public sealed class CoHostPermissionTests
         return (await owner.GetFromJsonAsync<CoHostDto>($"/api/weddings/{weddingId}/co-hosts/{cohostAccount.Id}"))!;
     }
 
-    internal static async Task<HttpClient> SignIn(DatabaseApiFactory factory, string prefix)
+    internal static async Task<HttpClient> SignIn(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory, string prefix)
     {
-        var client = factory.CreateHttpsClient();
+        var client = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
         var email = $"{prefix}-{Guid.NewGuid():N}@example.test";
         var register = await client.PostAsJsonAsync("/api/auth/register", new RegisterAccount(email, Password, prefix));
         Assert.Equal(HttpStatusCode.Created, register.StatusCode);

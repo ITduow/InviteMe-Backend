@@ -15,9 +15,12 @@ using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 
 namespace InviteMe.Infrastructure.Persistence;
 
-public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> options)
+public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> options,
+    InviteMe.Application.Features.Weddings.Receptions.ReceptionExecutionContext? receptionContext = null)
     : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>(options)
 {
+    public Guid? CurrentReceptionId => receptionContext?.ReceptionId;
+    public InviteMe.Application.Features.Weddings.Receptions.ReceptionExecutionContext? ReceptionContext => receptionContext;
     public DbSet<Wedding> Weddings => Set<Wedding>();
     public DbSet<WeddingMember> WeddingMembers => Set<WeddingMember>();
     public DbSet<WeddingMemberPermission> WeddingMemberPermissions => Set<WeddingMemberPermission>();
@@ -57,5 +60,95 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         base.OnModelCreating(builder);
         builder.HasDefaultSchema("inviteme");
         builder.ApplyConfigurationsFromAssembly(typeof(InviteMeDbContext).Assembly);
+        Configurations.ReceptionExpansion.Configure(builder);
+        FilterReception<PlanningGuest>(builder); FilterReception<PlanningRequestReceipt>(builder);
+        FilterReception<PlanningImportTask>(builder); FilterReception<InviteMe.Domain.Seating.PlanningTable>(builder);
+        FilterReception<InviteMe.Domain.Seating.PlanningSeatingPlan>(builder); FilterReception<PlanningRsvp>(builder);
+        FilterReception<PlanningRsvpSettings>(builder); FilterReception<PlanningRsvpRequest>(builder);
+        FilterReception<PlanningRsvpLock>(builder); FilterReception<PlanningRsvpReminder>(builder);
+        FilterReception<InviteMe.Domain.CheckIn.PlanningCheckIn>(builder); FilterReception<InvitationDraft>(builder);
+        FilterReception<InvitationSendBatch>(builder); FilterReception<InvitationSendJob>(builder);
+        FilterReception<InvitationWordingSettings>(builder);
+    }
+
+    private void FilterReception<T>(ModelBuilder builder) where T : class => builder.Entity<T>()
+        .HasQueryFilter(row => EF.Property<Guid?>(row, "ReceptionId") == CurrentReceptionId);
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        ApplyReceptionOwnership();
+        var retired = CandidateTokenDigests();
+        if (retired.Length > 0 && Set<RevokedInvitationToken>().Any(t => retired.Contains(t.TokenDigest))) throw RetiredTokenError();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        ApplyReceptionOwnership();
+        var retired = CandidateTokenDigests();
+        if (retired.Length > 0 && await Set<RevokedInvitationToken>().AnyAsync(t => retired.Contains(t.TokenDigest), cancellationToken)) throw RetiredTokenError();
+        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+    private string[] CandidateTokenDigests() => ChangeTracker.Entries<PlanningGuest>()
+        .Where(e => e.Entity.InvitationToken != null && (e.State == EntityState.Added || e.Property(x => x.InvitationToken).IsModified))
+        .Select(e => RevokedInvitationToken.Digest(e.Entity.InvitationToken!)).Distinct().ToArray();
+    private static InviteMe.Application.Common.Errors.ApplicationProblemException RetiredTokenError() => new(
+        InviteMe.Application.Common.Errors.ProblemKind.Conflict, "INVITATION_TOKEN_RETIRED", "A permanently retired invitation token cannot be reused.");
+    private void ApplyReceptionOwnership()
+    {
+        // Raw isolated migration tests deliberately construct an options-only context to test DB constraints.
+        if (receptionContext is null) return;
+        foreach (var entry in ChangeTracker.Entries().Where(x => x.State is EntityState.Added or EntityState.Modified or EntityState.Deleted))
+        {
+            var property = entry.Metadata.FindProperty("ReceptionId");
+            if (property is null || !property.IsShadowProperty()) continue;
+            var ownership = entry.Property("ReceptionId");
+            if (entry.State == EntityState.Added && CurrentReceptionId.HasValue)
+                ownership.CurrentValue = CurrentReceptionId;
+            if (!Equals(ownership.CurrentValue, CurrentReceptionId) ||
+                (CurrentReceptionId.HasValue && !Equals(entry.Property("WeddingId").CurrentValue, receptionContext.WeddingId)))
+                throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                    InviteMe.Application.Common.Errors.ProblemKind.NotFound, "RECEPTION_RECORD_NOT_FOUND", "Record is unavailable in this reception.");
+        }
+    }
+
+    // Worker/provider receipt boundary: cross-Reception delivery updates only, never guest or scope writes.
+    internal async Task<int> SaveInvitationDeliveryAsync(CancellationToken ct)
+    {
+        var deliveryFields = new HashSet<string>(StringComparer.Ordinal) {
+            "Status", "ProviderName", "ProviderMessageId", "ProviderAcceptedAt", "ProviderStatusUpdatedAt", "DeliveredAt",
+            "SentAt", "LastErrorCode", "LeaseId", "LeaseUntil", "AttemptCount", "NextAttemptAt" };
+        var changed = ChangeTracker.Entries().Where(x => x.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToArray();
+        foreach (var entry in changed)
+        {
+            if (entry.Entity is InviteMe.Domain.Audit.AuditLog && entry.State == EntityState.Added) continue;
+            if (entry.Entity is not InvitationSendJob job || entry.State != EntityState.Modified ||
+                entry.Properties.Any(p => p.IsModified && !deliveryFields.Contains(p.Metadata.Name)))
+                throw new InvalidOperationException("Only delivery state updates may cross reception scopes.");
+            if (entry.Property("ReceptionId").CurrentValue is not Guid receptionId) continue;
+            if (job.Status == "SENDING" && job.LeaseId is { } leaseId)
+                await Adapters.ReceptionDispatchPersistence.Start(this, job.WeddingId, receptionId, job.Id, "INVITATION", leaseId, DateTimeOffset.UtcNow, ct, job.Recipient, job.ProviderName);
+            var evidence = await Set<InvitationDeliveryConsumption>().FindAsync([job.Id], ct);
+            if (evidence is null)
+            {
+                evidence = new() { JobId = job.Id, WeddingId = job.WeddingId, ReceptionId = receptionId,
+                    Channel = job.Channel, CreatedAt = job.CreatedAt,
+                    RecipientCorrelation = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(job.Recipient))) };
+                Add(evidence);
+            }
+            evidence.ProviderName = job.ProviderName; evidence.ProviderMessageId = job.ProviderMessageId;
+            evidence.ProviderStatus = job.Status; evidence.ProviderStatusUpdatedAt = job.ProviderStatusUpdatedAt;
+            await Adapters.ReceptionDispatchPersistence.Result(this, job.Id, "INVITATION", null, job.Status, job.ProviderName, job.ProviderMessageId,
+                job.ProviderStatusUpdatedAt, job.LastErrorCode, ct);
+        }
+        return await base.SaveChangesAsync(true, ct);
+    }
+
+    public async Task RequireActiveReceptionAsync(Guid weddingId, CancellationToken ct)
+    {
+        if (CurrentReceptionId is not { } receptionId) return;
+        if (receptionContext!.WeddingId != weddingId || !await Set<WeddingReception>().AnyAsync(x =>
+            x.Id == receptionId && x.WeddingId == weddingId && x.Status == WeddingReceptionStatus.ACTIVE, ct))
+            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                InviteMe.Application.Common.Errors.ProblemKind.NotFound, "RECEPTION_UNAVAILABLE", "Reception is unavailable.");
     }
 }

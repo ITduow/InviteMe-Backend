@@ -28,8 +28,10 @@ public sealed class SchemaV2MigrationTests
             ('guests','guest_groups','guest_participants','invitations','invitation_deliveries','rsvps','rsvp_history',
              'waitlist_entries','tables','seats','seating_assignments','seating_change_logs','table_status_history',
              'check_ins','walk_ins','gifts','gift_messages','ai_generations','love_stories','template_sections',
-             'wedding_events','venues','wedding_media','wedding_slug_history')
+             'venues','wedding_media','wedding_slug_history')
             """));
+        // The later shared-event feature recreates wedding_events with event_key, independently of the retired V1 table.
+        Assert.Equal(1L, await Scalar<long>(db, "SELECT count(*) FROM information_schema.columns WHERE table_schema='inviteme' AND table_name='wedding_events' AND column_name='event_key'"));
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
     });
 

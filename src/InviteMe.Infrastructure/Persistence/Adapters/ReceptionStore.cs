@@ -17,7 +17,7 @@ using static InviteMe.Infrastructure.Persistence.Adapters.PlanningPersistence;
 
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
-public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock) : IReceptionStore
+public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements) : IReceptionStore
 {
     private static readonly JsonSerializerOptions AuditJson = new(JsonSerializerDefaults.Web);
     private const string Attending = "ATTENDING";
@@ -82,8 +82,8 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock) : I
         _ = await db.Set<PlanningGuest>()
             .FromSqlInterpolated($"SELECT * FROM inviteme.planning_guests WHERE \"Id\"={guestId} AND \"WeddingId\"={weddingId} AND \"ArchivedAt\" IS NULL FOR UPDATE")
             .SingleOrDefaultAsync(ct) ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is not in this wedding.");
-        var settings = await db.Set<PlanningRsvpSettings>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
-        var policy = settings?.RsvpCheckInPolicy ?? PlanningRsvpSettings.CheckInRequired;
+        var settings = await ReceptionPolicyPersistence.Read(db, weddingId, ct);
+        var policy = settings.RsvpCheckInPolicy;
         var rsvp = await db.Set<PlanningRsvp>().AsNoTracking().SingleOrDefaultAsync(x => x.GuestId == guestId, ct);
         var answered = rsvp is not null && rsvp.Status != PlanningRsvp.Maybe;
         var requestedIds = placeIds.Distinct().ToArray();
@@ -118,10 +118,10 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock) : I
             var rawRsvpStatus = rsvp?.Status ?? "NOT_RESPONDED";
             var rows = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO inviteme.planning_check_ins
-                    ("Id", "WeddingId", "GuestId", "PlaceId", "ParticipantId", "CheckedInAt", "CheckedInBy", "ExceptionReason", "Kind", "CheckInMethod", "OriginalRsvpStatus")
+                    ("Id", "WeddingId", "GuestId", "PlaceId", "ParticipantId", "CheckedInAt", "CheckedInBy", "ExceptionReason", "Kind", "CheckInMethod", "OriginalRsvpStatus", reception_id)
                 VALUES
                     ({Guid.NewGuid()}, {weddingId}, {guestId}, {place.Id}, {place.ParticipantId}, {now}, {actor}, NULL,
-                     {PlanningCheckInKind.Invited}, {method}, {rawRsvpStatus})
+                     {PlanningCheckInKind.Invited}, {method}, {rawRsvpStatus}, {db.CurrentReceptionId})
                 ON CONFLICT ("PlaceId") DO NOTHING
                 """, ct);
             if (rows == 0) continue;
@@ -133,6 +133,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock) : I
                     checkInMethod = method, originalRsvpStatus = rawRsvpStatus
                 }, AuditJson)));
         }
+        if (inserted.Count > 0) await ReceptionPolicyPersistence.Lock(db, weddingId, ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return inserted;
@@ -193,7 +194,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock) : I
                 .FromSqlInterpolated($"SELECT * FROM inviteme.planning_guests WHERE \"Id\"={guestId} AND \"WeddingId\"={weddingId} AND \"ArchivedAt\" IS NULL FOR UPDATE")
                 .SingleOrDefaultAsync(ct) ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is not in this wedding.");
 
-        var settings = await db.Set<PlanningRsvpSettings>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+        var settings = await ReceptionPolicyPersistence.Read(db, weddingId, ct);
         var newGuest = guest is null;
         string? checkInMethod = PlanningCheckInMethod.Normal;
         string? originalRsvpStatus = null;
@@ -228,13 +229,19 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock) : I
             if (pending) checkInMethod = PlanningCheckInMethod.CounterVerified;
         }
 
-        var capacity = await db.Weddings.Where(x => x.Id == weddingId).Select(x => x.MaxCapacity).SingleAsync(ct);
+        var capacity = db.CurrentReceptionId is { } receptionId
+            ? await db.Set<InviteMe.Domain.Weddings.WeddingReception>().Where(x => x.WeddingId == weddingId && x.Id == receptionId).Select(x => x.MaxCapacity).SingleAsync(ct)
+            : await db.Weddings.Where(x => x.Id == weddingId).Select(x => x.MaxCapacity).SingleAsync(ct);
         var occupied = await (from p in db.Set<PlanningParticipant>() join g in db.Set<PlanningGuest>() on p.GuestId equals g.Id
                               where g.WeddingId == weddingId && g.ArchivedAt == null && p.AttendanceStatus == Attending select p).CountAsync(ct);
         var overCapacity = capacity is { } max && occupied + input.People > max;
         if (overCapacity)
             throw Rule("CAPACITY_EXCEEDED", $"Wedding capacity has {Math.Max(0, capacity!.Value - occupied)} places remaining.");
 
+        var position = guest is null ? 0 : await db.Set<PlanningPlace>().Where(x => x.GuestId == guest.Id).Select(x => (int?)x.Position).MaxAsync(ct) ?? 0;
+        var previousExpected = guest?.ExpectedPeople ?? 0;
+        var nextExpected = Math.Max(previousExpected, position + input.People);
+        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, nextExpected - previousExpected, ct);
         var batch = new PlanningRequestReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
         var people = new List<PlanningParticipant>();
@@ -252,7 +259,6 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock) : I
             people.Add(new PlanningParticipant { Id = Guid.NewGuid(), GuestId = guest.Id, FullName = guest.RecipientName, AttendanceStatus = Attending });
         }
         else guest!.Version++;
-        var position = await db.Set<PlanningPlace>().Where(x => x.GuestId == guest.Id).Select(x => (int?)x.Position).MaxAsync(ct) ?? 0;
         var names = input.Names ?? [];
         for (var i = 0; people.Count < input.People; i++)
             people.Add(new PlanningParticipant
@@ -273,7 +279,8 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock) : I
                 CheckInMethod = checkInMethod, OriginalRsvpStatus = originalRsvpStatus
             });
         }
-        guest.ExpectedPeople = Math.Max(guest.ExpectedPeople, position);
+        guest.ExpectedPeople = nextExpected;
+        await ReceptionPolicyPersistence.Lock(db, weddingId, ct);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_guests", guest.Id, newGuest ? "GUEST_WALK_IN" : "INVITED_COMPANIONS_ADDED", actor, null, JsonSerializer.Serialize(new
         {
             guestId = guest.Id, newGuest, people = input.People, placeIds, capacity, occupiedBefore = occupied, overCapacity,

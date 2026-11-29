@@ -1,0 +1,62 @@
+using InviteMe.Application.Common.Errors;
+using InviteMe.Application.Features.Weddings.Receptions;
+using InviteMe.Domain.Audit;
+using InviteMe.Domain.Weddings;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace InviteMe.Infrastructure.Persistence.Adapters;
+
+public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider clock) : IReceptionManagementStore
+{
+    public async Task<IReadOnlyList<ReceptionDto>> ListAsync(Guid weddingId, CancellationToken ct) =>
+        (await db.Set<WeddingReception>().AsNoTracking().Where(x => x.WeddingId == weddingId).OrderBy(x => x.Type)
+            .ToListAsync(ct)).Select(Dto).ToArray();
+    public async Task<ReceptionDto?> GetAsync(Guid weddingId, Guid receptionId, CancellationToken ct)
+    {
+        var row = await db.Set<WeddingReception>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == receptionId, ct);
+        return row is null ? null : Dto(row);
+    }
+    public async Task<ReceptionDto> CreateAsync(Guid weddingId, CreateReception input, Guid actorId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(weddingId, actorId, ct);
+        if (await db.Set<WeddingReception>().AnyAsync(x => x.WeddingId == weddingId && x.Type == input.Type, ct)) throw Duplicate();
+        var row = WeddingReception.Create(weddingId, input.Type, clock.GetUtcNow());
+        row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
+            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow());
+        db.Add(row);
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_CREATED", actorId));
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation }) { throw Duplicate(); }
+        await tx.CommitAsync(ct);
+        return Dto(row);
+    }
+    public async Task<ReceptionDto> UpdateAsync(Guid weddingId, Guid receptionId, UpdateReception input, Guid actorId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(weddingId, actorId, ct);
+        var row = await db.Set<WeddingReception>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == receptionId, ct)
+            ?? throw new ApplicationProblemException(ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Reception was not found.");
+        if (row.Status != WeddingReceptionStatus.ACTIVE)
+            throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_DELETING", "Reception is being deleted.");
+        if (row.Version != input.ExpectedVersion)
+            throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_CONCURRENCY_CONFLICT", "Reception changed. Reload before saving.");
+        row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
+            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow());
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_UPDATED", actorId));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Dto(row);
+    }
+    private async Task LockWedding(Guid weddingId, Guid actorId, CancellationToken ct)
+    {
+        var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE")
+            .SingleOrDefaultAsync(ct) ?? throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding was not found.");
+        if (wedding.OwnerUserId != actorId) throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Only the owner can manage receptions.");
+        if (!wedding.CanEdit) throw new ApplicationProblemException(ProblemKind.BusinessRule, "WEDDING_CLOSED", "Wedding cannot be edited.");
+    }
+    private static ApplicationProblemException Duplicate() => new(ProblemKind.Conflict, "RECEPTION_TYPE_EXISTS", "This reception type already exists.");
+    private static ReceptionDto Dto(WeddingReception row) => new(row.Id, row.WeddingId, row.Type, row.Status,
+        row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline, row.MaxCapacity, row.Version);
+}

@@ -170,8 +170,8 @@ public sealed class PlanApiTests
     // Rows of one person each, the last row carries the rest so the total is exact.
     private static async Task<HttpResponseMessage> Import(HttpClient owner, Guid weddingId, int people)
     {
-        var rows = Enumerable.Range(0, Math.Min(people, 20)).Select(i => new PlanningRow(i + 2, $"Khách {Guid.NewGuid():N}"[..14], ExpectedPeople: 1)).ToList();
-        rows[^1] = rows[^1] with { ExpectedPeople = people - rows.Count + 1 };
+        var rows = Enumerable.Range(0, (people + 9) / 10)
+            .Select(i => new PlanningRow(i + 2, $"Khách {Guid.NewGuid():N}"[..14], ExpectedPeople: Math.Min(10, people - i * 10))).ToList();
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/guest-planning/imports") { Content = JsonContent.Create(new PlanningImport(rows)) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return await owner.SendCheckedImportAsync(request);

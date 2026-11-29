@@ -17,7 +17,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
 {
     public async Task<InvitationDraftDto?> GetDraftAsync(Guid weddingId, CancellationToken ct)
     {
-        var row = await db.InvitationDrafts.AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+        var row = await ReadDraft(weddingId, ct);
         return row is null ? null : Dto(row);
     }
 
@@ -35,6 +35,11 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
 
         var eventInfo = await db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == weddingId)
             .Select(x => new { x.MainEventAt, x.VenueName, x.VenueAddress, x.Timezone }).SingleOrDefaultAsync(ct);
+        if (db.CurrentReceptionId is { } receptionId)
+        {
+            var reception = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking().SingleAsync(x => x.WeddingId == weddingId && x.Id == receptionId, ct);
+            return new(CoupleNames(wedding.Title, wedding.WebsiteJson), reception.StartsAt, reception.VenueName, reception.VenueAddress, reception.Timezone, wedding.CoverImageUrl, wedding.Title);
+        }
         var coupleNames = CoupleNames(wedding.Title, wedding.WebsiteJson);
         return new(coupleNames, eventInfo?.MainEventAt, eventInfo?.VenueName, eventInfo?.VenueAddress,
             string.IsNullOrWhiteSpace(eventInfo?.Timezone) ? "Asia/Ho_Chi_Minh" : eventInfo.Timezone,
@@ -46,7 +51,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(weddingId, ct);
-        var draft = await db.InvitationDrafts.SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+        var draft = await ReadDraft(weddingId, ct);
         var version = draft?.Version ?? 0;
         if (version != input.ExpectedVersion)
             throw new ApplicationProblemException(ProblemKind.Conflict, "CONCURRENCY_CONFLICT", "Invitation draft changed. Reload it before saving.");
@@ -54,7 +59,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         if (draft is null)
         {
             draft = new InvitationDraft { WeddingId = weddingId, Version = 0, SmsContent = InvitationMessageTemplate.DefaultSms(), SmsUsedFallback = false };
-            db.InvitationDrafts.Add(draft);
+            if (!db.CurrentReceptionId.HasValue) db.InvitationDrafts.Add(draft);
         }
         draft.Subject = input.Subject.Trim();
         draft.Content = input.Content.Trim();
@@ -72,6 +77,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         draft.UsedFallback = usedFallback;
         draft.UpdatedBy = actorId;
         draft.UpdatedAt = clock.GetUtcNow();
+        if (db.CurrentReceptionId.HasValue)
+            (await ReceptionInvitationPersistence.GetOrCreate(db, weddingId, ct)).MessageDraftJson = JsonSerializer.Serialize(draft);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "invitation_drafts", weddingId, "INVITATION_DRAFT_SAVED", actorId,
             metadata: JsonSerializer.Serialize(new { draft.Version, draft.UsedFallback, draft.SmsUsedFallback })));
         await db.SaveChangesAsync(ct);
@@ -84,7 +91,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(weddingId, ct);
-        var draft = await db.InvitationDrafts.SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+        var draft = await ReadDraft(weddingId, ct);
         var version = draft?.Version ?? 0;
         if (version != expectedVersion)
             throw new ApplicationProblemException(ProblemKind.Conflict, "CONCURRENCY_CONFLICT", "Invitation draft changed. Reload it before saving the SMS suggestion.");
@@ -102,7 +109,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                 UsedFallback = true,
                 SmsUsedFallback = smsUsedFallback
             };
-            db.InvitationDrafts.Add(draft);
+            if (!db.CurrentReceptionId.HasValue) db.InvitationDrafts.Add(draft);
         }
         else
         {
@@ -113,6 +120,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         draft.Version++;
         draft.UpdatedBy = actorId;
         draft.UpdatedAt = clock.GetUtcNow();
+        if (db.CurrentReceptionId.HasValue)
+            (await ReceptionInvitationPersistence.GetOrCreate(db, weddingId, ct)).MessageDraftJson = JsonSerializer.Serialize(draft);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "invitation_drafts", weddingId, "INVITATION_SMS_DRAFT_GENERATED", actorId,
             metadata: JsonSerializer.Serialize(new { draft.Version, draft.SmsUsedFallback })));
         await db.SaveChangesAsync(ct);
@@ -147,6 +156,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             !string.IsNullOrEmpty(api.UserInfo) || !string.IsNullOrEmpty(api.Query) || !string.IsNullOrEmpty(api.Fragment))
             throw new ApplicationProblemException(ProblemKind.Unavailable, "INVITATION_LINKS_NOT_CONFIGURED", "Public frontend and API URLs must be configured before queuing invitations.");
 
+        if (db.CurrentReceptionId is { } receptionId)
+            idempotencyKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{receptionId}:{idempotencyKey}")));
         var channels = input.Channels.Order(StringComparer.Ordinal).ToArray();
         var subject = string.IsNullOrWhiteSpace(input.Subject) ? draft.Subject : input.Subject.Trim();
         var emailContent = InvitationMessageTemplate.CleanLegacyCopy(input.Content ?? draft.Content);
@@ -291,6 +302,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
 
     public async Task<int> RetryFailedAsync(Guid weddingId, Guid batchId, Guid actorId, CancellationToken ct)
     {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(weddingId, ct);
         var batch = await db.InvitationSendBatches.AsNoTracking().SingleOrDefaultAsync(x => x.Id == batchId && x.WeddingId == weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_BATCH_NOT_FOUND", "Invitation batch not found.");
         var rows = await (from job in db.InvitationSendJobs
@@ -314,6 +327,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                 metadata: JsonSerializer.Serialize(new { count = rows.Count })));
             await db.SaveChangesAsync(ct);
         }
+        await tx.CommitAsync(ct);
         return rows.Count;
     }
 
@@ -340,12 +354,15 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             SELECT job.* FROM inviteme.invitation_send_jobs AS job
             JOIN inviteme.weddings AS wedding ON wedding.id = job.wedding_id
             WHERE wedding.status <> 'ARCHIVED'
+              AND (job.reception_id IS NULL OR ({db.ReceptionContext != null && db.ReceptionContext.Enabled} AND EXISTS (SELECT 1 FROM inviteme.wedding_receptions r WHERE r."Id" = job.reception_id AND r."WeddingId" = job.wedding_id AND r."Status" = 'ACTIVE')))
+              AND (job.reception_id IS NULL OR (NOT EXISTS (SELECT 1 FROM inviteme.reception_dispatches d WHERE d."JobId"=job.id AND d."Kind"='INVITATION' AND d."Resolution"='UNCERTAIN' AND d."ResolvedAt" IS NULL)
+                  AND (job.status <> 'SENDING' OR EXISTS (SELECT 1 FROM inviteme.reception_dispatches d WHERE d."JobId"=job.id AND d."Kind"='INVITATION' AND d."LeaseId"=job.lease_id AND d."AdmittedAt" IS NULL))))
               AND ((job.status = 'PENDING' AND job.next_attempt_at <= {now}) OR
                    (job.status = 'SENDING' AND job.lease_until <= {now} AND (job.channel = 'EMAIL' OR job.provider_name = 'MOCK')))
               AND (job.channel = 'EMAIL' OR (job.channel = 'SMS' AND {smsEnabled}))
             ORDER BY job.next_attempt_at, job.created_at, job.id
-            LIMIT {limit} FOR UPDATE SKIP LOCKED
-            """).ToListAsync(ct);
+            LIMIT {limit} FOR UPDATE OF job SKIP LOCKED
+            """).IgnoreQueryFilters().ToListAsync(ct);
         foreach (var job in jobs)
         {
             job.Status = "SENDING";
@@ -354,11 +371,20 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             job.LeaseUntil = now.AddMinutes(2);
             job.AttemptCount++;
         }
-        if (jobs.Count > 0) await db.SaveChangesAsync(ct);
+        if (jobs.Count > 0) await db.SaveInvitationDeliveryAsync(ct);
         await tx.CommitAsync(ct);
         return jobs.Select(x => new InvitationOutboundMessage(x.Id, x.WeddingId, x.Channel, x.Recipient,
             x.Subject, x.Content, x.RsvpLink, x.QrLink, EmailHtmlContent: x.EmailHtmlContent,
             EmailPlainTextContent: x.EmailPlainTextContent)).ToArray();
+    }
+
+    public async Task<bool> CanDispatchAsync(Guid jobId, Guid leaseId, CancellationToken ct)
+    {
+        var candidate = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking().Where(j => j.Id == jobId)
+            .Select(j => new { j.WeddingId, ReceptionId = EF.Property<Guid?>(j, "ReceptionId") }).SingleOrDefaultAsync(ct);
+        return candidate is not null && await ReceptionDispatchPersistence.Admit(db, candidate.WeddingId, candidate.ReceptionId,
+            jobId, "INVITATION", leaseId, clock.GetUtcNow(), () => db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking().AnyAsync(j =>
+                j.Id == jobId && j.LeaseId == leaseId && j.Status == "SENDING" && j.LeaseUntil > clock.GetUtcNow(), ct), ct);
     }
 
     public Task MarkAcceptedAsync(Guid jobId, Guid leaseId, string providerName, string providerMessageId, CancellationToken ct) =>
@@ -373,8 +399,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
     private async Task UpdateSmsLeaseAsync(Guid jobId, Guid leaseId, string status, string? providerName,
         string? providerMessageId, string? errorCode, CancellationToken ct)
     {
-        var job = await db.InvitationSendJobs.SingleOrDefaultAsync(x => x.Id == jobId && x.LeaseId == leaseId && x.Status == "SENDING", ct);
-        if (job is null) return;
+        var job = await db.InvitationSendJobs.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == jobId && x.LeaseId == leaseId && x.Status == "SENDING", ct);
+        if (job is null) { await LateResult(jobId, leaseId, status, providerName, providerMessageId, errorCode, ct); return; }
         var now = clock.GetUtcNow();
         job.Status = status; job.ProviderName = providerName ?? job.ProviderName; job.ProviderMessageId = providerMessageId;
         job.LastErrorCode = errorCode;
@@ -384,14 +410,14 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         db.AuditLogs.Add(AuditLog.ForEntity(job.WeddingId, "invitation_send_jobs", job.Id,
             status == "ACCEPTED" ? "INVITATION_SMS_ACCEPTED" : status == "SIMULATED" ? "INVITATION_SMS_SIMULATED" : "INVITATION_SMS_OUTCOME_UNKNOWN", null,
             metadata: JsonSerializer.Serialize(new { job.Channel, status, provider = job.ProviderName })));
-        await db.SaveChangesAsync(ct);
+        await db.SaveInvitationDeliveryAsync(ct);
     }
 
     public async Task MarkSentAsync(Guid jobId, Guid leaseId, string? providerMessageId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var job = await db.InvitationSendJobs.SingleOrDefaultAsync(x => x.Id == jobId && x.LeaseId == leaseId && x.Status == "SENDING", ct);
-        if (job is null) return;
+        var job = await db.InvitationSendJobs.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == jobId && x.LeaseId == leaseId && x.Status == "SENDING", ct);
+        if (job is null) { await LateResult(jobId, leaseId, "SENT", "SMTP", providerMessageId, null, ct); await tx.CommitAsync(ct); return; }
         job.Status = "SENT";
         job.SentAt = clock.GetUtcNow();
         job.ProviderMessageId = providerMessageId;
@@ -400,15 +426,15 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         job.LastErrorCode = null;
         db.AuditLogs.Add(AuditLog.ForEntity(job.WeddingId, "invitation_send_jobs", job.Id, "INVITATION_SENT", null,
             metadata: JsonSerializer.Serialize(new { job.Channel, job.AttemptCount })));
-        await db.SaveChangesAsync(ct);
+        await db.SaveInvitationDeliveryAsync(ct);
         await tx.CommitAsync(ct);
     }
 
     public async Task MarkFailedAsync(Guid jobId, Guid leaseId, string code, bool retry, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var job = await db.InvitationSendJobs.SingleOrDefaultAsync(x => x.Id == jobId && x.LeaseId == leaseId && x.Status == "SENDING", ct);
-        if (job is null) return;
+        var job = await db.InvitationSendJobs.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == jobId && x.LeaseId == leaseId && x.Status == "SENDING", ct);
+        if (job is null) { await LateResult(jobId, leaseId, "FAILED", null, null, code, ct); await tx.CommitAsync(ct); return; }
         var canRetry = retry && job.AttemptCount < 5;
         job.LastErrorCode = code;
         job.LeaseId = null;
@@ -425,8 +451,28 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         db.AuditLogs.Add(AuditLog.ForEntity(job.WeddingId, "invitation_send_jobs", job.Id,
             canRetry ? "INVITATION_DELIVERY_RETRY_SCHEDULED" : "INVITATION_DELIVERY_FAILED", null,
             metadata: JsonSerializer.Serialize(new { job.Channel, code, job.AttemptCount })));
-        await db.SaveChangesAsync(ct);
+        await db.SaveInvitationDeliveryAsync(ct);
         await tx.CommitAsync(ct);
+    }
+
+    private async Task LateResult(Guid jobId, Guid lease, string status, string? provider, string? providerId, string? error, CancellationToken ct)
+    {
+        var receipt = await db.Set<InviteMe.Domain.Weddings.ReceptionDispatchReceipt>().AsNoTracking().SingleOrDefaultAsync(r => r.JobId == jobId && r.Kind == "INVITATION" && r.LeaseId == lease, ct);
+        if (receipt is null) return;
+        await ReceptionDispatchPersistence.Result(db, jobId, "INVITATION", lease, status, provider, providerId, clock.GetUtcNow(), error, ct);
+        var finalReceipt = await db.Set<InviteMe.Domain.Weddings.ReceptionDispatchReceipt>().FindAsync([receipt.AttemptId], ct);
+        var current = await db.Set<InviteMe.Domain.Weddings.ReceptionDispatch>().FindAsync([jobId, "INVITATION"], ct);
+        if (current?.AttemptId == receipt.AttemptId && await db.Set<InviteMe.Domain.Weddings.InvitationDeliveryConsumption>().FindAsync([jobId], ct) is { } evidence)
+        { evidence.ProviderName = finalReceipt!.ProviderName; evidence.ProviderMessageId = finalReceipt.ProviderMessageId; evidence.ProviderStatus = finalReceipt.Status; evidence.ProviderStatusUpdatedAt = finalReceipt.StatusUpdatedAt; }
+        await db.SaveChangesAsync(ct);
+    }
+
+    private async Task<InvitationDraft?> ReadDraft(Guid weddingId, CancellationToken ct)
+    {
+        if (!db.CurrentReceptionId.HasValue)
+            return await db.InvitationDrafts.SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+        var row = await ReceptionInvitationPersistence.Find(db, weddingId, ct);
+        return row?.MessageDraftJson is { } json ? JsonSerializer.Deserialize<InvitationDraft>(json) : null;
     }
 
     private static InvitationDraftDto Dto(InvitationDraft x) => new(x.WeddingId, x.Subject,
@@ -466,6 +512,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
     {
         var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE")
             .SingleOrDefaultAsync(ct);
+        await db.RequireActiveReceptionAsync(weddingId, ct);
         if (wedding is null || !wedding.CanEdit)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "WEDDING_CLOSED", "Wedding is closed.");
     }

@@ -338,6 +338,8 @@ public sealed class InvitationDesignTests
     }
     private sealed class Store : IInvitationDesignStore
     {
+        public Task<InvitationDesignDto> CopyAsync(Guid weddingId, CopyReceptionInvitation input, CancellationToken ct) => throw new NotSupportedException();
+
         public int Saves { get; private set; }
         public int Reads { get; private set; }
         public Task<InvitationDesignDto> GetAsync(Guid id, CancellationToken ct) => Task.FromResult(new InvitationDesignDto(0, null));

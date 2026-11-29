@@ -224,9 +224,15 @@ public sealed class AdminManagementApiTests
             {
                 permissions = new[] { "ADMIN_RBAC_MANAGE" }
             });
-            Assert.Equal(HttpStatusCode.OK, reduced.StatusCode);
+            Assert.Equal(HttpStatusCode.BadRequest, reduced.StatusCode);
+            Assert.Equal("ADMIN_PERMISSION_SET_INVALID", (await reduced.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+            var validReduction = await admin.PutAsJsonAsync("/api/admin/roles/ADMIN/permissions", new
+            {
+                permissions = new[] { "ADMIN_RBAC_VIEW", "ADMIN_RBAC_MANAGE" }
+            });
+            Assert.Equal(HttpStatusCode.OK, validReduction.StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await admin.GetAsync("/api/admin/dashboard")).StatusCode);
-            Assert.Equal(HttpStatusCode.Forbidden, (await admin.GetAsync("/api/admin/access-control")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/api/admin/access-control")).StatusCode);
         });
 
     private static async Task<HttpClient> RegisterAndPromote(DatabaseApiFactory factory, InviteMeDbContext db, string name)

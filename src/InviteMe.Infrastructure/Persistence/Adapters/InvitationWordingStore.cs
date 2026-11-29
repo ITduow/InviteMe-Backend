@@ -11,6 +11,11 @@ public sealed class InvitationWordingStore(InviteMeDbContext db) : IInvitationWo
 {
     public async Task<WordingSettingsDto> GetAsync(Guid weddingId, CancellationToken ct)
     {
+        if (db.CurrentReceptionId.HasValue)
+        {
+            var reception = await ReceptionInvitationPersistence.Find(db, weddingId, ct);
+            return new(weddingId, reception?.WordingVersion ?? 0, reception?.WordingPresetsJson is { } json ? JsonSerializer.Deserialize<WordingPreset[]>(json)! : InvitationWording.Defaults());
+        }
         var settings = await db.Set<InvitationWordingSettings>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         return settings is null ? new(weddingId, 0, InvitationWording.Defaults()) : Dto(settings);
     }
@@ -18,6 +23,16 @@ public sealed class InvitationWordingStore(InviteMeDbContext db) : IInvitationWo
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
+        if (db.CurrentReceptionId.HasValue)
+        {
+            var reception = await ReceptionInvitationPersistence.GetOrCreate(db, weddingId, ct);
+            Version(reception.WordingVersion, input.ExpectedVersion);
+            reception.WordingPresetsJson = JsonSerializer.Serialize(InvitationWording.Normalize(input.Presets!));
+            reception.WordingVersion++;
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return await GetAsync(weddingId, ct);
+        }
         var settings = await db.Set<InvitationWordingSettings>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         Version(settings?.Version ?? 0, input.ExpectedVersion);
         if (settings is null)

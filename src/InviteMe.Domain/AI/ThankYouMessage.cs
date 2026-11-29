@@ -5,7 +5,9 @@ public sealed class ThankYouMessage
 {
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
-    public Guid GuestId { get; private set; }
+    public Guid? GuestId { get; private set; }
+    public Guid? SourceGuestId { get; private set; }
+    public string? RecipientNameSnapshot { get; private set; }
     public string Tone { get; private set; } = "WARM";
     public string Content { get; private set; } = "";
     public bool IncludesGiftAmount { get; private set; }
@@ -19,6 +21,17 @@ public sealed class ThankYouMessage
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
     public int Version { get; private set; } = 1;
+
+    public void SnapshotRecipient(Guid guestId, string name)
+    {
+        if (GuestId != guestId || string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A matching recipient is required.");
+        SourceGuestId = guestId; RecipientNameSnapshot = name;
+    }
+    public void RetireRecipient(string name)
+    {
+        if (GuestId is not { } id) return;
+        SnapshotRecipient(id, name); GuestId = null;
+    }
 
     public static ThankYouMessage Create(Guid weddingId, Guid guestId, Guid actor, string tone, string content,
         bool includesGiftAmount, long? giftAmount, string model, bool usedFallback, DateTimeOffset now)
@@ -78,7 +91,9 @@ public sealed class ThankYouSendJob
     public Guid WeddingId { get; private set; }
     public Guid? MessageId { get; private set; }
     public Guid? TemplateId { get; private set; }
-    public Guid GuestId { get; private set; }
+    public Guid? GuestId { get; private set; }
+    public Guid? SourceGuestId { get; private set; }
+    public string? RecipientNameSnapshot { get; private set; }
     public string Channel { get; private set; } = "EMAIL";
     public string Recipient { get; private set; } = "";
     public string ContentSnapshot { get; private set; } = "";
@@ -95,6 +110,17 @@ public sealed class ThankYouSendJob
     public DateTimeOffset? ProviderStatusUpdatedAt { get; private set; }
     public DateTimeOffset? DeliveredAt { get; private set; }
     public string? ErrorCode { get; private set; }
+
+    public void SnapshotRecipient(Guid guestId, string name)
+    {
+        if (GuestId != guestId || string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A matching recipient is required.");
+        SourceGuestId = guestId; RecipientNameSnapshot = name;
+    }
+    public void RetireRecipient(string name)
+    {
+        if (GuestId is not { } id) return;
+        SnapshotRecipient(id, name); GuestId = null;
+    }
 
     public static ThankYouSendJob Create(Guid batchId, Guid weddingId, Guid messageId, Guid guestId, string channel,
         string recipient, string content, DateTimeOffset now) => new()
@@ -196,6 +222,12 @@ public sealed class ThankYouSendJob
         if (Status != Failed) return false;
         Status = Pending; NextAttemptAt = now; ErrorCode = null; AttemptCount = 0; ProviderMessageId = null;
         ProviderAcceptedAt = null; ProviderStatusUpdatedAt = null; DeliveredAt = null; SentAt = null; return true;
+    }
+
+    public void CancelForReceptionDeletion()
+    {
+        if (Status != Pending) return;
+        Status = Failed; ErrorCode = "RECEPTION_DELETION_PENDING"; LeaseId = null; LeaseExpiresAt = null;
     }
 
     public void CancelForWeddingDeletion()

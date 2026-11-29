@@ -41,55 +41,69 @@ internal static class GuestAccessEndpoints
             .Produces<GuestSeatsDto>().ProducesProblem(StatusCodes.Status404NotFound);
 
         var host = endpoints.MapGroup("/api/weddings/{weddingId:guid}/guest-planning").RequireAuthorization().WithTags("Guest Planning v2");
-        host.MapGet("/seating-plan/publication", (Guid weddingId, GuestAccessHandler h, CancellationToken ct) => h.PublicationAsync(weddingId, ct))
-            .WithName("GetSeatingPublication").WithSummary("Whether guests can see their tables (SEATING_VIEW).")
-            .Produces<SeatingPublicationDto>().ProducesProblem(StatusCodes.Status403Forbidden);
-        host.MapPost("/seating-plan/publish", (Guid weddingId, GuestAccessHandler h, CancellationToken ct) => h.SetPublishedAsync(weddingId, true, ct))
-            .WithName("PublishSeatingPlan")
-            .WithSummary("Show tables to guests (wedding-wide SEATING_EDIT). The plan stays editable; guests always see the latest seats.")
-            .Produces<SeatingPublicationDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
-        host.MapDelete("/seating-plan/publish", (Guid weddingId, GuestAccessHandler h, CancellationToken ct) => h.SetPublishedAsync(weddingId, false, ct))
-            .WithName("UnpublishSeatingPlan").WithSummary("Hide tables from guests again (wedding-wide SEATING_EDIT).")
-            .Produces<SeatingPublicationDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+        MapSeatingPublicationRoutes(host, "");
+        var receptionSeating = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}/guest-planning")
+            .RequireAuthorization().WithTags("Reception Seating").AddEndpointFilter<ReceptionScopeFilter>();
+        MapSeatingPublicationRoutes(receptionSeating, "Reception");
 
         // Cohost04/Cohost05: reception counter. CHECKIN_MANAGE covers every guest of the wedding, whatever the co-host's guest groups.
-        var reception = endpoints.MapGroup("/api/weddings/{weddingId:guid}/guest-planning").RequireAuthorization().WithTags("Reception (Check-in)");
-        reception.MapGet("/seat-lookup", (Guid weddingId, string code, GuestAccessHandler h, CancellationToken ct) =>
+        MapCheckInRoutes(endpoints.MapGroup("/api/weddings/{weddingId:guid}/guest-planning").RequireAuthorization().WithTags("Reception (Check-in)"), "");
+        MapCheckInRoutes(endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}/guest-planning")
+            .RequireAuthorization().AddEndpointFilter<ReceptionScopeFilter>().WithTags("Reception Check-in"), "Reception");
+        return endpoints;
+    }
+
+    private static void MapSeatingPublicationRoutes(RouteGroupBuilder group, string namePrefix)
+    {
+        group.MapGet("/seating-plan/publication", (Guid weddingId, GuestAccessHandler h, CancellationToken ct) => h.PublicationAsync(weddingId, ct))
+            .WithName(namePrefix + "GetSeatingPublication").WithSummary("Whether guests can see their tables (SEATING_VIEW).")
+            .Produces<SeatingPublicationDto>().ProducesProblem(StatusCodes.Status403Forbidden);
+        group.MapPost("/seating-plan/publish", (Guid weddingId, GuestAccessHandler h, CancellationToken ct) => h.SetPublishedAsync(weddingId, true, ct))
+            .WithName(namePrefix + "PublishSeatingPlan")
+            .WithSummary("Show tables to guests (wedding-wide SEATING_EDIT). The plan stays editable; guests always see the latest seats.")
+            .Produces<SeatingPublicationDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+        group.MapDelete("/seating-plan/publish", (Guid weddingId, GuestAccessHandler h, CancellationToken ct) => h.SetPublishedAsync(weddingId, false, ct))
+            .WithName(namePrefix + "UnpublishSeatingPlan").WithSummary("Hide tables from guests again (wedding-wide SEATING_EDIT).")
+            .Produces<SeatingPublicationDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+    }
+    private static void MapCheckInRoutes(RouteGroupBuilder group, string namePrefix)
+    {
+        group.MapGet("/seat-lookup", (Guid weddingId, string code, GuestAccessHandler h, CancellationToken ct) =>
                 h.LookupAsync(weddingId, new SeatLookupQuery(code), ct))
-            .WithName("LookupGuestSeats")
+            .WithName(namePrefix + "LookupGuestSeats")
             .WithSummary("Scanned QR link or token -> recipient, per-place RSVP state, check-in policy and seating. Read only: it never checks in.")
             .Produces<SeatLookupDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status404NotFound);
-        reception.MapGet("/reception/search", (Guid weddingId, string q, ReceptionHandler h, CancellationToken ct) =>
+        group.MapGet("/reception/search", (Guid weddingId, string q, ReceptionHandler h, CancellationToken ct) =>
                 h.SearchAsync(weddingId, new ReceptionSearchQuery(q), ct))
-            .WithName("SearchReceptionGuests")
+            .WithName(namePrefix + "SearchReceptionGuests")
             .WithSummary("Guest without QR: name (accents ignored) or phone -> up to 20 invitations with tables and check-in count. No contact details.")
             .Produces<IReadOnlyList<ReceptionGuestDto>>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden);
-        reception.MapPost("/check-ins", (Guid weddingId, CheckInGuests input, ReceptionHandler h, CancellationToken ct) =>
+        group.MapPost("/check-ins", (Guid weddingId, CheckInGuests input, ReceptionHandler h, CancellationToken ct) =>
                 h.CheckInAsync(weddingId, input, ct))
-            .WithName("CheckInGuests")
+            .WithName(namePrefix + "CheckInGuests")
             .WithSummary("Confirm eligible places only. The latest RSVP and REQUIRED/OPTIONAL policy are rechecked in the transaction; declined places are always blocked.")
             .Produces<CheckInResultDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
-        reception.MapPost("/walk-ins", async (Guid weddingId, AddWalkIn input,
+        group.MapPost("/walk-ins", async (Guid weddingId, AddWalkIn input,
                 [Microsoft.AspNetCore.Mvc.FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, ReceptionHandler h, CancellationToken ct) =>
             {
                 var result = await h.WalkInAsync(weddingId, idempotencyKey, input, ct);
                 return Results.Ok(result);
             })
-            .WithName("AddWalkIn")
+            .WithName(namePrefix + "AddWalkIn")
             .WithSummary("Add companions to an existing eligible invitation, or create an uninvited walk-in when enabled and WALK_IN_MANAGE is granted. Capacity cannot be overridden. Requires an Idempotency-Key header.")
             .Produces<WalkInResultDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status409Conflict).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
-        reception.MapPost("/check-ins/{placeId:guid}/void", (Guid weddingId, Guid placeId, VoidCheckIn input, ReceptionHandler h, CancellationToken ct) =>
+        group.MapPost("/check-ins/{placeId:guid}/void", (Guid weddingId, Guid placeId, VoidCheckIn input, ReceptionHandler h, CancellationToken ct) =>
                 h.VoidAsync(weddingId, placeId, input, ct))
-            .WithName("VoidCheckIn")
+            .WithName(namePrefix + "VoidCheckIn")
             .WithSummary("Undo a check-in made by mistake (reason required, audited). A walk-in person stops attending and frees the capacity.")
             .Produces<VoidCheckInResultDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
-        reception.MapGet("/check-ins/summary", (Guid weddingId, ReceptionHandler h, CancellationToken ct) => h.SummaryAsync(weddingId, ct))
-            .WithName("GetCheckInSummary")
+        group.MapGet("/check-ins/summary", (Guid weddingId, ReceptionHandler h, CancellationToken ct) => h.SummaryAsync(weddingId, ct))
+            .WithName(namePrefix + "GetCheckInSummary")
             .WithSummary("Actual attendance, RSVP snapshot, check-in method, unassigned seats and totals by side. Refetch on GuestCheckedIn.")
             .Produces<CheckInSummaryDto>().ProducesProblem(StatusCodes.Status403Forbidden);
-        return endpoints;
     }
+
 }

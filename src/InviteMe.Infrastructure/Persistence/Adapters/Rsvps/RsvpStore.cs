@@ -66,6 +66,12 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     public async Task<RsvpSettingsDto> SettingsAsync(Guid weddingId, CancellationToken ct)
     {
         if (!await db.Weddings.AnyAsync(x => x.Id == weddingId, ct)) throw Missing("WEDDING_NOT_FOUND");
+        if (db.CurrentReceptionId is { } receptionId)
+        {
+            var policy = await db.Set<ReceptionRsvpPolicy>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.ReceptionId == receptionId, ct);
+            return new(weddingId, policy?.PlusOneLimit ?? 0, policy?.Version ?? 0, await Deadline(weddingId, ct),
+                policy?.RsvpCheckInPolicy ?? PlanningRsvpSettings.CheckInRequired, policy?.AllowWalkIns ?? false, receptionId);
+        }
         var settings = await db.Set<PlanningRsvpSettings>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         return new(weddingId, settings?.PlusOneLimit ?? 0, settings?.Version ?? 0, await Deadline(weddingId, ct),
             settings?.RsvpCheckInPolicy ?? PlanningRsvpSettings.CheckInRequired, settings?.AllowWalkIns ?? false);
@@ -93,12 +99,15 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             .Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         var reminders = (await db.Set<PlanningRsvpReminder>().AsNoTracking().Where(x => x.WeddingId == weddingId)
             .Select(x => new { x.GuestId, x.Status, x.SentAt, x.CreatedAt }).ToListAsync(ct)).ToLookup(x => x.GuestId);
-        var plusOneLimit = await db.Set<PlanningRsvpSettings>().AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.PlusOneLimit).SingleOrDefaultAsync(ct);
+        var plusOneLimit = (await SettingsAsync(weddingId, ct)).PlusOneLimit;
         var deadline = await Deadline(weddingId, ct);
         var lateForAll = deadline <= clock.GetUtcNow();
         var occupied = await Occupied(weddingId, ct, scopedIds);
+        var capacity = db.CurrentReceptionId is { } selectedReception
+            ? await db.Set<WeddingReception>().Where(x => x.Id == selectedReception && x.WeddingId == weddingId).Select(x => x.MaxCapacity).SingleAsync(ct)
+            : wedding.MaxCapacity;
         await tx.CommitAsync(ct);
-        return new(weddingId, scopedIds is null ? wedding.MaxCapacity : null, occupied, deadline, guests.Select(g =>
+        return new(weddingId, scopedIds is null ? capacity : null, occupied, deadline, guests.Select(g =>
         {
             var rsvp = rsvps.GetValueOrDefault(g.Id);
             var threshold = PlanningRsvpSettings.Threshold(g.ExpectedPeople, plusOneLimit);
@@ -401,6 +410,22 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(weddingId, ct);
+        if (db.CurrentReceptionId is { } receptionId)
+        {
+            var policy = await db.Set<ReceptionRsvpPolicy>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.ReceptionId == receptionId, ct);
+            if ((policy?.Version ?? 0) != input.ExpectedVersion) throw Conflict("CONCURRENCY_CONFLICT");
+            if (policy is null) { policy = new ReceptionRsvpPolicy { WeddingId = weddingId, ReceptionId = receptionId }; db.Add(policy); }
+            var scopedNextPolicy = input.RsvpCheckInPolicy ?? policy.RsvpCheckInPolicy;
+            var scopedNextWalkIns = input.AllowWalkIns ?? policy.AllowWalkIns;
+            if ((policy.RsvpCheckInPolicy != scopedNextPolicy || policy.AllowWalkIns != scopedNextWalkIns) &&
+                (policy.CheckInPolicyLocked || await db.Set<PlanningCheckIn>().AnyAsync(x => x.WeddingId == weddingId, ct)))
+                throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
+            policy.Update(input.PlusOneLimit, scopedNextPolicy, scopedNextWalkIns);
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_rsvp_policies", receptionId, "RSVP_POLICY_CHANGED", actor));
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return await SettingsAsync(weddingId, ct);
+        }
         var settings = await db.Set<PlanningRsvpSettings>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         if ((settings?.Version ?? 0) != input.ExpectedVersion) throw Conflict("CONCURRENCY_CONFLICT");
         if (settings is null) { settings = PlanningRsvpSettings.Create(weddingId); db.Add(settings); }
@@ -462,13 +487,13 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             places.Select(x => new RsvpPlaceDto(x.Id, x.Position, RsvpPlaceStatus.Of(answered,
                 people.Any(p => p.Id == x.ParticipantId && p.AttendanceStatus == Attending)), x.ParticipantId)).ToList(),
             ordered.Select(p => new RsvpParticipantDto(p.Id, p.FullName, p.Role, p.AttendanceStatus)).ToList(),
-            locked, deadline, pending is null ? null : ToDto(pending, guest.RecipientName), rsvp?.SubmittedAt, rsvp?.UpdatedAt);
+            locked, deadline, pending is null ? null : ToDto(pending, guest.RecipientName), rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId);
     }
 
     // Threshold of the invitation: people invited on it + the wedding plus-one limit.
     private async Task<int> Threshold(PlanningGuest guest, CancellationToken ct)
     {
-        var plusOneLimit = await db.Set<PlanningRsvpSettings>().AsNoTracking().Where(x => x.WeddingId == guest.WeddingId).Select(x => x.PlusOneLimit).SingleOrDefaultAsync(ct);
+        var plusOneLimit = (await SettingsAsync(guest.WeddingId, ct)).PlusOneLimit;
         return PlanningRsvpSettings.Threshold(guest.ExpectedPeople, plusOneLimit);
     }
 
@@ -502,8 +527,9 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         }
     }
 
-    private Task<DateTimeOffset?> Deadline(Guid weddingId, CancellationToken ct) =>
-        db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.RsvpDeadline).SingleOrDefaultAsync(ct);
+    private Task<DateTimeOffset?> Deadline(Guid weddingId, CancellationToken ct) => db.CurrentReceptionId is { } receptionId
+        ? db.Set<WeddingReception>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == receptionId).Select(x => x.RsvpDeadline).SingleOrDefaultAsync(ct)
+        : db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.RsvpDeadline).SingleOrDefaultAsync(ct);
 
     private async Task<string?> LockReason(Guid weddingId, Guid guestId, DateTimeOffset now, CancellationToken ct) =>
         await Deadline(weddingId, ct) <= now ? PlanningRsvpRequest.LateReason
@@ -551,6 +577,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE").SingleOrDefaultAsync(ct)
             ?? throw Missing("WEDDING_NOT_FOUND");
         if (!wedding.CanEdit) throw Rule("WEDDING_CLOSED", "Wedding is closed.");
+        await db.RequireActiveReceptionAsync(weddingId, ct);
         return wedding;
     }
 
@@ -563,11 +590,18 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     private async Task<(Wedding Wedding, PlanningGuest Guest)> LockToken(string token, CancellationToken ct)
     {
         if (token.Length != 64 || token.Any(c => !char.IsAsciiHexDigit(c))) throw InvitationUnavailable();
-        var candidate = await db.Set<PlanningGuest>().AsNoTracking().Where(x => x.InvitationToken == token)
-            .Select(x => new { x.Id, x.WeddingId }).SingleOrDefaultAsync(ct) ?? throw InvitationUnavailable();
+        if (await PublicTokenPersistence.Retired(db, token, ct)) throw InvitationUnavailable();
+        var candidate = await db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking().Where(x => x.InvitationToken == token)
+            .Select(x => new { x.Id, x.WeddingId, ReceptionId = EF.Property<Guid?>(x, "ReceptionId") }).SingleOrDefaultAsync(ct) ?? throw InvitationUnavailable();
         var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={candidate.WeddingId} FOR UPDATE").SingleOrDefaultAsync(ct);
         if (wedding is null || !wedding.CanEdit || !await db.Users.AnyAsync(u => u.Id == wedding.OwnerUserId && u.Status == "ACTIVE", ct))
             throw InvitationUnavailable();
+        if (candidate.ReceptionId is { } receptionId)
+        {
+            if (db.ReceptionContext is not { Enabled: true } scope || !await db.Set<WeddingReception>().AnyAsync(x =>
+                x.WeddingId == wedding.Id && x.Id == receptionId && x.Status == WeddingReceptionStatus.ACTIVE, ct)) throw InvitationUnavailable();
+            scope.Bind(wedding.Id, receptionId);
+        }
         var guest = await LockGuest(wedding.Id, candidate.Id, ct);
         if (guest is null || guest.InvitationToken != token) throw InvitationUnavailable();
         return (wedding, guest);

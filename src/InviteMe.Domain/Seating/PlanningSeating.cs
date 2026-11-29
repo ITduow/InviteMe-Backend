@@ -4,6 +4,7 @@ namespace InviteMe.Domain.Seating;
 
 public sealed class PlanningSeatingPlan
 {
+    public Guid Id { get; set; } = Guid.NewGuid();
     public Guid WeddingId { get; set; }
     public System.Text.Json.JsonDocument? CanvasLayout { get; set; }
     public int Version { get; set; }

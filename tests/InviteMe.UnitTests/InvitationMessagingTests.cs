@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using System.Text.Json;
 using InviteMe.Application.Features.Invitations.Messaging;
 using InviteMe.Application.Common.Errors;
 using InviteMe.Infrastructure.Notifications;
@@ -268,12 +269,13 @@ public sealed class InvitationMessagingTests
 
         Assert.True(provider.IsConfigured);
         Assert.Equal("batch-123", receipt.ProviderMessageId);
-        Assert.Equal("Textbee", receipt.ProviderName);
+        Assert.Equal("TEXTBEE", receipt.ProviderName);
         Assert.Equal("ACCEPTED", receipt.Status);
         Assert.Equal("https://api.textbee.dev/api/v1/gateway/send-sms", handler.Request!.RequestUri!.ToString());
         Assert.Equal("secret-token", handler.Request.Headers.GetValues("x-api-key").Single());
-        Assert.Contains("+84901234567", handler.Body);
-        Assert.Contains("device-1", handler.Body);
+        using var sent = JsonDocument.Parse(handler.Body!);
+        Assert.Equal("+84901234567", sent.RootElement.GetProperty("recipients")[0].GetString());
+        Assert.Equal("device-1", sent.RootElement.GetProperty("deviceId").GetString());
     }
 
     [Fact]

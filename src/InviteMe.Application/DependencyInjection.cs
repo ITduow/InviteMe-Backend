@@ -20,6 +20,8 @@ public static class DependencyInjection
         services.AddScoped<InviteMe.Application.Features.Weddings.CoHosts.CoHostHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.CoHosts.CoHostInvitationHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Setup.WeddingSetupHandler>();
+        services.AddScoped<InviteMe.Application.Features.Weddings.Receptions.ReceptionManagementHandler>();
+        services.AddScoped<InviteMe.Application.Features.Weddings.Receptions.ReceptionDeletionHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Setup.WeddingDeletionHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Setup.WeddingListHandler>();
         services.AddScoped<InviteMe.Application.Features.Audit.AuditHandler>();

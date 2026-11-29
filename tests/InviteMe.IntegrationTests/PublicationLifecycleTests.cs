@@ -129,6 +129,8 @@ public sealed class PublicationLifecycleTests
             using var owner = await CoHostPermissionTests.SignIn(factory, "website-owner");
             using var other = await CoHostPermissionTests.SignIn(factory, "website-other");
             var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "website-publication");
+            db.WeddingSettings.Add(WeddingSettings.Create(wedding.Id));
+            await db.SaveChangesAsync();
             var path = $"/api/weddings/{wedding.Id}/website";
             var publicPath = "/api/public/weddings/website-publication";
             using var file = new MultipartFormDataContent();
@@ -208,8 +210,13 @@ public sealed class PublicationLifecycleTests
             var custom = Wedding.Create(owner.Id, "Legacy custom", "legacy-custom", 100);
             db.Weddings.Add(custom);
             var customPresets = InvitationWording.Defaults().Select(x => x with { Content = "Mời {{recipientLabel}} tới lễ cũ." }).ToArray();
-            db.Set<InvitationWordingSettings>().Add(new() { WeddingId = custom.Id, Version = 3, PresetsJson = JsonSerializer.Serialize(customPresets) });
             await db.SaveChangesAsync();
+            // Seed the historical schema without using the current model's additive columns.
+            var presetsJson = JsonSerializer.Serialize(customPresets);
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO inviteme.invitation_wording_settings("WeddingId", "Version", "PresetsJson")
+                VALUES ({custom.Id}, 3, {presetsJson}::jsonb)
+                """);
             await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO inviteme.wedding_settings(wedding_id, settings_json) VALUES ({custom.Id}, {legacy}::jsonb)");
             await db.Database.MigrateAsync();
             var design = await new InvitationDesignStore(db, null!, null!, null!).GetAsync(wedding.Id, default);

@@ -85,6 +85,7 @@ app.MapGet("/media/template-assets/{templateId:guid}/{fileName}", async (Guid te
 }).AllowAnonymous().WithTags("Templates").WithName("GetTemplateAsset").Produces(200).Produces(404);
 app.MapWeddingAccess();
 app.MapWeddingSetup(builder.Configuration);
+app.MapReceptionManagement(builder.Configuration);
 app.MapGet("/media/wedding-covers/{weddingId:guid}/{fileName}", async (Guid weddingId, string fileName,
     InviteMe.Application.Features.Weddings.Setup.WeddingSetupHandler handler, HttpContext context, CancellationToken ct) =>
 {

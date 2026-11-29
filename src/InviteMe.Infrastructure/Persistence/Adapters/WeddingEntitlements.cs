@@ -61,7 +61,7 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
         && (await LimitsAsync(id, ct)).BrandingBadge;
 
     public async Task<bool> BrandingBadgeForGuestAsync(string invitationToken, CancellationToken ct) =>
-        await db.Set<PlanningGuest>().AsNoTracking().Where(x => x.InvitationToken == invitationToken).Select(x => (Guid?)x.WeddingId)
+        await db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking().Where(x => x.InvitationToken == invitationToken).Select(x => (Guid?)x.WeddingId)
             .SingleOrDefaultAsync(ct) is { } id && (await LimitsAsync(id, ct)).BrandingBadge;
 
     public async Task<bool?> PublicLinkOpenAsync(string slug, CancellationToken ct)
@@ -94,22 +94,27 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
         var now = clock.GetUtcNow();
         return quota switch
         {
-            PlanQuota.GuestPlaces => await db.Set<PlanningGuest>().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null).SumAsync(x => x.ExpectedPeople, ct),
+            // Shared commercial usage includes retained legacy rows and every reception, regardless of request scope.
+            PlanQuota.GuestPlaces => await db.Set<PlanningGuest>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null).SumAsync(x => x.ExpectedPeople, ct),
             PlanQuota.MediaImages => await MediaCount(weddingId, ct),
             // Every queued delivery counts, also failed ones: the provider may already have been paid for them.
-            PlanQuota.EmailInvites => await db.InvitationSendJobs.CountAsync(x => x.WeddingId == weddingId && x.Channel == "EMAIL", ct),
-            PlanQuota.SmsInvites => await db.InvitationSendJobs.CountAsync(x => x.WeddingId == weddingId && x.Channel == "SMS", ct),
+            PlanQuota.EmailInvites => await DeliveryUsage(weddingId, "EMAIL", ct),
+            PlanQuota.SmsInvites => await DeliveryUsage(weddingId, "SMS", ct),
             // One manual "send reminders" action queues all its reminders with the same creation time.
-            PlanQuota.ReminderRounds => await db.Set<PlanningRsvpReminder>().Where(x => x.WeddingId == weddingId && x.Kind == PlanningRsvpReminder.Manual)
-                .Select(x => x.CreatedAt).Distinct().CountAsync(ct),
+            PlanQuota.ReminderRounds => await db.Set<PlanningRsvpReminder>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId && x.Kind == PlanningRsvpReminder.Manual)
+                .Select(x => x.CreatedAt).Union(db.Set<InviteMe.Domain.Weddings.RetainedReminderRound>().Where(x => x.WeddingId == weddingId).Select(x => x.CreatedAt)).Distinct().CountAsync(ct),
             PlanQuota.CoHosts => await db.WeddingMembers.CountAsync(x => x.WeddingId == weddingId && x.Status == "ACTIVE" && x.MemberRole == "CO_HOST", ct)
                 + await db.CoHostInvitations.CountAsync(x => x.WeddingId == weddingId && (x.Status == "PENDING" || x.Status == "SENT") && x.RevokedAt == null && x.ExpiresAt > now, ct),
-            PlanQuota.SeatingTables => await db.Set<PlanningTable>().CountAsync(x => x.WeddingId == weddingId, ct),
+            PlanQuota.SeatingTables => await db.Set<PlanningTable>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == weddingId, ct),
             // The options of one generation share their creation time.
             PlanQuota.AiThankYouRuns => await db.Set<ThankYouTemplate>().Where(x => x.WeddingId == weddingId).Select(x => x.CreatedAt).Distinct().CountAsync(ct),
             _ => throw new ArgumentOutOfRangeException(nameof(quota))
         };
     }
+
+    private Task<int> DeliveryUsage(Guid weddingId, string channel, CancellationToken ct) =>
+        db.InvitationSendJobs.IgnoreQueryFilters().Where(x => x.WeddingId == weddingId && x.Channel == channel).Select(x => x.Id)
+            .Union(db.Set<InviteMe.Domain.Weddings.InvitationDeliveryConsumption>().Where(x => x.WeddingId == weddingId && x.Channel == channel).Select(x => x.JobId)).CountAsync(ct);
 
     private Task<DateTimeOffset?> WeddingAt(Guid weddingId, CancellationToken ct) =>
         db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == weddingId)

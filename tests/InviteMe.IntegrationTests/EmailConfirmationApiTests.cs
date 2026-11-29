@@ -116,11 +116,14 @@ public sealed class EmailConfirmationApiTests
         var sender = new CapturingEmailSender();
         await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!, testAsyncConfirmation: true);
 
-        // Verify default configured lifespan is 24 hours
-        var defaultLifespan = baseFactory.Services
-            .GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Identity.DataProtectionTokenProviderOptions>>()
-            .Value.TokenLifespan;
-        Assert.Equal(TimeSpan.FromHours(24), defaultLifespan);
+        // Do not leave a second real worker consuming the same database while the capturing host runs.
+        await using (var defaults = new DatabaseApiFactory(db.Database.GetConnectionString()!, testAsyncConfirmation: true))
+        {
+            var defaultLifespan = defaults.Services
+                .GetRequiredService<Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Identity.DataProtectionTokenProviderOptions>>()
+                .Value.TokenLifespan;
+            Assert.Equal(TimeSpan.FromHours(24), defaultLifespan);
+        }
 
         await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {

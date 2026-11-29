@@ -11,10 +11,11 @@ using static InviteMe.Infrastructure.Persistence.Adapters.PlanningPersistence;
 
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
-public sealed class InvitationDesignStore(InviteMeDbContext db, IWeddingMediaStorage mediaStorage, IWeddingMediaCatalog mediaCatalog, InviteMe.Application.Ports.Gifts.IBankDirectory banks) : IInvitationDesignStore
+public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWeddingMediaStorage mediaStorage, IWeddingMediaCatalog mediaCatalog, InviteMe.Application.Ports.Gifts.IBankDirectory banks) : IInvitationDesignStore
 {
     public async Task<InvitationDesignDto> GetAsync(Guid id, CancellationToken ct)
     {
+        if (db.CurrentReceptionId.HasValue) return await GetReceptionAsync(id, ct);
         var row = await db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == id)
             .Select(x => new { x.InvitationDesignVersion, x.InvitationDraftDocumentJson, x.InvitationDesignStatus }).SingleOrDefaultAsync(ct);
         var wordingVersion = await WordingVersion(id, ct);
@@ -30,6 +31,12 @@ public sealed class InvitationDesignStore(InviteMeDbContext db, IWeddingMediaSto
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, id, ct);
+        if (db.CurrentReceptionId.HasValue)
+        {
+            await SaveReceptionAsync(id, input, ct);
+            await tx.CommitAsync(ct);
+            return await GetAsync(id, ct);
+        }
         if (!await WeddingMediaPersistenceGuard.DocumentMediaExistsAsync(id, input.Document, mediaStorage, mediaCatalog, ct))
             throw Rule("INVITATION_MEDIA_MISSING", "A wedding image was removed while this invitation was being saved. Choose another image and retry.");
         var settings = await db.WeddingSettings.SingleOrDefaultAsync(x => x.WeddingId == id, ct);
@@ -44,12 +51,19 @@ public sealed class InvitationDesignStore(InviteMeDbContext db, IWeddingMediaSto
         return await GetAsync(id, ct);
     }
     private async Task<int> WordingVersion(Guid id, CancellationToken ct) =>
+        db.CurrentReceptionId.HasValue ? (await ReceptionInvitationPersistence.Find(db, id, ct))?.WordingVersion ?? 0 :
         await db.Set<InvitationWordingSettings>().AsNoTracking().Where(x => x.WeddingId == id)
             .Select(x => (int?)x.Version).SingleOrDefaultAsync(ct) ?? 0;
     public async Task<InvitationDesignDto> PublishAsync(Guid id, PublishInvitationDesign input, Guid actorId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, id, ct);
+        if (db.CurrentReceptionId.HasValue)
+        {
+            await PublishReceptionAsync(id, input, actorId, ct);
+            await tx.CommitAsync(ct);
+            return await GetAsync(id, ct);
+        }
         var settings = await db.WeddingSettings.SingleOrDefaultAsync(x => x.WeddingId == id, ct);
         Version(settings?.InvitationDesignVersion ?? 0, input.ExpectedVersion);
         var wording = await db.Set<InvitationWordingSettings>().AsNoTracking().Where(x => x.WeddingId == id)
@@ -98,11 +112,15 @@ public sealed class InvitationDesignStore(InviteMeDbContext db, IWeddingMediaSto
         if (count != ids.Length) throw Rule("INVITATION_GIFT_ACCOUNT_NOT_LINKED", "Tài khoản nhận mừng phải thuộc đám cưới này và đã liên kết ngân hàng thành công. Vui lòng liên kết hoặc chọn QR có sẵn.");
     }
 
-    public Task<bool> IsPublishedAsync(Guid id, CancellationToken ct) => db.WeddingSettings.AsNoTracking()
+    public Task<bool> IsPublishedAsync(Guid id, CancellationToken ct) => db.CurrentReceptionId.HasValue
+        ? db.Set<WeddingReceptionInvitation>().AnyAsync(x => x.WeddingId == id && x.ReceptionId == db.CurrentReceptionId && x.Status == InvitationPublicationStatus.PUBLISHED && x.PublishedSnapshotJson != null, ct)
+        : db.WeddingSettings.AsNoTracking()
         .AnyAsync(x => x.WeddingId == id && x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED && x.InvitationPublishedSnapshotJson != null, ct);
     public async Task<PublicInvitationDto?> FindPublicAsync(string token, CancellationToken ct)
     {
-        // Keep the token and recipient scope shared with RSVP and guest access.
+        if (await PublicTokenPersistence.Retired(db, token, ct)) return null;
+        if (await FindReceptionPublicAsync(token, ct) is { } scoped) return scoped;
+        // Keep the legacy NULL-reception token path unchanged.
         var row = await (from guest in db.Set<PlanningGuest>().AsNoTracking()
             join wedding in db.Weddings on guest.WeddingId equals wedding.Id
             join owner in db.Users on wedding.OwnerUserId equals owner.Id
