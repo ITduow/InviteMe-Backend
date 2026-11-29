@@ -1,6 +1,10 @@
+using System.Text.Json.Serialization;
+
 namespace InviteMe.Domain.Weddings;
 
+[JsonConverter(typeof(JsonStringEnumConverter<WeddingReceptionType>))]
 public enum WeddingReceptionType { UNCLASSIFIED, GROOM, BRIDE, JOINT }
+[JsonConverter(typeof(JsonStringEnumConverter<WeddingReceptionStatus>))]
 public enum WeddingReceptionStatus { ACTIVE, DELETING }
 
 // Operational event, deliberately independent from Wedding Setup and Story WeddingEvent.
