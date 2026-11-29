@@ -486,6 +486,8 @@ public sealed class ReceptionDeletionTests
         var lease = Guid.NewGuid(); sent.Claim(lease, now, TimeSpan.FromMinutes(2)); sent.MarkSent(lease, "synthetic-delivered", now); db.Add(sent);
         var smsHistory = ThankYouSendJob.CreateForTemplate(batch.Id, w, template.Id, target.Id, "SMS", "+84901234567", "Historical SMS", "Immutable SMS thank-you letter", now);
         var smsLease = Guid.NewGuid(); smsHistory.Claim(smsLease, now, TimeSpan.FromMinutes(2)); smsHistory.SetProviderNameForClaim("TEXTBEE"); smsHistory.MarkAccepted(smsLease, "TEXTBEE", "retained-thank-you-sms", now); db.Add(smsHistory);
+        var pendingBatch = ThankYouSendBatch.Create(w, new string('c', 64), new string('d', 64), now); db.Add(pendingBatch);
+        var pendingTarget = ThankYouSendJob.CreateForTemplate(pendingBatch.Id, w, template.Id, target.Id, "EMAIL", "pending-bride@example.test", "Queued target", "Cancelled target snapshot", now); db.Add(pendingTarget);
         var otherJob = ThankYouSendJob.CreateForTemplate(batch.Id, w, template.Id, keep.Id, "EMAIL", "groom@example.test", "Other content", "Other letter", now); db.Add(otherJob);
         var sendBatch = new InvitationSendBatch { Id = Guid.NewGuid(), WeddingId = w, RequestedBy = wedding.OwnerUserId, IdempotencyKey = "synthetic", RequestHash = new string('e', 64), Channels = "EMAIL", Subject = "Snapshot", ContentTemplate = "Snapshot", CreatedAt = now };
         db.Add(sendBatch); db.Entry(sendBatch).Property("ReceptionId").CurrentValue = bride.Id;
@@ -513,6 +515,9 @@ public sealed class ReceptionDeletionTests
         var retainedProof = await db.Set<PlanningGiftProof>().AsNoTracking().SingleAsync(p => p.Id == proof.Id); Assert.Null(retainedProof.GuestId); Assert.Equal(target.Id, retainedProof.SourceGuestId);
         var retainedLetter = await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.Id == sent.Id); Assert.Null(retainedLetter.GuestId); Assert.Equal(target.Id, retainedLetter.SourceGuestId); Assert.Equal("Immutable historical letter", retainedLetter.LetterSnapshot);
         Assert.Equal(ThankYouSendJob.Pending, (await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.Id == otherJob.Id)).Status);
+        var cancelledTarget = await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.Id == pendingTarget.Id);
+        Assert.Equal(ThankYouSendJob.Failed, cancelledTarget.Status); Assert.Equal("RECEPTION_DELETION_PENDING", cancelledTarget.ErrorCode);
+        Assert.Null(cancelledTarget.GuestId); Assert.Equal(target.Id, cancelledTarget.SourceGuestId); Assert.Equal("Cancelled target snapshot", cancelledTarget.LetterSnapshot);
         Assert.Equal(1, await db.Set<PlanningGiftTransaction>().CountAsync()); Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(transaction.RawPayload), System.Text.Json.Nodes.JsonNode.Parse((await db.Set<PlanningGiftTransaction>().AsNoTracking().SingleAsync()).RawPayload)));
         Assert.Equal(1, await db.Set<PlanningGiftAccount>().CountAsync()); Assert.Equal(1, await db.Set<PlanningGiftBankHub>().CountAsync()); Assert.Equal(1, await db.Set<ThankYouTemplate>().CountAsync());
         Assert.Equal(sharedBefore, JsonSerializer.Serialize(await db.WeddingSettings.AsNoTracking().SingleAsync(s => s.WeddingId == w)));
