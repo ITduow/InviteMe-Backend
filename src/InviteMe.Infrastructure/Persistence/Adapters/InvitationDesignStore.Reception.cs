@@ -1,0 +1,108 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using InviteMe.Application.Features.Invitations;
+using InviteMe.Domain.Audit;
+using InviteMe.Domain.Guests;
+using InviteMe.Domain.Invitations;
+using InviteMe.Domain.Weddings;
+using Microsoft.EntityFrameworkCore;
+using static InviteMe.Infrastructure.Persistence.Adapters.PlanningPersistence;
+
+namespace InviteMe.Infrastructure.Persistence.Adapters;
+
+public sealed partial class InvitationDesignStore
+{
+    public async Task<InvitationDesignDto> CopyAsync(Guid id, CopyReceptionInvitation input, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(db, id, ct);
+        if (db.CurrentReceptionId is not { } target || target == input.SourceReceptionId)
+            throw Rule("INVITATION_COPY_SOURCE_INVALID", "Choose another active reception in this wedding.");
+        var source = await db.Set<WeddingReceptionInvitation>().AsNoTracking().SingleOrDefaultAsync(x =>
+            x.WeddingId == id && x.ReceptionId == input.SourceReceptionId && db.Set<WeddingReception>().Any(r =>
+                r.Id == x.ReceptionId && r.WeddingId == id && r.Status == WeddingReceptionStatus.ACTIVE), ct);
+        if (source?.DraftDocumentJson is null)
+            throw Missing("INVITATION_COPY_SOURCE_NOT_FOUND");
+        await SaveReceptionAsync(id, new(input.ExpectedVersion, JsonSerializer.Deserialize<JsonElement>(source.DraftDocumentJson)), ct);
+        await tx.CommitAsync(ct);
+        return await GetAsync(id, ct);
+    }
+    private async Task<InvitationDesignDto> GetReceptionAsync(Guid id, CancellationToken ct)
+    {
+        var row = await ReceptionInvitationPersistence.Find(db, id, ct);
+        if (row is null) return new(0, null, Warnings: []);
+        var document = row.DraftDocumentJson is null ? (JsonElement?)null : JsonSerializer.Deserialize<JsonElement>(row.DraftDocumentJson);
+        return new(row.Version, document, row.Status.ToString(), await ReceptionChanged(row, ct), row.WordingVersion,
+            document is { } doc && InvitationDesignHandler.UsesTemporaryMedia(doc) ? ["Upload temporary images before publishing."] : [],
+            document is { } musicDocument ? await InvitationMusicPersistence.Resolve(db, musicDocument, ct) : null);
+    }
+
+    private async Task SaveReceptionAsync(Guid id, SaveInvitationDesign input, CancellationToken ct)
+    {
+        if (!await WeddingMediaPersistenceGuard.DocumentMediaExistsAsync(id, input.Document, mediaStorage, mediaCatalog, ct))
+            throw Rule("INVITATION_MEDIA_MISSING", "A wedding image was removed while saving. Choose another image and retry.");
+        var row = await ReceptionInvitationPersistence.GetOrCreate(db, id, ct);
+        Version(row.Version, input.ExpectedVersion);
+        await InvitationMusicPersistence.Resolve(db, input.Document, ct, lockTrack: true,
+            retainedTrack: InvitationMusicPersistence.TrackId(row.DraftDocumentJson));
+        await ValidateGiftAsync(id, input.Document, ct);
+        row.SaveDraft(input.Document.GetRawText());
+        await db.SaveChangesAsync(ct);
+    }
+
+    private async Task PublishReceptionAsync(Guid id, PublishInvitationDesign input, Guid actorId, CancellationToken ct)
+    {
+        var row = await ReceptionInvitationPersistence.Find(db, id, ct, tracking: true);
+        Version(row?.Version ?? 0, input.ExpectedVersion);
+        Version(row?.WordingVersion ?? 0, input.ExpectedWordingVersion);
+        if (row?.DraftDocumentJson is null || !InvitationDesignHandler.ValidDocument(JsonSerializer.Deserialize<JsonElement>(row.DraftDocumentJson)))
+            throw Rule("INVITATION_DRAFT_REQUIRED", "Save a valid invitation before publishing.");
+        var doc = JsonSerializer.Deserialize<JsonElement>(row.DraftDocumentJson);
+        await ValidateGiftAsync(id, doc, ct);
+        var presets = Presets(row);
+        if (InvitationWording.ConfigurationError(presets.Cast<WordingPreset?>().ToArray()) is { } error)
+            throw Rule("INVITATION_WORDING_INVALID", error);
+        var music = await InvitationMusicPersistence.Resolve(db, doc, ct, lockTrack: true,
+            retainedTrack: InvitationMusicPersistence.TrackId(row.DraftDocumentJson));
+        if (row.Status == InvitationPublicationStatus.PUBLISHED && !await ReceptionChanged(row, ct)) return;
+        row.Publish(new JsonObject
+        {
+            ["document"] = JsonNode.Parse(row.DraftDocumentJson),
+            ["wording"] = JsonSerializer.SerializeToNode(presets),
+            ["music"] = JsonSerializer.SerializeToNode(music, PublicationJson.Web)
+        }.ToJsonString(), actorId, DateTimeOffset.UtcNow);
+        db.AuditLogs.Add(AuditLog.ForEntity(id, "reception_invitation", row.ReceptionId, "INVITATION_PUBLISHED", actorId));
+        await db.SaveChangesAsync(ct);
+    }
+
+    private static WordingPreset[] Presets(WeddingReceptionInvitation row) => row.WordingPresetsJson is null
+        ? InvitationWording.Defaults().ToArray() : JsonSerializer.Deserialize<WordingPreset[]>(row.WordingPresetsJson)!;
+
+    private async Task<bool> ReceptionChanged(WeddingReceptionInvitation row, CancellationToken ct)
+    {
+        if (row.DraftDocumentJson is null) return false;
+        if (row.PublishedSnapshotJson is null) return true;
+        var snapshot = JsonSerializer.Deserialize<JsonElement>(row.PublishedSnapshotJson);
+        return !JsonNode.DeepEquals(JsonNode.Parse(row.DraftDocumentJson), JsonNode.Parse(snapshot.GetProperty("document").GetRawText())) ||
+            !JsonNode.DeepEquals(JsonSerializer.SerializeToNode(Presets(row)), JsonNode.Parse(snapshot.GetProperty("wording").GetRawText())) ||
+            await InvitationMusicPersistence.Resolve(db, JsonSerializer.Deserialize<JsonElement>(row.DraftDocumentJson), ct) != InvitationMusicPersistence.Published(snapshot);
+    }
+
+    private async Task<PublicInvitationDto?> FindReceptionPublicAsync(string token, CancellationToken ct)
+    {
+        if (db.ReceptionContext is not { Enabled: true }) return null;
+        var row = await (from guest in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
+            join reception in db.Set<WeddingReception>() on EF.Property<Guid?>(guest, "ReceptionId") equals reception.Id
+            join invitation in db.Set<WeddingReceptionInvitation>() on reception.Id equals invitation.ReceptionId
+            join wedding in db.Weddings on guest.WeddingId equals wedding.Id
+            join owner in db.Users on wedding.OwnerUserId equals owner.Id
+            where guest.InvitationToken == token && reception.WeddingId == wedding.Id &&
+                reception.Status == WeddingReceptionStatus.ACTIVE && owner.Status == "ACTIVE" &&
+                (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED") && invitation.Status == InvitationPublicationStatus.PUBLISHED
+            select new { guest.Id, guest.RecipientName, guest.Honorific, invitation.PublishedSnapshotJson }).SingleOrDefaultAsync(ct);
+        if (row?.PublishedSnapshotJson is null) return null;
+        var snapshot = JsonSerializer.Deserialize<JsonElement>(row.PublishedSnapshotJson);
+        var wording = InvitationWording.Render(snapshot.GetProperty("wording").Deserialize<WordingPreset[]>()!, new(row.Id, row.RecipientName, row.Honorific));
+        return new(snapshot.GetProperty("document").Clone(), wording.Content, Music: InvitationMusicPersistence.Published(snapshot), RecipientLabel: wording.RecipientLabel);
+    }
+}

@@ -49,11 +49,13 @@ internal static class ReceptionExpansion
         invitation.Property(x => x.Version).IsConcurrencyToken();
         invitation.Property(x => x.DraftDocumentJson).HasColumnType("jsonb");
         invitation.Property(x => x.PublishedSnapshotJson).HasColumnType("jsonb");
+        invitation.Property(x => x.MessageDraftJson).HasColumnType("jsonb");
+        invitation.Property(x => x.WordingPresetsJson).HasColumnType("jsonb");
         invitation.HasOne<WeddingReception>().WithMany().HasForeignKey(x => new { x.WeddingId, x.ReceptionId })
             .HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
 
         // Nullable shadow fields leave legacy entities, keys, public contracts and writers unchanged.
-        // Phase 2 must backfill/validate before replacing any singleton key or requiring ownership.
+        // Legacy NULL ownership and keys remain; the approved workflow skips old-data migration.
         Scope<PlanningGuest>(model); Scope<PlanningRequestReceipt>(model); Scope<PlanningImportTask>(model);
         Scope<PlanningTable>(model); Scope<PlanningSeatingPlan>(model);
         Scope<PlanningRsvp>(model); Scope<PlanningRsvpSettings>(model); Scope<PlanningRsvpRequest>(model);

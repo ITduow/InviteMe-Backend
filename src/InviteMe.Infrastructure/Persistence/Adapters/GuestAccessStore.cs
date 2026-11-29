@@ -2,6 +2,7 @@ using InviteMe.Application.Features.Guests.Access;
 using InviteMe.Application.Features.Rsvps;
 using InviteMe.Domain.CheckIn;
 using InviteMe.Domain.Guests;
+using InviteMe.Domain.Invitations;
 using InviteMe.Domain.Rsvps;
 using InviteMe.Domain.Seating;
 using InviteMe.Domain.Weddings;
@@ -14,16 +15,28 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
 {
     // Guest routes (no weddingId) also need the published invitation, like InvitationDesignStore.FindPublicAsync;
     // the reception lookup does not depend on the invitation being published.
-    public Task<GuestAccessTarget?> FindAsync(string token, Guid? weddingId, CancellationToken ct) =>
-        (from g in db.Set<PlanningGuest>().AsNoTracking()
-         join w in db.Weddings on g.WeddingId equals w.Id
-         join owner in db.Users on w.OwnerUserId equals owner.Id
-         where g.InvitationToken == token && owner.Status == "ACTIVE" && (w.Status == "DRAFT" || w.Status == "PUBLISHED")
-               && (weddingId == null
-                   ? db.WeddingSettings.Any(s => s.WeddingId == w.Id && s.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED
-                                                 && s.InvitationPublishedSnapshotJson != null)
-                   : g.WeddingId == weddingId)
-         select new GuestAccessTarget(g.Id, g.WeddingId, g.RecipientName, g.Honorific)).SingleOrDefaultAsync(ct);
+    public async Task<GuestAccessTarget?> FindAsync(string token, Guid? weddingId, CancellationToken ct)
+    {
+        var row = await (from g in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
+            join w in db.Weddings on g.WeddingId equals w.Id
+            join owner in db.Users on w.OwnerUserId equals owner.Id
+            where g.InvitationToken == token && owner.Status == "ACTIVE" &&
+                (w.Status == "DRAFT" || w.Status == "PUBLISHED") && (weddingId == null || g.WeddingId == weddingId)
+            select new { g.Id, g.WeddingId, g.RecipientName, g.Honorific, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") }).SingleOrDefaultAsync(ct);
+        if (row is null) return null;
+        if (db.CurrentReceptionId is { } selected && selected != row.ReceptionId) return null;
+        if (row.ReceptionId is { } receptionId)
+        {
+            if (db.ReceptionContext is not { Enabled: true } scope || !await db.Set<WeddingReception>().AnyAsync(r =>
+                r.WeddingId == row.WeddingId && r.Id == receptionId && r.Status == WeddingReceptionStatus.ACTIVE, ct)) return null;
+            if (weddingId is null && !await db.Set<WeddingReceptionInvitation>().AnyAsync(i => i.WeddingId == row.WeddingId &&
+                i.ReceptionId == receptionId && i.Status == InvitationPublicationStatus.PUBLISHED && i.PublishedSnapshotJson != null, ct)) return null;
+            scope.Bind(row.WeddingId, receptionId);
+        }
+        else if (weddingId is null && !await db.WeddingSettings.AnyAsync(x => x.WeddingId == row.WeddingId &&
+            x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED && x.InvitationPublishedSnapshotJson != null, ct)) return null;
+        return new(row.Id, row.WeddingId, row.RecipientName, row.Honorific);
+    }
 
     // Place status follows RsvpStore: PENDING until the party answers, then USED when the place's person attends.
     public async Task<IReadOnlyList<ReceptionSeatDto>> SeatsAsync(Guid guestId, CancellationToken ct)

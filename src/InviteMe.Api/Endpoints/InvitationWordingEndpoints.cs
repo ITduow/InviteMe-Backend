@@ -6,8 +6,13 @@ internal static class InvitationWordingEndpoints
 {
     public static IEndpointRouteBuilder MapInvitationWording(this IEndpointRouteBuilder endpoints)
     {
-        var group = endpoints.MapGroup("/api/weddings/{weddingId:guid}/invitation-wording")
-            .RequireAuthorization().WithTags("Invitation Wording");
+        MapRoutes(endpoints.MapGroup("/api/weddings/{weddingId:guid}/invitation-wording").RequireAuthorization().WithTags("InvitationWordingEndpoints"), "");
+        MapRoutes(endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}/invitation-wording")
+            .RequireAuthorization().AddEndpointFilter<ReceptionScopeFilter>().WithTags("Reception invitation-wording"), "Reception");
+        return endpoints;
+    }
+    private static void MapRoutes(RouteGroupBuilder group, string prefix)
+    {
         group.MapGet("", (Guid weddingId, InvitationWordingHandler handler, CancellationToken ct) => handler.GetAsync(weddingId, ct))
             .Produces<WordingSettingsDto>();
         group.MapPut("", (Guid weddingId, SaveWordingSettings input, InvitationWordingHandler handler, CancellationToken ct) => handler.SaveAsync(weddingId, input, ct))
@@ -17,6 +22,6 @@ internal static class InvitationWordingEndpoints
             http.Response.Headers.CacheControl = "no-store";
             return handler.PreviewAsync(weddingId, input, ct);
         }).Produces<WordingPreviewDto>().ProducesValidationProblem().ProducesProblem(404);
-        return endpoints;
     }
+
 }

@@ -2159,6 +2159,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<string>("DraftDocumentJson")
                         .HasColumnType("jsonb");
 
+                    b.Property<string>("MessageDraftJson")
+                        .HasColumnType("jsonb");
+
                     b.Property<DateTimeOffset?>("PublishedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -2179,6 +2182,12 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid>("WeddingId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("WordingPresetsJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("WordingVersion")
+                        .HasColumnType("integer");
 
                     b.HasKey("ReceptionId");
 

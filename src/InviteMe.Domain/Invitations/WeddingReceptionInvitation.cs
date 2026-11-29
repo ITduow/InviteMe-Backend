@@ -2,7 +2,7 @@ using InviteMe.Domain.Weddings;
 
 namespace InviteMe.Domain.Invitations;
 
-// New side-by-side storage. Existing WeddingSettings remains the live source until backfill/cutover.
+// Side-by-side storage; legacy WeddingSettings and its data remain unchanged.
 public sealed class WeddingReceptionInvitation
 {
     public Guid ReceptionId { get; set; }
@@ -13,6 +13,9 @@ public sealed class WeddingReceptionInvitation
     public int Version { get; private set; }
     public DateTimeOffset? PublishedAt { get; private set; }
     public Guid? PublishedBy { get; private set; }
+    public string? MessageDraftJson { get; set; }
+    public string? WordingPresetsJson { get; set; }
+    public int WordingVersion { get; set; }
 
     public void SaveDraft(string document)
     {

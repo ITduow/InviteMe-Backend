@@ -14,6 +14,7 @@ public sealed record InvitationDesignDto(int Version, JsonElement? Document, str
     InviteMe.Application.Features.Music.InvitationMusic? Music = null);
 public sealed record SaveInvitationDesign(int ExpectedVersion, JsonElement Document);
 public sealed record PublishInvitationDesign(int ExpectedVersion, int ExpectedWordingVersion);
+public sealed record CopyReceptionInvitation(Guid SourceReceptionId, int ExpectedVersion);
 public sealed record PublicInvitationDto(JsonElement Document, string Content, bool BrandingBadge = false,
     InviteMe.Application.Features.Music.InvitationMusic? Music = null, string? RecipientLabel = null);
 public interface IInvitationDesignStore
@@ -22,6 +23,7 @@ public interface IInvitationDesignStore
     Task<InvitationDesignDto> SaveAsync(Guid weddingId, SaveInvitationDesign input, CancellationToken ct);
     Task<InvitationDesignDto> PublishAsync(Guid weddingId, PublishInvitationDesign input, Guid actorId, CancellationToken ct);
     Task<bool> IsPublishedAsync(Guid weddingId, CancellationToken ct);
+    Task<InvitationDesignDto> CopyAsync(Guid weddingId, CopyReceptionInvitation input, CancellationToken ct);
     Task<PublicInvitationDto?> FindPublicAsync(string token, CancellationToken ct);
 }
 
@@ -58,6 +60,16 @@ public sealed class InvitationDesignHandler(IInvitationDesignStore store, IWeddi
         if (draft.Document is { } document) await ValidateMedia(id, document, ct);
         var result = await store.PublishAsync(id, input, actor, ct);
         await changes.PublishAsync(id, new("InvitationDesignPublished", id, result.Version), ct);
+        return result;
+    }
+    public async Task<InvitationDesignDto> CopyAsync(Guid id, CopyReceptionInvitation input, CancellationToken ct)
+    {
+        await permissions.RequireAsync(id, WeddingPermission.WEDDING_EDIT, ct);
+        await permissions.RequireAsync(id, WeddingPermission.INVITATION_SEND, ct);
+        if (input.SourceReceptionId == Guid.Empty || input.ExpectedVersion < 0)
+            throw new ValidationException("Choose a source reception and a valid target version.");
+        var result = await store.CopyAsync(id, input, ct);
+        await changes.PublishAsync(id, new("InvitationDesignChanged", id, result.Version), ct);
         return result;
     }
     private async Task ValidateMedia(Guid id, JsonElement document, CancellationToken ct)

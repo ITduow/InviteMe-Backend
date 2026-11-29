@@ -6,11 +6,12 @@ internal static class InvitationDesignEndpoints
 {
     public static IEndpointRouteBuilder MapInvitationDesign(this IEndpointRouteBuilder endpoints)
     {
-        var group = endpoints.MapGroup("/api/weddings/{weddingId:guid}/invitation-design")
-            .RequireAuthorization().WithTags("Invitation Design");
-        group.MapGet("", (Guid weddingId, InvitationDesignHandler handler, CancellationToken ct) => handler.GetAsync(weddingId, ct));
-        group.MapPut("", (Guid weddingId, SaveInvitationDesign input, InvitationDesignHandler handler, CancellationToken ct) => handler.SaveAsync(weddingId, input, ct));
-        group.MapPost("/publish", (Guid weddingId, PublishInvitationDesign input, InvitationDesignHandler handler, CancellationToken ct) => handler.PublishAsync(weddingId, input, ct));
+        MapRoutes(endpoints.MapGroup("/api/weddings/{weddingId:guid}/invitation-design").RequireAuthorization().WithTags("InvitationDesignEndpoints"), "");
+        MapRoutes(endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}/invitation-design")
+            .RequireAuthorization().AddEndpointFilter<ReceptionScopeFilter>().WithTags("Reception invitation-design"), "Reception");
+        endpoints.MapPost("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}/invitation-design/copy",
+            (Guid weddingId, CopyReceptionInvitation input, InvitationDesignHandler handler, CancellationToken ct) => handler.CopyAsync(weddingId, input, ct))
+            .RequireAuthorization().AddEndpointFilter<ReceptionScopeFilter>().WithTags("Reception invitation-design");
         endpoints.MapGet("/api/guest-invitations/{token}", async (string token, InvitationDesignHandler handler, HttpContext http, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";
@@ -19,4 +20,11 @@ internal static class InvitationDesignEndpoints
         }).AllowAnonymous().RequireRateLimiting("guest-invitation").WithTags("Guest Invitation");
         return endpoints;
     }
+    private static void MapRoutes(RouteGroupBuilder group, string prefix)
+    {
+        group.MapGet("", (Guid weddingId, InvitationDesignHandler handler, CancellationToken ct) => handler.GetAsync(weddingId, ct));
+        group.MapPut("", (Guid weddingId, SaveInvitationDesign input, InvitationDesignHandler handler, CancellationToken ct) => handler.SaveAsync(weddingId, input, ct));
+        group.MapPost("/publish", (Guid weddingId, PublishInvitationDesign input, InvitationDesignHandler handler, CancellationToken ct) => handler.PublishAsync(weddingId, input, ct));
+    }
+
 }
