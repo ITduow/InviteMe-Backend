@@ -126,7 +126,7 @@ public sealed class GuestPlanningApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ManualCreateReturnsWarningForNormalizedDuplicatePhone() => SchemaV2MigrationTests.InDatabase(async db =>
+    public Task ManualCreateRejectsNormalizedDuplicatePhone() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
@@ -139,15 +139,19 @@ public sealed class GuestPlanningApiTests
             var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(input) };
             request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             var response = await owner.SendAsync(request);
-            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+            Assert.True(response.StatusCode == HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
             return (await response.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
         }
 
         var first = await Create(new("An Nguyễn", Phone: "+84 (900) 123-456"));
-        var second = await Create(new("Khách khác", Phone: "84900123456"));
+        var duplicateRequest = new HttpRequestMessage(HttpMethod.Post, path)
+        { Content = JsonContent.Create(new CreatePlanningGuest("Khách khác", Phone: "84900123456")) };
+        duplicateRequest.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var duplicate = await owner.SendAsync(duplicateRequest);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, duplicate.StatusCode);
+        Assert.Equal("GUEST_CONTACT_IN_USE", (await duplicate.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
         Assert.False(first.PossibleDuplicate);
-        Assert.True(second.PossibleDuplicate);
-        Assert.Equal(2, await db.Set<PlanningGuest>().CountAsync(x => x.WeddingId == wedding.Id));
+        Assert.Equal(1, await db.Set<PlanningGuest>().CountAsync(x => x.WeddingId == wedding.Id));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -173,7 +177,8 @@ public sealed class GuestPlanningApiTests
             Content = JsonContent.Create(new CreatePlanningGuest("Thông tin riêng", Group: other, Phone: "0900123456"))
         };
         ownerCreate.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
-        Assert.Equal(HttpStatusCode.Created, (await owner.SendAsync(ownerCreate)).StatusCode);
+        var ownerCreated = await owner.SendAsync(ownerCreate);
+        Assert.True(ownerCreated.StatusCode == HttpStatusCode.Created, await ownerCreated.Content.ReadAsStringAsync());
         var groups = await cohost.GetFromJsonAsync<PlanningGroupList>(path + "/groups");
         Assert.False(groups!.IsWeddingWide);
         Assert.Equal(assigned, Assert.Single(groups.Items));
@@ -189,10 +194,15 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(HttpStatusCode.NotFound, missingGroup.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await Create(new("Ngoài scope", Group: other))).StatusCode);
         var valid = await Create(new("Trong scope", Group: assigned, Phone: "0900123456"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, valid.StatusCode);
+        var contactError = await valid.Content.ReadAsStringAsync();
+        Assert.Contains("GUEST_CONTACT_IN_USE", contactError);
+        Assert.DoesNotContain("Thông tin riêng", contactError);
+        valid = await Create(new("Trong scope", Group: assigned, Phone: "0900123457"));
         Assert.Equal(HttpStatusCode.Created, valid.StatusCode);
         var guest = (await valid.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
         Assert.Equal(assigned, guest.Group);
-        Assert.False(guest.PossibleDuplicate); // A duplicate in another, hidden group must not leak to the co-host.
+        Assert.False(guest.PossibleDuplicate);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

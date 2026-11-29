@@ -194,7 +194,8 @@ public sealed class GiftApiTests
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_ACCOUNT_NOT_SET", await Send(guest, an, new CreateGuestGift(200_000), "x"));
         await AssertProblem(HttpStatusCode.NotFound, "INVITATION_UNAVAILABLE", await guest.GetAsync("/api/gifts/" + new string('a', 64)));
 
-        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path + "/accounts", new SaveGiftAccount("123456", "0001", "A"))).StatusCode);
+        await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_BANK_INVALID",
+            await owner.PostAsJsonAsync(path + "/accounts", new SaveGiftAccount("123456", "0001", "A")));
         var groom = await Read<GiftBankAccountDto>(await owner.PostAsJsonAsync(path + "/accounts", new SaveGiftAccount("970422", "0000000001", "Kiệt", "Nhà trai")), HttpStatusCode.Created);
         await AssertProblem(HttpStatusCode.Conflict, "GIFT_ACCOUNT_EXISTS", await owner.PostAsJsonAsync(path + "/accounts", new SaveGiftAccount("970422", "0000000001", "Kiệt")));
         await Read<GiftBankAccountDto>(await owner.PostAsJsonAsync(path + "/accounts", new SaveGiftAccount("970436", "0123456789", "Hạnh", "Nhà gái")), HttpStatusCode.Created);
