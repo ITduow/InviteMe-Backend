@@ -97,6 +97,7 @@ public sealed class AuthCookieSecurityTests(ApiFactory factory) : IClassFixture<
     {
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
+            ["InvitationMessaging:Sms:Enabled"] = "false",
             ["Authentication:RefreshCookie:Secure"] = secure,
             ["Authentication:RefreshCookie:SameSite"] = sameSite,
             ["Frontend:Url"] = "http://localhost:5173"

@@ -6,6 +6,23 @@ namespace InviteMe.UnitTests;
 public sealed class ReceptionSeatingLeaseTests
 {
     [Fact]
+    public void DeletionFenceClearsOnlyTargetLeasesAndPermanentlyRejectsNewWrites()
+    {
+        var service = new SeatingDragLeaseService(TimeProvider.System);
+        var w = Guid.NewGuid(); var a = Guid.NewGuid(); var b = Guid.NewGuid(); var user = Guid.NewGuid(); var place = Guid.NewGuid();
+        var target = service.Acquire(w, user, "target", "Owner", [place], a);
+        var other = service.Acquire(w, user, "other", "Owner", [place], b);
+        service.QueuePointer(w, target.Token, user, "target", "board", .2, .3, 1, receptionId: a);
+        service.QueuePointer(w, other.Token, user, "other", "board", .4, .5, 1, receptionId: b);
+        service.FenceReception(w, a); service.FenceReception(w, a);
+        Assert.Empty(service.Snapshot(w, a).Leases); Assert.Single(service.Snapshot(w, b).Leases);
+        Assert.Equal(b, Assert.Single(service.DrainPointers()).ReceptionId);
+        Assert.Equal("RECEPTION_UNAVAILABLE", Assert.Throws<ApplicationProblemException>(() => service.Acquire(w, user, "late", "Owner", [place], a)).Code);
+        Assert.Throws<ApplicationProblemException>(() => service.BeginWrite(w, user, target.Token, [place], receptionId: a));
+        using var write = service.BeginWrite(w, user, other.Token, [place], receptionId: b);
+    }
+
+    [Fact]
     public void LeasesWritersSnapshotsAndPointersAreIsolatedByReception()
     {
         var service = new SeatingDragLeaseService(TimeProvider.System);
