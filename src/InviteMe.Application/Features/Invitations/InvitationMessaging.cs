@@ -73,6 +73,7 @@ public interface IInvitationMessagingStore
     Task RecordTestSendAsync(Guid weddingId, Guid guestId, Guid actorId, CancellationToken ct);
     Task<IReadOnlyList<InvitationOutboundMessage>> ClaimDueAsync(Guid leaseId, int limit, CancellationToken ct,
         bool smsEnabled = true, string? smsProviderName = null);
+    Task<bool> CanDispatchAsync(Guid jobId, Guid leaseId, CancellationToken ct);
     Task MarkSentAsync(Guid jobId, Guid leaseId, string? providerMessageId, CancellationToken ct);
     Task MarkAcceptedAsync(Guid jobId, Guid leaseId, string providerName, string providerMessageId, CancellationToken ct);
     Task MarkSimulatedAsync(Guid jobId, Guid leaseId, string providerMessageId, CancellationToken ct);

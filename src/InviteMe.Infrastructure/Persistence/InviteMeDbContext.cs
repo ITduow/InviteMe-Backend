@@ -102,6 +102,34 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         }
     }
 
+    // Worker/provider receipt boundary: cross-Reception delivery updates only, never guest or scope writes.
+    internal async Task<int> SaveInvitationDeliveryAsync(CancellationToken ct)
+    {
+        var deliveryFields = new HashSet<string>(StringComparer.Ordinal) {
+            "Status", "ProviderName", "ProviderMessageId", "ProviderAcceptedAt", "ProviderStatusUpdatedAt", "DeliveredAt",
+            "SentAt", "LastErrorCode", "LeaseId", "LeaseUntil", "AttemptCount", "NextAttemptAt" };
+        var changed = ChangeTracker.Entries().Where(x => x.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToArray();
+        foreach (var entry in changed)
+        {
+            if (entry.Entity is InviteMe.Domain.Audit.AuditLog && entry.State == EntityState.Added) continue;
+            if (entry.Entity is not InvitationSendJob job || entry.State != EntityState.Modified ||
+                entry.Properties.Any(p => p.IsModified && !deliveryFields.Contains(p.Metadata.Name)))
+                throw new InvalidOperationException("Only delivery state updates may cross reception scopes.");
+            if (entry.Property("ReceptionId").CurrentValue is not Guid receptionId) continue;
+            var evidence = await Set<InvitationDeliveryConsumption>().FindAsync([job.Id], ct);
+            if (evidence is null)
+            {
+                evidence = new() { JobId = job.Id, WeddingId = job.WeddingId, ReceptionId = receptionId,
+                    Channel = job.Channel, CreatedAt = job.CreatedAt,
+                    RecipientCorrelation = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(job.Recipient))) };
+                Add(evidence);
+            }
+            evidence.ProviderName = job.ProviderName; evidence.ProviderMessageId = job.ProviderMessageId;
+            evidence.ProviderStatus = job.Status; evidence.ProviderStatusUpdatedAt = job.ProviderStatusUpdatedAt;
+        }
+        return await base.SaveChangesAsync(true, ct);
+    }
+
     public async Task RequireActiveReceptionAsync(Guid weddingId, CancellationToken ct)
     {
         if (CurrentReceptionId is not { } receptionId) return;
