@@ -10,7 +10,12 @@ namespace InviteMe.Application.Features.Weddings.Receptions;
 public sealed record ReceptionDto(Guid Id, Guid WeddingId, WeddingReceptionType Type, WeddingReceptionStatus Status,
     DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, string Timezone, string? VenueName, string? VenueAddress,
     DateTimeOffset? RsvpDeadline, int? MaxCapacity, int Version);
-public sealed record CreateReception(WeddingReceptionType Type);
+public sealed record CreateReception(WeddingReceptionType Type, DateTimeOffset? StartsAt = null,
+    DateTimeOffset? EndsAt = null, string Timezone = "Asia/Ho_Chi_Minh", string? VenueName = null,
+    string? VenueAddress = null, DateTimeOffset? RsvpDeadline = null, int? MaxCapacity = null)
+{
+    public UpdateReception Information() => new(1, StartsAt, EndsAt, Timezone, VenueName, VenueAddress, RsvpDeadline, MaxCapacity);
+}
 public sealed record UpdateReception(int ExpectedVersion, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt,
     string Timezone, string? VenueName, string? VenueAddress, DateTimeOffset? RsvpDeadline, int? MaxCapacity);
 
@@ -18,7 +23,7 @@ public interface IReceptionManagementStore
 {
     Task<IReadOnlyList<ReceptionDto>> ListAsync(Guid weddingId, CancellationToken ct);
     Task<ReceptionDto?> GetAsync(Guid weddingId, Guid receptionId, CancellationToken ct);
-    Task<ReceptionDto> CreateAsync(Guid weddingId, WeddingReceptionType type, Guid actorId, CancellationToken ct);
+    Task<ReceptionDto> CreateAsync(Guid weddingId, CreateReception input, Guid actorId, CancellationToken ct);
     Task<ReceptionDto> UpdateAsync(Guid weddingId, Guid receptionId, UpdateReception input, Guid actorId, CancellationToken ct);
 }
 
@@ -69,7 +74,8 @@ public sealed class ReceptionManagementHandler(IReceptionManagementStore store, 
     {
         var actor = await RequireOwner(weddingId, ct);
         await creates.ValidateAsync(input, ct);
-        return await store.CreateAsync(weddingId, input.Type, actor, ct);
+        await updates.ValidateAsync(input.Information(), ct);
+        return await store.CreateAsync(weddingId, input, actor, ct);
     }
     public async Task<ReceptionDto> UpdateAsync(Guid weddingId, Guid receptionId, UpdateReception input, CancellationToken ct)
     {

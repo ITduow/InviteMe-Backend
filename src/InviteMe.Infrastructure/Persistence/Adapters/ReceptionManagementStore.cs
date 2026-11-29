@@ -17,12 +17,14 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
         var row = await db.Set<WeddingReception>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == receptionId, ct);
         return row is null ? null : Dto(row);
     }
-    public async Task<ReceptionDto> CreateAsync(Guid weddingId, WeddingReceptionType type, Guid actorId, CancellationToken ct)
+    public async Task<ReceptionDto> CreateAsync(Guid weddingId, CreateReception input, Guid actorId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(weddingId, actorId, ct);
-        if (await db.Set<WeddingReception>().AnyAsync(x => x.WeddingId == weddingId && x.Type == type, ct)) throw Duplicate();
-        var row = WeddingReception.Create(weddingId, type, clock.GetUtcNow());
+        if (await db.Set<WeddingReception>().AnyAsync(x => x.WeddingId == weddingId && x.Type == input.Type, ct)) throw Duplicate();
+        var row = WeddingReception.Create(weddingId, input.Type, clock.GetUtcNow());
+        row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
+            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow());
         db.Add(row);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_CREATED", actorId));
         try { await db.SaveChangesAsync(ct); }
