@@ -27,9 +27,9 @@ public sealed class ReceptionSeatingApiTests
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(Domain.Weddings.WeddingReceptionType.BRIDE)), HttpStatusCode.Created);
 
         // Side remains independent of Reception type: BRIDE-side guest in GROOM reception is valid.
-        var groomGuest = await Read<PlanningGuestDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/guests",
+        var groomGuest = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, groom.Id,
             new CreatePlanningGuest("Khách nhà trai", ExpectedPeople: 1, Side: "BRIDE", Group: PlanningGroupKind.FRIENDS)), HttpStatusCode.Created);
-        var brideGuest = await Read<PlanningGuestDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{bride.Id}/guest-planning/guests",
+        var brideGuest = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, bride.Id,
             new CreatePlanningGuest("Khách nhà gái", ExpectedPeople: 1, Side: "GROOM", Group: PlanningGroupKind.FAMILY)), HttpStatusCode.Created);
 
         var groomSeating = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/seating-plan";
@@ -56,6 +56,7 @@ public sealed class ReceptionSeatingApiTests
         Assert.Single(groomPlan.Assignments);
 
         // Publishing GROOM seating never publishes BRIDE seating.
+        await PlanApiTests.UseBasicPlan(db, wedding.Id);
         var groomPub = await Read<SeatingPublicationDto>(await owner.PostAsync($"{groomSeating}/publish", null), HttpStatusCode.OK);
         var bridePub = await Read<SeatingPublicationDto>(await owner.GetAsync($"{brideSeating}/publication"), HttpStatusCode.OK);
         Assert.True(groomPub.Published);
@@ -67,18 +68,32 @@ public sealed class ReceptionSeatingApiTests
         var groomToken = groomGuest.InvitationPath!.Split('/').Last();
 
         // Publish groom invitation so public seats returns 200.
-        await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}/invitation-design",
-            new { expectedVersion = 0, document = new { version = 4, rootNodeId = "ROOT", nodes = new { } } });
-        await owner.PostAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}/invitation-design/publish", null);
+        var savedDesign = await Read<InviteMe.Application.Features.Invitations.InvitationDesignDto>(
+            await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}/invitation-design",
+                new InviteMe.Application.Features.Invitations.SaveInvitationDesign(0, PublicationLifecycleTests.Design("Groom invitation"))),
+            HttpStatusCode.OK);
+        var publishDesign = await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}/invitation-design/publish",
+            new InviteMe.Application.Features.Invitations.PublishInvitationDesign(savedDesign.Version, 0));
+        Assert.Equal(HttpStatusCode.OK, publishDesign.StatusCode);
 
         var publicSeats = await Read<GuestSeatsDto>(await anon.GetAsync($"/api/guest-invitations/{groomToken}/seats"), HttpStatusCode.OK);
         Assert.True(publicSeats.Published);
         Assert.Equal("Bàn Trai 1", Assert.Single(publicSeats.Seats).Table);
     });
 
+    private static Task<HttpResponseMessage> CreateGuest(HttpClient owner, Guid wedding, Guid reception, CreatePlanningGuest input)
+    {
+        var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding}/receptions/{reception}/guest-planning/guests")
+        {
+            Content = JsonContent.Create(input)
+        };
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        return owner.SendAsync(request);
+    }
+
     private static async Task<T> Read<T>(HttpResponseMessage response, HttpStatusCode status)
     {
-        Assert.Equal(status, response.StatusCode);
+        Assert.True(response.StatusCode == status, $"HTTP {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         return (await response.Content.ReadFromJsonAsync<T>())!;
     }
 }

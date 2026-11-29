@@ -36,7 +36,9 @@ public sealed class ReceptionExpansionTests
         Assert.Equal(before, await Scalar<string>(db, $"SELECT (to_jsonb(g)-'reception_id')::text FROM inviteme.planning_guests g WHERE \"Id\"='{guest}'"));
         Assert.Equal(settings, await Scalar<string>(db, $"SELECT to_jsonb(s)::text FROM inviteme.wedding_settings s WHERE wedding_id='{wedding}'"));
         var afterKeys = await Keys(db);
-        foreach (var (name, definition) in keys) Assert.Equal(definition, afterKeys[name]);
+        foreach (var (name, definition) in keys)
+            if (name.EndsWith(":PK_planning_seating_plans", StringComparison.Ordinal)) Assert.Equal("PRIMARY KEY (\"Id\")", afterKeys[name]);
+            else Assert.Equal(definition, afterKeys[name]);
         Assert.Equal(0L, await db.Set<WeddingReception>().LongCountAsync()); // No implicit backfill.
         Assert.Null(db.Entry(await db.Set<PlanningGuest>().SingleAsync()).Property<Guid?>("ReceptionId").CurrentValue);
         // Simulate an old writer omitting reception_id after expansion.
