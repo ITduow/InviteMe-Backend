@@ -1,0 +1,97 @@
+using InviteMe.Domain.CheckIn;
+using InviteMe.Domain.Guests;
+using InviteMe.Domain.Invitations;
+using InviteMe.Domain.Rsvps;
+using InviteMe.Domain.Seating;
+using InviteMe.Domain.Weddings;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Builders;
+
+namespace InviteMe.Infrastructure.Persistence.Configurations;
+
+internal static class ReceptionExpansion
+{
+    public static void Configure(ModelBuilder model)
+    {
+        var reception = model.Entity<WeddingReception>();
+        reception.ToTable("wedding_receptions", t =>
+        {
+            t.HasCheckConstraint("ck_reception_type", "\"Type\" IN ('UNCLASSIFIED','GROOM','BRIDE','JOINT') AND (\"Type\" <> 'UNCLASSIFIED' OR \"IsLegacy\")");
+            t.HasCheckConstraint("ck_reception_status", "\"Status\" IN ('ACTIVE','DELETING')");
+            t.HasCheckConstraint("ck_reception_capacity", "\"MaxCapacity\" IS NULL OR \"MaxCapacity\" > 0");
+            t.HasCheckConstraint("ck_reception_dates", "(\"EndsAt\" IS NULL OR (\"StartsAt\" IS NOT NULL AND \"EndsAt\" > \"StartsAt\")) AND (\"RsvpDeadline\" IS NULL OR \"StartsAt\" IS NULL OR \"RsvpDeadline\" <= \"StartsAt\")");
+        });
+        reception.HasKey(x => x.Id);
+        reception.HasAlternateKey(x => new { x.WeddingId, x.Id });
+        reception.HasIndex(x => new { x.WeddingId, x.Type }).IsUnique();
+        reception.Property(x => x.Type).HasConversion<string>().HasMaxLength(16);
+        reception.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+        reception.Property(x => x.Timezone).HasMaxLength(100);
+        reception.Property(x => x.VenueName).HasMaxLength(200);
+        reception.Property(x => x.VenueAddress).HasMaxLength(2000);
+        reception.Property(x => x.Version).IsConcurrencyToken();
+        reception.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
+
+        var invitation = model.Entity<WeddingReceptionInvitation>();
+        invitation.ToTable("wedding_reception_invitations", t => t.HasCheckConstraint("ck_reception_invitation_publication",
+            "(\"Status\" = 'DRAFT' AND \"PublishedSnapshotJson\" IS NULL) OR (\"Status\" = 'PUBLISHED' AND \"PublishedSnapshotJson\" IS NOT NULL)"));
+        invitation.HasKey(x => x.ReceptionId);
+        invitation.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
+        invitation.Property(x => x.Version).IsConcurrencyToken();
+        invitation.Property(x => x.DraftDocumentJson).HasColumnType("jsonb");
+        invitation.Property(x => x.PublishedSnapshotJson).HasColumnType("jsonb");
+        invitation.HasOne<WeddingReception>().WithMany().HasForeignKey(x => new { x.WeddingId, x.ReceptionId })
+            .HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+
+        // Nullable shadow fields leave legacy entities, keys, public contracts and writers unchanged.
+        // Phase 2 must backfill/validate before replacing any singleton key or requiring ownership.
+        Scope<PlanningGuest>(model); Scope<PlanningRequestReceipt>(model); Scope<PlanningImportTask>(model);
+        Scope<PlanningTable>(model); Scope<PlanningSeatingPlan>(model);
+        Scope<PlanningRsvp>(model); Scope<PlanningRsvpSettings>(model); Scope<PlanningRsvpRequest>(model);
+        Scope<PlanningRsvpLock>(model); Scope<PlanningRsvpReminder>(model); Scope<PlanningCheckIn>(model);
+        Scope<InvitationDraft>(model); Scope<InvitationSendBatch>(model); Scope<InvitationSendJob>(model);
+        Scope<InvitationWordingSettings>(model);
+
+        var operation = model.Entity<ReceptionDeletionOperation>();
+        operation.ToTable("reception_deletion_operations", t =>
+        {
+            t.HasCheckConstraint("ck_reception_deletion_stage", "\"Stage\" IN ('REQUESTED','DRAINING','AWAITING_RECONCILIATION','PURGE_RETRY','CLEANUP_PENDING','NEEDS_REVIEW','COMPLETED')");
+            t.HasCheckConstraint("ck_reception_deletion_completed", "(\"Stage\" = 'COMPLETED') = (\"CompletedAt\" IS NOT NULL)");
+        });
+        operation.HasKey(x => x.Id);
+        operation.HasIndex(x => new { x.WeddingId, x.IdempotencyKey }).IsUnique();
+        operation.Property(x => x.IdempotencyKey).HasMaxLength(100);
+        operation.Property(x => x.RequestHash).HasMaxLength(64);
+        operation.Property(x => x.Stage).HasMaxLength(32);
+        operation.Property(x => x.LastErrorCode).HasMaxLength(100);
+        operation.Property(x => x.Version).IsConcurrencyToken();
+        operation.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
+        var outbox = model.Entity<ReceptionDeletionOutboxMessage>();
+        outbox.ToTable("reception_deletion_outbox"); outbox.HasKey(x => x.Id);
+        outbox.Property(x => x.Kind).HasMaxLength(100); outbox.Property(x => x.PayloadJson).HasColumnType("jsonb");
+        outbox.HasIndex(x => new { x.ProcessedAt, x.CreatedAt });
+        outbox.HasOne<ReceptionDeletionOperation>().WithMany().HasForeignKey(x => x.OperationId).OnDelete(DeleteBehavior.Restrict);
+        var consumption = model.Entity<InvitationDeliveryConsumption>();
+        consumption.ToTable("invitation_delivery_consumption", t => t.HasCheckConstraint("ck_delivery_consumption_channel", "\"Channel\" IN ('EMAIL','SMS')"));
+        consumption.HasKey(x => x.JobId); consumption.Property(x => x.Channel).HasMaxLength(10);
+        consumption.Property(x => x.ProviderName).HasMaxLength(20); consumption.Property(x => x.ProviderMessageId).HasMaxLength(255);
+        consumption.Property(x => x.RecipientCorrelation).HasMaxLength(320); consumption.Property(x => x.ProviderStatus).HasMaxLength(32);
+        consumption.HasIndex(x => new { x.WeddingId, x.Channel });
+        consumption.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
+        var revoked = model.Entity<RevokedInvitationToken>();
+        revoked.ToTable("revoked_invitation_tokens"); revoked.HasKey(x => x.TokenDigest); revoked.Property(x => x.TokenDigest).HasMaxLength(64);
+        var retired = model.Entity<RetiredGiftReference>();
+        retired.ToTable("retired_gift_references"); retired.HasKey(x => x.Code); retired.Property(x => x.Code).HasMaxLength(10);
+        retired.Property(x => x.GiverNameSnapshot).HasMaxLength(150);
+        retired.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
+    }
+
+    private static void Scope<T>(ModelBuilder model) where T : class
+    {
+        EntityTypeBuilder<T> b = model.Entity<T>();
+        b.Property<Guid?>("ReceptionId").HasColumnName("reception_id").IsRequired(false);
+        b.HasIndex("WeddingId", "ReceptionId");
+        b.HasOne<WeddingReception>().WithMany().HasForeignKey("WeddingId", "ReceptionId")
+            .HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+    }
+}
