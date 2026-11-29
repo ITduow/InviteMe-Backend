@@ -18,7 +18,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     IDataProtectionProvider protection)
     : IGuestPlanningStore
 {
-    private sealed record ImportPreviewStamp(Guid WeddingId, string RowsHash, string SnapshotHash, DateTimeOffset ExpiresAt);
+    private sealed record ImportPreviewStamp(Guid WeddingId, string RowsHash, string SnapshotHash, DateTimeOffset ExpiresAt, Guid? ReceptionId = null);
     private IDataProtector PreviewProtector => protection.CreateProtector("InviteMe.GuestImportPreview.v1");
 
     private async Task<List<ImportGuestSnapshot>> ImportSnapshot(Guid weddingId, CancellationToken ct, bool lockRows = false)
@@ -55,7 +55,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         int? remaining = plan.Limits.GuestPlaces.HasValue ? Math.Max(0, plan.Limits.GuestPlaces.Value - plan.Usage.GuestPlaces) : null;
         var expires = DateTimeOffset.UtcNow.AddMinutes(15);
         var token = PreviewProtector.Protect(JsonSerializer.Serialize(new ImportPreviewStamp(weddingId,
-            PlanningImportChecks.RowsHash(input), PlanningImportChecks.SnapshotHash(guests, remaining), expires)));
+            PlanningImportChecks.RowsHash(input), PlanningImportChecks.SnapshotHash(guests, remaining), expires, db.CurrentReceptionId)));
         var updates = PlanUpdates(input, guests);
         CheckImportContacts(input, guests, updates);
         var result = new PlanningImportPreview(token, expires, PlanningImportChecks.Match(input.Rows!, guests), updates.Errors, remaining,
@@ -71,7 +71,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         try { stamp = JsonSerializer.Deserialize<ImportPreviewStamp>(PreviewProtector.Unprotect(input.PreviewToken))!; }
         catch (Exception error) when (error is CryptographicException or JsonException or ArgumentException)
         { throw Conflict("PREVIEW_STALE"); }
-        if (stamp is null || stamp.WeddingId != weddingId || stamp.ExpiresAt <= DateTimeOffset.UtcNow || stamp.RowsHash != PlanningImportChecks.RowsHash(input))
+        if (stamp is null || stamp.WeddingId != weddingId || stamp.ReceptionId != db.CurrentReceptionId || stamp.ExpiresAt <= DateTimeOffset.UtcNow || stamp.RowsHash != PlanningImportChecks.RowsHash(input))
             throw Conflict("PREVIEW_STALE");
         var guests = await ImportSnapshot(weddingId, ct, lockRows: true);
         var plan = await entitlements.GetAsync(weddingId, ct);
@@ -126,6 +126,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         Guid actorId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(db, weddingId, ct);
         var guest = await db.Set<PlanningGuest>().FromSqlInterpolated($"SELECT * FROM inviteme.planning_guests WHERE \"Id\"={guestId} AND \"WeddingId\"={weddingId} FOR UPDATE").SingleOrDefaultAsync(ct)
             ?? throw Missing("GUEST_NOT_FOUND");
         var scopeIds = groupScope?.ToArray();
@@ -300,7 +301,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     private IQueryable<PlanningGuestDto> Guests(IQueryable<PlanningGuest> source) =>
         source.Select(g => new PlanningGuestDto(g.Id, g.Version, g.RecipientName, g.Honorific,
             g.ExpectedPeople, g.Side, g.Group ?? PlanningGroupKind.OTHER, g.Phone, g.Note, g.Email,
-            g.InvitationToken == null ? null : "/invite/" + g.InvitationToken, g.ArchivedAt, false));
+            g.InvitationToken == null ? null : "/invite/" + g.InvitationToken, g.ArchivedAt, false, null, EF.Property<Guid?>(g, "ReceptionId")));
 
     private static string? Optional(string? value) => string.IsNullOrWhiteSpace(value) ? null : PlanningText.Clean(value);
 

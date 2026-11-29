@@ -54,7 +54,7 @@ public sealed record RsvpRequestDto(Guid Id, Guid GuestId, string RecipientName,
 public sealed record RsvpDto(Guid GuestId, string RecipientName, int Version, Guid? RsvpId, string Status, int PartySize, int MaxPeople,
     bool OverLimit, string? ThankYouMessage, string? Message, string? Note, string? DietaryNote, IReadOnlyList<RsvpPlaceDto> Places,
     IReadOnlyList<RsvpParticipantDto> Participants, bool Locked, DateTimeOffset? RsvpDeadline, RsvpRequestDto? PendingRequest,
-    DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt);
+    DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, Guid? ReceptionId = null);
 
 /// <summary>
 /// Store result: the wedding is needed for the realtime notification but never shown to the guest.
@@ -89,7 +89,7 @@ public enum RsvpWriteMode { Create, Replace, Upsert }
 
 /// <summary>Wedding RSVP rules. RsvpDeadline is set by wedding setup and shown read-only here.</summary>
 public sealed record RsvpSettingsDto(Guid WeddingId, int PlusOneLimit, int Version, DateTimeOffset? RsvpDeadline,
-    string RsvpCheckInPolicy = PlanningRsvpSettings.CheckInRequired, bool AllowWalkIns = false);
+    string RsvpCheckInPolicy = PlanningRsvpSettings.CheckInRequired, bool AllowWalkIns = false, Guid? ReceptionId = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SaveRsvpSettings(int ExpectedVersion, int PlusOneLimit, string? RsvpCheckInPolicy = null, bool? AllowWalkIns = null);

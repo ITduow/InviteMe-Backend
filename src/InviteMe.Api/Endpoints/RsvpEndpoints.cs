@@ -43,34 +43,44 @@ internal static class RsvpEndpoints
 
         // Host / Co-host management.
         var host = endpoints.MapGroup("/api/weddings/{weddingId:guid}").RequireAuthorization().WithTags("RSVP (Host)");
+        MapHostRoutes(host, "");
+        host.MapRsvpReminders(endpoints.ServiceProvider.GetRequiredService<IWebHostEnvironment>().IsDevelopment());
+        var scoped = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}")
+            .RequireAuthorization().WithTags("Reception RSVP").AddEndpointFilter<ReceptionScopeFilter>();
+        MapHostRoutes(scoped, "Reception");
+        return endpoints;
+    }
+
+    private static void MapHostRoutes(RouteGroupBuilder host, string namePrefix)
+    {
         host.MapGet("/rsvp-settings", (Guid weddingId, RsvpHandler h, CancellationToken ct) => h.SettingsAsync(weddingId, ct))
-            .WithName("GetRsvpSettings")
+            .WithName(namePrefix + "GetRsvpSettings")
             .Produces<RsvpSettingsDto>().ProducesProblem(StatusCodes.Status403Forbidden);
         host.MapPut("/rsvp-settings", (Guid weddingId, SaveRsvpSettings input, RsvpHandler h, CancellationToken ct) => h.SaveSettingsAsync(weddingId, input, ct))
-            .WithName("SaveRsvpSettings")
+            .WithName(namePrefix + "SaveRsvpSettings")
             .Produces<RsvpSettingsDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status409Conflict);
         host.MapPut("/rsvps/locks", (Guid weddingId, LockRsvps input, RsvpHandler h, CancellationToken ct) => h.LockAsync(weddingId, input, ct))
-            .WithName("LockRsvps")
+            .WithName(namePrefix + "LockRsvps")
             .Produces<LockRsvpsResult>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status404NotFound);
         host.MapGet("/rsvps/requests", (Guid weddingId, RsvpHandler h, CancellationToken ct, string? status = null, int page = 1, int pageSize = 25) =>
                 h.RequestsAsync(weddingId, status, new PageRequest(page, pageSize), ct))
-            .WithName("ListRsvpChangeRequests")
+            .WithName(namePrefix + "ListRsvpChangeRequests")
             .Produces<PagedResult<RsvpRequestDto>>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden);
         host.MapPost("/rsvps/requests/{requestId:guid}/approve", (Guid weddingId, Guid requestId, RsvpHandler h, CancellationToken ct) => h.ResolveRequestAsync(weddingId, requestId, true, ct))
-            .WithName("ApproveRsvpChangeRequest")
+            .WithName(namePrefix + "ApproveRsvpChangeRequest")
             .Produces<RsvpDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
         host.MapPost("/rsvps/requests/{requestId:guid}/reject", (Guid weddingId, Guid requestId, RsvpHandler h, CancellationToken ct) => h.ResolveRequestAsync(weddingId, requestId, false, ct))
-            .WithName("RejectRsvpChangeRequest")
+            .WithName(namePrefix + "RejectRsvpChangeRequest")
             .Produces<RsvpDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
         // Couple06 dashboard (RSVP_VIEW). Clients refetch on realtime events and after reconnecting.
         host.MapGet("/rsvps/dashboard", (Guid weddingId, RsvpDashboardHandler h, CancellationToken ct, string? side = null, InviteMe.Domain.Guests.PlanningGroupKind? group = null) =>
                 h.SummaryAsync(weddingId, new RsvpDashboardFilter(side, group), ct))
-            .WithName("GetRsvpDashboard")
+            .WithName(namePrefix + "GetRsvpDashboard")
             .Produces<RsvpDashboardDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden);
         host.MapGet("/rsvps/dashboard/guests", (Guid weddingId, RsvpDashboardHandler h, CancellationToken ct, string? side = null, InviteMe.Domain.Guests.PlanningGroupKind? group = null,
                 string? status = null, string? search = null, int page = 1, int pageSize = 25) =>
                 h.GuestsAsync(weddingId, new RsvpDashboardFilter(side, group, status, search), new PageRequest(page, pageSize), ct))
-            .WithName("ListRsvpDashboardGuests")
+            .WithName(namePrefix + "ListRsvpDashboardGuests")
             .Produces<PagedResult<RsvpGuestRowDto>>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden);
         host.MapGet("/rsvps/dashboard/export", async (Guid weddingId, RsvpDashboardHandler h, HttpContext http, CancellationToken ct, string? side = null,
                 InviteMe.Domain.Guests.PlanningGroupKind? group = null, string? status = null, string? search = null) =>
@@ -80,23 +90,20 @@ internal static class RsvpEndpoints
                 // Not text/*: Swagger UI reads text responses as a string and drops the UTF-8 BOM, so Excel shows broken Vietnamese.
                 return Results.File(file.Content, "application/octet-stream", file.FileName);
             })
-            .WithName("ExportRsvpDashboard")
+            .WithName(namePrefix + "ExportRsvpDashboard")
             .Produces(StatusCodes.Status200OK, contentType: "application/octet-stream").ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden);
         host.MapGet("/rsvps/{guestId:guid}", (Guid weddingId, Guid guestId, RsvpHandler h, CancellationToken ct) => h.GetAsync(weddingId, guestId, ct))
-            .WithName("GetGuestRsvp")
+            .WithName(namePrefix + "GetGuestRsvp")
             .Produces<RsvpDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status404NotFound);
         host.MapPut("/rsvps/{guestId:guid}", (Guid weddingId, Guid guestId, SubmitRsvp input, RsvpHandler h, CancellationToken ct) => h.SubmitAsync(weddingId, guestId, input, ct))
-            .WithName("SubmitGuestRsvp")
+            .WithName(namePrefix + "SubmitGuestRsvp")
             .Produces<RsvpDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status409Conflict).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
         host.MapPost("/rsvps/{guestId:guid}/acknowledge", (Guid weddingId, Guid guestId, RsvpHandler h, CancellationToken ct) =>
                 h.AcknowledgeAsync(weddingId, guestId, ct))
-            .WithName("AcknowledgeRsvpOverLimit")
+            .WithName(namePrefix + "AcknowledgeRsvpOverLimit")
             .Produces<RsvpDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
-        // Guest05 reminders (RsvpReminderEndpoints).
-        host.MapRsvpReminders(endpoints.ServiceProvider.GetRequiredService<IWebHostEnvironment>().IsDevelopment());
-        return endpoints;
     }
 
     // 202 = stored as a change request for the couple (RSVP locked); otherwise 201 for the first answer, 200 for a change.

@@ -32,6 +32,15 @@ internal static class ReceptionExpansion
         reception.Property(x => x.Version).IsConcurrencyToken();
         reception.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
 
+        var policy = model.Entity<ReceptionRsvpPolicy>();
+        policy.ToTable("reception_rsvp_policies", table => table.HasCheckConstraint("ck_reception_rsvp_policy",
+            "\"PlusOneLimit\" BETWEEN 0 AND 20 AND \"RsvpCheckInPolicy\" IN ('REQUIRED','OPTIONAL')"));
+        policy.HasKey(x => x.ReceptionId);
+        policy.Property(x => x.Version).IsConcurrencyToken();
+        policy.Property(x => x.RsvpCheckInPolicy).HasMaxLength(16);
+        policy.HasOne<WeddingReception>().WithMany().HasForeignKey(x => new { x.WeddingId, x.ReceptionId })
+            .HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+
         var invitation = model.Entity<WeddingReceptionInvitation>();
         invitation.ToTable("wedding_reception_invitations", t => t.HasCheckConstraint("ck_reception_invitation_publication",
             "(\"Status\" = 'DRAFT' AND \"PublishedSnapshotJson\" IS NULL) OR (\"Status\" = 'PUBLISHED' AND \"PublishedSnapshotJson\" IS NOT NULL)"));

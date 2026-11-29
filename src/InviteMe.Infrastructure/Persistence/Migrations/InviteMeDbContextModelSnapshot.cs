@@ -2726,6 +2726,43 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("InviteMe.Domain.Rsvps.ReceptionRsvpPolicy", b =>
+                {
+                    b.Property<Guid>("ReceptionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("AllowWalkIns")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("AutoRemindersEnabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("CheckInPolicyLocked")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("PlusOneLimit")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RsvpCheckInPolicy")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("WeddingId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("ReceptionId");
+
+                    b.ToTable("reception_rsvp_policies", "inviteme", t =>
+                        {
+                            t.HasCheckConstraint("ck_reception_rsvp_policy", "\"PlusOneLimit\" BETWEEN 0 AND 20 AND \"RsvpCheckInPolicy\" IN ('REQUIRED','OPTIONAL')");
+                        });
+                });
+
             modelBuilder.Entity("InviteMe.Domain.Seating.PlanningSeatAssignment", b =>
                 {
                     b.Property<Guid>("PlaceId")
@@ -4935,6 +4972,16 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasForeignKey("WeddingId", "ReceptionId")
                         .HasPrincipalKey("WeddingId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("InviteMe.Domain.Rsvps.ReceptionRsvpPolicy", b =>
+                {
+                    b.HasOne("InviteMe.Domain.Weddings.WeddingReception", null)
+                        .WithMany()
+                        .HasForeignKey("WeddingId", "ReceptionId")
+                        .HasPrincipalKey("WeddingId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("InviteMe.Domain.Seating.PlanningSeatAssignment", b =>

@@ -16,5 +16,6 @@ internal static class PlanningPersistence
         var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={id} FOR UPDATE").SingleOrDefaultAsync(ct)
             ?? throw Missing("WEDDING_NOT_FOUND");
         if (!wedding.CanEdit) throw Rule("WEDDING_CLOSED", "Wedding is closed.");
+        await db.RequireActiveReceptionAsync(id, ct);
     }
 }

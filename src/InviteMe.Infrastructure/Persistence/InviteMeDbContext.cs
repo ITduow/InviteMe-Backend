@@ -15,9 +15,12 @@ using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 
 namespace InviteMe.Infrastructure.Persistence;
 
-public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> options)
+public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> options,
+    InviteMe.Application.Features.Weddings.Receptions.ReceptionExecutionContext? receptionContext = null)
     : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>(options)
 {
+    public Guid? CurrentReceptionId => receptionContext?.ReceptionId;
+    public InviteMe.Application.Features.Weddings.Receptions.ReceptionExecutionContext? ReceptionContext => receptionContext;
     public DbSet<Wedding> Weddings => Set<Wedding>();
     public DbSet<WeddingMember> WeddingMembers => Set<WeddingMember>();
     public DbSet<WeddingMemberPermission> WeddingMemberPermissions => Set<WeddingMemberPermission>();
@@ -58,5 +61,53 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         builder.HasDefaultSchema("inviteme");
         builder.ApplyConfigurationsFromAssembly(typeof(InviteMeDbContext).Assembly);
         Configurations.ReceptionExpansion.Configure(builder);
+        FilterReception<PlanningGuest>(builder); FilterReception<PlanningRequestReceipt>(builder);
+        FilterReception<PlanningImportTask>(builder); FilterReception<InviteMe.Domain.Seating.PlanningTable>(builder);
+        FilterReception<InviteMe.Domain.Seating.PlanningSeatingPlan>(builder); FilterReception<PlanningRsvp>(builder);
+        FilterReception<PlanningRsvpSettings>(builder); FilterReception<PlanningRsvpRequest>(builder);
+        FilterReception<PlanningRsvpLock>(builder); FilterReception<PlanningRsvpReminder>(builder);
+        FilterReception<InviteMe.Domain.CheckIn.PlanningCheckIn>(builder); FilterReception<InvitationDraft>(builder);
+        FilterReception<InvitationSendBatch>(builder); FilterReception<InvitationSendJob>(builder);
+        FilterReception<InvitationWordingSettings>(builder);
+    }
+
+    private void FilterReception<T>(ModelBuilder builder) where T : class => builder.Entity<T>()
+        .HasQueryFilter(row => EF.Property<Guid?>(row, "ReceptionId") == CurrentReceptionId);
+
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        ApplyReceptionOwnership();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        ApplyReceptionOwnership();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+    private void ApplyReceptionOwnership()
+    {
+        // Raw isolated migration tests deliberately construct an options-only context to test DB constraints.
+        if (receptionContext is null) return;
+        foreach (var entry in ChangeTracker.Entries().Where(x => x.State is EntityState.Added or EntityState.Modified or EntityState.Deleted))
+        {
+            var property = entry.Metadata.FindProperty("ReceptionId");
+            if (property is null || !property.IsShadowProperty()) continue;
+            var ownership = entry.Property("ReceptionId");
+            if (entry.State == EntityState.Added && CurrentReceptionId.HasValue)
+                ownership.CurrentValue = CurrentReceptionId;
+            if (!Equals(ownership.CurrentValue, CurrentReceptionId) ||
+                (CurrentReceptionId.HasValue && !Equals(entry.Property("WeddingId").CurrentValue, receptionContext.WeddingId)))
+                throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                    InviteMe.Application.Common.Errors.ProblemKind.NotFound, "RECEPTION_RECORD_NOT_FOUND", "Record is unavailable in this reception.");
+        }
+    }
+
+    public async Task RequireActiveReceptionAsync(Guid weddingId, CancellationToken ct)
+    {
+        if (CurrentReceptionId is not { } receptionId) return;
+        if (receptionContext!.WeddingId != weddingId || !await Set<WeddingReception>().AnyAsync(x =>
+            x.Id == receptionId && x.WeddingId == weddingId && x.Status == WeddingReceptionStatus.ACTIVE, ct))
+            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                InviteMe.Application.Common.Errors.ProblemKind.NotFound, "RECEPTION_UNAVAILABLE", "Reception is unavailable.");
     }
 }
