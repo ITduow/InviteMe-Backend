@@ -176,7 +176,9 @@ public sealed class TextbeeSmsChannelProvider(HttpClient client, IOptions<Textbe
     {
         var config = options.Value;
         if (!config.IsConfigured) throw new InvitationDeliveryException("TEXTBEE_NOT_CONFIGURED", transient: false);
-        var phone = VietnamesePhoneNumber.ToE164(item.Recipient);
+        string phone;
+        try { phone = VietnamesePhoneNumber.ToE164(item.Recipient); }
+        catch (ArgumentException) { throw new InvitationDeliveryException("SMS_PHONE_INVALID", transient: false); }
         using var request = new HttpRequestMessage(HttpMethod.Post,
             new Uri($"{config.BaseUrl.TrimEnd('/')}/gateway/send-sms"));
         request.Headers.TryAddWithoutValidation("x-api-key", config.ApiKey);

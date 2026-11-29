@@ -25,6 +25,10 @@ public sealed class ReceptionCheckInApiTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "reception-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception");
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
+        var policy = PlanningRsvpSettings.Create(wedding.Id);
+        policy.Update(0, PlanningRsvpSettings.CheckInOptional, false);
+        db.Add(policy);
+        await db.SaveChangesAsync();
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
         {
             Content = JsonContent.Create(new PlanningImport([
@@ -39,7 +43,6 @@ public sealed class ReceptionCheckInApiTests
         using var anonymous = factory.CreateHttpsClient();
 
         // Đức answers for himself only: places 2-3 become UNUSED. Bình never answers (PENDING). Đức sits at "Bàn 1".
-        var main = await db.Set<PlanningParticipant>().AsNoTracking().SingleAsync(x => x.GuestId == duc.Id);
         Assert.Equal(HttpStatusCode.Created,
             (await anonymous.PostAsJsonAsync($"/api/rsvp/{duc.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
         var plan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(path + "/seating-plan",
@@ -65,22 +68,27 @@ public sealed class ReceptionCheckInApiTests
         Assert.Equal((CheckInOutcome.AlreadyCheckedIn, seat.CheckedInAt), (again.Result, again.CheckedInAt));
         Assert.Equal(1, await db.Set<PlanningCheckIn>().CountAsync());
 
-        // A place the guest declined needs a reason; a place of another invitation is refused.
-        await Problem(HttpStatusCode.UnprocessableEntity, "CHECKIN_EXCEPTION_REASON_REQUIRED",
+        // Unused places are refused; a legacy reason cannot bypass the current RSVP policy.
+        await Problem(HttpStatusCode.UnprocessableEntity, "RSVP_PLACE_NOT_ATTENDING",
             await owner.PostAsJsonAsync(path + "/check-ins", new CheckInGuests(link, null, [ducPlaces[1]])));
         var binhPlace = plan.Places.Single(x => x.GuestId == binh.Id).Id;
         await Problem(HttpStatusCode.UnprocessableEntity, "PLACE_NOT_IN_INVITATION",
             await owner.PostAsJsonAsync(path + "/check-ins", new CheckInGuests(link, null, [binhPlace])));
         await Problem(HttpStatusCode.BadRequest, "VALIDATION_FAILED",
             await owner.PostAsJsonAsync(path + "/check-ins", new CheckInGuests(link, binh.Id, [binhPlace])));
-        var exception = Assert.Single((await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins",
-            new CheckInGuests(link, null, [ducPlaces[1]], "Đổi ý, đến cùng gia đình")))).Places);
-        Assert.Equal((RsvpPlaceStatus.Unused, CheckInOutcome.CheckedIn), (exception.Status, exception.Result));
-        Assert.Equal("Đổi ý, đến cùng gia đình", (await db.Set<PlanningCheckIn>().SingleAsync(x => x.PlaceId == ducPlaces[1])).ExceptionReason);
+        await Problem(HttpStatusCode.UnprocessableEntity, "RSVP_PLACE_NOT_ATTENDING",
+            await owner.PostAsJsonAsync(path + "/check-ins", new
+            { code = link, placeIds = new[] { ducPlaces[1] }, exceptionReason = "Đổi ý, đến cùng gia đình" }));
+        Assert.False(await db.Set<PlanningCheckIn>().AnyAsync(x => x.PlaceId == ducPlaces[1]));
+        // A host must update the RSVP first; no check-in reason can substitute for attendance.
+        await Read<RsvpDto>(await anonymous.PutAsJsonAsync($"/api/rsvp/{duc.InvitationToken}",
+            new SubmitRsvp(1, "ATTENDING", 3)));
+        await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins",
+            new CheckInGuests(link, null, [ducPlaces[1]])));
 
         // Two counters confirm the same place at once: one row, one audit entry.
         var racing = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => owner.PostAsJsonAsync(path + "/check-ins",
-            new CheckInGuests(duc.InvitationToken, null, [ducPlaces[2]], "Đến muộn"))));
+            new CheckInGuests(duc.InvitationToken, null, [ducPlaces[2]]))));
         var outcomes = await Task.WhenAll(racing.Select(async r => Assert.Single((await Read<CheckInResultDto>(r)).Places).Result));
         Assert.Equal(new[] { CheckInOutcome.AlreadyCheckedIn, CheckInOutcome.CheckedIn }, outcomes.Order());
         Assert.Equal(1, await db.Set<PlanningCheckIn>().CountAsync(x => x.PlaceId == ducPlaces[2]));
@@ -113,9 +121,9 @@ public sealed class ReceptionCheckInApiTests
 
         // Summary: 1 confirmed place expected; 4 arrived = 1 confirmed + 1 without RSVP + 2 exceptions.
         var summary = await Read<CheckInSummaryDto>(await owner.GetAsync(path + "/check-ins/summary"));
-        Assert.Equal((1, 4, 1, 1, 2), (summary.ExpectedPlaces, summary.CheckedIn, summary.CheckedInConfirmed, summary.CheckedInWithoutRsvp,
+        Assert.Equal((3, 4, 3, 1, 0), (summary.ExpectedPlaces, summary.CheckedIn, summary.CheckedInConfirmed, summary.CheckedInWithoutRsvp,
             summary.CheckedInExceptions));
-        Assert.Equal(new[] { ("BRIDE", 1, 3), ("GROOM", 0, 1) }, summary.BySide.Select(x => (x.Side, x.ExpectedPlaces, x.CheckedIn)));
+        Assert.Equal(new[] { ("BRIDE", 3, 3), ("GROOM", 0, 1) }, summary.BySide.Select(x => (x.Side, x.ExpectedPlaces, x.CheckedIn)));
 
         // Permissions: CHECKIN_MANAGE works wedding-wide; guest management alone, strangers and anonymous callers do not.
         using var staff = await CoHostPermissionTests.SignIn(factory, "reception-staff");
