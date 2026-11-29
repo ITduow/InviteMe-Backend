@@ -110,13 +110,15 @@ public sealed class InvitationMessagingApiTests
         Assert.Equal(HttpStatusCode.OK, smsGenerated.StatusCode);
         Assert.Equal("WEDDING_INVITATION_SMS", ai.LastRequest!.Purpose);
         using var smsAiContext = System.Text.Json.JsonDocument.Parse(ai.LastRequest.Context!);
-        Assert.Equal("Minh & Lan", smsAiContext.RootElement.GetProperty("weddingTitle").GetString());
-        Assert.Equal("Minh & Lan", smsAiContext.RootElement.GetProperty("coupleNames").GetString());
-        Assert.Equal("Nhà hàng Hoa Sen", smsAiContext.RootElement.GetProperty("venueName").GetString());
+        // SMS AI generates shared copy only; verified wedding/recipient facts are added by the renderer.
+        Assert.Equal("maxSmsCopyUtf16Units", Assert.Single(smsAiContext.RootElement.EnumerateObject()).Name);
+        Assert.True(smsAiContext.RootElement.GetProperty("maxSmsCopyUtf16Units").GetInt32() > 0);
         draft = (await smsGenerated.Content.ReadFromJsonAsync<InvitationDraftDto>())!;
         Assert.Equal(savedBeforeSmsGeneration.Subject, draft.Subject);
         Assert.Equal(savedBeforeSmsGeneration.Content, draft.Content);
-        Assert.Equal("Rất mong được đón bạn trong ngày vui.", draft.SmsContent);
+        Assert.Equal("Rất mong được đón…", draft.SmsContent);
+        Assert.True(draft.SmsCopyWasShortened);
+        Assert.Equal(smsAiContext.RootElement.GetProperty("maxSmsCopyUtf16Units").GetInt32(), draft.SmsCopyLimit);
         Assert.False(draft.SmsUsedFallback);
         var preview = await owner.PostAsync(path + "/preview/" + guestId, null);
         Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
@@ -133,7 +135,7 @@ public sealed class InvitationMessagingApiTests
         Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(previewBody.SmsContent));
         Assert.Contains("Minh & Lan", previewBody.SmsContent);
         Assert.Contains("01/11/2026", previewBody.SmsContent);
-        Assert.StartsWith("Thân mời Nguyễn Văn An đến dự Minh & Lan ngày 01/11/2026. Rất mong được đón bạn trong ngày vui.", previewBody.SmsContent);
+        Assert.StartsWith($"Thân mời Nguyễn Văn An đến dự Minh & Lan ngày 01/11/2026. {draft.SmsContent}", previewBody.SmsContent);
         Assert.EndsWith($"RSVP: {previewBody.RsvpLink}", previewBody.SmsContent);
         Assert.Equal("UCS-2", previewBody.SmsEncoding);
         Assert.Equal(SmsSegmentCounter.Measure(previewBody.SmsContent).Units, previewBody.SmsUnits);
