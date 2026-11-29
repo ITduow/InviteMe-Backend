@@ -424,6 +424,10 @@ public sealed class ReceptionDeletionTests
         Assert.Equal("PURGE_RETRY", status.Stage); Assert.Null(status.CompletedAt);
         Assert.Equal(2, await db.Set<PlanningRsvpHistory>().CountAsync()); Assert.Empty(await db.Set<RevokedInvitationToken>().ToListAsync());
         Assert.True(await db.Set<PlanningGuest>().IgnoreQueryFilters().AnyAsync(g => g.Id == ga.Id));
+        for (var attempt = 0; attempt < 4; attempt++) await Pump(factory, operation.Id);
+        status = await Read<ReceptionDeletionStatus>(await owner.GetAsync($"/api/weddings/{w.Id}/receptions/deletion-operations/{operation.Id}"));
+        Assert.Equal("NEEDS_REVIEW", status.Stage); Assert.Null(status.NextAttemptAt); Assert.Null(status.CompletedAt); Assert.Equal(5, status.AttemptCount);
+        Assert.Equal(2, await db.Set<PlanningRsvpHistory>().CountAsync()); Assert.Empty(await db.Set<RevokedInvitationToken>().ToListAsync());
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER synthetic_purge_fault ON inviteme.planning_guests; DROP FUNCTION inviteme.synthetic_purge_fault();");
         await Read<ReceptionDeletionStatus>(await owner.PostAsync(Root(w.Id, a.Id) + $"/deletion-operations/{operation.Id}/retry", null)); await Pump(factory, operation.Id);
         Assert.Equal("COMPLETED", (await Read<ReceptionDeletionStatus>(await owner.GetAsync($"/api/weddings/{w.Id}/receptions/deletion-operations/{operation.Id}"))).Stage);
@@ -501,7 +505,8 @@ public sealed class ReceptionDeletionTests
         var operation = await Read<ReceptionDeletionStatus>(await Submit(owner, w, bride.Id, preview, "populated-key"));
         Assert.Equal(450, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
         Assert.Equal(HttpStatusCode.Conflict, (await owner.GetAsync(Root(w, bride.Id) + "/guest-planning/guests")).StatusCode);
-        await Pump(factory, operation.Id);
+        Assert.Equal(HttpStatusCode.Conflict, (await Submit(owner, w, bride.Id, preview with { ReceptionVersion = preview.ReceptionVersion + 1 }, "populated-key")).StatusCode);
+        await Task.WhenAll(Pump(factory, operation.Id), Pump(factory, operation.Id));
         var completed = await Read<ReceptionDeletionStatus>(await owner.GetAsync($"/api/weddings/{w}/receptions/deletion-operations/{operation.Id}"));
         Assert.Equal("COMPLETED", completed.Stage); Assert.NotNull(completed.CompletedAt);
         Assert.Equal(operation.Id, (await Read<ReceptionDeletionStatus>(await Submit(owner, w, bride.Id, preview, "populated-key"))).Id);
