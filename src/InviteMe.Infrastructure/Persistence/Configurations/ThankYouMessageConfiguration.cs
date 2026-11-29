@@ -23,6 +23,8 @@ public sealed class ThankYouMessageConfiguration : IEntityTypeConfiguration<Than
         });
         b.HasKey(x => x.Id).HasName("thank_you_messages_pkey");
         b.Property(x => x.Id).HasColumnName("id"); b.Property(x => x.WeddingId).HasColumnName("wedding_id");
+        b.Property(x => x.SourceGuestId).HasColumnName("source_guest_id");
+        b.Property(x => x.RecipientNameSnapshot).HasColumnName("recipient_name_snapshot").HasMaxLength(150);
         b.Property(x => x.GuestId).HasColumnName("guest_id"); b.Property(x => x.Tone).HasColumnName("tone").HasMaxLength(20);
         b.Property(x => x.Content).HasColumnName("content").HasMaxLength(3000);
         b.Property(x => x.IncludesGiftAmount).HasColumnName("includes_gift_amount"); b.Property(x => x.GiftAmount).HasColumnName("gift_amount");
@@ -68,6 +70,8 @@ public sealed class ThankYouMessageConfiguration : IEntityTypeConfiguration<Than
         b.Property(x => x.Id).HasColumnName("id"); b.Property(x => x.BatchId).HasColumnName("batch_id");
         b.Property(x => x.WeddingId).HasColumnName("wedding_id"); b.Property(x => x.MessageId).HasColumnName("message_id");
         b.Property(x => x.TemplateId).HasColumnName("template_id");
+        b.Property(x => x.SourceGuestId).HasColumnName("source_guest_id");
+        b.Property(x => x.RecipientNameSnapshot).HasColumnName("recipient_name_snapshot").HasMaxLength(150);
         b.Property(x => x.GuestId).HasColumnName("guest_id"); b.Property(x => x.Channel).HasColumnName("channel").HasMaxLength(10);
         b.Property(x => x.Recipient).HasColumnName("recipient").HasMaxLength(254); b.Property(x => x.ContentSnapshot).HasColumnName("content_snapshot").HasMaxLength(3000);
         b.Property(x => x.LetterSnapshot).HasColumnName("letter_snapshot").HasMaxLength(3000);

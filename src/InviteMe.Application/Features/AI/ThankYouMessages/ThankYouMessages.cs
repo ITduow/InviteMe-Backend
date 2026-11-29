@@ -52,6 +52,7 @@ public sealed record ThankYouDeliveryMessage(Guid JobId, Guid WeddingId, Guid? M
 
 public interface IThankYouMessageStore
 {
+    Task<InviteMe.Application.Features.Guests.Planning.PlanningGuestPage> RecipientsAsync(Guid weddingId, Guid? receptionId, PageRequest page, CancellationToken ct);
     Task<IReadOnlyList<ThankYouGuestContext>> GuestsAsync(Guid weddingId, IReadOnlyList<Guid> guestIds, CancellationToken ct);
     Task<ThankYouMessageDto> CreateAsync(ThankYouMessage message, CancellationToken ct);
     Task<IReadOnlyList<ThankYouMessageDto>> ListAsync(Guid weddingId, CancellationToken ct);
@@ -68,6 +69,7 @@ public interface IThankYouMessageStore
     Task<ThankYouPublicLetterDto?> PublicLetterAsync(string token, CancellationToken ct);
     Task<IReadOnlyList<ThankYouDeliveryMessage>> ClaimDueAsync(Guid leaseId, int limit, string frontendUrl, CancellationToken ct,
         bool smsEnabled = true, string? smsProviderName = null);
+    Task<bool> CanDispatchAsync(Guid jobId, Guid leaseId, CancellationToken ct);
     Task MarkSentAsync(Guid jobId, Guid leaseId, string? providerId, CancellationToken ct);
     Task MarkAcceptedAsync(Guid jobId, Guid leaseId, string providerName, string providerId, CancellationToken ct);
     Task MarkSimulatedAsync(Guid jobId, Guid leaseId, string providerId, CancellationToken ct);
@@ -97,6 +99,13 @@ public sealed class ThankYouMessageHandler(IThankYouMessageStore store, IWedding
         if (scope is null || scope.OwnerId != actor)
             throw new ApplicationProblemException(ProblemKind.Forbidden, "OWNER_ONLY", "Only the wedding owner can manage thank-you messages.");
         return actor;
+    }
+
+    public async Task<InviteMe.Application.Features.Guests.Planning.PlanningGuestPage> RecipientsAsync(Guid weddingId, Guid? receptionId, PageRequest page, CancellationToken ct)
+    {
+        await Owner(weddingId, ct);
+        if (page.Page < 1 || page.PageSize is < 1 or > 100) throw new ValidationException("Choose a valid recipient page.");
+        return await store.RecipientsAsync(weddingId, receptionId, page, ct);
     }
 
     public async Task<IReadOnlyList<ThankYouMessageDto>> ListAsync(Guid weddingId, CancellationToken ct)

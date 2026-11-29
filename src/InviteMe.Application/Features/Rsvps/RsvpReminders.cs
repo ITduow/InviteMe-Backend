@@ -363,6 +363,7 @@ public sealed class RsvpReminderProcessor(IRsvpReminderStore store, IInvitationC
                 var qrLink = links.PublicApiUrl.TrimEnd('/') + "/api/guest-invitations/" + job.Token + "/qr?format=png";
                 try
                 {
+                    if (!await store.CanDispatchAsync(job.Id, lease, now, ct)) { cancelled++; continue; }
                     await sender.SendAsync(new InvitationOutboundMessage(job.Id, job.WeddingId, PlanningRsvpReminder.Email, job.Email!.Trim(),
                         subject, content, rsvpLink, qrLink), ct);
                 }

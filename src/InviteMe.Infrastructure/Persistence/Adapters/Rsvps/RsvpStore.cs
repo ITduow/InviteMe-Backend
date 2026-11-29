@@ -590,6 +590,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     private async Task<(Wedding Wedding, PlanningGuest Guest)> LockToken(string token, CancellationToken ct)
     {
         if (token.Length != 64 || token.Any(c => !char.IsAsciiHexDigit(c))) throw InvitationUnavailable();
+        if (await PublicTokenPersistence.Retired(db, token, ct)) throw InvitationUnavailable();
         var candidate = await db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking().Where(x => x.InvitationToken == token)
             .Select(x => new { x.Id, x.WeddingId, ReceptionId = EF.Property<Guid?>(x, "ReceptionId") }).SingleOrDefaultAsync(ct) ?? throw InvitationUnavailable();
         var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={candidate.WeddingId} FOR UPDATE").SingleOrDefaultAsync(ct);

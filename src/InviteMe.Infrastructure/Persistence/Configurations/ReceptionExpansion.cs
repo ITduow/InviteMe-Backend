@@ -75,6 +75,24 @@ internal static class ReceptionExpansion
         Scope<InvitationWordingSettings>(model);
 
         var operation = model.Entity<ReceptionDeletionOperation>();
+        var dispatch = model.Entity<ReceptionDispatch>();
+        dispatch.ToTable("reception_dispatches"); dispatch.HasKey(x => new { x.JobId, x.Kind });
+        dispatch.Property(x => x.Kind).HasMaxLength(16); dispatch.Property(x => x.Resolution).HasMaxLength(32);
+        dispatch.Property(x => x.ProofDigest).HasMaxLength(64);
+        dispatch.HasIndex(x => new { x.WeddingId, x.ReceptionId });
+        dispatch.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
+        var receipt = model.Entity<ReceptionDispatchReceipt>();
+        receipt.ToTable("reception_dispatch_receipts"); receipt.HasKey(x => x.AttemptId);
+        receipt.Property(x => x.Kind).HasMaxLength(16); receipt.Property(x => x.RecipientCorrelation).HasMaxLength(64);
+        receipt.Property(x => x.ProviderName).HasMaxLength(20); receipt.Property(x => x.ProviderMessageId).HasMaxLength(255);
+        receipt.Property(x => x.Status).HasMaxLength(32);
+        receipt.HasIndex(x => new { x.JobId, x.LeaseId });
+        receipt.HasIndex(x => new { x.ProviderName, x.ProviderMessageId }).IsUnique()
+            .HasFilter("\"ProviderName\" = 'TEXTBEE' AND \"ProviderMessageId\" IS NOT NULL");
+        receipt.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
+        var round = model.Entity<RetainedReminderRound>();
+        round.ToTable("retained_reminder_rounds"); round.HasKey(x => new { x.WeddingId, x.CreatedAt });
+        round.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
         operation.ToTable("reception_deletion_operations", t =>
         {
             t.HasCheckConstraint("ck_reception_deletion_stage", "\"Stage\" IN ('REQUESTED','DRAINING','AWAITING_RECONCILIATION','PURGE_RETRY','CLEANUP_PENDING','NEEDS_REVIEW','COMPLETED')");

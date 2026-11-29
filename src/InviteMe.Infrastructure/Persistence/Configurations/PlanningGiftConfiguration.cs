@@ -64,6 +64,8 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<Plannin
         b.Property(x => x.Id).HasColumnName("id");
         b.Property(x => x.WeddingId).HasColumnName("wedding_id");
         b.Property(x => x.GuestId).HasColumnName("guest_id");
+        b.Property(x => x.SourceGuestId).HasColumnName("source_guest_id");
+        b.Property(x => x.SourceParticipantId).HasColumnName("source_participant_id");
         b.Property(x => x.GiverName).HasColumnName("giver_name").HasMaxLength(PlanningGift.GiverNameMaxLength);
         b.Property(x => x.AccountId).HasColumnName("account_id");
         b.Property(x => x.Code).HasColumnName("code").HasMaxLength(20);

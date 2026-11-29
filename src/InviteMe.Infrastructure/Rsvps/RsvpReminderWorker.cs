@@ -1,4 +1,8 @@
 using InviteMe.Application.Features.Rsvps;
+using Microsoft.EntityFrameworkCore;
+using InviteMe.Infrastructure.Persistence;
+using InviteMe.Domain.Weddings;
+using InviteMe.Application.Features.Weddings.Receptions;
 using InviteMe.Application.Ports.Rsvps;
 using InviteMe.Infrastructure.Notifications;
 using Microsoft.Extensions.DependencyInjection;
@@ -40,8 +44,22 @@ public sealed class RsvpReminderWorker(IServiceScopeFactory scopes, IOptions<Rsv
                 var processor = scope.ServiceProvider.GetRequiredService<RsvpReminderProcessor>();
                 var now = clock.GetUtcNow();
                 var touched = new HashSet<Guid>();
-                if (now >= nextScan) { await processor.ScheduleAsync(now, null, touched, stoppingToken); nextScan = now + scanEvery; }
+                var scanDue = now >= nextScan;
+                if (scanDue) { await processor.ScheduleAsync(now, null, touched, stoppingToken); nextScan = now + scanEvery; }
                 await processor.DeliverAsync(now, null, touched, stoppingToken);
+                if (scope.ServiceProvider.GetRequiredService<ReceptionExecutionContext>().Enabled)
+                {
+                    var receptions = await scope.ServiceProvider.GetRequiredService<InviteMeDbContext>().Set<WeddingReception>().AsNoTracking()
+                        .Where(r => r.Status == WeddingReceptionStatus.ACTIVE).Select(r => new { r.Id, r.WeddingId }).ToListAsync(stoppingToken);
+                    foreach (var reception in receptions)
+                    {
+                        await using var child = scopes.CreateAsyncScope();
+                        child.ServiceProvider.GetRequiredService<ReceptionExecutionContext>().Bind(reception.WeddingId, reception.Id);
+                        var scoped = child.ServiceProvider.GetRequiredService<RsvpReminderProcessor>();
+                        if (scanDue) await scoped.ScheduleAsync(now, reception.WeddingId, touched, stoppingToken);
+                        await scoped.DeliverAsync(now, reception.WeddingId, touched, stoppingToken);
+                    }
+                }
                 var changes = scope.ServiceProvider.GetRequiredService<InviteMe.Application.Features.Guests.Planning.IPlanningChangePublisher>();
                 foreach (var weddingId in touched)
                     await changes.PublishAsync(weddingId, new(RsvpReminderHandler.RemindersChanged, weddingId), stoppingToken);
@@ -62,6 +80,7 @@ public sealed class RsvpReminderFailureClassifier : IRsvpReminderFailureClassifi
 {
     public (string Code, bool Transient) Classify(Exception exception) => exception switch
     {
+        InvitationDeliveryException { OutcomeUnknown: true } => ("DELIVERY_OUTCOME_UNKNOWN", false),
         InvitationDeliveryException delivery => (delivery.Code, delivery.Transient),
         _ => ("DELIVERY_UNEXPECTED_ERROR", true)
     };

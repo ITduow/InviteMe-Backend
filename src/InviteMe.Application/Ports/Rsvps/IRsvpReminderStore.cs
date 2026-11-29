@@ -15,6 +15,7 @@ public interface IRsvpReminderStore
     Task<IReadOnlyList<Guid>> EnqueueAsync(Guid weddingId, IReadOnlyList<RsvpReminderEnqueue> items, DateTimeOffset now, CancellationToken ct);
     /// <summary>Leases due reminders (FOR UPDATE SKIP LOCKED) so two workers never send the same one.</summary>
     Task<IReadOnlyList<RsvpReminderJob>> ClaimDueAsync(Guid leaseId, DateTimeOffset now, Guid? weddingId, int limit, CancellationToken ct);
+    Task<bool> CanDispatchAsync(Guid reminderId, Guid leaseId, DateTimeOffset now, CancellationToken ct);
     Task MarkSentAsync(Guid reminderId, Guid leaseId, DateTimeOffset now, CancellationToken ct);
     Task MarkFailedAsync(Guid reminderId, Guid leaseId, string code, bool transient, DateTimeOffset now, CancellationToken ct);
     Task PostponeAsync(Guid reminderId, Guid leaseId, DateTimeOffset until, CancellationToken ct);

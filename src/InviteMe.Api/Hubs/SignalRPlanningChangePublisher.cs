@@ -5,7 +5,7 @@ namespace InviteMe.Api.Hubs;
 
 public sealed class SignalRPlanningChangePublisher(
     IHubContext<WeddingHub> hub, IHubContext<PublicWeddingHub> publicHub,
-    ILogger<SignalRPlanningChangePublisher> logger) : IPlanningChangePublisher
+    ILogger<SignalRPlanningChangePublisher> logger, InviteMe.Application.Features.Weddings.Receptions.ReceptionExecutionContext? reception = null) : IPlanningChangePublisher
 {
     public async Task PublishAsync(Guid weddingId, PlanningChange change, CancellationToken cancellationToken)
     {
@@ -28,7 +28,7 @@ public sealed class SignalRPlanningChangePublisher(
                     .SendAsync("contentChanged", CancellationToken.None);
             }
             if (change.Type == "InvitationDesignPublished")
-                await publicHub.Clients.Group(PublicWeddingHub.InvitationGroup(weddingId))
+                await publicHub.Clients.Group(PublicWeddingHub.InvitationGroup(weddingId, reception?.ReceptionId))
                     .SendAsync("contentChanged", CancellationToken.None);
         }
         catch (Exception exception)

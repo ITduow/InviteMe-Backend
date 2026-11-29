@@ -17,6 +17,9 @@ public sealed class PlanningGiftProof
     public int Size { get; private set; }
     public Guid? UploadedBy { get; private set; }
     public Guid? GuestId { get; private set; }
+    public Guid? SourceGuestId { get; private set; }
+    public string? GiverNameSnapshot { get; private set; }
+    public void RetireGuest(string name) { SourceGuestId ??= GuestId; GiverNameSnapshot ??= name; GuestId = null; }
     public DateTimeOffset CreatedAt { get; private set; }
 
     public static PlanningGiftProof Create(Guid weddingId, string storageKey, string contentType, int size, Guid actor, DateTimeOffset now) =>

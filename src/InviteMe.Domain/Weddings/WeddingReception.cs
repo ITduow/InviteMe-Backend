@@ -34,7 +34,7 @@ public sealed class WeddingReception
         return new() { Id = Guid.NewGuid(), WeddingId = weddingId, Type = type, CreatedAt = now.ToUniversalTime(), UpdatedAt = now.ToUniversalTime() };
     }
 
-    // Phase 2 will explicitly invoke this factory from its stable migration manifest, never a public GET.
+    // Reserved compatibility factory. The approved rollout keeps legacy NULL ownership and performs no automatic migration.
     public static WeddingReception CreateLegacy(Guid id, Guid weddingId, DateTimeOffset now)
     {
         if (id == Guid.Empty || weddingId == Guid.Empty) throw new ArgumentException("Reception and Wedding are required.");

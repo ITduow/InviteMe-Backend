@@ -355,6 +355,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             JOIN inviteme.weddings AS wedding ON wedding.id = job.wedding_id
             WHERE wedding.status <> 'ARCHIVED'
               AND (job.reception_id IS NULL OR ({db.ReceptionContext != null && db.ReceptionContext.Enabled} AND EXISTS (SELECT 1 FROM inviteme.wedding_receptions r WHERE r."Id" = job.reception_id AND r."WeddingId" = job.wedding_id AND r."Status" = 'ACTIVE')))
+              AND (job.reception_id IS NULL OR (NOT EXISTS (SELECT 1 FROM inviteme.reception_dispatches d WHERE d."JobId"=job.id AND d."Kind"='INVITATION' AND d."Resolution"='UNCERTAIN' AND d."ResolvedAt" IS NULL)
+                  AND (job.status <> 'SENDING' OR EXISTS (SELECT 1 FROM inviteme.reception_dispatches d WHERE d."JobId"=job.id AND d."Kind"='INVITATION' AND d."LeaseId"=job.lease_id AND d."AdmittedAt" IS NULL))))
               AND ((job.status = 'PENDING' AND job.next_attempt_at <= {now}) OR
                    (job.status = 'SENDING' AND job.lease_until <= {now} AND (job.channel = 'EMAIL' OR job.provider_name = 'MOCK')))
               AND (job.channel = 'EMAIL' OR (job.channel = 'SMS' AND {smsEnabled}))
@@ -376,13 +378,14 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             EmailPlainTextContent: x.EmailPlainTextContent)).ToArray();
     }
 
-    public Task<bool> CanDispatchAsync(Guid jobId, Guid leaseId, CancellationToken ct) =>
-        db.InvitationSendJobs.IgnoreQueryFilters().AnyAsync(job => job.Id == jobId && job.LeaseId == leaseId &&
-            job.Status == "SENDING" && job.LeaseUntil > clock.GetUtcNow() &&
-            db.Weddings.Any(w => w.Id == job.WeddingId && w.Status != "ARCHIVED") &&
-            (EF.Property<Guid?>(job, "ReceptionId") == null || (db.ReceptionContext != null && db.ReceptionContext.Enabled &&
-                db.Set<InviteMe.Domain.Weddings.WeddingReception>().Any(r => r.Id == EF.Property<Guid?>(job, "ReceptionId") &&
-                    r.WeddingId == job.WeddingId && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE))), ct);
+    public async Task<bool> CanDispatchAsync(Guid jobId, Guid leaseId, CancellationToken ct)
+    {
+        var candidate = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking().Where(j => j.Id == jobId)
+            .Select(j => new { j.WeddingId, ReceptionId = EF.Property<Guid?>(j, "ReceptionId") }).SingleOrDefaultAsync(ct);
+        return candidate is not null && await ReceptionDispatchPersistence.Admit(db, candidate.WeddingId, candidate.ReceptionId,
+            jobId, "INVITATION", leaseId, clock.GetUtcNow(), () => db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking().AnyAsync(j =>
+                j.Id == jobId && j.LeaseId == leaseId && j.Status == "SENDING" && j.LeaseUntil > clock.GetUtcNow(), ct), ct);
+    }
 
     public Task MarkAcceptedAsync(Guid jobId, Guid leaseId, string providerName, string providerMessageId, CancellationToken ct) =>
         UpdateSmsLeaseAsync(jobId, leaseId, "ACCEPTED", providerName, providerMessageId, null, ct);
@@ -397,7 +400,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         string? providerMessageId, string? errorCode, CancellationToken ct)
     {
         var job = await db.InvitationSendJobs.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == jobId && x.LeaseId == leaseId && x.Status == "SENDING", ct);
-        if (job is null) return;
+        if (job is null) { await LateResult(jobId, leaseId, status, providerName, providerMessageId, errorCode, ct); return; }
         var now = clock.GetUtcNow();
         job.Status = status; job.ProviderName = providerName ?? job.ProviderName; job.ProviderMessageId = providerMessageId;
         job.LastErrorCode = errorCode;
@@ -414,7 +417,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var job = await db.InvitationSendJobs.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == jobId && x.LeaseId == leaseId && x.Status == "SENDING", ct);
-        if (job is null) return;
+        if (job is null) { await LateResult(jobId, leaseId, "SENT", "SMTP", providerMessageId, null, ct); await tx.CommitAsync(ct); return; }
         job.Status = "SENT";
         job.SentAt = clock.GetUtcNow();
         job.ProviderMessageId = providerMessageId;
@@ -431,7 +434,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var job = await db.InvitationSendJobs.IgnoreQueryFilters().SingleOrDefaultAsync(x => x.Id == jobId && x.LeaseId == leaseId && x.Status == "SENDING", ct);
-        if (job is null) return;
+        if (job is null) { await LateResult(jobId, leaseId, "FAILED", null, null, code, ct); await tx.CommitAsync(ct); return; }
         var canRetry = retry && job.AttemptCount < 5;
         job.LastErrorCode = code;
         job.LeaseId = null;
@@ -450,6 +453,18 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             metadata: JsonSerializer.Serialize(new { job.Channel, code, job.AttemptCount })));
         await db.SaveInvitationDeliveryAsync(ct);
         await tx.CommitAsync(ct);
+    }
+
+    private async Task LateResult(Guid jobId, Guid lease, string status, string? provider, string? providerId, string? error, CancellationToken ct)
+    {
+        var receipt = await db.Set<InviteMe.Domain.Weddings.ReceptionDispatchReceipt>().AsNoTracking().SingleOrDefaultAsync(r => r.JobId == jobId && r.Kind == "INVITATION" && r.LeaseId == lease, ct);
+        if (receipt is null) return;
+        await ReceptionDispatchPersistence.Result(db, jobId, "INVITATION", lease, status, provider, providerId, clock.GetUtcNow(), error, ct);
+        var finalReceipt = await db.Set<InviteMe.Domain.Weddings.ReceptionDispatchReceipt>().FindAsync([receipt.AttemptId], ct);
+        var current = await db.Set<InviteMe.Domain.Weddings.ReceptionDispatch>().FindAsync([jobId, "INVITATION"], ct);
+        if (current?.AttemptId == receipt.AttemptId && await db.Set<InviteMe.Domain.Weddings.InvitationDeliveryConsumption>().FindAsync([jobId], ct) is { } evidence)
+        { evidence.ProviderName = finalReceipt!.ProviderName; evidence.ProviderMessageId = finalReceipt.ProviderMessageId; evidence.ProviderStatus = finalReceipt.Status; evidence.ProviderStatusUpdatedAt = finalReceipt.StatusUpdatedAt; }
+        await db.SaveChangesAsync(ct);
     }
 
     private async Task<InvitationDraft?> ReadDraft(Guid weddingId, CancellationToken ct)

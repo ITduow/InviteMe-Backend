@@ -12,10 +12,22 @@ public sealed class SeatingDragLeaseService(TimeProvider clock) : ISeatingDragLe
     private readonly Dictionary<SeatingScope, long> revisions = [];
     private readonly HashSet<SeatingScope> dirty = [];
     private readonly HashSet<SeatingScope> writers = [];
+    private readonly HashSet<SeatingScope> closed = [];
     private readonly Dictionary<Guid, SeatingDragPointer> pointers = [];
     private readonly Dictionary<Guid, long> pointerSequences = [];
     private long revision;
     private static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(15);
+
+    public void FenceReception(Guid weddingId, Guid receptionId)
+    {
+        lock (gate)
+        {
+            var scope = new SeatingScope(weddingId, receptionId); closed.Add(scope);
+            foreach (var lease in leases.Values.Where(x => x.WeddingId == weddingId && x.ReceptionId == receptionId).ToArray())
+            { leases.Remove(lease.Token); ForgetPointer(lease.Token); }
+            Changed(scope);
+        }
+    }
 
     public SeatingDragLease Acquire(Guid weddingId, Guid userId, string connectionId, string displayName, IReadOnlyList<Guid> placeIds, Guid? receptionId = null)
     {
@@ -23,6 +35,7 @@ public sealed class SeatingDragLeaseService(TimeProvider clock) : ISeatingDragLe
         lock (gate)
         {
             Expire();
+            if (closed.Contains(scope)) throw Conflict("RECEPTION_UNAVAILABLE");
             if (writers.Contains(scope)) throw Conflict("SEATING_WRITE_IN_PROGRESS");
             if (placeIds.Count is < 1 or > 500 || placeIds.Any(x => x == Guid.Empty) || placeIds.Distinct().Count() != placeIds.Count)
                 throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_DRAG_PLACES", "Chọn các chỗ hợp lệ.");
@@ -141,6 +154,7 @@ public sealed class SeatingDragLeaseService(TimeProvider clock) : ISeatingDragLe
         lock (gate)
         {
             Expire();
+            if (closed.Contains(scope)) throw Conflict("RECEPTION_UNAVAILABLE");
             if (writers.Contains(scope)) throw Conflict("SEATING_WRITE_IN_PROGRESS");
             if (token.HasValue)
             {

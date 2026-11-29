@@ -14,7 +14,7 @@ namespace InviteMe.Api.Hubs;
 [Authorize]
 public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDragLeaseService leases,
     IPlanningSeatingStore seating, IAccountStore accounts, IWeddingAccessReader access,
-    BuilderPresenceRegistry builderPresence, ReceptionExecutionContext? receptionContext = null, InviteMeDbContext? db = null) : Hub
+    BuilderPresenceRegistry builderPresence, ReceptionExecutionContext? receptionContext = null, InviteMeDbContext? db = null, ReceptionRealtimeRegistry? receptionRegistry = null) : Hub
 {
     public async Task JoinWedding(Guid weddingId)
     {
@@ -94,7 +94,13 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
     private async Task<SeatingDragSnapshot> GetSeatingDragsCore(Guid weddingId, Guid? receptionId)
     {
         await RequireSeating(weddingId, false, receptionId);
+        if (receptionRegistry?.Join(SeatingGroupName(weddingId, receptionId), Context.ConnectionId) == false) throw new HubException("RECEPTION_UNAVAILABLE");
         await Groups.AddToGroupAsync(Context.ConnectionId, SeatingGroupName(weddingId, receptionId), Context.ConnectionAborted);
+        if (receptionRegistry?.IsClosed(SeatingGroupName(weddingId, receptionId)) == true)
+        {
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, SeatingGroupName(weddingId, receptionId), Context.ConnectionAborted);
+            throw new HubException("RECEPTION_UNAVAILABLE");
+        }
         return leases.Snapshot(weddingId, receptionId);
     }
 
@@ -180,6 +186,7 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        receptionRegistry?.Forget(Context.ConnectionId);
         leases.Disconnect(Context.ConnectionId);
         if (builderPresence.LeaveConnection(Context.ConnectionId) is { } presence)
             await Clients.Group(GroupName(presence.WeddingId)).SendAsync("builderPresenceLeft", presence.SessionId);

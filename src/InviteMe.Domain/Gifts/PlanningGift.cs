@@ -76,6 +76,14 @@ public sealed class PlanningGift
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
     public Guid? GuestId { get; private set; }
+    public Guid? SourceGuestId { get; private set; }
+    public Guid? SourceParticipantId { get; private set; }
+    public void RetireRecipient(string name)
+    {
+        SourceGuestId ??= GuestId; SourceParticipantId ??= ParticipantId;
+        if (string.IsNullOrWhiteSpace(GiverName)) GiverName = name;
+        GuestId = null; ParticipantId = null;
+    }
     public string GiverName { get; private set; } = "";
     /// <summary>Who of the invitation gave it (the main guest or a companion); null = the invitation as a whole.</summary>
     public Guid? ParticipantId { get; private set; }
@@ -139,7 +147,7 @@ public sealed class PlanningGift
         : throw new ArgumentOutOfRangeException(nameof(amount));
 
     /// <summary>Each bank transaction using a reusable invitation QR creates its own received gift.</summary>
-    public static PlanningGift FromInvitationQr(Guid weddingId, Guid guestId, string giverName, Guid accountId,
+    public static PlanningGift FromInvitationQr(Guid weddingId, Guid? guestId, string giverName, Guid accountId,
         string transferCode, long amount, DateTimeOffset paidAt, DateTimeOffset now) => amount > 0 && transferCode.StartsWith("MG", StringComparison.Ordinal)
         ? new() {
             Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, GiverName = giverName, AccountId = accountId,

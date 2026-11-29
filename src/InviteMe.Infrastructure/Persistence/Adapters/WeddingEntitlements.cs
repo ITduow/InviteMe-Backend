@@ -102,7 +102,7 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
             PlanQuota.SmsInvites => await DeliveryUsage(weddingId, "SMS", ct),
             // One manual "send reminders" action queues all its reminders with the same creation time.
             PlanQuota.ReminderRounds => await db.Set<PlanningRsvpReminder>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId && x.Kind == PlanningRsvpReminder.Manual)
-                .Select(x => x.CreatedAt).Distinct().CountAsync(ct),
+                .Select(x => x.CreatedAt).Union(db.Set<InviteMe.Domain.Weddings.RetainedReminderRound>().Where(x => x.WeddingId == weddingId).Select(x => x.CreatedAt)).Distinct().CountAsync(ct),
             PlanQuota.CoHosts => await db.WeddingMembers.CountAsync(x => x.WeddingId == weddingId && x.Status == "ACTIVE" && x.MemberRole == "CO_HOST", ct)
                 + await db.CoHostInvitations.CountAsync(x => x.WeddingId == weddingId && (x.Status == "PENDING" || x.Status == "SENT") && x.RevokedAt == null && x.ExpiresAt > now, ct),
             PlanQuota.SeatingTables => await db.Set<PlanningTable>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == weddingId, ct),

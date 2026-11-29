@@ -58,6 +58,8 @@ internal static class ApiExtensions
         services.AddExceptionHandler<ApiExceptionHandler>();
         services.AddSignalR(options => options.EnableDetailedErrors = false);
         services.AddSingleton<BuilderPresenceRegistry>();
+        services.AddSingleton<ReceptionRealtimeRegistry>();
+        services.AddScoped<InviteMe.Application.Features.Weddings.Receptions.IReceptionLifecyclePublisher, ReceptionLifecyclePublisher>();
         services.AddScoped<IPlanningChangePublisher, SignalRPlanningChangePublisher>();
         services.AddHostedService<SeatingDragBroadcaster>();
         services.AddHostedService<SeatingPointerBroadcaster>();

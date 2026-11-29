@@ -8,6 +8,7 @@ internal static class ReceptionManagementEndpoints
     {
         // Keep the incomplete rollout off by default for every deployed client/worker combination.
         var group = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions").RequireAuthorization().WithTags("Receptions");
+        var recovery = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions").RequireAuthorization().WithTags("Receptions");
         group.AddEndpointFilter(async (context, next) => configuration.GetValue<bool>("MultiReception:Enabled")
             ? await next(context)
             : Results.NotFound());
@@ -24,6 +25,15 @@ internal static class ReceptionManagementEndpoints
             await handler.RejectDeletionAsync(weddingId, receptionId, ct);
             return Results.NoContent();
         });
+        recovery.MapGet("/{receptionId:guid}/deletion-operation", async (Guid weddingId, Guid receptionId, ReceptionDeletionHandler handler, CancellationToken ct) => { var operation = await handler.LatestAsync(weddingId, receptionId, ct); return operation is null ? Results.Content("null", "application/json") : Results.Ok(operation); });
+        recovery.MapPost("/{receptionId:guid}/deletion-operations/{operationId:guid}/retry", (Guid weddingId, Guid receptionId, Guid operationId, ReceptionDeletionHandler handler, CancellationToken ct) => handler.RetryScopedAsync(weddingId, receptionId, operationId, ct));
+        group.MapGet("/{receptionId:guid}/deletion-preview", (Guid weddingId, Guid receptionId, ReceptionDeletionHandler handler, CancellationToken ct) => handler.PreviewAsync(weddingId, receptionId, ct));
+        group.MapPost("/{receptionId:guid}/deletions", async (Guid weddingId, Guid receptionId, DeleteReception input,
+            [Microsoft.AspNetCore.Mvc.FromHeader(Name = "Idempotency-Key")] string? key, ReceptionDeletionHandler handler, CancellationToken ct) =>
+            Results.Json(await handler.RequestAsync(weddingId, receptionId, key, input, ct), statusCode: 202));
+        recovery.MapGet("/deletion-operations/{operationId:guid}", (Guid weddingId, Guid operationId, ReceptionDeletionHandler handler, CancellationToken ct) => handler.GetAsync(weddingId, operationId, ct));
+        recovery.MapPost("/deletion-operations/{operationId:guid}/retry", (Guid weddingId, Guid operationId, ReceptionDeletionHandler handler, CancellationToken ct) => handler.RetryAsync(weddingId, operationId, ct));
+        recovery.MapPost("/deletion-operations/{operationId:guid}/reconcile", (Guid weddingId, Guid operationId, ResolveReceptionDispatch input, ReceptionDeletionHandler handler, CancellationToken ct) => handler.ResolveAsync(weddingId, operationId, input, ct));
         return endpoints;
     }
 }

@@ -54,9 +54,42 @@ public sealed class TextbeeDeliveryStore(InviteMeDbContext db, TimeProvider cloc
             await db.SaveInvitationDeliveryAsync(ct); await tx.CommitAsync(ct); return true;
         }
 
-        // A retained provider receipt may outlive its operational job after the future gated purge.
+        var thankYou = await db.ThankYouSendJobs.FromSqlInterpolated($"""
+            SELECT * FROM inviteme.thank_you_send_jobs
+            WHERE channel = 'SMS' AND provider_name = 'TEXTBEE' AND provider_message_id = {smsBatchId} AND recipient = {recipient}
+            FOR UPDATE
+            """).SingleOrDefaultAsync(ct);
+        if (thankYou is not null)
+        {
+            if (!thankYou.ApplyProviderStatus(status, errorCode, providerOccurredAt, sentAt, deliveredAt, clock.GetUtcNow()))
+            { await tx.CommitAsync(ct); return true; }
+            db.AuditLogs.Add(AuditLog.ForEntity(thankYou.WeddingId, "thank_you_send_jobs", thankYou.Id,
+                "THANK_YOU_SMS_PROVIDER_STATUS_UPDATED", null, metadata: System.Text.Json.JsonSerializer.Serialize(new { status, provider = "TEXTBEE" })));
+            await InviteMe.Infrastructure.Persistence.Adapters.ReceptionDispatchPersistence.Result(db, thankYou.Id, "THANK_YOU", null, thankYou.Status,
+                thankYou.ProviderName, thankYou.ProviderMessageId, thankYou.ProviderStatusUpdatedAt, thankYou.ErrorCode, ct);
+            await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return true;
+        }
+
+        // A retained provider receipt may outlive its operational job after the gated Reception purge.
         // Match the provider's stable batch ID AND a recipient digest; never recreate operational data.
         var correlation = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(recipient)));
+        var attempt = await db.Set<InviteMe.Domain.Weddings.ReceptionDispatchReceipt>().FromSqlInterpolated($"""
+            SELECT * FROM inviteme.reception_dispatch_receipts WHERE "ProviderName"='TEXTBEE' AND "ProviderMessageId"={smsBatchId}
+                AND "RecipientCorrelation"={correlation} FOR UPDATE
+            """).SingleOrDefaultAsync(ct);
+        if (attempt is not null)
+        {
+            if (CanApply(attempt.Status, status) && !(providerOccurredAt is { } at && attempt.StatusUpdatedAt is { } previousAt && at < previousAt))
+            {
+                attempt.Status = status; attempt.StatusUpdatedAt = providerOccurredAt ?? clock.GetUtcNow();
+                var current = await db.Set<InviteMe.Domain.Weddings.ReceptionDispatch>().FindAsync([attempt.JobId, attempt.Kind], ct);
+                if (current?.AttemptId == attempt.AttemptId && attempt.Kind == "INVITATION" &&
+                    await db.Set<InviteMe.Domain.Weddings.InvitationDeliveryConsumption>().FindAsync([attempt.JobId], ct) is { } consumption)
+                { consumption.ProviderStatus = status; consumption.ProviderStatusUpdatedAt = attempt.StatusUpdatedAt; }
+                await db.SaveChangesAsync(ct);
+            }
+            await tx.CommitAsync(ct); return true;
+        }
         var evidence = await db.Set<InviteMe.Domain.Weddings.InvitationDeliveryConsumption>().FromSqlInterpolated($"""
             SELECT * FROM inviteme.invitation_delivery_consumption
             WHERE "Channel" = 'SMS' AND "ProviderName" = 'TEXTBEE' AND "ProviderMessageId" = {smsBatchId}
@@ -74,17 +107,7 @@ public sealed class TextbeeDeliveryStore(InviteMeDbContext db, TimeProvider cloc
             await tx.CommitAsync(ct); return true;
         }
 
-        var thankYou = await db.ThankYouSendJobs.FromSqlInterpolated($"""
-            SELECT * FROM inviteme.thank_you_send_jobs
-            WHERE channel = 'SMS' AND provider_name = 'TEXTBEE' AND provider_message_id = {smsBatchId} AND recipient = {recipient}
-            FOR UPDATE
-            """).SingleOrDefaultAsync(ct);
-        if (thankYou is null) { await tx.CommitAsync(ct); return false; }
-        if (!thankYou.ApplyProviderStatus(status, errorCode, providerOccurredAt, sentAt, deliveredAt, clock.GetUtcNow()))
-        { await tx.CommitAsync(ct); return true; }
-        db.AuditLogs.Add(AuditLog.ForEntity(thankYou.WeddingId, "thank_you_send_jobs", thankYou.Id,
-            "THANK_YOU_SMS_PROVIDER_STATUS_UPDATED", null, metadata: System.Text.Json.JsonSerializer.Serialize(new { status, provider = "TEXTBEE" })));
-        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return true;
+        await tx.CommitAsync(ct); return false;
     }
 
     public async Task<bool> IsAwaitingReceiptAsync(string recipient, CancellationToken ct) =>

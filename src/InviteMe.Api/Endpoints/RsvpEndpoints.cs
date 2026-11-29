@@ -48,6 +48,7 @@ internal static class RsvpEndpoints
         var scoped = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}")
             .RequireAuthorization().WithTags("Reception RSVP").AddEndpointFilter<ReceptionScopeFilter>();
         MapHostRoutes(scoped, "Reception");
+        scoped.MapRsvpReminders(endpoints.ServiceProvider.GetRequiredService<IWebHostEnvironment>().IsDevelopment(), "Reception");
         return endpoints;
     }
 

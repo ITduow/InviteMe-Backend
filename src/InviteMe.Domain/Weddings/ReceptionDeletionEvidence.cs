@@ -1,6 +1,6 @@
 namespace InviteMe.Domain.Weddings;
 
-// Phase 1 persistence scaffolding only: no dispatcher, purge handler or public deletion API exists yet.
+// Durable owner-confirmed Reception deletion and historical evidence.
 public sealed class ReceptionDeletionOperation
 {
     public Guid Id { get; set; }
@@ -48,6 +48,7 @@ public sealed class InvitationDeliveryConsumption
 
 public sealed class RevokedInvitationToken
 {
+    public static string Digest(string token) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(token.ToLowerInvariant())));
     public string TokenDigest { get; set; } = ""; // No usable raw token retained.
     public Guid SourceReceptionId { get; set; }
     public DateTimeOffset RevokedAt { get; set; }

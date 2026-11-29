@@ -11,6 +11,7 @@ public sealed record SeatingDragSnapshot(Guid WeddingId, long Revision, IReadOnl
 
 public interface ISeatingDragLeaseService
 {
+    void FenceReception(Guid weddingId, Guid receptionId);
     SeatingDragLease Acquire(Guid weddingId, Guid userId, string connectionId, string displayName, IReadOnlyList<Guid> placeIds, Guid? receptionId = null);
     SeatingDragLease Renew(Guid weddingId, Guid token, Guid userId, string connectionId, Guid? receptionId = null);
     SeatingDragLease RequireOwned(Guid weddingId, Guid token, Guid userId, string connectionId, Guid? receptionId = null);

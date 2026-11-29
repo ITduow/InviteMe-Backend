@@ -17,6 +17,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
     // the reception lookup does not depend on the invitation being published.
     public async Task<GuestAccessTarget?> FindAsync(string token, Guid? weddingId, CancellationToken ct)
     {
+        if (await PublicTokenPersistence.Retired(db, token, ct)) return null;
         var row = await (from g in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
             join w in db.Weddings on g.WeddingId equals w.Id
             join owner in db.Users on w.OwnerUserId equals owner.Id
@@ -24,7 +25,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                 (w.Status == "DRAFT" || w.Status == "PUBLISHED") && (weddingId == null || g.WeddingId == weddingId)
             select new { g.Id, g.WeddingId, g.RecipientName, g.Honorific, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") }).SingleOrDefaultAsync(ct);
         if (row is null) return null;
-        if (db.CurrentReceptionId is { } selected && selected != row.ReceptionId) return null;
+        if ((weddingId.HasValue || db.CurrentReceptionId.HasValue) && db.CurrentReceptionId != row.ReceptionId) return null;
         if (row.ReceptionId is { } receptionId)
         {
             if (db.ReceptionContext is not { Enabled: true } scope || !await db.Set<WeddingReception>().AnyAsync(r =>
@@ -72,8 +73,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
 
     public async Task<ReceptionPolicyDto> CheckInPolicyAsync(Guid weddingId, CancellationToken ct)
     {
-        var settings = await db.Set<PlanningRsvpSettings>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
-        return new(settings?.RsvpCheckInPolicy ?? PlanningRsvpSettings.CheckInRequired, settings?.AllowWalkIns ?? false);
+        return await ReceptionPolicyPersistence.Read(db, weddingId, ct);
     }
 
     public async Task<SeatingPublicationDto> PublicationAsync(Guid weddingId, CancellationToken ct) =>

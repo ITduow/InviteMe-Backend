@@ -77,13 +77,22 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         ApplyReceptionOwnership();
+        var retired = CandidateTokenDigests();
+        if (retired.Length > 0 && Set<RevokedInvitationToken>().Any(t => retired.Contains(t.TokenDigest))) throw RetiredTokenError();
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
-    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         ApplyReceptionOwnership();
-        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        var retired = CandidateTokenDigests();
+        if (retired.Length > 0 && await Set<RevokedInvitationToken>().AnyAsync(t => retired.Contains(t.TokenDigest), cancellationToken)) throw RetiredTokenError();
+        return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
+    private string[] CandidateTokenDigests() => ChangeTracker.Entries<PlanningGuest>()
+        .Where(e => e.Entity.InvitationToken != null && (e.State == EntityState.Added || e.Property(x => x.InvitationToken).IsModified))
+        .Select(e => RevokedInvitationToken.Digest(e.Entity.InvitationToken!)).Distinct().ToArray();
+    private static InviteMe.Application.Common.Errors.ApplicationProblemException RetiredTokenError() => new(
+        InviteMe.Application.Common.Errors.ProblemKind.Conflict, "INVITATION_TOKEN_RETIRED", "A permanently retired invitation token cannot be reused.");
     private void ApplyReceptionOwnership()
     {
         // Raw isolated migration tests deliberately construct an options-only context to test DB constraints.
@@ -116,6 +125,8 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
                 entry.Properties.Any(p => p.IsModified && !deliveryFields.Contains(p.Metadata.Name)))
                 throw new InvalidOperationException("Only delivery state updates may cross reception scopes.");
             if (entry.Property("ReceptionId").CurrentValue is not Guid receptionId) continue;
+            if (job.Status == "SENDING" && job.LeaseId is { } leaseId)
+                await Adapters.ReceptionDispatchPersistence.Start(this, job.WeddingId, receptionId, job.Id, "INVITATION", leaseId, DateTimeOffset.UtcNow, ct, job.Recipient, job.ProviderName);
             var evidence = await Set<InvitationDeliveryConsumption>().FindAsync([job.Id], ct);
             if (evidence is null)
             {
@@ -126,6 +137,8 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
             }
             evidence.ProviderName = job.ProviderName; evidence.ProviderMessageId = job.ProviderMessageId;
             evidence.ProviderStatus = job.Status; evidence.ProviderStatusUpdatedAt = job.ProviderStatusUpdatedAt;
+            await Adapters.ReceptionDispatchPersistence.Result(this, job.Id, "INVITATION", null, job.Status, job.ProviderName, job.ProviderMessageId,
+                job.ProviderStatusUpdatedAt, job.LastErrorCode, ct);
         }
         return await base.SaveChangesAsync(true, ct);
     }

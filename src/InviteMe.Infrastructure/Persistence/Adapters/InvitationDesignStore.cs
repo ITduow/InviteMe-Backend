@@ -118,6 +118,7 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
         .AnyAsync(x => x.WeddingId == id && x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED && x.InvitationPublishedSnapshotJson != null, ct);
     public async Task<PublicInvitationDto?> FindPublicAsync(string token, CancellationToken ct)
     {
+        if (await PublicTokenPersistence.Retired(db, token, ct)) return null;
         if (await FindReceptionPublicAsync(token, ct) is { } scoped) return scoped;
         // Keep the legacy NULL-reception token path unchanged.
         var row = await (from guest in db.Set<PlanningGuest>().AsNoTracking()
