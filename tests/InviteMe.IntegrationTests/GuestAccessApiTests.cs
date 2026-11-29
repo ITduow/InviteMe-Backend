@@ -116,7 +116,8 @@ public sealed class GuestAccessApiTests
         var group = Assert.Single(scopes["SEATING_EDIT"].GetProperty("groups").EnumerateArray());
         Assert.Equal((guest.Group!.Value.ToString(), "Họ hàng"), (group.GetProperty("group").GetString(), group.GetProperty("name").GetString()));
         var ownerScopes = (await Read<JsonElement>(await owner.GetAsync($"/api/weddings/{wedding.Id}/access"))).GetProperty("scopes").EnumerateArray().ToList();
-        Assert.Equal(13, ownerScopes.Count); // every wedding permission, GIFT_RECORD included
+        Assert.Equal(14, ownerScopes.Count); // Includes the existing WALK_IN_MANAGE permission.
+        Assert.Contains(ownerScopes, x => x.GetProperty("permission").GetString() == "WALK_IN_MANAGE");
         Assert.All(ownerScopes, x => Assert.True(x.GetProperty("weddingWide").GetBoolean()));
     });
 
