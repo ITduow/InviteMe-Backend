@@ -17,6 +17,7 @@ using InviteMe.Application.Ports.AI;
 using InviteMe.Application.Ports.Authentication;
 using InviteMe.Application.Features.Weddings.Setup;
 using InviteMe.Application.Features.Weddings.Receptions;
+using InviteMe.Application.Features.Weddings.Website;
 using InviteMe.Domain.Billing;
 using InviteMe.Domain.Guests;
 using InviteMe.Domain.Invitations;
@@ -106,6 +107,61 @@ public sealed class PlanApiTests
         // Stored in the row itself, not only the read-side default of a missing field.
         Assert.Equal(new[] { "1", "2", "3" }, await db.Database.SqlQueryRaw<string>(
             "SELECT limits_json->>'receptions' AS \"Value\" FROM inviteme.plans WHERE code IN ('FREE','BASIC','PREMIUM') ORDER BY price").ToArrayAsync());
+        Assert.All(plans, p => Assert.True(p.Limits.PremiumTemplates));
+        Assert.Equal(new[] { "true", "true", "true" }, await db.Database.SqlQueryRaw<string>(
+            "SELECT limits_json->>'premiumTemplates' AS \"Value\" FROM inviteme.plans WHERE code IN ('FREE','BASIC','PREMIUM') ORDER BY price").ToArrayAsync());
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task FreePlanCanUseAllWebsiteTemplatesRegardlessOfAccessTier() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        Assert.False(db.Database.HasPendingModelChanges());
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        using var owner = await SignIn(factory, "free-template-owner");
+        var ownerId = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!.Id;
+        var w = await CreateFreeWedding(owner, "free-all-templates");
+
+        // Publish a story template tagged AccessTier = PREMIUM and verify a FREE wedding can save and publish with it.
+        var colors = new StoryThemeColors("#F4DADC", "#FFFAF5", "#805459", "#3A2A2C");
+        var config = new StoryTemplateConfig("royal-free-test", "Royal Test",
+            [new StorySection("hero", "floral"), new StorySection("rsvp", "default")],
+            new StoryTheme(colors, "Georgia", "Georgia"),
+            [new StoryPalette("blush", "Blush", colors)], ["Georgia"], AccessTier: "PREMIUM");
+        var now = DateTimeOffset.UtcNow;
+        var template = StoryTemplate.Create(Guid.NewGuid(), config.Key, config.Name,
+            JsonSerializer.Serialize(config, StoryTemplateContract.Json), ownerId, now);
+        template.Publish(ownerId, now);
+        db.StoryTemplates.Add(template);
+        await db.SaveChangesAsync();
+
+        var doc = JsonSerializer.SerializeToElement(new
+        {
+            kind = "wedding-website",
+            schemaVersion = 4,
+            builderVersion = 2,
+            templateKey = config.Key,
+            templateVersion = 1,
+            navigationMode = "one-page",
+            content = new { groom = new { displayName = "An" }, bride = new { displayName = "Bình" } },
+            appearance = new { paletteId = "blush", fontHeading = "Georgia", fontBody = "Georgia" },
+            pages = new[]
+            {
+                new
+                {
+                    id = "home", slug = "", title = "Ngày vui", isHome = true,
+                    sections = new object[]
+                    {
+                        new { id = "hero", type = "hero", variant = "floral", content = new { title = "Ngày vui của chúng mình" } },
+                        new { id = "rsvp", type = "rsvp", variant = "default", content = new { title = "Xác nhận tham dự" } }
+                    }
+                }
+            }
+        }, StoryTemplateContract.Json);
+
+        var saved = await Read<WebsiteDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/website", new SaveWebsite(0, doc)), HttpStatusCode.OK);
+        var published = await Read<WebsiteDto>(await owner.PostAsJsonAsync($"/api/weddings/{w}/website/publish", new { expectedVersion = saved.Version }), HttpStatusCode.OK);
+        Assert.Equal("PUBLISHED", published.Status);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
