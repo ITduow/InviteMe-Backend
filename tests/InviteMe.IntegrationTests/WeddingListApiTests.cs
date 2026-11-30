@@ -8,6 +8,7 @@ using InviteMe.Application.Features.Weddings.CoHosts;
 using InviteMe.Application.Features.Weddings.Setup;
 using InviteMe.Application.Ports.Authentication;
 using InviteMe.Domain.Guests;
+using InviteMe.Domain.Weddings;
 using InviteMe.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -51,6 +52,13 @@ public sealed class WeddingListApiTests(ApiFactory apiFactory) : IClassFixture<A
             var aprilTen = await Create(owner, "wedding-april-ten", "2027-04-10T10:00:00+07:00",
                 "https://cdn.example.test/weddings/april-ten-cover.webp");
             var aprilThirteen = await Create(owner, "wedding-april-thirteen", "2027-04-13T10:00:00+07:00");
+            var aprilTenSettings = await db.WeddingSettings.SingleAsync(x => x.WeddingId == aprilTen.Id);
+            aprilTenSettings.SetMainEvent(null, null, null);
+            var receptionStart = new DateTimeOffset(2027, 4, 10, 10, 0, 0, TimeSpan.FromHours(7));
+            var reception = WeddingReception.Create(aprilTen.Id, WeddingReceptionType.JOINT, DateTimeOffset.UtcNow);
+            reception.Configure(receptionStart, null, "Asia/Ho_Chi_Minh", null, null, null, null, DateTimeOffset.UtcNow);
+            db.Set<WeddingReception>().Add(reception);
+            await db.SaveChangesAsync();
             foreach (var paid in new[] { aprilTwelve.Id, aprilTen.Id, aprilThirteen.Id }) await PlanApiTests.UseBasicPlan(db, paid); // co-hosts need a paid plan
             var coHostAccount = (await coHost.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
             var guestAccount = (await guestOnly.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
@@ -74,6 +82,7 @@ public sealed class WeddingListApiTests(ApiFactory apiFactory) : IClassFixture<A
             var firstPage = await Read<PagedResult<WeddingSummaryDto>>(await owner.GetAsync("/api/weddings?page=1&pageSize=2&search=&sort=weddingDate"));
             Assert.Equal((3, 1, 2), (firstPage.TotalCount, firstPage.Page, firstPage.PageSize));
             Assert.Equal([aprilTen.Id, aprilTwelve.Id], firstPage.Items.Select(x => x.Id).ToArray());
+            Assert.Equal(new DateOnly(2027, 4, 10), firstPage.Items[0].WeddingDate);
             Assert.Equal(new DateOnly(2027, 4, 12), firstPage.Items[1].WeddingDate);
             Assert.Equal(200, firstPage.Items[0].MaxCapacity);
             Assert.Equal("https://cdn.example.test/weddings/april-ten-cover.webp", firstPage.Items[0].CoverImageUrl);

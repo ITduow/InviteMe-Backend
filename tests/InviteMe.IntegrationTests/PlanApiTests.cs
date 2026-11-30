@@ -153,6 +153,7 @@ public sealed class PlanApiTests
                     sections = new object[]
                     {
                         new { id = "hero", type = "hero", variant = "floral", content = new { title = "Ngày vui của chúng mình" } },
+                        new { id = "countdown", type = "countdown", variant = "classic", content = new { targetDate = (string?)null } },
                         new { id = "rsvp", type = "rsvp", variant = "default", content = new { title = "Xác nhận tham dự" } }
                     }
                 }
@@ -160,8 +161,16 @@ public sealed class PlanApiTests
         }, StoryTemplateContract.Json);
 
         var saved = await Read<WebsiteDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/website", new SaveWebsite(0, doc)), HttpStatusCode.OK);
+        var countdownContent = saved.Document!.Value.GetProperty("pages")[0].GetProperty("sections")[1].GetProperty("content");
+        Assert.False(countdownContent.TryGetProperty("targetDate", out _));
         var published = await Read<WebsiteDto>(await owner.PostAsJsonAsync($"/api/weddings/{w}/website/publish", new { expectedVersion = saved.Version }), HttpStatusCode.OK);
         Assert.Equal("PUBLISHED", published.Status);
+        var snapshotCount = await db.WeddingWebsiteVersions.CountAsync(x => x.WeddingId == w);
+        var publishAuditCount = await db.AuditLogs.CountAsync(x => x.WeddingId == w && x.Action == "WEBSITE_PUBLISHED");
+        var repeated = await Read<WebsiteDto>(await owner.PostAsJsonAsync($"/api/weddings/{w}/website/publish", new { expectedVersion = published.Version }), HttpStatusCode.OK);
+        Assert.Equal(published.Version, repeated.Version);
+        Assert.Equal(snapshotCount, await db.WeddingWebsiteVersions.CountAsync(x => x.WeddingId == w));
+        Assert.Equal(publishAuditCount, await db.AuditLogs.CountAsync(x => x.WeddingId == w && x.Action == "WEBSITE_PUBLISHED"));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
