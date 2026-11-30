@@ -38,7 +38,8 @@ public sealed record RsvpPlaceDto(Guid Id, int Position, string Status, Guid? Pa
 public static class RsvpPlaceStatus
 {
     public const string Pending = "PENDING", Used = "USED", Unused = "UNUSED";
-    public static string Of(bool answered, bool personAttends) => !answered ? Pending : personAttends ? Used : Unused;
+    public static string Of(bool answered, bool personAttends, bool personDeclined = false) =>
+        personDeclined ? Unused : !answered ? Pending : personAttends ? Used : Unused;
 }
 
 /// <summary>A change the guest sent while the RSVP was locked (deadline passed or locked by the couple); it waits for the couple.</summary>

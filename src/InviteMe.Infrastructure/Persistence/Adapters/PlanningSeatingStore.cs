@@ -174,6 +174,12 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                 throw Rule("TABLE_HAS_ASSIGNED_PLACES", "Chuyển các chỗ đang xếp trước khi giảm số ghế.");
             if (input.Action == "DELETE_TABLE")
             {
+                var hasCheckedIn = await (from a in db.Set<PlanningSeatAssignment>()
+                                          join c in db.Set<InviteMe.Domain.CheckIn.PlanningCheckIn>() on a.PlaceId equals c.PlaceId
+                                          where a.TableId == table!.Id
+                                          select a.PlaceId).AnyAsync(ct);
+                if (hasCheckedIn)
+                    throw Rule("TABLE_HAS_CHECKED_IN_GUESTS", "Không thể xóa bàn đang có khách đã check-in. Hãy chuyển khách sang bàn khác trước.");
                 // Remove seats, not guests/places: they return to the unassigned queue.
                 db.RemoveRange(await assigned.ToListAsync(ct));
                 db.Remove(table!);
@@ -197,6 +203,8 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                     throw Rule("SEATING_CROSS_GROUP_MOVE_DENIED", "Không thể xếp khách của nhóm khác vào khu vực này.");
             }
             var old = await db.Set<PlanningSeatAssignment>().Where(x => ids.Contains(x.PlaceId)).ToListAsync(ct);
+            if (table is null && await db.Set<InviteMe.Domain.CheckIn.PlanningCheckIn>().AnyAsync(x => places.Contains(x.PlaceId), ct))
+                throw Rule("SEAT_CHECKED_IN_UNASSIGN_DENIED", "Không thể gỡ khách đã check-in ra khỏi sơ đồ bàn. Hãy chuyển sang bàn khác hoặc hủy check-in trước.");
             var free = new List<int>();
             if (table is not null)
             {

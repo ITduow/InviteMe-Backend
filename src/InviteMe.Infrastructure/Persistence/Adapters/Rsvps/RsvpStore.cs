@@ -168,8 +168,22 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         // 3-4. How many people come ("đăng ký bao nhiêu tính bấy nhiêu"), and who is who.
         var participants = await db.Set<PlanningParticipant>().Where(x => x.GuestId == guest.Id).ToListAsync(ct);
         var places = await db.Set<PlanningPlace>().Where(x => x.GuestId == guest.Id).OrderBy(x => x.Position).ToListAsync(ct);
+        var checkedInPlaceIds = await db.Set<InviteMe.Domain.CheckIn.PlanningCheckIn>().AsNoTracking()
+            .Where(x => x.GuestId == guest.Id).Select(x => x.PlaceId).ToHashSetAsync(ct);
         var (confirm, maybe) = Headcount(input);
-        var plan = await PlanPeople(guest, participants, places, input.Decision, confirm, ct);
+        var plan = await PlanPeople(guest, participants, places, input.Decision, confirm, checkedInPlaceIds, ct);
+        if (checkedInPlaceIds.Count > 0)
+        {
+            var allPeople = participants.Concat(plan.NewPeople).ToDictionary(p => p.Id);
+            var dropsCheckedIn = input.Decision != PlanningRsvp.Attending
+                || confirm < checkedInPlaceIds.Count
+                || places.Any(pl => checkedInPlaceIds.Contains(pl.Id) && pl.ParticipantId is { } pid
+                    && allPeople.TryGetValue(pid, out var person) && plan.Targets[person] != Attending);
+            if (dropsCheckedIn)
+                throw Rule("RSVP_ALREADY_CHECKED_IN", actor is null
+                    ? "Bạn đã check-in tại buổi tiệc nên không thể hủy hoặc giảm số người thấp hơn số người đã vào cổng. Vui lòng liên hệ cô dâu chú rể hoặc bàn lễ tân để được hỗ trợ."
+                    : "Không thể hủy hoặc giảm số người thấp hơn số suất đã check-in. Hãy hủy check-in tại quầy lễ tân trước.");
+        }
         // A host entering an ATTENDING answer has seen its number of people: no over-threshold warning for it.
         var hostAccepts = actor is not null && input.Decision == PlanningRsvp.Attending;
 
@@ -259,7 +273,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     // Missing companions are created with an automatic name; extra ones simply stop attending (never deleted).
     // Every confirmed person holds a reserved place: their own, else an empty one of the invitation, else a new one.
     private async Task<PeoplePlan> PlanPeople(PlanningGuest guest, List<PlanningParticipant> participants, List<PlanningPlace> places,
-        string decision, int confirm, CancellationToken ct)
+        string decision, int confirm, HashSet<Guid> checkedInPlaceIds, CancellationToken ct)
     {
         var seatedPlaces = await (from seat in db.Set<PlanningSeatAssignment>() join place in db.Set<PlanningPlace>() on seat.PlaceId equals place.Id
                                   where place.GuestId == guest.Id select place.Id).ToListAsync(ct);
@@ -272,6 +286,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             newPeople.Add(new PlanningParticipant { Id = Guid.NewGuid(), GuestId = guest.Id, Role = Companion, FullName = CompanionName(++companions, guest.RecipientName) });
         var ordered = participants.Concat(newPeople)
             .OrderBy(p => p.Role == Primary ? 0 : 1)
+            .ThenBy(p => placeOf.TryGetValue(p.Id, out var place) && checkedInPlaceIds.Contains(place.Id) ? 0 : 1)
             .ThenBy(p => p.AttendanceStatus == Attending ? 0 : 1)
             .ThenBy(p => placeOf.TryGetValue(p.Id, out var place) && seatedPlaces.Contains(place.Id) ? 0 : 1)
             .ThenBy(p => placeOf.TryGetValue(p.Id, out var place) ? place.Position : int.MaxValue)
@@ -290,8 +305,13 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     // Usage of each place for an answer: USED when its person attends; PENDING without a firm answer (none / MAYBE); else UNUSED.
     private static Dictionary<Guid, string> PlaceStatuses(IEnumerable<PlanningPlace> places, List<PlanningParticipant> people, string? answer,
         Func<PlanningParticipant, string> attendance) =>
-        places.ToDictionary(x => x.Id, x => RsvpPlaceStatus.Of(answer is not null && answer != PlanningRsvp.Maybe,
-            people.FirstOrDefault(p => p.Id == x.ParticipantId) is { } person && attendance(person) == Attending));
+        places.ToDictionary(x => x.Id, x =>
+        {
+            var person = people.FirstOrDefault(p => p.Id == x.ParticipantId);
+            return RsvpPlaceStatus.Of(answer is not null && answer != PlanningRsvp.Maybe,
+                person is not null && attendance(person) == Attending,
+                person is not null && attendance(person) == Declined);
+        });
 
     // Seated places that stop being used KEEP their seat: RSVP never moves or removes guests from tables (committee Q8 / F3-E2).
     // They are flagged for the couple (red in seating), who may clear the seat themselves.
@@ -435,8 +455,9 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var nextWalkIns = input.AllowWalkIns ?? oldWalkIns;
         if ((oldPolicy != nextPolicy || oldWalkIns != nextWalkIns) &&
             (await db.Set<PlanningCheckIn>().AnyAsync(x => x.WeddingId == weddingId, ct) ||
-             await db.AuditLogs.AnyAsync(x => x.WeddingId == weddingId && x.EntityType == "planning_check_ins" &&
-                 x.Action == "GUEST_CHECKED_IN", ct)))
+             await db.AuditLogs.AnyAsync(x => x.WeddingId == weddingId &&
+                 ((x.EntityType == "planning_check_ins" && x.Action == "GUEST_CHECKED_IN") ||
+                  (x.EntityType == "planning_guests" && (x.Action == "GUEST_WALK_IN" || x.Action == "INVITED_COMPANIONS_ADDED"))), ct)))
             throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
         settings.Update(input.PlusOneLimit, nextPolicy, nextWalkIns);
         if (oldPolicy != nextPolicy || oldWalkIns != nextWalkIns)
@@ -485,7 +506,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             rsvp is null ? null : RsvpMessages.ThankYou(status, deadline),
             pending is not null ? RsvpMessages.Locked : over ? RsvpMessages.OverLimit(threshold) : null, rsvp?.Note, dietary,
             places.Select(x => new RsvpPlaceDto(x.Id, x.Position, RsvpPlaceStatus.Of(answered,
-                people.Any(p => p.Id == x.ParticipantId && p.AttendanceStatus == Attending)), x.ParticipantId)).ToList(),
+                people.Any(p => p.Id == x.ParticipantId && p.AttendanceStatus == Attending),
+                people.Any(p => p.Id == x.ParticipantId && p.AttendanceStatus == Declined)), x.ParticipantId)).ToList(),
             ordered.Select(p => new RsvpParticipantDto(p.Id, p.FullName, p.Role, p.AttendanceStatus)).ToList(),
             locked, deadline, pending is null ? null : ToDto(pending, guest.RecipientName), rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId);
     }
@@ -564,13 +586,9 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             participants = participants.OrderBy(p => p.Id).Select(p => new { id = p.Id, role = p.Role, attendanceStatus = p.AttendanceStatus })
         }, SnapshotJson);
 
-    // People coming (ATTENDING), optionally only in some groups. Walk-ins added at the counter (Cohost04) are planning
-    // participants with ATTENDING, so they are already counted here.
-    private async Task<long> Occupied(Guid weddingId, CancellationToken ct, PlanningGroupKind[]? groups = null) =>
-        await (from p in db.Set<PlanningParticipant>() join g in db.Set<PlanningGuest>() on p.GuestId equals g.Id
-               where g.WeddingId == weddingId && g.ArchivedAt == null && p.AttendanceStatus == Attending
-                     && (groups == null || g.Group.HasValue && groups.Contains(g.Group.Value))
-               select p).LongCountAsync(ct);
+    // People coming (ATTENDING) plus any un-RSVPed/MAYBE places already checked in under OPTIONAL, optionally scoped by group.
+    private Task<long> Occupied(Guid weddingId, CancellationToken ct, PlanningGroupKind[]? groups = null) =>
+        ReceptionGuestPersistence.CommittedCountAsync(db, weddingId, ct, groups);
 
     private async Task<Wedding> LockWedding(Guid weddingId, CancellationToken ct)
     {
