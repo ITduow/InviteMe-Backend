@@ -15,6 +15,41 @@ public sealed class WeddingSetupApiTests(ApiFactory apiFactory) : IClassFixture<
 {
     private const string Password = "Test-only-Pass123!";
 
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task SimplifiedSetupAllowsOmittedOperationalFieldsAndPreservesLegacyValues() => WithApi(async (db, factory, owner, ownerId) =>
+    {
+        var input = Input("simplified-setup");
+        var body = new { input.Name, input.Slug, input.EventDateTime, input.VenueName, input.VenueAddress, input.CoverImageUrl };
+        var response = await owner.PostAsJsonAsync("/api/weddings", body);
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var fresh = (await response.Content.ReadFromJsonAsync<WeddingSetupDto>())!;
+        Assert.Null(fresh.Capacity);
+        Assert.Null(fresh.RsvpDeadline);
+
+        var legacyResponse = await Create(owner, Input("legacy-preserved"));
+        var legacy = (await legacyResponse.Content.ReadFromJsonAsync<WeddingSetupDto>())!;
+        var settings = await db.WeddingSettings.SingleAsync(x => x.WeddingId == legacy.Id);
+        settings.SaveWebsiteDraft("""{"title":"Preserved Story","sections":[]}""");
+        settings.PublishWebsite();
+        await db.SaveChangesAsync();
+        var before = await db.WeddingSettings.AsNoTracking().SingleAsync(x => x.WeddingId == legacy.Id);
+        var update = await owner.PutAsJsonAsync($"/api/weddings/{legacy.Id}", new {
+            Name = "Updated workspace", legacy.Slug, legacy.EventDateTime, legacy.VenueName,
+            legacy.VenueAddress, legacy.CoverImageUrl, ExpectedVersion = legacy.Version
+        });
+        Assert.Equal(HttpStatusCode.OK, update.StatusCode);
+        var saved = (await update.Content.ReadFromJsonAsync<WeddingSetupDto>())!;
+        Assert.Equal(legacy.Capacity, saved.Capacity);
+        Assert.Equal(legacy.RsvpDeadline, saved.RsvpDeadline);
+        var after = await db.WeddingSettings.AsNoTracking().SingleAsync(x => x.WeddingId == legacy.Id);
+        Assert.Equal(before.MainEventAt, after.MainEventAt);
+        Assert.Equal(before.Timezone, after.Timezone);
+        Assert.Equal(before.VenueName, after.VenueName);
+        Assert.Equal(before.VenueAddress, after.VenueAddress);
+        Assert.Equal(before.WebsiteDraftJson, after.WebsiteDraftJson);
+        Assert.Equal(before.WebsitePublishedJson, after.WebsitePublishedJson);
+    });
+
     [Fact]
     public async Task AnonymousCreateIsUnauthorizedAndOpenApiContainsWeddingSetupContracts()
     {

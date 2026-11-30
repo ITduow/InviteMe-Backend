@@ -21,9 +21,9 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
         if (await db.Weddings.AnyAsync(x => x.Slug.ToLower() == normalizedSlug, ct) || await SlugReleasedByAnotherWedding(normalizedSlug, null, ct))
             throw SlugConflict();
 
-        var wedding = Wedding.Create(ownerId, input.Name!.Trim(), normalizedSlug, input.Capacity!.Value, NormalizeCover(input.CoverImageUrl));
+        var wedding = Wedding.Create(ownerId, input.Name!.Trim(), normalizedSlug, input.Capacity, NormalizeCover(input.CoverImageUrl));
         var settings = WeddingSettings.Create(wedding.Id);
-        settings.SetRsvpDeadline(input.RsvpDeadline);
+        if (input.RsvpDeadline is { } deadline) settings.SetRsvpDeadline(deadline);
         settings.SetMainEvent(input.EventDateTime, input.VenueName, input.VenueAddress);
         db.Weddings.Add(wedding);
         db.WeddingSettings.Add(settings);
@@ -78,9 +78,9 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
                 history.Add(new(oldSlug.ToLowerInvariant(), DateTimeOffset.UtcNow));
             settings.SetPreviousSlugsJson(JsonSerializer.Serialize(history, AuditJson));
         }
-        wedding.UpdateSetup(input.Name!.Trim(), normalizedSlug, input.Capacity!.Value, NormalizeCover(input.CoverImageUrl));
+        wedding.UpdateSetup(input.Name!.Trim(), normalizedSlug, input.Capacity ?? wedding.MaxCapacity, NormalizeCover(input.CoverImageUrl));
         settings.SetMainEvent(input.EventDateTime, input.VenueName, input.VenueAddress);
-        settings.SetRsvpDeadline(input.RsvpDeadline);
+        if (input.RsvpDeadline is { } deadline) settings.SetRsvpDeadline(deadline);
 
         var actorId = wedding.OwnerUserId;
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "weddings", weddingId, "WEDDING_UPDATED", actorId,

@@ -32,6 +32,13 @@ public sealed class WeddingSetupTests
         result.ShouldNotHaveAnyValidationErrors();
     }
 
+    [Fact]
+    public void AllowsOmittedWeddingCapacityAndRsvpDeadline()
+    {
+        new CreateWeddingInputValidator().TestValidate(ValidInput with { Capacity = null, RsvpDeadline = null })
+            .ShouldNotHaveAnyValidationErrors();
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("   ")]

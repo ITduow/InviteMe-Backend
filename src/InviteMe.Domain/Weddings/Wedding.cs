@@ -14,13 +14,13 @@ public sealed class Wedding
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
 
-    public static Wedding Create(Guid ownerId, string title, string slug, int capacity, string? coverImageUrl) => new()
+    public static Wedding Create(Guid ownerId, string title, string slug, int? capacity, string? coverImageUrl) => new()
     { Id = Guid.NewGuid(), OwnerUserId = ownerId, Title = title.Trim(), Slug = slug, MaxCapacity = capacity, CoverImageUrl = coverImageUrl };
     public static Wedding Create(Guid ownerId, string title, string slug, int? capacity) => new()
     { Id = Guid.NewGuid(), OwnerUserId = ownerId, Title = title.Trim(), Slug = slug, MaxCapacity = capacity };
     public bool CanEdit => Status is "DRAFT" or "PUBLISHED";
     public static bool CanSetCapacity(int? capacity, long confirmed) => confirmed == 0 || capacity is not null && capacity >= confirmed;
-    public void UpdateSetup(string title, string slug, int capacity, string? coverImageUrl)
+    public void UpdateSetup(string title, string slug, int? capacity, string? coverImageUrl)
     {
         if (!CanEdit) throw new InvalidOperationException("Wedding is closed.");
         Title = title.Trim(); Slug = slug; MaxCapacity = capacity; CoverImageUrl = coverImageUrl; Version++;
