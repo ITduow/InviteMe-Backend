@@ -68,4 +68,28 @@ public sealed class WebsiteScheduleTests
         Assert.Null(sections[1]!["content"]!["targetEventId"]);
         Assert.Equal(start.ToString("O"), sections[1]!["content"]!["targetDate"]!.GetValue<string>());
     }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("2026-12-01T10:00:00+07:00")]
+    public void ReceptionCountdownSurvivesDetachingLegacySetupBinding(string? legacyMainEventAt)
+    {
+        var receptionId = Guid.NewGuid();
+        var receptionStart = DateTimeOffset.Parse("2027-12-12T18:30:00+07:00");
+        var document = JsonNode.Parse("""
+            {"schemaVersion":4,"pages":[{"sections":[{"type":"countdown","content":{"targetEventId":"manual","targetDate":"2025-01-01T00:00:00Z"},"bindings":[{"target":"countdown.targetDate","source":"wedding.mainEventAt","mode":"dynamic"}]}]}]}
+            """)!.AsObject();
+        document["pages"]![0]!["sections"]![0]!["content"]!["targetEventId"] = $"reception:{receptionId}";
+        DateTimeOffset? mainEventAt = legacyMainEventAt is null ? null : DateTimeOffset.Parse(legacyMainEventAt);
+        var receptionEvent = new WeddingEventDto($"reception:{receptionId}", "Tiệc chung", null, receptionStart, null,
+            "Asia/Ho_Chi_Minh", null, null, null, 100, "JOINT");
+
+        var setup = new WebsiteBindingData(null, mainEventAt, "Asia/Ho_Chi_Minh", null, null);
+        StoryBuilderV4Contract.ResolveEventReferences(document, [receptionEvent]);
+        StoryBuilderV4Contract.DetachSetupSchedule(document, setup);
+
+        var countdown = document["pages"]![0]!["sections"]![0]!;
+        Assert.Equal(receptionStart.ToString("O"), countdown["content"]!["targetDate"]!.GetValue<string>());
+        Assert.Equal("manual", countdown["bindings"]![0]!["mode"]!.GetValue<string>());
+    }
 }

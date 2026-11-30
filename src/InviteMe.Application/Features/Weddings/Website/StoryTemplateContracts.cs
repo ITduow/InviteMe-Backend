@@ -83,7 +83,7 @@ public static class StoryTemplateContract
         var fields = section.Type switch
         {
             "hero" => new[] { "title", "eyebrow", "subtitle", "ctaLabel", "overlayStrength" },
-            "countdown" => new[] { "title", "intro", "showSeconds", "completedMessage" },
+            "countdown" => new[] { "title", "intro", "showSeconds", "completedMessage", "defaultEventTarget" },
             "rsvp" => new[] { "title", "intro", "submitLabel" },
             "wishes" => new[] { "title", "intro", "displayLimit", "allowLikes", "allowComments" },
             "couple" or "loveStory" or "events" or "weddingParty" or "gallery" or "gift" => new[] { "title", "intro" },
@@ -93,7 +93,7 @@ public static class StoryTemplateContract
             OptionalText(content, "intro", section.Type == "couple" ? 1000 : 500) &&
             OptionalText(content, "eyebrow", 120) && OptionalText(content, "subtitle", 500) &&
             OptionalText(content, "submitLabel", 60) && OptionalText(content, "ctaLabel", 60) &&
-            OptionalText(content, "completedMessage", 200) &&
+            OptionalText(content, "completedMessage", 200) && OptionalChoice(content, "defaultEventTarget", "joint-first", "next-upcoming", "couple-chooses") &&
             OptionalChoice(content, "overlayStrength", "none", "soft", "strong") &&
             OptionalBoolean(content, "showSeconds") && OptionalBoolean(content, "allowLikes") &&
             OptionalBoolean(content, "allowComments") && OptionalIntegerChoice(content, "displayLimit", 0, 3, 6, 9, 12);

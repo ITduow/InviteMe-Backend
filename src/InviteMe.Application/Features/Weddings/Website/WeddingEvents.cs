@@ -8,7 +8,8 @@ using InviteMe.Domain.Weddings;
 namespace InviteMe.Application.Features.Weddings.Website;
 
 public sealed record WeddingEventDto(string Id, string Title, string? Description, DateTimeOffset? StartsAt,
-    DateTimeOffset? EndsAt, string TimeZoneId, string? VenueName, string? Address, string? MapUrl, int SortOrder);
+    DateTimeOffset? EndsAt, string TimeZoneId, string? VenueName, string? Address, string? MapUrl, int SortOrder,
+    string? ReceptionType = null);
 public sealed record SaveWeddingEvent(string Title, string? Description, DateTimeOffset? StartsAt,
     DateTimeOffset? EndsAt, string? TimeZoneId, string? VenueName, string? Address, string? MapUrl, int SortOrder);
 

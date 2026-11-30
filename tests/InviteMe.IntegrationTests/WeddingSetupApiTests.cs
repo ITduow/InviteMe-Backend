@@ -52,6 +52,23 @@ public sealed class WeddingSetupApiTests(ApiFactory apiFactory) : IClassFixture<
         Assert.Equal(before.WebsitePublishedJson, after.WebsitePublishedJson);
     });
 
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task RejectsRsvpDeadlineAfterStoredEventWhenUpdateOmitsEventDate() => WithApi(async (_, _, owner, _) =>
+    {
+        var created = await Read<WeddingSetupDto>(await Create(owner, Input("rsvp-deadline-stored-date")));
+        var update = new
+        {
+            created.Name,
+            created.Slug,
+            created.CoverImageUrl,
+            RsvpDeadline = created.EventDateTime!.Value.AddSeconds(1),
+            ExpectedVersion = created.Version
+        };
+
+        await ExpectProblem(HttpStatusCode.BadRequest, "RSVP_DEADLINE_AFTER_WEDDING",
+            await owner.PutAsJsonAsync($"/api/weddings/{created.Id}", update));
+    });
+
     [Fact]
     public async Task AnonymousCreateIsUnauthorizedAndOpenApiContainsWeddingSetupContracts()
     {
