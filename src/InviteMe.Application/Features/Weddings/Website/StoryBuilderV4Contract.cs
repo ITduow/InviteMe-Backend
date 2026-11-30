@@ -547,14 +547,26 @@ public static class StoryBuilderV4Contract
         OptionalHttps(value, "facebook") && OptionalHttps(value, "instagram");
 
     private static bool OptionalDate(JsonElement obj, string name) => !Field(obj, name, out var value) ||
-        value.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(value.GetString(), out _) && Regex.IsMatch(value.GetString()!, @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?(Z|[+-]\d{2}:\d{2})$");
+        value.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(value.GetString(), out _) &&
+        Regex.IsMatch(value.GetString()!, @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:\d{2})$");
     private static bool OptionalHttps(JsonElement obj, string name) => !Field(obj, name, out var value) ||
         value.ValueKind == JsonValueKind.String && (string.IsNullOrEmpty(value.GetString()) || Uri.TryCreate(value.GetString(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(uri.UserInfo));
     private static bool OptionalImage(JsonElement obj, string name) => !Field(obj, name, out var value) ||
         value.ValueKind == JsonValueKind.String && IsAllowedImage(value.GetString());
-    private static bool IsAllowedImage(string? value) => string.IsNullOrEmpty(value) || value.StartsWith("/media/", StringComparison.Ordinal) &&
-        !value.Contains("..", StringComparison.Ordinal) && !value.Contains('?', StringComparison.Ordinal) && !value.Contains('#', StringComparison.Ordinal) ||
+    private static bool IsAllowedImage(string? value) => string.IsNullOrEmpty(value) || IsMediaReference(value) ||
         value is not null && WeddingStoryDocumentValidator.IsSharedAsset(value);
+    private static bool IsMediaReference(string value)
+    {
+        if (value.StartsWith("/media/", StringComparison.Ordinal))
+            return IsSafeMediaPath(value);
+        if (!Uri.TryCreate(value, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+            return false;
+        return IsSafeMediaPath(uri.AbsolutePath);
+    }
+    private static bool IsSafeMediaPath(string path) =>
+        path.StartsWith("/media/", StringComparison.Ordinal) &&
+        !path.Contains("..", StringComparison.Ordinal) && !path.Contains('?') && !path.Contains('#') && !path.Contains('\\');
     private static bool ValidSlug(string slug) => slug.Length is >= 1 and <= 100 && Slug.IsMatch(slug) && !ReservedSlugs.Contains(slug);
     private static bool IsVisibleSection(JsonElement section) => !Field(section, "visible", out var value) || value.ValueKind == JsonValueKind.True;
     private static bool IsVisible(JsonElement item) => !Field(item, "visible", out var value) || value.ValueKind == JsonValueKind.True;
