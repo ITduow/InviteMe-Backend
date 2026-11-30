@@ -31,7 +31,7 @@ Hiện gói không giới hạn số tiệc: đám cưới FREE tạo được �
 
 ## Anti-goal
 
-- Thêm trường mới mà không ghi giá trị cho 3 gói có sẵn: `PlanLimits.Parse` đọc trường thiếu là giá trị chặt nhất (0), nên mọi đám cưới sẽ không tạo được tiệc nào.
+- Thêm trường mới mà không ghi giá trị cho 3 gói có sẵn: `PlanLimits.Parse` đọc trường thiếu là giá trị chặt nhất (0), nên mọi đám cưới sẽ không tạo được tiệc nào. Cách chặn: migration ghi giá trị cho 3 gói, **và** riêng `receptions` thiếu thì đọc là 1 (form admin cũ không gửi trường này; nếu thiếu = 0 thì chỉ cần lưu gói một lần là khoá tạo tiệc).
 - Đám cưới cũ (legacy, không có subscription) bị khoá tính năng tiệc.
 
 ## Approaches đã cân nhắc
@@ -47,10 +47,10 @@ Gói giới hạn **số lượng**, couple tự chọn **loại**. Ví dụ FRE
 ## Thiết kế
 
 1. **Cấu hình gói** (`src/InviteMe.Application/Features/Billing/Plans.cs`)
-   - `PlanLimits`: thêm `int? Receptions = 0` (null = không giới hạn). `PlanLimits.Unlimited` đặt `Receptions = null`.
+   - `PlanLimits`: thêm `int? Receptions = 1` (null = không giới hạn; trường thiếu đọc là 1, xem Anti-goal). `PlanLimits.Unlimited` đặt `Receptions = null`.
    - `PlanQuota`: thêm `Receptions`. `PlanRules.Limit` và `PlanRules.Label` ("tiệc") xử lý giá trị mới. Tên JSON: `receptions`.
    - `WeddingPlanUsage`: thêm `Receptions` (tham số có mặc định để không vỡ chỗ gọi cũ).
-   - `UpdatePlanValidator`: thêm `Receptions` vào danh sách không được âm.
+   - `UpdatePlanValidator`: `Receptions` chỉ nhận `null` hoặc `>= 1`.
 2. **Migration**: cập nhật `limits_json` của 3 gói, thêm `"receptions"`: FREE 1, BASIC 2, PREMIUM 3. Chỉ thêm khoá nếu chưa có (không đè giá trị admin đã sửa). Down: bỏ khoá.
 3. **Đếm usage** (`WeddingEntitlements.Used`): `Receptions` = số dòng `WeddingReception` của đám cưới (mọi trạng thái, kể cả `DELETING` và tiệc legacy nếu có), bỏ qua query filter. Dữ liệu cũ chưa gắn tiệc (ReceptionId null) không tính là một tiệc. Tiệc xoá xong (dòng bị purge) thì trả lại slot.
 4. **Chặn khi tạo** (`ReceptionManagementStore.CreateAsync`): gọi `IWeddingEntitlements.RequireQuotaAsync(weddingId, PlanQuota.Receptions, 1, ct)` sau `LockWedding` và sau kiểm tra trùng loại, trong cùng transaction (dòng đám cưới đang bị khoá nên hai request song song không cùng lọt).
