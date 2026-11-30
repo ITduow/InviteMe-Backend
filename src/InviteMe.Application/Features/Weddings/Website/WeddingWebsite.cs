@@ -167,7 +167,8 @@ public sealed class WeddingWebsiteHandler(IWeddingWebsiteStore store, IWeddingAc
         {
             if (!doc.TryGetProperty("templateKey", out var v4Key) || v4Key.ValueKind != JsonValueKind.String) return false;
             var v4Template = await templates.GetPublishedForStoryAsync(v4Key.GetString()!, ct);
-            return v4Template is not null && StoryBuilderV4Contract.ValidDraft(doc, v4Template.Config);
+            return v4Template is not null && StoryBuilderV4Contract.TryResolveTemplateVersion(doc, v4Template, out var resolvedTemplate) &&
+                StoryBuilderV4Contract.ValidDraft(doc, resolvedTemplate.Config);
         }
         if (StoryV3Contract.IsDraft(doc))
         {

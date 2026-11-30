@@ -12,6 +12,61 @@ namespace InviteMe.UnitTests;
 
 public sealed class WeddingWebsiteValidationTests
 {
+    [Fact]
+    public void V4WebsiteUsesValidatedTemplateSnapshotWhenAdminPublishesANewerTemplateVersion()
+    {
+        var previous = CreateTemplate("garden", "old-palette", "Garden before update");
+        var current = CreateTemplate("garden", "new-palette", "Garden current");
+        var document = JsonSerializer.SerializeToElement(new
+        {
+            kind = "wedding-website",
+            schemaVersion = 4,
+            builderVersion = 2,
+            templateKey = "garden",
+            templateVersion = 1,
+            templateSnapshot = previous,
+            navigationMode = "one-page",
+            content = new { groom = new { displayName = "An" }, bride = new { displayName = "Bình" } },
+            appearance = new { paletteId = "old-palette", fontHeading = "Georgia", fontBody = "Georgia" },
+            pages = new[]
+            {
+                new
+                {
+                    id = "home", slug = "", title = "Ngày vui", isHome = true,
+                    sections = new object[]
+                    {
+                        new { id = "hero", type = "hero", variant = "floral", content = new { title = "Ngày vui của chúng mình" } },
+                        new { id = "rsvp", type = "rsvp", variant = "default", content = new { title = "Xác nhận tham dự" } }
+                    }
+                }
+            }
+        }, StoryTemplateContract.Json);
+        var latest = new PublicStoryTemplateDto("garden", current.Name, 2, current);
+
+        Assert.True(StoryBuilderV4Contract.TryResolveTemplateVersion(document, latest, out var resolved));
+        Assert.Equal(1, resolved.Version);
+        Assert.Equal("old-palette", resolved.Config.Palettes[0].Id);
+        Assert.True(StoryBuilderV4Contract.ValidDraft(document, resolved.Config));
+        Assert.False(StoryBuilderV4Contract.ValidDraft(document, latest.Config));
+    }
+
+    [Fact]
+    public void V4WebsiteRejectsTemplateSnapshotForANewerUnknownVersion()
+    {
+        var current = CreateTemplate("garden", "new-palette", "Garden current");
+        var document = JsonSerializer.SerializeToElement(new
+        {
+            kind = "wedding-website",
+            schemaVersion = 4,
+            templateKey = "garden",
+            templateVersion = 3,
+            templateSnapshot = current
+        }, StoryTemplateContract.Json);
+
+        Assert.False(StoryBuilderV4Contract.TryResolveTemplateVersion(document,
+            new PublicStoryTemplateDto("garden", current.Name, 2, current), out _));
+    }
+
     private static JsonElement ValidStoryStudioJson() => JsonSerializer.SerializeToElement(new
     {
         schemaVersion = 1,
@@ -43,6 +98,15 @@ public sealed class WeddingWebsiteValidationTests
             }
         }
     });
+
+    private static StoryTemplateConfig CreateTemplate(string key, string paletteId, string name)
+    {
+        var colors = new StoryThemeColors("#F4DADC", "#FFFAF5", "#805459", "#3A2A2C");
+        return new StoryTemplateConfig(key, name,
+            [new StorySection("hero", "floral"), new StorySection("rsvp", "default")],
+            new StoryTheme(colors, "Georgia", "Georgia"),
+            [new StoryPalette(paletteId, "Blush", colors)], ["Georgia"], AccessTier: "FREE");
+    }
 
     [Fact]
     public void ValidatorAcceptsValidStoryStudioJson()

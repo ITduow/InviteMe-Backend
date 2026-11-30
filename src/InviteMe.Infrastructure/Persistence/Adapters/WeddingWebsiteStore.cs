@@ -117,10 +117,15 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
                 x => x.Key == (selectedKey == "story-classic" ? "romantic" : selectedKey) && x.PublishedConfigJson != null, ct);
             if (row is null) throw Rule("STORY_TEMPLATE_UNAVAILABLE", "The selected website template is unavailable. Choose another template before publishing.");
             var config = JsonSerializer.Deserialize<StoryTemplateConfig>(row.PublishedConfigJson!, StoryTemplateContract.Json)!;
-            if (v4 ? !StoryBuilderV4Contract.ValidDraft(draft.RootElement, config) : v3 ? !StoryV3Contract.ValidDraft(draft.RootElement, config) :
+            var latestTemplate = new PublicStoryTemplateDto(row.Key, row.Name, row.PublishedVersion, config);
+            if (v4 && !StoryBuilderV4Contract.TryResolveTemplateVersion(draft.RootElement, latestTemplate, out storyTemplate))
+                throw Rule("WEBSITE_DRAFT_REQUIRED", "The website's saved template version is invalid. Choose a published template version before publishing.");
+            storyTemplate ??= latestTemplate;
+            var validationConfig = v4 ? storyTemplate.Config : config;
+            if (v4 ? !StoryBuilderV4Contract.ValidDraft(draft.RootElement, validationConfig) : v3 ? !StoryV3Contract.ValidDraft(draft.RootElement, config) :
                 !WeddingStoryDocumentValidator.Valid(draft.RootElement, selectedKey == "story-classic" ? null : config))
                 throw Rule("WEBSITE_DRAFT_REQUIRED", "Save valid website content before publishing.");
-            storyTemplate = new(row.Key, row.Name, row.PublishedVersion, config);
+            if (!v4) storyTemplate = latestTemplate;
         }
         else if (!WeddingWebsiteHandler.Valid(draft.RootElement))
             throw Rule("WEBSITE_DRAFT_REQUIRED", "Save valid website content before publishing.");
