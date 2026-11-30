@@ -496,10 +496,10 @@ public static class StoryBuilderV4Contract
     }
 
     private static bool ValidEvent(JsonElement value) => value.ValueKind == JsonValueKind.Object && OnlyFields(value, ["id", "title", "description", "startsAt", "endsAt", "sortOrder", "timeZoneId", "venueName", "address", "mapUrl"]) &&
-        Text(value, "id", 100, true) && Text(value, "title", 150, true) && OptionalText(value, "description", 1000) && OptionalDate(value, "startsAt") && OptionalDate(value, "endsAt") &&
+        Text(value, "id", 100, true) && Text(value, "title", 150, true) && OptionalNullableText(value, "description", 1000) && OptionalNullableDate(value, "startsAt") && OptionalNullableDate(value, "endsAt") &&
         (!Field(value, "sortOrder", out var order) || order.ValueKind == JsonValueKind.Number && order.TryGetInt32(out var orderValue) && orderValue >= 0) &&
-        OptionalText(value, "timeZoneId", 100) && OptionalText(value, "venueName", 150) && OptionalText(value, "address", 300) &&
-        OptionalHttps(value, "mapUrl");
+        OptionalText(value, "timeZoneId", 100) && OptionalNullableText(value, "venueName", 150) && OptionalNullableText(value, "address", 300) &&
+        OptionalNullableHttps(value, "mapUrl");
 
     private static bool ValidWeddingPartyMember(JsonElement value) => value.ValueKind == JsonValueKind.Object &&
         OnlyFields(value, ["id", "name", "role", "bio", "photoUrl"]) && Text(value, "id", 100, true) &&
@@ -549,6 +549,12 @@ public static class StoryBuilderV4Contract
     private static bool OptionalDate(JsonElement obj, string name) => !Field(obj, name, out var value) ||
         value.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(value.GetString(), out _) &&
         Regex.IsMatch(value.GetString()!, @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:\d{2})$");
+    private static bool OptionalNullableText(JsonElement obj, string name, int max) =>
+        !Field(obj, name, out var value) || value.ValueKind == JsonValueKind.Null || Text(obj, name, max);
+    private static bool OptionalNullableDate(JsonElement obj, string name) =>
+        !Field(obj, name, out var value) || value.ValueKind == JsonValueKind.Null || OptionalDate(obj, name);
+    private static bool OptionalNullableHttps(JsonElement obj, string name) =>
+        !Field(obj, name, out var value) || value.ValueKind == JsonValueKind.Null || OptionalHttps(obj, name);
     private static bool OptionalHttps(JsonElement obj, string name) => !Field(obj, name, out var value) ||
         value.ValueKind == JsonValueKind.String && (string.IsNullOrEmpty(value.GetString()) || Uri.TryCreate(value.GetString(), UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && string.IsNullOrEmpty(uri.UserInfo));
     private static bool OptionalImage(JsonElement obj, string name) => !Field(obj, name, out var value) ||
