@@ -49,8 +49,10 @@ internal static class PlanEndpoints
             .WithTags("Plans (Admin)");
         admin.MapGet("/plans", (AdminPlanHandler h, CancellationToken ct) => h.PlansAsync(ct))
             .WithName("ListAdminPlans").Produces<IReadOnlyList<AdminPlanDto>>();
-        admin.MapPut("/plans/{code}", (string code, UpdatePlan input, AdminPlanHandler h, CancellationToken ct) => h.UpdatePlanAsync(code, input, ct))
-            .WithName("UpdateAdminPlan").Produces<AdminPlanDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status404NotFound)
+        admin.MapPut("/plans/{code}", async (string code, HttpRequest request, AdminPlanHandler h,
+                Microsoft.Extensions.Options.IOptions<Microsoft.AspNetCore.Http.Json.JsonOptions> json, CancellationToken ct) =>
+                await h.UpdatePlanAsync(code, await ReadUpdatePlan(request, json.Value.SerializerOptions, ct), ct))
+            .Accepts<UpdatePlan>("application/json").WithName("UpdateAdminPlan").Produces<AdminPlanDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
         admin.MapGet("/plan-orders", (AdminPlanHandler h, CancellationToken ct, string? status = null, string? search = null, int page = 1,
                 int pageSize = 25) => h.OrdersAsync(status, search, new PageRequest(page, pageSize), ct))
@@ -73,5 +75,24 @@ internal static class PlanEndpoints
                 h.RevenueAsync(from, to, ct))
             .WithName("GetAdminPlanRevenue").Produces<PlanRevenueDto>().ProducesValidationProblem();
         return endpoints;
+    }
+
+    // Read by hand to know whether limits.receptions was sent: a form that predates the field must not reset it.
+    private static async Task<UpdatePlan> ReadUpdatePlan(HttpRequest request, System.Text.Json.JsonSerializerOptions options, CancellationToken ct)
+    {
+        try
+        {
+            using var body = await System.Text.Json.JsonDocument.ParseAsync(request.Body, cancellationToken: ct);
+            var input = System.Text.Json.JsonSerializer.Deserialize<UpdatePlan>(body.RootElement, options)
+                ?? throw new System.Text.Json.JsonException("A plan is required.");
+            var limits = body.RootElement.EnumerateObject().FirstOrDefault(x => x.Name.Equals("limits", StringComparison.OrdinalIgnoreCase)).Value;
+            var sent = limits.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                limits.EnumerateObject().Any(x => x.Name.Equals("receptions", StringComparison.OrdinalIgnoreCase));
+            return input with { ReceptionsOmitted = !sent };
+        }
+        catch (System.Text.Json.JsonException ex)
+        {
+            throw new FluentValidation.ValidationException([new FluentValidation.Results.ValidationFailure("body", ex.Message)]);
+        }
     }
 }

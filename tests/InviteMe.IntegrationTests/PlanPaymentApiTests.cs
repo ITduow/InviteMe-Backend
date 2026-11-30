@@ -155,6 +155,32 @@ public sealed class PlanPaymentApiTests
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "PLAN_DOWNGRADE_NOT_ALLOWED", await owner.PostAsJsonAsync(orders, new CreatePlanOrder("BASIC")));
     });
 
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task SavingAPlanWithoutTheReceptionFieldKeepsItsReceptionLimit() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        using var admin = await SignInAdmin(factory, db);
+        var basic = (await admin.GetFromJsonAsync<List<AdminPlanDto>>("/api/admin/plans"))!.Single(x => x.Code == Plan.Basic);
+        Assert.Equal(2, basic.Limits.Receptions);
+
+        // An admin form that does not know "receptions" yet sends the limits without it.
+        var limits = JsonSerializer.SerializeToNode(basic.Limits, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
+        limits.Remove("receptions");
+        var body = new System.Text.Json.Nodes.JsonObject { ["name"] = "Cơ bản", ["price"] = 299_000, ["status"] = Plan.Active, ["limits"] = limits };
+        var saved = await Read<AdminPlanDto>(await admin.PutAsync("/api/admin/plans/BASIC",
+            new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")), HttpStatusCode.OK);
+        Assert.Equal(2, saved.Limits.Receptions);
+        Assert.Equal(2, PlanLimits.Parse((await db.Set<Plan>().AsNoTracking().SingleAsync(x => x.Code == Plan.Basic)).LimitsJson).Receptions);
+
+        // Sent explicitly, it is saved; unknown fields are still refused.
+        Assert.Equal(3, (await Read<AdminPlanDto>(await admin.PutAsJsonAsync("/api/admin/plans/BASIC",
+            new UpdatePlan("Cơ bản", 299_000, Plan.Active, basic.Limits with { Receptions = 3 })), HttpStatusCode.OK)).Limits.Receptions);
+        body["extra"] = 1;
+        Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsync("/api/admin/plans/BASIC",
+            new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"))).StatusCode);
+    });
+
     private static async Task<HttpResponseMessage> Webhook(HttpClient sepay, long id, string code, long amount, string account = Account)
     {
         var body = JsonSerializer.Serialize(new

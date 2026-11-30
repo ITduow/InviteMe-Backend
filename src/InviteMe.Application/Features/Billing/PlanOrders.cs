@@ -41,7 +41,12 @@ public sealed record PlanPaymentResult(string Status, string? Reason, Guid? Orde
 public sealed record AdminPlanDto(string Code, string Name, decimal Price, string Currency, string Status, PlanLimits Limits, int ActiveWeddings);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record UpdatePlan(string Name, decimal Price, string Status, PlanLimits Limits);
+public sealed record UpdatePlan(string Name, decimal Price, string Status, PlanLimits Limits)
+{
+    /// <summary>The request had no limits.receptions (an admin form that predates the field): keep the stored value
+    /// instead of the read default, so saving a plan never takes receptions away from it. Set by the endpoint.</summary>
+    [JsonIgnore] public bool ReceptionsOmitted { get; init; }
+}
 
 public sealed record AdminPlanOrderDto(Guid Id, Guid? WeddingId, string? WeddingTitle, string? OwnerEmail, string PlanCode, string Code,
     long Amount, long PaidAmount, string Status, string? Note, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, DateTimeOffset? PaidAt,

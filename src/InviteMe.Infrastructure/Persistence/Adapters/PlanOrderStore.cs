@@ -147,7 +147,8 @@ public sealed class PlanOrderStore(InviteMeDbContext db, TimeProvider clock, Bil
         if (code == Plan.Free && (input.Price != 0 || input.Status != Plan.Active))
             throw Rule("PLAN_FREE_LOCKED", "Gói miễn phí phải giữ giá 0đ và luôn mở (đám cưới mới bắt đầu từ gói này).");
         var before = new { plan.Name, plan.Price, plan.Status, plan.LimitsJson };
-        plan.Update(input.Name.Trim(), input.Price, input.Limits.ToJson(), input.Status);
+        var limits = input.ReceptionsOmitted ? input.Limits with { Receptions = PlanLimits.Parse(plan.LimitsJson).Receptions } : input.Limits;
+        plan.Update(input.Name.Trim(), input.Price, limits.ToJson(), input.Status);
         // Open orders were priced with the old price: owners order again (orders that already got money wait for an admin).
         if (before.Price != plan.Price || before.Status != plan.Status)
             await CancelUnpaidOrders(x => x.PlanId == plan.Id, actor, "Giá hoặc trạng thái gói đã đổi", ct);
