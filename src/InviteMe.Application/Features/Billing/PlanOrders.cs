@@ -127,6 +127,8 @@ public sealed class UpdatePlanValidator : AbstractValidator<UpdatePlan>
         RuleFor(x => x.Limits).Must(l => new int?[] { l.GuestPlaces, l.MediaImages, l.EmailInvites, l.SmsInvites, l.ReminderRounds, l.CoHosts,
             l.SeatingTables, l.AiThankYouRuns, l.PublicLinkDaysAfterWedding, l.RetentionDaysAfterWedding }.All(x => x is null or >= 0))
             .When(x => x.Limits is not null).WithMessage("Hạn mức không được âm (để trống = không giới hạn).");
+        RuleFor(x => x.Limits.Receptions).Must(x => x is null or >= 1).When(x => x.Limits is not null)
+            .WithMessage("Số tiệc tối thiểu là 1 (để trống = không giới hạn).");
     }
 }
 

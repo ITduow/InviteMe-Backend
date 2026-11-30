@@ -40,4 +40,29 @@ public sealed class PlanRulesTests
         var error = PlanRules.Limit("guestPlaces", 50, 45, 6, "BASIC", "msg");
         Assert.Equal((PlanRules.LimitReached, (object?)"BASIC"), (error.Code, error.Extensions!["requiredPlan"]));
     }
+
+    [Fact]
+    public void ReceptionLimitDefaultsToOneAndLegacyIsUnlimited()
+    {
+        Assert.Equal(1, PlanLimits.Parse("""{"guestPlaces":50}""").Receptions); // admin form without the field
+        Assert.Equal(1, PlanLimits.Parse(null).Receptions);
+        Assert.Equal(2, PlanLimits.Parse("""{"receptions":2}""").Receptions);
+        Assert.Null(PlanLimits.Parse("""{"receptions":null}""").Receptions);
+        Assert.Null(PlanLimits.Unlimited.Receptions);
+        Assert.Equal(2, PlanRules.Limit(new PlanLimits(Receptions: 2), PlanQuota.Receptions));
+        Assert.Equal("receptions", PlanRules.Name(PlanQuota.Receptions));
+        Assert.Equal("tiệc", PlanRules.Label(PlanQuota.Receptions));
+        Assert.Contains("\"receptions\":3", new PlanLimits(Receptions: 3).ToJson());
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(-1, false)]
+    [InlineData(1, true)]
+    [InlineData(null, true)]
+    public void AdminCannotCloseEveryReception(int? receptions, bool valid)
+    {
+        var input = new UpdatePlan("Cơ bản", 299_000, "ACTIVE", new PlanLimits(Receptions: receptions));
+        Assert.Equal(valid, new UpdatePlanValidator().Validate(input).IsValid);
+    }
 }

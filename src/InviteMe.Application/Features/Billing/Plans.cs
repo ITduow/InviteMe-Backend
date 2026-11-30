@@ -7,19 +7,20 @@ namespace InviteMe.Application.Features.Billing;
 
 /// <summary>
 /// Entitlements of a plan (plans.limits_json). A null number means "no limit"; a missing field in the JSON reads as the
-/// most restrictive value, so a new feature is locked until an admin opens it for a plan.
+/// most restrictive value, so a new feature is locked until an admin opens it for a plan. Receptions is the exception: a
+/// missing field reads as 1, so saving a plan from a form that does not know the field never leaves a wedding without a reception.
 /// </summary>
 public sealed record PlanLimits(
     int? GuestPlaces = 0, int? MediaImages = 0, int? EmailInvites = 0, int? SmsInvites = 0, int? ReminderRounds = 0,
     int? CoHosts = 0, int? SeatingTables = 0, bool Checkin = false, bool GiftQr = false, bool GiftExport = false,
     int? AiThankYouRuns = 0, bool PremiumTemplates = false, bool BrandingBadge = true, bool CustomSlug = false,
-    int? PublicLinkDaysAfterWedding = 0, bool PublicSeatLookup = false, int? RetentionDaysAfterWedding = 0)
+    int? PublicLinkDaysAfterWedding = 0, bool PublicSeatLookup = false, int? RetentionDaysAfterWedding = 0, int? Receptions = 1)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     /// <summary>Everything open: weddings created before plans existed.</summary>
     public static readonly PlanLimits Unlimited = new(null, null, null, null, null, null, null, true, true, true, null, true, false,
-        true, null, true, null);
+        true, null, true, null, null);
 
     public static PlanLimits Parse(string? json) =>
         string.IsNullOrWhiteSpace(json) ? new() : JsonSerializer.Deserialize<PlanLimits>(json, Json) ?? new();
@@ -30,14 +31,14 @@ public sealed record PlanLimits(
 public sealed record PlanDto(string Code, string Name, decimal Price, string Currency, PlanLimits Limits);
 
 /// <summary>Counted limits. The JSON name of each is the camelCase field of PlanLimits.</summary>
-public enum PlanQuota { GuestPlaces, MediaImages, EmailInvites, SmsInvites, ReminderRounds, CoHosts, SeatingTables, AiThankYouRuns }
+public enum PlanQuota { GuestPlaces, MediaImages, EmailInvites, SmsInvites, ReminderRounds, CoHosts, SeatingTables, AiThankYouRuns, Receptions }
 
 /// <summary>On/off features.</summary>
 public enum PlanFeature { CustomSlug, Checkin, GiftQr, GiftExport, PremiumTemplates, PublicSeatLookup }
 
 /// <summary>Usage counted against the plan of one wedding (same units as PlanLimits).</summary>
 public sealed record WeddingPlanUsage(int GuestPlaces, int MediaImages = 0, int EmailInvites = 0, int SmsInvites = 0, int ReminderRounds = 0,
-    int CoHosts = 0, int SeatingTables = 0, int AiThankYouRuns = 0);
+    int CoHosts = 0, int SeatingTables = 0, int AiThankYouRuns = 0, int Receptions = 0);
 
 /// <summary>Legacy = the wedding predates plans and keeps every feature without a subscription row.</summary>
 public sealed record WeddingPlanDto(Guid WeddingId, string PlanCode, string PlanName, bool Legacy, PlanLimits Limits,
@@ -76,7 +77,7 @@ public static class PlanRules
     {
         PlanQuota.GuestPlaces => l.GuestPlaces, PlanQuota.MediaImages => l.MediaImages, PlanQuota.EmailInvites => l.EmailInvites,
         PlanQuota.SmsInvites => l.SmsInvites, PlanQuota.ReminderRounds => l.ReminderRounds, PlanQuota.CoHosts => l.CoHosts,
-        PlanQuota.SeatingTables => l.SeatingTables, PlanQuota.AiThankYouRuns => l.AiThankYouRuns,
+        PlanQuota.SeatingTables => l.SeatingTables, PlanQuota.AiThankYouRuns => l.AiThankYouRuns, PlanQuota.Receptions => l.Receptions,
         _ => throw new ArgumentOutOfRangeException(nameof(quota))
     };
 
@@ -94,7 +95,8 @@ public static class PlanRules
     {
         PlanQuota.GuestPlaces => "khách mời", PlanQuota.MediaImages => "ảnh", PlanQuota.EmailInvites => "lượt gửi thiệp qua email",
         PlanQuota.SmsInvites => "lượt gửi thiệp qua SMS", PlanQuota.ReminderRounds => "đợt nhắc RSVP", PlanQuota.CoHosts => "co-host",
-        PlanQuota.SeatingTables => "bàn tiệc", _ => "lần tạo lời cảm ơn bằng AI"
+        PlanQuota.SeatingTables => "bàn tiệc", PlanQuota.AiThankYouRuns => "lần tạo lời cảm ơn bằng AI", PlanQuota.Receptions => "tiệc",
+        _ => throw new ArgumentOutOfRangeException(nameof(quota))
     };
 
     public static string Label(PlanFeature feature) => feature switch
