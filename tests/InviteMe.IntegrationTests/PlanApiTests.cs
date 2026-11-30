@@ -79,6 +79,20 @@ public sealed class PlanApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task SeededPlansCarryTheirReceptionLimit() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        using var anonymous = factory.CreateHttpsClient();
+        var plans = (await anonymous.GetFromJsonAsync<List<PlanDto>>("/api/plans"))!;
+        Assert.Equal(new[] { (Plan.Free, (int?)1), (Plan.Basic, 2), (Plan.Premium, 3) },
+            plans.Select(x => (x.Code, x.Limits.Receptions)).ToArray());
+        // Stored in the row itself, not only the read-side default of a missing field.
+        Assert.Equal(new[] { "1", "2", "3" }, await db.Database.SqlQueryRaw<string>(
+            "SELECT limits_json->>'receptions' AS \"Value\" FROM inviteme.plans WHERE code IN ('FREE','BASIC','PREMIUM') ORDER BY price").ToArrayAsync());
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task WeddingsFromBeforePlansKeepEveryFeature() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
