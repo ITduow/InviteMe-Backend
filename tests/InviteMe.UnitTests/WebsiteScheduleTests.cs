@@ -37,4 +37,35 @@ public sealed class WebsiteScheduleTests
         Assert.Equal("Reception", sections[0]!["content"]!["events"]![0]!["title"]!.GetValue<string>());
         Assert.NotNull(sections[1]!["content"]!["targetDate"]);
     }
+
+    [Fact]
+    public void ReceptionCanDriveCountdownAndIsFrozenIntoPublishedWebsite()
+    {
+        var receptionId = Guid.NewGuid();
+        var start = DateTimeOffset.Parse("2027-12-12T18:30:00+07:00");
+        var document = JsonNode.Parse("""
+            {"pages":[{"sections":[
+              {"type":"events","content":{"eventIds":[],"events":[]}},
+              {"type":"countdown","content":{}}
+            ]}]}
+            """)!.AsObject();
+        var receptionEventId = $"reception:{receptionId}";
+        document["pages"]![0]!["sections"]![0]!["content"]!["eventIds"] = new JsonArray(receptionEventId);
+        document["pages"]![0]!["sections"]![1]!["content"]!["targetEventId"] = receptionEventId;
+        var receptionEvent = new WeddingEventDto($"reception:{receptionId}", "Tiệc nhà gái", null, start, null,
+            "Asia/Ho_Chi_Minh", "Trung tâm tiệc cưới", "Quận 1", null, 101);
+
+        StoryBuilderV4Contract.ResolveEventReferences(document, [receptionEvent]);
+
+        var sections = document["pages"]![0]!["sections"]!;
+        Assert.Equal("Tiệc nhà gái", sections[0]!["content"]!["events"]![0]!["title"]!.GetValue<string>());
+        Assert.Equal(start.ToString("O"), sections[1]!["content"]!["targetDate"]!.GetValue<string>());
+        Assert.Equal("Asia/Ho_Chi_Minh", sections[1]!["content"]!["timeZoneId"]!.GetValue<string>());
+
+        StoryBuilderV4Contract.FreezeEventReferences(document);
+
+        Assert.Null(sections[0]!["content"]!["eventIds"]);
+        Assert.Null(sections[1]!["content"]!["targetEventId"]);
+        Assert.Equal(start.ToString("O"), sections[1]!["content"]!["targetDate"]!.GetValue<string>());
+    }
 }

@@ -24,6 +24,29 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
         return found == accountIds.Distinct().Count();
     }
 
+    private async Task<IReadOnlyList<WeddingEventDto>> WebsiteEventsAsync(Guid weddingId, CancellationToken ct)
+    {
+        var events = await db.WeddingEvents.AsNoTracking().Where(x => x.WeddingId == weddingId)
+            .Select(x => new WeddingEventDto(x.EventKey, x.Title, x.Description, x.StartsAt, x.EndsAt,
+                x.TimeZoneId, x.VenueName, x.Address, x.MapUrl, x.SortOrder)).ToListAsync(ct);
+        var receptions = await db.Set<WeddingReception>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.Status == WeddingReceptionStatus.ACTIVE)
+            .OrderBy(x => x.Type).ToListAsync(ct);
+        var receptionEvents = receptions.Select((reception, index) => new WeddingEventDto(
+            $"reception:{reception.Id}", ReceptionEventTitle(reception.Type), null, reception.StartsAt, reception.EndsAt,
+            reception.Timezone, reception.VenueName, reception.VenueAddress, null, 100 + index));
+        return [.. events, .. receptionEvents];
+    }
+
+    private static string ReceptionEventTitle(WeddingReceptionType type) => type switch
+    {
+        WeddingReceptionType.GROOM => "Tiệc nhà trai",
+        WeddingReceptionType.BRIDE => "Tiệc nhà gái",
+        WeddingReceptionType.JOINT => "Tiệc chung",
+        WeddingReceptionType.UNCLASSIFIED => "Tiệc cũ",
+        _ => "Tiệc cưới",
+    };
+
     public async Task<WebsiteDto> GetAsync(Guid id, CancellationToken ct)
     {
         var row = await db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == id)
@@ -36,9 +59,7 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
             {
                 // Cover synchronization is independent of the schedule.
                 var cover = await db.Weddings.Where(x => x.Id == id).Select(x => x.CoverImageUrl).SingleAsync(ct);
-                var events = await db.WeddingEvents.AsNoTracking().Where(x => x.WeddingId == id)
-                    .Select(x => new WeddingEventDto(x.EventKey, x.Title, x.Description, x.StartsAt, x.EndsAt,
-                        x.TimeZoneId, x.VenueName, x.Address, x.MapUrl, x.SortOrder)).ToListAsync(ct);
+                var events = await WebsiteEventsAsync(id, ct);
                 var main = new WeddingEventDto("main", "Lễ cưới", null, row.MainEventAt, null, row.Timezone, row.VenueName, row.VenueAddress, null, 0);
                 StoryBuilderV4Contract.ResolveEventReferences(document, [main, .. events]);
                 StoryBuilderV4Contract.DetachSetupSchedule(document,
@@ -119,9 +140,7 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
             var weddingCover = await db.Weddings.AsNoTracking().Where(x => x.Id == id).Select(x => x.CoverImageUrl).SingleAsync(ct);
             var setup = new WebsiteBindingData(weddingCover, settings.MainEventAt, settings.Timezone, settings.VenueName, settings.VenueAddress);
             var snapshot = JsonNode.Parse(StoryTemplateSnapshot.BuildV4(settings.WebsiteDraftJson, storyTemplate, setup))!.AsObject();
-            var events = await db.WeddingEvents.AsNoTracking().Where(x => x.WeddingId == id)
-                .Select(x => new WeddingEventDto(x.EventKey, x.Title, x.Description, x.StartsAt, x.EndsAt,
-                    x.TimeZoneId, x.VenueName, x.Address, x.MapUrl, x.SortOrder)).ToListAsync(ct);
+            var events = await WebsiteEventsAsync(id, ct);
             var main = new WeddingEventDto("main", "Lễ cưới", null, settings.MainEventAt, null, settings.Timezone, settings.VenueName, settings.VenueAddress, null, 0);
             StoryBuilderV4Contract.ResolveEventReferences(snapshot, [main, .. events]);
             StoryBuilderV4Contract.DetachSetupSchedule(snapshot, setup);
@@ -269,9 +288,7 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
         {
             StoryBuilderV4Contract.ResolveBindings(publicJson,
                 new WebsiteBindingData(row.CoverImageUrl, row.MainEventAt, row.Timezone, row.VenueName, row.VenueAddress), "dynamic");
-            var events = await db.WeddingEvents.AsNoTracking().Where(x => x.WeddingId == row.Id)
-                .OrderBy(x => x.SortOrder).ThenBy(x => x.StartsAt).Select(x => new WeddingEventDto(x.EventKey, x.Title,
-                    x.Description, x.StartsAt, x.EndsAt, x.TimeZoneId, x.VenueName, x.Address, x.MapUrl, x.SortOrder)).ToListAsync(ct);
+            var events = await WebsiteEventsAsync(row.Id, ct);
             var mainEvent = new WeddingEventDto("main", "Lễ cưới", null, row.MainEventAt, null, row.Timezone,
                 row.VenueName, row.VenueAddress, null, 0);
             StoryBuilderV4Contract.ResolveEventReferences(publicJson, [mainEvent, .. events]);
