@@ -24,7 +24,8 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
         var wedding = Wedding.Create(ownerId, input.Name!.Trim(), normalizedSlug, input.Capacity, NormalizeCover(input.CoverImageUrl));
         var settings = WeddingSettings.Create(wedding.Id);
         if (input.RsvpDeadline is { } deadline) settings.SetRsvpDeadline(deadline);
-        settings.SetMainEvent(input.EventDateTime, input.VenueName, input.VenueAddress);
+        if (input.EventDateTime is not null || input.VenueName is not null || input.VenueAddress is not null)
+            settings.SetMainEvent(input.EventDateTime ?? settings.MainEventAt, input.VenueName ?? settings.VenueName, input.VenueAddress ?? settings.VenueAddress);
         db.Weddings.Add(wedding);
         db.WeddingSettings.Add(settings);
         // Every new wedding starts on the free plan; buying a plan replaces this row.
@@ -79,7 +80,8 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
             settings.SetPreviousSlugsJson(JsonSerializer.Serialize(history, AuditJson));
         }
         wedding.UpdateSetup(input.Name!.Trim(), normalizedSlug, input.Capacity ?? wedding.MaxCapacity, NormalizeCover(input.CoverImageUrl));
-        settings.SetMainEvent(input.EventDateTime, input.VenueName, input.VenueAddress);
+        if (input.EventDateTime is not null || input.VenueName is not null || input.VenueAddress is not null)
+            settings.SetMainEvent(input.EventDateTime ?? settings.MainEventAt, input.VenueName ?? settings.VenueName, input.VenueAddress ?? settings.VenueAddress);
         if (input.RsvpDeadline is { } deadline) settings.SetRsvpDeadline(deadline);
 
         var actorId = wedding.OwnerUserId;

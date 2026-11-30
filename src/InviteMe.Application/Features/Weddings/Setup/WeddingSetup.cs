@@ -8,9 +8,9 @@ using InviteMe.Domain.Weddings;
 
 namespace InviteMe.Application.Features.Weddings.Setup;
 
-public sealed record CreateWeddingInput(string? Name, string? Slug, DateTimeOffset EventDateTime,
+public sealed record CreateWeddingInput(string? Name, string? Slug, DateTimeOffset? EventDateTime,
     string? VenueName, string? VenueAddress, int? Capacity, DateTimeOffset? RsvpDeadline, string? CoverImageUrl = null);
-public sealed record UpdateWeddingInput(string? Name, string? Slug, DateTimeOffset EventDateTime,
+public sealed record UpdateWeddingInput(string? Name, string? Slug, DateTimeOffset? EventDateTime,
     string? VenueName, string? VenueAddress, int? Capacity, DateTimeOffset? RsvpDeadline,
     int ExpectedVersion, string? CoverImageUrl = null);
 public sealed record WeddingSetupDto(Guid Id, string Name, string Slug, DateTimeOffset? EventDateTime,
@@ -63,11 +63,10 @@ public sealed class CreateWeddingInputValidator : AbstractValidator<CreateWeddin
     {
         RuleFor(x => x.Name).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Wedding name is required.").MaximumLength(200);
         RuleFor(x => x.Slug).Must(WeddingSlug.IsValid).WithMessage("Slug must be 3–80 lowercase ASCII letters, numbers or single hyphens, and cannot be reserved.");
-        RuleFor(x => x.EventDateTime).Must(x => x != default).WithMessage("Event date and time are required.");
-        RuleFor(x => x.VenueName).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Venue name is required.").MaximumLength(200);
-        RuleFor(x => x.VenueAddress).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Venue address is required.").MaximumLength(2000);
+        RuleFor(x => x.VenueName).MaximumLength(200);
+        RuleFor(x => x.VenueAddress).MaximumLength(2000);
         RuleFor(x => x.Capacity).GreaterThan(0).When(x => x.Capacity.HasValue);
-        RuleFor(x => x.RsvpDeadline).Must((model, deadline) => deadline is null || deadline <= model.EventDateTime)
+        RuleFor(x => x.RsvpDeadline).Must((model, deadline) => deadline is null || model.EventDateTime is null || deadline <= model.EventDateTime)
             .WithMessage("RSVP deadline must not be after the wedding date.");
         RuleFor(x => x.CoverImageUrl).Must(IsAllowedCoverUrl).WithMessage("Cover image must be an absolute HTTPS URL.");
     }
@@ -102,11 +101,10 @@ public sealed class UpdateWeddingInputValidator : AbstractValidator<UpdateWeddin
     {
         RuleFor(x => x.Name).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Wedding name is required.").MaximumLength(200);
         RuleFor(x => x.Slug).Must(WeddingSlug.IsValid).WithMessage("Slug must be 3–80 lowercase ASCII letters, numbers or single hyphens, and cannot be reserved.");
-        RuleFor(x => x.EventDateTime).Must(x => x != default).WithMessage("Event date and time are required.");
-        RuleFor(x => x.VenueName).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Venue name is required.").MaximumLength(200);
-        RuleFor(x => x.VenueAddress).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Venue address is required.").MaximumLength(2000);
+        RuleFor(x => x.VenueName).MaximumLength(200);
+        RuleFor(x => x.VenueAddress).MaximumLength(2000);
         RuleFor(x => x.Capacity).GreaterThan(0).When(x => x.Capacity.HasValue);
-        RuleFor(x => x.RsvpDeadline).Must((model, deadline) => deadline is null || deadline <= model.EventDateTime)
+        RuleFor(x => x.RsvpDeadline).Must((model, deadline) => deadline is null || model.EventDateTime is null || deadline <= model.EventDateTime)
             .WithMessage("RSVP deadline must not be after the wedding date.");
         RuleFor(x => x.CoverImageUrl)
             .Must(value => CreateWeddingInputValidator.IsAllowedCoverUrl(value) ||

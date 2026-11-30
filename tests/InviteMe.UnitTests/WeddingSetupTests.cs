@@ -39,6 +39,14 @@ public sealed class WeddingSetupTests
             .ShouldNotHaveAnyValidationErrors();
     }
 
+    [Fact]
+    public void AllowsSetupWithoutScheduleOrVenue()
+    {
+        new CreateWeddingInputValidator().TestValidate(ValidInput with
+        { EventDateTime = null, VenueName = null, VenueAddress = null, Capacity = null, RsvpDeadline = null })
+            .ShouldNotHaveAnyValidationErrors();
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("   ")]
@@ -61,7 +69,7 @@ public sealed class WeddingSetupTests
     public void RejectsDeadlineAfterEventAndUnsafeCoverUrl()
     {
         var validator = new CreateWeddingInputValidator();
-        validator.TestValidate(ValidInput with { RsvpDeadline = ValidInput.EventDateTime.AddSeconds(1) })
+        validator.TestValidate(ValidInput with { RsvpDeadline = ValidInput.EventDateTime!.Value.AddSeconds(1) })
             .ShouldHaveValidationErrorFor(x => x.RsvpDeadline);
         validator.TestValidate(ValidInput with { CoverImageUrl = "http://example.com/cover.jpg" })
             .ShouldHaveValidationErrorFor(x => x.CoverImageUrl);

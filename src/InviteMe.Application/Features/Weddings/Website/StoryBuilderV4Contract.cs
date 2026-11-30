@@ -226,6 +226,46 @@ public static class StoryBuilderV4Contract
         }
     }
 
+    // Materialize legacy Setup bindings before presenting the editable document.
+    public static void DetachSetupSchedule(JsonObject document, WebsiteBindingData setup)
+    {
+        if (document["schemaVersion"]?.GetValue<int>() != 4 || document["pages"] is not JsonArray pages) return;
+        ResolveBindings(document, setup, "static");
+        ResolveBindings(document, setup, "dynamic");
+        foreach (var section in pages.OfType<JsonObject>().SelectMany(page =>
+            (page["sections"] as JsonArray ?? []).OfType<JsonObject>()))
+        {
+            if (section["type"]?.GetValue<string>() == "hero") continue;
+            if (section["bindings"] is JsonArray bindings)
+                foreach (var binding in bindings.OfType<JsonObject>()) binding["mode"] = "manual";
+            if (section["content"] is not JsonObject content) continue;
+            if (content["targetEventId"]?.GetValue<string>() == "main")
+            {
+                if (setup.MainEventAt is { } at) content["targetDate"] = Format(at, setup.TimeZoneId);
+                content.Remove("targetEventId");
+            }
+            if (content["eventIds"] is JsonArray ids && ids.Any(x => x?.GetValue<string>() == "main"))
+            {
+                // Keep the legacy main event as editable inline content.
+                content.Remove("eventIds");
+                if (content["events"] is null && document["content"]?["events"] is JsonArray events)
+                    content["events"] = events.DeepClone();
+            }
+        }
+    }
+
+    public static void FreezeEventReferences(JsonObject document)
+    {
+        if (document["pages"] is not JsonArray pages) return;
+        foreach (var section in pages.OfType<JsonObject>().SelectMany(page =>
+            (page["sections"] as JsonArray ?? []).OfType<JsonObject>()))
+        {
+            if (section["content"] is not JsonObject content) continue;
+            if (section["type"]?.GetValue<string>() == "events") content.Remove("eventIds");
+            if (section["type"]?.GetValue<string>() == "countdown") content.Remove("targetEventId");
+        }
+    }
+
     public static JsonObject PublicProjection(JsonObject source)
     {
         var result = (JsonObject)source.DeepClone();
