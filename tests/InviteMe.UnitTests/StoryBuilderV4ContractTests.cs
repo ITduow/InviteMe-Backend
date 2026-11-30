@@ -21,6 +21,21 @@ public sealed class StoryBuilderV4ContractTests
     [Fact]
     public void AcceptsValidOnePageDocument() => AssertValid(Document());
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("GROOM")]
+    [InlineData("BRIDE")]
+    [InlineData("JOINT")]
+    [InlineData("UNCLASSIFIED")]
+    [InlineData("MAIN")]
+    public void AcceptsReceptionTypeOnResolvedWebsiteEvents(string? receptionType)
+    {
+        var doc = Document();
+        doc["pages"]![0]!["sections"]![1]!["content"]!["events"]![0]!["receptionType"] = receptionType;
+
+        AssertValid(doc);
+    }
+
     [Fact]
     public void AcceptsMultiPageDocumentWithIndependentSections()
     {

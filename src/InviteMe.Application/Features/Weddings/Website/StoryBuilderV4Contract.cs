@@ -575,11 +575,11 @@ public static class StoryBuilderV4Contract
         });
     }
 
-    private static bool ValidEvent(JsonElement value) => value.ValueKind == JsonValueKind.Object && OnlyFields(value, ["id", "title", "description", "startsAt", "endsAt", "sortOrder", "timeZoneId", "venueName", "address", "mapUrl"]) &&
+    private static bool ValidEvent(JsonElement value) => value.ValueKind == JsonValueKind.Object && OnlyFields(value, ["id", "title", "description", "startsAt", "endsAt", "sortOrder", "timeZoneId", "venueName", "address", "mapUrl", "receptionType"]) &&
         Text(value, "id", 100, true) && Text(value, "title", 150, true) && OptionalNullableText(value, "description", 1000) && OptionalNullableDate(value, "startsAt") && OptionalNullableDate(value, "endsAt") &&
         (!Field(value, "sortOrder", out var order) || order.ValueKind == JsonValueKind.Number && order.TryGetInt32(out var orderValue) && orderValue >= 0) &&
         OptionalText(value, "timeZoneId", 100) && OptionalNullableText(value, "venueName", 150) && OptionalNullableText(value, "address", 300) &&
-        OptionalNullableHttps(value, "mapUrl");
+        OptionalNullableHttps(value, "mapUrl") && OptionalNullableChoice(value, "receptionType", "GROOM", "BRIDE", "JOINT", "UNCLASSIFIED", "MAIN");
 
     private static bool ValidWeddingPartyMember(JsonElement value) => value.ValueKind == JsonValueKind.Object &&
         OnlyFields(value, ["id", "name", "role", "bio", "photoUrl"]) && Text(value, "id", 100, true) &&
@@ -631,6 +631,8 @@ public static class StoryBuilderV4Contract
         Regex.IsMatch(value.GetString()!, @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:\d{2})$");
     private static bool OptionalChoice(JsonElement obj, string name, params string[] allowed) => !Field(obj, name, out var value) ||
         value.ValueKind == JsonValueKind.String && allowed.Contains(value.GetString(), StringComparer.Ordinal);
+    private static bool OptionalNullableChoice(JsonElement obj, string name, params string[] allowed) => !Field(obj, name, out var value) ||
+        value.ValueKind == JsonValueKind.Null || value.ValueKind == JsonValueKind.String && allowed.Contains(value.GetString(), StringComparer.Ordinal);
     private static bool OptionalDateOrEmpty(JsonElement obj, string name) => !Field(obj, name, out var value) ||
         value.ValueKind == JsonValueKind.Null || value.ValueKind == JsonValueKind.String &&
         (string.IsNullOrWhiteSpace(value.GetString()) || OptionalDate(obj, name));
