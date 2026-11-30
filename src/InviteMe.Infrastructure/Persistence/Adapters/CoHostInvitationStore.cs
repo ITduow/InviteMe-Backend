@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
-public sealed class CoHostInvitationStore(InviteMeDbContext db) : ICoHostInvitationStore
+public sealed class CoHostInvitationStore(InviteMeDbContext db, InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements) : ICoHostInvitationStore
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -22,7 +22,7 @@ public sealed class CoHostInvitationStore(InviteMeDbContext db) : ICoHostInvitat
         IReadOnlyList<(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds)> grants, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var wedding = await db.Weddings.SingleOrDefaultAsync(x => x.Id == weddingId, ct)
+        var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE").SingleOrDefaultAsync(ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding not found.");
         if (wedding.OwnerUserId != actorId) throw new ApplicationProblemException(ProblemKind.Forbidden, "OWNER_ONLY", "Only the wedding owner can manage co-host invitations.");
         var groupIds = grants.Where(x => !x.WeddingWide).SelectMany(x => x.GroupIds).Distinct().ToArray();
@@ -36,6 +36,9 @@ public sealed class CoHostInvitationStore(InviteMeDbContext db) : ICoHostInvitat
             throw new ApplicationProblemException(ProblemKind.Conflict, "COHOST_ALREADY_ACTIVE", "This account is already an active co-host for this wedding.");
         var pending = await db.Set<CoHostInvitation>().Where(x => x.WeddingId == weddingId && x.NormalizedEmail == normalized && (x.Status == "PENDING" || x.Status == "SENT")).ToListAsync(ct);
         foreach (var old in pending) { old.Status = "REVOKED"; old.RevokedAt = DateTimeOffset.UtcNow; }
+        // Re-inviting the same pending email replaces its old slot; check quota under the wedding lock after revoking it.
+        if (pending.Count > 0) await db.SaveChangesAsync(ct);
+        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.CoHosts, 1, ct);
         var invitation = new CoHostInvitation { Id = Guid.NewGuid(), WeddingId = weddingId, Email = email.Trim(), NormalizedEmail = normalized,
             TokenHash = tokenHash, InvitedBy = actorId, ExpiresAt = expiresAt, Status = "PENDING" };
         db.Add(invitation);

@@ -181,6 +181,79 @@ public sealed class PlanPaymentApiTests
             new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"))).StatusCode);
     });
 
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task WebhookActivatesOrderWhenPriorSubscriptionWasCancelledFallbackToFree() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<GiftWebhookOptions>(); services.AddSingleton(new GiftWebhookOptions(WebhookKey));
+            services.RemoveAll<BillingAccountOptions>(); services.AddSingleton(new BillingAccountOptions("970422", Account, "InviteMe"));
+        }));
+        using var owner = await SignIn(factory, "fallback-free");
+        var eventAt = DateTimeOffset.UtcNow.AddMonths(3);
+        var w = (await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings", new CreateWeddingInput("Fallback Wedding", "fallback-wedding",
+            eventAt, "Hall", "Address", 150, eventAt.AddDays(-7))), HttpStatusCode.Created)).Id;
+
+        // Cancel the wedding's active subscription so it falls back to FREE with no ACTIVE row (still has historical subscription row).
+        foreach (var sub in await db.Set<Subscription>().Where(x => x.WeddingId == w && x.Status == Subscription.Active).ToListAsync())
+            sub.Cancel();
+        await db.SaveChangesAsync();
+        var plan = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!;
+        Assert.Equal((Plan.Free, false), (plan.PlanCode, plan.Legacy));
+
+        // Creating and paying a BASIC order via webhook must activate BASIC cleanly (not REVIEW / PRICE_CHANGED).
+        var orders = $"/api/weddings/{w}/plan-orders";
+        var basic = await Read<PlanOrderDto>(await owner.PostAsJsonAsync(orders, new CreatePlanOrder("BASIC")), HttpStatusCode.Created);
+        using var sepay = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        Assert.Equal(HttpStatusCode.OK, (await Webhook(sepay, 72001, basic.Code, 299_000)).StatusCode);
+
+        var payment = await db.Set<PlanPayment>().AsNoTracking().SingleAsync(x => x.ProviderTransactionId == 72001);
+        Assert.Equal((PlanPayment.Applied, (string?)null), (payment.Status, payment.Reason));
+        Assert.Equal(PlanOrder.Paid, (await owner.GetFromJsonAsync<PlanOrderDto>($"{orders}/{basic.Id}"))!.Status);
+        Assert.Equal(Plan.Basic, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.PlanCode);
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task ActivatingAnOrderCancelsOtherPendingOrdersAndExpiredPendingGoesToReview() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<GiftWebhookOptions>(); services.AddSingleton(new GiftWebhookOptions(WebhookKey));
+            services.RemoveAll<BillingAccountOptions>(); services.AddSingleton(new BillingAccountOptions("970422", Account, "InviteMe"));
+        }));
+        using var owner = await SignIn(factory, "pending-cleanup");
+        using var admin = await SignInAdmin(factory, db);
+        var eventAt = DateTimeOffset.UtcNow.AddMonths(3);
+        var w = (await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings", new CreateWeddingInput("Cleanup Wedding", "cleanup-wedding",
+            eventAt, "Hall", "Address", 150, eventAt.AddDays(-7))), HttpStatusCode.Created)).Id;
+        var orders = $"/api/weddings/{w}/plan-orders";
+
+        // Create BASIC order A, then PREMIUM order B (A becomes CANCELLED, B is PENDING).
+        var orderA = await Read<PlanOrderDto>(await owner.PostAsJsonAsync(orders, new CreatePlanOrder("BASIC")), HttpStatusCode.Created);
+        var orderB = await Read<PlanOrderDto>(await owner.PostAsJsonAsync(orders, new CreatePlanOrder("PREMIUM")), HttpStatusCode.Created);
+        Assert.Equal(PlanOrder.Pending, (await owner.GetFromJsonAsync<PlanOrderDto>($"{orders}/{orderB.Id}"))!.Status);
+
+        // Admin approves order A -> wedding activates BASIC and sibling pending order B is automatically cancelled.
+        await Read<AdminPlanOrderDto>(await admin.PostAsJsonAsync($"/api/admin/plan-orders/{orderA.Id}/approve", new ResolvePlanOrder("Đã nhận tiền đơn cũ")), HttpStatusCode.OK);
+        Assert.Equal(Plan.Basic, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.PlanCode);
+        Assert.Equal(PlanOrder.Cancelled, (await owner.GetFromJsonAsync<PlanOrderDto>($"{orders}/{orderB.Id}"))!.Status);
+
+        // An expired PENDING order receiving a late transfer goes to REVIEW with ORDER_EXPIRED (never auto-activates).
+        var orderC = await Read<PlanOrderDto>(await owner.PostAsJsonAsync(orders, new CreatePlanOrder("PREMIUM")), HttpStatusCode.Created);
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.plan_orders SET expires_at = {DateTimeOffset.UtcNow.AddMinutes(-5)} WHERE id = {orderC.Id}");
+        using var sepay = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        Assert.Equal(HttpStatusCode.OK, (await Webhook(sepay, 72002, orderC.Code, 699_000)).StatusCode);
+
+        var latePayment = await db.Set<PlanPayment>().AsNoTracking().SingleAsync(x => x.ProviderTransactionId == 72002);
+        Assert.Equal((PlanPayment.Review, PlanOrderRules.OrderExpired), (latePayment.Status, latePayment.Reason));
+        Assert.Equal(PlanOrder.Expired, (await owner.GetFromJsonAsync<PlanOrderDto>($"{orders}/{orderC.Id}"))!.Status);
+        Assert.Equal(Plan.Basic, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.PlanCode);
+    });
+
     private static async Task<HttpResponseMessage> Webhook(HttpClient sepay, long id, string code, long amount, string account = Account)
     {
         var body = JsonSerializer.Serialize(new

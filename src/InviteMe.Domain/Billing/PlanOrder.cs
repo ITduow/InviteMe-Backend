@@ -3,7 +3,7 @@ namespace InviteMe.Domain.Billing;
 /// <summary>
 /// The owner buys (or upgrades to) a plan for one wedding by transferring Amount to InviteMe's account with content = Code; the SePay webhook adds the money to PaidAmount and activates the plan once it covers Amount.
 /// Status: PENDING, UNDERPAID (some money, not enough), PAID, CANCELLED. A pending order past ExpiresAt reads EXPIRED
-/// but a late payment still counts (the money arrived).
+/// and a late webhook transfer goes to REVIEW (ORDER_EXPIRED) for an admin to check; an UNDERPAID order can still take the rest.
 /// </summary>
 public sealed class PlanOrder
 {

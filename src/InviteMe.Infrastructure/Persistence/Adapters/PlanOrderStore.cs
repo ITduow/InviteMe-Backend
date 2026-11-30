@@ -263,11 +263,13 @@ public sealed class PlanOrderStore(InviteMeDbContext db, TimeProvider clock, Bil
         if (target.Status != Plan.Active) return false;
         var current = await db.Set<Subscription>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Status == Subscription.Active)
             .Select(x => (Guid?)x.PlanId).SingleOrDefaultAsync(ct);
+        if (current is null && await db.Set<Subscription>().AsNoTracking().AnyAsync(x => x.WeddingId == weddingId, ct))
+            current = await db.Set<Plan>().AsNoTracking().Where(x => x.Code == Plan.Free).Select(x => (Guid?)x.Id).SingleAsync(ct);
         if (current != order.BasePlanId) return false;
         return (long)target.Price == order.Amount;
     }
 
-    private async Task CancelUnpaidOrders(System.Linq.Expressions.Expression<Func<PlanOrder, bool>> which, Guid actor, string note, CancellationToken ct)
+    private async Task CancelUnpaidOrders(System.Linq.Expressions.Expression<Func<PlanOrder, bool>> which, Guid? actor, string note, CancellationToken ct)
     {
         var now = clock.GetUtcNow();
         foreach (var order in await db.Set<PlanOrder>().Where(x => x.Status == PlanOrder.Pending && x.PaidAmount == 0).Where(which).ToListAsync(ct))
@@ -284,6 +286,7 @@ public sealed class PlanOrderStore(InviteMeDbContext db, TimeProvider clock, Bil
         var owner = await db.Weddings.Where(x => x.Id == weddingId).Select(x => x.OwnerUserId).SingleAsync(ct);
         foreach (var old in await db.Set<Subscription>().Where(x => x.WeddingId == weddingId && x.Status == Subscription.Active).ToListAsync(ct))
             old.Cancel();
+        await CancelUnpaidOrders(x => x.WeddingId == weddingId && x.Id != order.Id, actor, "Gói đã được kích hoạt từ đơn khác", ct);
         await db.SaveChangesAsync(ct);
         db.Add(Subscription.ForWedding(owner, order.PlanId, weddingId, now).PaidBy(order.Id));
         db.AuditLogs.Add(Audit(order, "PLAN_ACTIVATED", actor));

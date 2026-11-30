@@ -15,7 +15,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
-public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider clock) : IThankYouMessageStore
+public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider clock,
+    InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements) : IThankYouMessageStore
 {
     private static ApplicationProblemException Missing() => new(ProblemKind.NotFound, "THANK_YOU_MESSAGE_NOT_FOUND", "Thank-you message is unavailable in this wedding.");
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
@@ -411,6 +412,17 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
             metadata: JsonSerializer.Serialize(new { job.Channel, job.AttemptCount, errorCode = code })));
         await ReceptionDispatchPersistence.Result(db, job.Id, "THANK_YOU", leaseId, job.Status, job.ProviderName, job.ProviderMessageId, job.ProviderStatusUpdatedAt, job.ErrorCode, ct);
         await db.SaveChangesAsync(ct);
+    }
+
+    public async Task RecordAiSmsRunAsync(Guid weddingId, Guid actor, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(weddingId, actor, ct);
+        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.AiThankYouRuns, 1, ct);
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "ai_thank_you_runs", Guid.NewGuid(), "AI_THANK_YOU_RUN", actor,
+            metadata: JsonSerializer.Serialize(new { kind = "SMS" })));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
     }
 
     private async Task LockWedding(Guid weddingId, Guid actor, CancellationToken ct)

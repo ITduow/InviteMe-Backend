@@ -145,6 +145,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         else if (input.Action == "CREATE_TABLES")
         {
             var count = input.TableCount!.Value;
+            await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.SeatingTables, count, ct);
             if (allTables.Count + count > 100) throw Rule("TABLE_LIMIT", "Tối đa 100 bàn; giảm số bàn cần thêm.");
             var names = tables.Select(t => t.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var number = 1;
@@ -160,6 +161,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         }
         else if (input.Action == "CREATE_TABLE")
         {
+            await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.SeatingTables, 1, ct);
             if (allTables.Count >= 100) throw Rule("TABLE_LIMIT", "Tối đa 100 bàn.");
             var created = new PlanningTable { Id = Guid.NewGuid(), WeddingId = weddingId, Name = input.Name!.Trim(), Capacity = input.Capacity!.Value, Group = input.Group ?? PlanningGroupKind.OTHER };
             PositionNewTable(created, true);

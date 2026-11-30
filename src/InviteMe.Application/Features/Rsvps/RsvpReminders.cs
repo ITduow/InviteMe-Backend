@@ -183,7 +183,7 @@ public sealed class RsvpReminderHandler(IRsvpReminderStore store, IWeddingPermis
     public async Task<RsvpReminderSummaryDto> SummaryAsync(Guid weddingId, CancellationToken ct)
     {
         await permissions.RequireWeddingWideAsync(weddingId, WeddingPermission.RSVP_VIEW, ct);
-        return Summary(await store.ContextAsync(weddingId, ct), clock.GetUtcNow()) with { EmailConfigured = EmailReady };
+        return Summary(await EffectiveContextAsync(weddingId, ct), clock.GetUtcNow()) with { EmailConfigured = EmailReady };
     }
 
     public async Task<RsvpReminderSummaryDto> SaveSettingsAsync(Guid weddingId, SaveRsvpReminderSettings input, CancellationToken ct)
@@ -194,7 +194,16 @@ public sealed class RsvpReminderHandler(IRsvpReminderStore store, IWeddingPermis
             await plans.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.ReminderRounds, 1, ct);
         await store.SetAutoAsync(weddingId, input.AutoEnabled, ct);
         await changes.PublishAsync(weddingId, new(RemindersChanged, weddingId), ct);
-        return Summary(await store.ContextAsync(weddingId, ct), clock.GetUtcNow()) with { EmailConfigured = EmailReady };
+        return Summary(await EffectiveContextAsync(weddingId, ct), clock.GetUtcNow()) with { EmailConfigured = EmailReady };
+    }
+
+    private async Task<RsvpReminderContext> EffectiveContextAsync(Guid weddingId, CancellationToken ct)
+    {
+        var context = await store.ContextAsync(weddingId, ct);
+        if (context.AutoEnabled && InviteMe.Application.Features.Billing.PlanRules.Limit(
+                await plans.LimitsAsync(weddingId, ct), InviteMe.Application.Features.Billing.PlanQuota.ReminderRounds) == 0)
+            return context with { AutoEnabled = false };
+        return context;
     }
 
     public async Task<RsvpReminderPreviewDto> PreviewAsync(Guid weddingId, CancellationToken ct)
@@ -298,7 +307,8 @@ public sealed class RsvpReminderHandler(IRsvpReminderStore store, IWeddingPermis
 /// Run by the background worker; the development endpoint runs it for one wedding on demand.
 /// </summary>
 public sealed class RsvpReminderProcessor(IRsvpReminderStore store, IInvitationChannelSender sender, IRsvpReminderFailureClassifier failures,
-    InvitationMessagingLinks links, IPlanningChangePublisher changes, TimeProvider clock)
+    InvitationMessagingLinks links, IPlanningChangePublisher changes, TimeProvider clock,
+    InviteMe.Application.Features.Billing.IWeddingEntitlements plans)
 {
     private const int BatchSize = 20, MaxBatches = 25;
 
@@ -320,6 +330,7 @@ public sealed class RsvpReminderProcessor(IRsvpReminderStore store, IInvitationC
         var total = 0;
         foreach (var id in weddings)
         {
+            if (await AutoBlockedByPlanAsync(id, ct)) continue;
             var context = await store.ContextAsync(id, ct);
             if (!context.CanEdit || !context.AutoEnabled) continue;
             if (!RsvpReminderRules.InSendingHours(now, RsvpReminderRules.Zone(context.Timezone))) continue;
@@ -337,6 +348,7 @@ public sealed class RsvpReminderProcessor(IRsvpReminderStore store, IInvitationC
         CancellationToken ct)
     {
         int sent = 0, failed = 0, cancelled = 0, postponed = 0;
+        var autoBlockedCache = new Dictionary<Guid, bool>();
         for (var batch = 0; batch < MaxBatches; batch++)
         {
             var lease = Guid.NewGuid();
@@ -346,11 +358,13 @@ public sealed class RsvpReminderProcessor(IRsvpReminderStore store, IInvitationC
             {
                 touched.Add(job.WeddingId);
                 var zone = RsvpReminderRules.Zone(job.Timezone);
+                var autoAllowed = job.Kind == PlanningRsvpReminder.Manual ||
+                    (job.AutoEnabled && !await AutoBlockedCachedAsync(job.WeddingId, autoBlockedCache, ct));
                 var reason = !job.CanEdit ? RsvpReminderRules.WeddingClosed
                     : job.RsvpDeadline is { } d && now >= d ? RsvpReminderRules.DeadlinePassed
                     : job.Responded ? RsvpReminderRules.Responded
                     : job.Locked ? RsvpReminderRules.Locked
-                    : job.Kind != PlanningRsvpReminder.Manual && !job.AutoEnabled ? RsvpReminderRules.AutoDisabled
+                    : !autoAllowed ? RsvpReminderRules.AutoDisabled
                     : !RsvpReminderRules.HasEmail(job.Email) || string.IsNullOrEmpty(job.Token) ? RsvpReminderRules.NoEmail : null;
                 if (reason is not null) { await store.CancelAsync(job.Id, lease, reason, ct); cancelled++; continue; }
                 if (!sender.IsAvailable(PlanningRsvpReminder.Email)) // e-mail server removed meanwhile: wait, do not use up the reminder
@@ -379,4 +393,17 @@ public sealed class RsvpReminderProcessor(IRsvpReminderStore store, IInvitationC
         }
         return (sent, failed, cancelled, postponed);
     }
+
+    private async Task<bool> AutoBlockedCachedAsync(Guid weddingId, Dictionary<Guid, bool> cache, CancellationToken ct)
+    {
+        if (cache.TryGetValue(weddingId, out var blocked)) return blocked;
+        blocked = await AutoBlockedByPlanAsync(weddingId, ct);
+        cache[weddingId] = blocked;
+        return blocked;
+    }
+
+    private async Task<bool> AutoBlockedByPlanAsync(Guid weddingId, CancellationToken ct) =>
+        InviteMe.Application.Features.Billing.PlanRules.Limit(
+            await plans.LimitsAsync(weddingId, ct),
+            InviteMe.Application.Features.Billing.PlanQuota.ReminderRounds) == 0;
 }

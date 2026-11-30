@@ -75,6 +75,7 @@ public interface IThankYouMessageStore
     Task MarkSimulatedAsync(Guid jobId, Guid leaseId, string providerId, CancellationToken ct);
     Task MarkUnknownAsync(Guid jobId, Guid leaseId, string code, CancellationToken ct);
     Task MarkFailedAsync(Guid jobId, Guid leaseId, string code, bool retry, CancellationToken ct);
+    Task RecordAiSmsRunAsync(Guid weddingId, Guid actor, CancellationToken ct);
 }
 
 public sealed class EditThankYouMessageValidator : AbstractValidator<EditThankYouMessage>
@@ -162,7 +163,7 @@ public sealed class ThankYouMessageHandler(IThankYouMessageStore store, IWedding
     }
     public async Task<ThankYouSmsGenerated> GenerateSmsAsync(Guid weddingId, GenerateThankYouSmsRequest input, CancellationToken ct)
     {
-        await Owner(weddingId, ct);
+        var actor = await Owner(weddingId, ct);
         await plans.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.AiThankYouRuns, 1, ct);
         var limit = 150;
         if (input.GuestIds is { Count: > 0 })
@@ -176,6 +177,7 @@ public sealed class ThankYouMessageHandler(IThankYouMessageStore store, IWedding
         if (text.Length > limit) throw new ApplicationProblemException(ProblemKind.BadGateway, "AI_SMS_COPY_INVALID", "AI suggestion is too long; please try again.");
         if (input.GuestIds is { Count: > 0 } && (await PreviewSmsAsync(weddingId, new(input.GuestIds, text), ct)).Any(x => x.Segments > 3))
             throw new ApplicationProblemException(ProblemKind.BadGateway, "AI_SMS_COPY_INVALID", "AI suggestion exceeds the SMS limit for a selected guest.");
+        await store.RecordAiSmsRunAsync(weddingId, actor, ct);
         return new(text);
     }
     public async Task<ThankYouSendBatchDto> BatchAsync(Guid weddingId, Guid batchId, CancellationToken ct)

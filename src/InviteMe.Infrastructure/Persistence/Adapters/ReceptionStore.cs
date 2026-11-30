@@ -240,8 +240,9 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
 
         var position = guest is null ? 0 : await db.Set<PlanningPlace>().Where(x => x.GuestId == guest.Id).Select(x => (int?)x.Position).MaxAsync(ct) ?? 0;
         var previousExpected = guest?.ExpectedPeople ?? 0;
-        var nextExpected = Math.Max(previousExpected, position + input.People);
-        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, nextExpected - previousExpected, ct);
+        // Charge only the people added at the counter (not places that earlier RSVP responses grew beyond ExpectedPeople).
+        var nextExpected = Math.Min(500, previousExpected + input.People);
+        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, input.People, ct);
         var batch = new PlanningRequestReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
         var people = new List<PlanningParticipant>();
@@ -302,7 +303,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var guestId = await db.Set<PlanningCheckIn>().AsNoTracking().Where(x => x.PlaceId == placeId && x.WeddingId == weddingId)
             .Select(x => (Guid?)x.GuestId).SingleOrDefaultAsync(ct);
         if (guestId is null) return null;
-        _ = await db.Set<PlanningGuest>()
+        var guest = await db.Set<PlanningGuest>()
             .FromSqlInterpolated($"SELECT * FROM inviteme.planning_guests WHERE \"Id\"={guestId.Value} AND \"WeddingId\"={weddingId} FOR UPDATE")
             .SingleOrDefaultAsync(ct) ?? throw Missing("GUEST_NOT_FOUND");
         var row = await db.Set<PlanningCheckIn>()
@@ -310,10 +311,36 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             .SingleOrDefaultAsync(ct);
         if (row is null) return null;
         db.Remove(row);
-        if (row.Kind == PlanningCheckInKind.WalkIn && row.ParticipantId is { } personId &&
-            await db.Set<PlanningParticipant>().SingleOrDefaultAsync(x => x.Id == personId, ct) is { } person)
-            person.AttendanceStatus = "DECLINED";
         var now = clock.GetUtcNow();
+        if (row.Kind is PlanningCheckInKind.WalkIn or PlanningCheckInKind.InvitedCompanion)
+        {
+            if (row.ParticipantId is { } personId &&
+                await db.Set<PlanningParticipant>().SingleOrDefaultAsync(x => x.Id == personId, ct) is { } person)
+                person.AttendanceStatus = "DECLINED";
+            if (guest.ExpectedPeople > 1)
+            {
+                guest.ExpectedPeople--;
+            }
+            else if (row.Kind == PlanningCheckInKind.WalkIn)
+            {
+                var hasOtherCheckIns = await db.Set<PlanningCheckIn>()
+                    .AnyAsync(x => x.GuestId == guest.Id && x.PlaceId != placeId, ct);
+                if (!hasOtherCheckIns)
+                {
+                    guest.ArchivedAt = now;
+                    guest.InvitationToken = null;
+                    guest.Version++;
+                    var placeIds = await db.Set<PlanningPlace>().Where(x => x.GuestId == guest.Id).Select(x => x.Id).ToArrayAsync(ct);
+                    var assignments = await db.Set<PlanningSeatAssignment>().Where(x => placeIds.Contains(x.PlaceId)).ToListAsync(ct);
+                    if (assignments.Count > 0)
+                    {
+                        db.RemoveRange(assignments);
+                        var plan = await db.Set<PlanningSeatingPlan>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+                        if (plan is not null) plan.Version++;
+                    }
+                }
+            }
+        }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_check_ins", placeId, "GUEST_CHECK_IN_VOIDED", actor, null, JsonSerializer.Serialize(new
         {
             guestId = row.GuestId, placeId, participantId = row.ParticipantId, kind = row.Kind, row.CheckInMethod,
