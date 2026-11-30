@@ -50,7 +50,8 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
     }
 }
 
-public sealed class ThankYouTemplateStore(InviteMeDbContext db, TimeProvider clock) : IThankYouTemplateStore
+public sealed class ThankYouTemplateStore(InviteMeDbContext db, TimeProvider clock,
+    InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements) : IThankYouTemplateStore
 {
     private static ApplicationProblemException Missing() => new(ProblemKind.NotFound, "THANK_YOU_TEMPLATE_NOT_FOUND", "Template is unavailable in this wedding.");
     private static void Editable(Wedding? wedding, Guid actor)
@@ -70,7 +71,10 @@ public sealed class ThankYouTemplateStore(InviteMeDbContext db, TimeProvider clo
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(template.WeddingId, template.CreatedBy, ct);
+        await entitlements.RequireQuotaAsync(template.WeddingId, InviteMe.Application.Features.Billing.PlanQuota.AiThankYouRuns, 1, ct);
         db.Add(template); Audit(template, template.CreatedBy, "THANK_YOU_TEMPLATE_GENERATED");
+        db.AuditLogs.Add(AuditLog.ForEntity(template.WeddingId, "ai_thank_you_runs", template.Id, "AI_THANK_YOU_RUN", template.CreatedBy,
+            metadata: JsonSerializer.Serialize(new { kind = "TEMPLATE", templateIds = new[] { template.Id } })));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return template;
     }
     public async Task<IReadOnlyList<ThankYouTemplate>> CreateManyAsync(IReadOnlyList<ThankYouTemplate> templates, CancellationToken ct)
@@ -79,8 +83,11 @@ public sealed class ThankYouTemplateStore(InviteMeDbContext db, TimeProvider clo
             throw new ArgumentException("A template option batch must contain 1–3 drafts from one wedding and owner.", nameof(templates));
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(templates[0].WeddingId, templates[0].CreatedBy, ct);
+        await entitlements.RequireQuotaAsync(templates[0].WeddingId, InviteMe.Application.Features.Billing.PlanQuota.AiThankYouRuns, 1, ct);
         db.AddRange(templates);
         foreach (var template in templates) Audit(template, template.CreatedBy, "THANK_YOU_TEMPLATE_GENERATED");
+        db.AuditLogs.Add(AuditLog.ForEntity(templates[0].WeddingId, "ai_thank_you_runs", templates[0].Id, "AI_THANK_YOU_RUN", templates[0].CreatedBy,
+            metadata: JsonSerializer.Serialize(new { kind = "TEMPLATE_OPTIONS", templateIds = templates.Select(t => t.Id).ToArray() })));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return templates;
     }
     public async Task<PagedResult<ThankYouTemplate>> ListAsync(Guid weddingId, PageRequest page, CancellationToken ct)

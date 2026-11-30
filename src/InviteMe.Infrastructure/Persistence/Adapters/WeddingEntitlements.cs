@@ -107,12 +107,43 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
             PlanQuota.CoHosts => await db.WeddingMembers.CountAsync(x => x.WeddingId == weddingId && x.Status == "ACTIVE" && x.MemberRole == "CO_HOST", ct)
                 + await db.CoHostInvitations.CountAsync(x => x.WeddingId == weddingId && (x.Status == "PENDING" || x.Status == "SENT") && x.RevokedAt == null && x.ExpiresAt > now, ct),
             PlanQuota.SeatingTables => await db.Set<PlanningTable>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == weddingId, ct),
-            // The options of one generation share their creation time.
-            PlanQuota.AiThankYouRuns => await db.Set<ThankYouTemplate>().Where(x => x.WeddingId == weddingId).Select(x => x.CreatedAt).Distinct().CountAsync(ct),
+            // Each AI thank-you run (template batch or AI SMS suggestion) is recorded durably so deleting a draft does not reset quota.
+            PlanQuota.AiThankYouRuns => await AiThankYouRunCount(weddingId, ct),
             // Every reception row counts until its deletion purges it; data without a reception (legacy scope) is not one.
             PlanQuota.Receptions => await db.Set<InviteMe.Domain.Weddings.WeddingReception>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == weddingId, ct),
             _ => throw new ArgumentOutOfRangeException(nameof(quota))
         };
+    }
+
+    private async Task<int> AiThankYouRunCount(Guid weddingId, CancellationToken ct)
+    {
+        var recorded = await db.AuditLogs.AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.Action == "AI_THANK_YOU_RUN")
+            .Select(x => new { x.EntityId, x.Metadata })
+            .ToListAsync(ct);
+        var recordedTemplateIds = new HashSet<Guid>();
+        foreach (var run in recorded)
+        {
+            if (run.EntityId is { } id) recordedTemplateIds.Add(id);
+            if (string.IsNullOrWhiteSpace(run.Metadata)) continue;
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(run.Metadata);
+                if (doc.RootElement.TryGetProperty("templateIds", out var ids) && ids.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    foreach (var item in ids.EnumerateArray())
+                        if (item.ValueKind == System.Text.Json.JsonValueKind.String && Guid.TryParse(item.GetString(), out var templateId))
+                            recordedTemplateIds.Add(templateId);
+            }
+            catch (System.Text.Json.JsonException) { }
+        }
+        // Keep counting legacy template batches that existed before AI_THANK_YOU_RUN recording.
+        var templates = await db.Set<ThankYouTemplate>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId)
+            .Select(x => new { x.Id, x.CreatedAt })
+            .ToListAsync(ct);
+        var legacyBatches = templates.GroupBy(x => x.CreatedAt)
+            .Count(group => !group.Any(t => recordedTemplateIds.Contains(t.Id)));
+        return recorded.Count + legacyBatches;
     }
 
     private Task<int> DeliveryUsage(Guid weddingId, string channel, CancellationToken ct) =>

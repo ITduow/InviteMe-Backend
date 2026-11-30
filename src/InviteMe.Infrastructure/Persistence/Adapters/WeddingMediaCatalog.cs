@@ -4,7 +4,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
-public sealed class WeddingMediaCatalog(InviteMeDbContext db) : IWeddingMediaCatalog
+public sealed class WeddingMediaCatalog(InviteMeDbContext db,
+    InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements) : IWeddingMediaCatalog
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -34,6 +35,7 @@ public sealed class WeddingMediaCatalog(InviteMeDbContext db) : IWeddingMediaCat
     public async Task<UploadedWeddingMedia> AddAsync(Guid weddingId, StoredWeddingImage image, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await PlanningPersistence.LockWedding(db, weddingId, ct);
         var settings = await db.WeddingSettings.FromSqlInterpolated($"SELECT * FROM inviteme.wedding_settings WHERE wedding_id={weddingId} FOR UPDATE")
             .SingleOrDefaultAsync(ct);
         if (settings is null) throw new InvalidOperationException("Wedding settings are missing for media catalog update.");
@@ -44,6 +46,8 @@ public sealed class WeddingMediaCatalog(InviteMeDbContext db) : IWeddingMediaCat
             await tx.CommitAsync(ct);
             return new(existing.Id, existing.Url);
         }
+        // Re-check under the wedding_settings row lock so parallel gallery uploads cannot pass the plan limit together.
+        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.MediaImages, 1, ct);
         var row = new MediaItem(Guid.NewGuid(), image.PublicUrl, image.Key, "IMAGE", DateTimeOffset.UtcNow);
         items.Insert(0, row);
         settings.SetMediaCatalogJson(JsonSerializer.Serialize(items, Json));

@@ -13,7 +13,8 @@ namespace InviteMe.Infrastructure.Persistence.Adapters.Rsvps;
 /// Guest05 reminder persistence. "Invitation already e-mailed" is read from the invitation messaging jobs
 /// (invitation_send_jobs, channel EMAIL, status SENT); that table is only read here, never changed.
 /// </summary>
-public sealed class RsvpReminderStore(InviteMeDbContext db) : IRsvpReminderStore
+public sealed class RsvpReminderStore(InviteMeDbContext db,
+    InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements) : IRsvpReminderStore
 {
     private const string DefaultTimezone = "Asia/Ho_Chi_Minh";
     private static readonly TimeSpan Lease = TimeSpan.FromMinutes(5);
@@ -86,6 +87,16 @@ public sealed class RsvpReminderStore(InviteMeDbContext db) : IRsvpReminderStore
             return [];
         }
         await db.RequireActiveReceptionAsync(weddingId, ct);
+        // Re-check under the wedding lock so two concurrent manual reminder rounds cannot both pass the plan quota.
+        var manualGuests = items.Where(x => x.Kind == PlanningRsvpReminder.Manual).Select(x => x.GuestId).Distinct().ToArray();
+        if (manualGuests.Length > 0)
+        {
+            var alreadyManual = await db.Set<PlanningRsvpReminder>().IgnoreQueryFilters()
+                .Where(x => x.WeddingId == weddingId && x.Kind == PlanningRsvpReminder.Manual && manualGuests.Contains(x.GuestId))
+                .Select(x => x.GuestId).ToListAsync(ct);
+            if (manualGuests.Length > alreadyManual.Count)
+                await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.ReminderRounds, 1, ct);
+        }
         var queued = new List<Guid>();
         foreach (var item in items)
         {
