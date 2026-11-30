@@ -22,6 +22,8 @@ public sealed class ReceptionSeatingApiTests
         var at = DateTimeOffset.UtcNow.AddMonths(3);
         var wedding = await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings",
             new CreateWeddingInput("Seating receptions", "seating-receptions", at, "Shared hall", "Shared address", 200, at.AddDays(-7))), HttpStatusCode.Created);
+        // Two receptions and public seat lookup both need a paid plan.
+        await PlanApiTests.UseBasicPlan(db, wedding.Id);
 
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(Domain.Weddings.WeddingReceptionType.GROOM)), HttpStatusCode.Created);
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(Domain.Weddings.WeddingReceptionType.BRIDE)), HttpStatusCode.Created);
@@ -56,7 +58,6 @@ public sealed class ReceptionSeatingApiTests
         Assert.Single(groomPlan.Assignments);
 
         // Publishing GROOM seating never publishes BRIDE seating.
-        await PlanApiTests.UseBasicPlan(db, wedding.Id);
         var groomPub = await Read<SeatingPublicationDto>(await owner.PostAsync($"{groomSeating}/publish", null), HttpStatusCode.OK);
         var bridePub = await Read<SeatingPublicationDto>(await owner.GetAsync($"{brideSeating}/publication"), HttpStatusCode.OK);
         Assert.True(groomPub.Published);

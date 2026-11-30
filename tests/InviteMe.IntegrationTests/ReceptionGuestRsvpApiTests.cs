@@ -28,6 +28,8 @@ public sealed class ReceptionGuestRsvpApiTests
         var legacy = new PlanningGuest { Id = legacyId, WeddingId = wedding.Id, RecipientName = "Preserved legacy",
             ExpectedPeople = 46, InvitationToken = new string('b', 64), Version = 7 };
         db.Add(legacy); await db.SaveChangesAsync();
+        // Two receptions on FREE so the shared FREE guest quota (50) is what this test exercises.
+        await PlanApiTests.SetReceptionLimit(db, InviteMe.Domain.Billing.Plan.Free, 2);
         var groom = await CreateReception(owner, wedding.Id, "GROOM");
         var bride = await CreateReception(owner, wedding.Id, "BRIDE");
         var responses = await Task.WhenAll(CreateGuest(owner, wedding.Id, groom.Id, new("Groom family", ExpectedPeople: 3)),

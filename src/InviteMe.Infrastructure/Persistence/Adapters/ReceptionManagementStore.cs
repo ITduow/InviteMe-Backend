@@ -1,4 +1,5 @@
 using InviteMe.Application.Common.Errors;
+using InviteMe.Application.Features.Billing;
 using InviteMe.Application.Features.Weddings.Receptions;
 using InviteMe.Domain.Audit;
 using InviteMe.Domain.Weddings;
@@ -7,7 +8,7 @@ using Npgsql;
 
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
-public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider clock) : IReceptionManagementStore
+public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider clock, IWeddingEntitlements entitlements) : IReceptionManagementStore
 {
     public async Task<IReadOnlyList<ReceptionDto>> ListAsync(Guid weddingId, CancellationToken ct) =>
         (await db.Set<WeddingReception>().AsNoTracking().Where(x => x.WeddingId == weddingId).OrderBy(x => x.Type)
@@ -22,6 +23,8 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(weddingId, actorId, ct);
         if (await db.Set<WeddingReception>().AnyAsync(x => x.WeddingId == weddingId && x.Type == input.Type, ct)) throw Duplicate();
+        // The wedding row is locked above, so two requests cannot both pass the plan limit.
+        await entitlements.RequireQuotaAsync(weddingId, PlanQuota.Receptions, 1, ct);
         var row = WeddingReception.Create(weddingId, input.Type, clock.GetUtcNow());
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
             input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow());
