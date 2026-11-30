@@ -7,13 +7,13 @@ namespace InviteMe.Application.Features.Billing;
 
 /// <summary>
 /// Entitlements of a plan (plans.limits_json). A null number means "no limit"; a missing field in the JSON reads as the
-/// most restrictive value, so a new feature is locked until an admin opens it for a plan. Receptions is the exception: a
-/// missing field reads as 1, so saving a plan from a form that does not know the field never leaves a wedding without a reception.
+/// most restrictive value, so a new feature is locked until an admin opens it for a plan. Receptions defaults to 1 so an older
+/// admin form never leaves a wedding without a reception, and PremiumTemplates defaults to true because all templates are free.
 /// </summary>
 public sealed record PlanLimits(
     int? GuestPlaces = 0, int? MediaImages = 0, int? EmailInvites = 0, int? SmsInvites = 0, int? ReminderRounds = 0,
     int? CoHosts = 0, int? SeatingTables = 0, bool Checkin = false, bool GiftQr = false, bool GiftExport = false,
-    int? AiThankYouRuns = 0, bool PremiumTemplates = false, bool BrandingBadge = true, bool CustomSlug = false,
+    int? AiThankYouRuns = 0, bool PremiumTemplates = true, bool BrandingBadge = true, bool CustomSlug = false,
     int? PublicLinkDaysAfterWedding = 0, bool PublicSeatLookup = false, int? RetentionDaysAfterWedding = 0, int? Receptions = 1)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -84,7 +84,7 @@ public static class PlanRules
     public static bool Allows(PlanLimits l, PlanFeature feature) => feature switch
     {
         PlanFeature.CustomSlug => l.CustomSlug, PlanFeature.Checkin => l.Checkin, PlanFeature.GiftQr => l.GiftQr,
-        PlanFeature.GiftExport => l.GiftExport, PlanFeature.PremiumTemplates => l.PremiumTemplates,
+        PlanFeature.GiftExport => l.GiftExport, PlanFeature.PremiumTemplates => true,
         PlanFeature.PublicSeatLookup => l.PublicSeatLookup, _ => throw new ArgumentOutOfRangeException(nameof(feature))
     };
 

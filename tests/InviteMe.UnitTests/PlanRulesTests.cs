@@ -13,6 +13,8 @@ public sealed class PlanRulesTests
         var limits = PlanLimits.Parse("""{"guestPlaces":300,"customSlug":true,"reminderRounds":null}""");
         Assert.Equal((300, true, (int?)null), (limits.GuestPlaces, limits.CustomSlug, limits.ReminderRounds));
         Assert.Equal((0, false, true), (limits.SmsInvites, limits.Checkin, limits.BrandingBadge)); // not listed = locked
+        Assert.True(limits.PremiumTemplates); // all templates are free across every plan
+        Assert.True(PlanRules.Allows(new PlanLimits(PremiumTemplates: false), PlanFeature.PremiumTemplates));
         Assert.Equal(new PlanLimits(), PlanLimits.Parse(null));
         Assert.Null(PlanLimits.Unlimited.GuestPlaces);
         Assert.Equal(limits, PlanLimits.Parse(limits.ToJson()));

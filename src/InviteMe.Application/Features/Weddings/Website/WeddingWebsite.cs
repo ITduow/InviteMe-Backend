@@ -51,7 +51,6 @@ public sealed class WeddingWebsiteHandler(IWeddingWebsiteStore store, IWeddingAc
     public async Task<WebsiteDto> SaveAsync(Guid id, SaveWebsite input, CancellationToken ct)
     {
         await Owner(id, ct);
-        await RequireTemplateEntitlement(id, input.Document, ct);
         if (input.ExpectedVersion < 0)
             throw new ApplicationProblemException(ProblemKind.BadRequest, "WEBSITE_DOCUMENT_INVALID", "Website content is invalid.");
         await EnsureTemplateAvailable(input.Document, ct);
@@ -71,7 +70,6 @@ public sealed class WeddingWebsiteHandler(IWeddingWebsiteStore store, IWeddingAc
         var draft = await store.GetAsync(id, ct);
         if (draft.Document is { } doc)
         {
-            await RequireTemplateEntitlement(id, doc, ct);
             await EnsureTemplateAvailable(doc, ct);
             if (!await ValidForSave(doc, ct)) throw new ApplicationProblemException(ProblemKind.BadRequest, "WEBSITE_DRAFT_INVALID", "Save valid website content before publishing.");
             await ValidateGiftAccounts(id, doc, ct);
@@ -112,7 +110,6 @@ public sealed class WeddingWebsiteHandler(IWeddingWebsiteStore store, IWeddingAc
             throw new ApplicationProblemException(ProblemKind.NotFound, "WEBSITE_VERSION_NOT_FOUND", "Không tìm thấy phiên bản website này.");
         if (!StoryBuilderV4Contract.IsDocument(snapshot.Document))
             throw new ApplicationProblemException(ProblemKind.BadRequest, "WEBSITE_VERSION_RESTORE_UNSUPPORTED", "Phiên bản này không dùng định dạng Website Builder V4 nên không thể khôi phục từ màn hình này.");
-        await RequireTemplateEntitlement(id, snapshot.Document, ct);
         await EnsureTemplateAvailable(snapshot.Document, ct);
         if (!await ValidForSave(snapshot.Document, ct))
             throw new ApplicationProblemException(ProblemKind.BadRequest, "WEBSITE_DRAFT_INVALID", "Phiên bản cũ không còn hợp lệ với mẫu website hiện tại.");
@@ -208,14 +205,5 @@ public sealed class WeddingWebsiteHandler(IWeddingWebsiteStore store, IWeddingAc
         if (key is not null && await templates.GetPublishedForStoryAsync(key, ct) is null)
             throw new ApplicationProblemException(ProblemKind.BadRequest, "STORY_TEMPLATE_UNAVAILABLE",
                 "This website template is no longer available. Choose an available template before saving or publishing.");
-    }
-
-    private async Task RequireTemplateEntitlement(Guid weddingId, JsonElement document, CancellationToken ct)
-    {
-        if (!StoryBuilderV4Contract.IsDocument(document) ||
-            !document.TryGetProperty("templateKey", out var key) || key.ValueKind != JsonValueKind.String) return;
-        var template = await templates.GetPublishedForStoryAsync(key.GetString()!, ct);
-        if (template?.Config.AccessTier == "PREMIUM")
-            await entitlements.RequireFeatureAsync(weddingId, InviteMe.Application.Features.Billing.PlanFeature.PremiumTemplates, ct);
     }
 }
