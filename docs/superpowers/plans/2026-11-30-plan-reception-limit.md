@@ -259,3 +259,31 @@ git commit -m "feat(receptions): enforce plan reception limit on create"
 
 - [ ] **Step 1:** Ở mục Thiết kế 1, sửa `int? Receptions = 0` thành `int? Receptions = 1` và thêm lý do (form admin cũ không gửi trường). Ở mục Anti-goal, ghi đây là cách chặn. Validator: `null` hoặc `>= 1`.
 - [ ] **Step 2: Commit** — `git add docs/superpowers/specs/2026-11-30-plan-reception-limit-design.md && git commit -m "docs: reception limit defaults to one when missing"`
+
+---
+
+### Task 5: Nâng gói thu giá đầy đủ (không trừ giá gói đang dùng)
+
+Yêu cầu bổ sung của Trường (30/11): nâng gói trả đủ giá gói mới. Ví dụ BASIC → PREMIUM trả 699.000đ, không phải 400.000đ.
+
+**Files:**
+- Modify: `src/InviteMe.Infrastructure/Persistence/Adapters/PlanOrderStore.cs` (`CreateAsync` dòng 38-43, `UpdatePlanAsync` dòng 152-153, `PriceStillValid` dòng 256-269)
+- Modify: `src/InviteMe.Domain/Billing/PlanOrder.cs` (doc comment của `Amount`, `BasePlanId`)
+- Test: `tests/InviteMe.IntegrationTests/PlanPaymentApiTests.cs` (dòng 84-87)
+
+**Quy tắc giữ nguyên:** chỉ được nâng lên gói có giá **cao hơn** gói đang dùng (`PLAN_ALREADY_ACTIVE` / `PLAN_DOWNGRADE_NOT_ALLOWED`). `BasePlanId` vẫn lưu và vẫn kiểm tra: tiền về khi gói đang dùng đã khác lúc tạo đơn thì đơn chuyển REVIEW (`PRICE_CHANGED`), tránh mua chồng gói.
+
+- [ ] **Step 1: Sửa test thành thất bại** — `PlanPaymentApiTests.cs` dòng 84-87: comment thành `// Upgrade costs the full price of the new plan; the same plan cannot be bought twice.` và `Assert.Equal(699_000, upgrade.Amount);`.
+- [ ] **Step 2: Chạy** `dotnet test tests/InviteMe.IntegrationTests --filter "FullyQualifiedName~PlanPaymentApiTests"` → FAIL (`Expected 699000, Actual 400000`), hoặc Skipped nếu không có PostgreSQL.
+- [ ] **Step 3: Cài đặt**
+  - `CreateAsync`: `var amount = (long)plan.Price;`. Điều kiện chặn đổi thành `if (plan.Price <= currentPlan.Price)` (cùng hai mã lỗi như cũ). Comment: `// An upgrade costs the full price of the new plan; only a more expensive plan can be bought.`
+  - `PriceStillValid`: bỏ đoạn tra `basePrice`, so sánh `(long)target.Price == order.Amount`. Giữ nguyên kiểm tra `current != order.BasePlanId`.
+  - `UpdatePlanAsync`: giá gói A đổi không còn ảnh hưởng số tiền đơn nâng từ A, nên predicate thành `x => x.PlanId == plan.Id`.
+  - `PlanOrder.cs`: comment `Amount` thành "The full price of the plan when the order was created."; comment `BasePlanId` giữ ý "đơn chỉ hợp lệ khi gói này còn đang dùng".
+- [ ] **Step 4: Chạy lại** lệnh Step 2 → PASS (hoặc Skipped, ghi rõ). Chạy `dotnet build` → 0 lỗi.
+- [ ] **Step 5: Commit**
+
+```bash
+git add src/InviteMe.Infrastructure/Persistence/Adapters/PlanOrderStore.cs src/InviteMe.Domain/Billing/PlanOrder.cs tests/InviteMe.IntegrationTests/PlanPaymentApiTests.cs docs/superpowers/plans/2026-11-30-plan-reception-limit.md
+git commit -m "feat(plans): charge the full plan price on upgrade"
+```

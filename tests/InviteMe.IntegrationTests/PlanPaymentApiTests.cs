@@ -81,10 +81,10 @@ public sealed class PlanPaymentApiTests
                 .Select(x => new { x.Status, x.Reason }).ToListAsync()).Select(x => (x.Status, x.Reason)).ToArray());
         Assert.Equal(70005, (await db.Set<PlanningGiftTransaction>().AsNoTracking().SingleAsync()).ProviderTransactionId);
 
-        // Upgrade costs the difference; the same plan cannot be bought twice.
+        // Upgrade costs the full price of the new plan; the same plan cannot be bought twice.
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "PLAN_ALREADY_ACTIVE", await owner.PostAsJsonAsync(orders, new CreatePlanOrder("BASIC")));
         var upgrade = await Read<PlanOrderDto>(await owner.PostAsJsonAsync(orders, new CreatePlanOrder("PREMIUM")), HttpStatusCode.Created);
-        Assert.Equal(400_000, upgrade.Amount);
+        Assert.Equal(699_000, upgrade.Amount);
 
         // Admin back office: find and approve an order, review payments, revenue.
         Assert.Equal(HttpStatusCode.Forbidden, (await owner.GetAsync("/api/admin/plans")).StatusCode);
@@ -123,6 +123,36 @@ public sealed class PlanPaymentApiTests
             new UpdatePlan("Miễn phí", 1_000, Plan.Active, plans.Single(x => x.Code == Plan.Free).Limits)));
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsJsonAsync("/api/admin/plans/BASIC",
             new UpdatePlan("X", -1, Plan.Active, basicPlan.Limits))).StatusCode);
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task AnUpgradePaidInFullByTransferActivatesTheNewPlan() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<GiftWebhookOptions>(); services.AddSingleton(new GiftWebhookOptions(WebhookKey));
+            services.RemoveAll<BillingAccountOptions>(); services.AddSingleton(new BillingAccountOptions("970422", Account, "InviteMe"));
+        }));
+        using var owner = await SignIn(factory, "upgrader");
+        var eventAt = DateTimeOffset.UtcNow.AddMonths(4);
+        var w = (await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings", new CreateWeddingInput("Upgrade wedding", "upgrade-wedding",
+            eventAt, "Hall", "Address", 200, eventAt.AddDays(-7))), HttpStatusCode.Created)).Id;
+        var orders = $"/api/weddings/{w}/plan-orders";
+        using var sepay = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost") });
+        var basic = await Read<PlanOrderDto>(await owner.PostAsJsonAsync(orders, new CreatePlanOrder("BASIC")), HttpStatusCode.Created);
+        await Webhook(sepay, 71001, basic.Code, 299_000);
+
+        // BASIC -> PREMIUM: the owner transfers the full PREMIUM price and the webhook activates it.
+        var premium = await Read<PlanOrderDto>(await owner.PostAsJsonAsync(orders, new CreatePlanOrder("PREMIUM")), HttpStatusCode.Created);
+        Assert.Contains("amount=699000", premium.QrImageUrl);
+        await Webhook(sepay, 71002, premium.Code, 699_000);
+        Assert.Equal(PlanOrder.Paid, (await owner.GetFromJsonAsync<PlanOrderDto>($"{orders}/{premium.Id}"))!.Status);
+        Assert.Equal(Plan.Premium, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.PlanCode);
+        Assert.Equal(PlanPayment.Applied, (await db.Set<PlanPayment>().AsNoTracking().SingleAsync(x => x.ProviderTransactionId == 71002)).Status);
+        // Nothing above the plan in force is for sale any more.
+        await AssertProblem(HttpStatusCode.UnprocessableEntity, "PLAN_DOWNGRADE_NOT_ALLOWED", await owner.PostAsJsonAsync(orders, new CreatePlanOrder("BASIC")));
     });
 
     private static async Task<HttpResponseMessage> Webhook(HttpClient sepay, long id, string code, long amount, string account = Account)

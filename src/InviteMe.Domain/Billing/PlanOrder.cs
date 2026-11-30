@@ -15,11 +15,11 @@ public sealed class PlanOrder
     public Guid? WeddingId { get; private set; }
     public Guid? UserId { get; private set; }
     public Guid PlanId { get; private set; }
-    /// <summary>The plan in force when the order was priced (null: none). The amount is only valid while it stays in force.</summary>
+    /// <summary>The plan in force when the order was created (null: none). The order only activates while it stays in force.</summary>
     public Guid? BasePlanId { get; private set; }
     /// <summary>Transfer content, e.g. IM7K2Q9PXA.</summary>
     public string Code { get; private set; } = "";
-    /// <summary>What the owner must pay: the plan price minus the price of the paid plan already in force.</summary>
+    /// <summary>What the owner must pay: the full price of the plan when the order was created (an upgrade is not discounted).</summary>
     public long Amount { get; private set; }
     public long PaidAmount { get; private set; }
     public string Status { get; private set; } = Pending;
