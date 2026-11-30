@@ -12,7 +12,9 @@ using InviteMe.Application.Features.Guests.Planning;
 using InviteMe.Application.Features.Identity.Accounts;
 using InviteMe.Application.Ports.Authentication;
 using InviteMe.Application.Features.Weddings.Setup;
+using InviteMe.Application.Features.Weddings.Receptions;
 using InviteMe.Domain.Billing;
+using InviteMe.Domain.Weddings;
 using InviteMe.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 
@@ -76,6 +78,20 @@ public sealed class PlanApiTests
         Assert.Equal(new[] { "plan-wedding-new" }, previousSlugs.EnumerateArray()
             .Select(x => x.GetProperty("slug").GetString()).ToArray());
         Assert.Equal(1, await db.Set<Subscription>().CountAsync(x => x.WeddingId == w && x.Status == Subscription.Active));
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task SeededPlansCarryTheirReceptionLimit() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        using var anonymous = factory.CreateHttpsClient();
+        var plans = (await anonymous.GetFromJsonAsync<List<PlanDto>>("/api/plans"))!;
+        Assert.Equal(new[] { (Plan.Free, (int?)1), (Plan.Basic, 2), (Plan.Premium, 3) },
+            plans.Select(x => (x.Code, x.Limits.Receptions)).ToArray());
+        // Stored in the row itself, not only the read-side default of a missing field.
+        Assert.Equal(new[] { "1", "2", "3" }, await db.Database.SqlQueryRaw<string>(
+            "SELECT limits_json->>'receptions' AS \"Value\" FROM inviteme.plans WHERE code IN ('FREE','BASIC','PREMIUM') ORDER BY price").ToArrayAsync());
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -151,6 +167,92 @@ public sealed class PlanApiTests
     });
 
     private sealed record GiftPageView(bool QrEnabled);
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task ReceptionsFollowThePlanOfTheWedding() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = ReceptionFactory(db);
+        using var owner = await SignIn(factory, "reception-plan");
+        var w = await CreateFreeWedding(owner, "reception-plan");
+        var path = $"/api/weddings/{w}/receptions";
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM))).StatusCode);
+        // The same type again is a duplicate, not a plan problem.
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM))).StatusCode);
+        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.BRIDE)), "receptions", 1, 1, 1, Plan.Basic);
+        var plan = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!;
+        Assert.Equal(((int?)1, 1), (plan.Limits.Receptions, plan.Usage.Receptions));
+
+        await UseBasicPlan(db, w);
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.BRIDE))).StatusCode);
+        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.JOINT)), "receptions", 2, 2, 1, Plan.Premium);
+
+        // An admin raising the BASIC limit takes effect on the next request.
+        await SetReceptionLimit(db, Plan.Basic, 3);
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.JOINT))).StatusCode);
+        Assert.Equal(3, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.Receptions);
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task ConcurrentReceptionsOnFreeAllowOnlyOne() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = ReceptionFactory(db);
+        using var owner = await SignIn(factory, "reception-race");
+        var w = await CreateFreeWedding(owner, "reception-race");
+        var path = $"/api/weddings/{w}/receptions";
+        var results = await Task.WhenAll(
+            owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM)),
+            owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.BRIDE)));
+        Assert.Equal(new[] { HttpStatusCode.Created, HttpStatusCode.Forbidden }, results.Select(x => x.StatusCode).OrderBy(x => x).ToArray());
+        Assert.Equal(1, await db.Set<WeddingReception>().CountAsync(x => x.WeddingId == w));
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task DowngradeKeepsReceptionsAndLegacyStaysUnlimited() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = ReceptionFactory(db);
+        using var owner = await SignIn(factory, "reception-downgrade");
+        var w = await CreateFreeWedding(owner, "reception-downgrade");
+        var path = $"/api/weddings/{w}/receptions";
+        await UseBasicPlan(db, w);
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.BRIDE))).StatusCode);
+
+        // Back to FREE: existing receptions stay, a new one is refused.
+        var ownerId = (await db.Weddings.AsNoTracking().SingleAsync(x => x.Id == w)).OwnerUserId;
+        foreach (var old in await db.Set<Subscription>().Where(x => x.WeddingId == w && x.Status == Subscription.Active).ToListAsync()) old.Cancel();
+        await db.SaveChangesAsync();
+        db.Add(Subscription.ForWedding(ownerId, await db.Set<Plan>().Where(x => x.Code == Plan.Free).Select(x => x.Id).SingleAsync(), w, DateTimeOffset.UtcNow));
+        await db.SaveChangesAsync();
+        Assert.Equal(2, (await owner.GetFromJsonAsync<ReceptionDto[]>(path))!.Length);
+        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.JOINT)), "receptions", 1, 2, 1, Plan.Premium);
+
+        // A wedding from before plans (no subscription) keeps every reception type.
+        var legacy = await CoHostPermissionTests.CreateWedding(db, owner, "reception-plan-legacy");
+        foreach (var type in new[] { WeddingReceptionType.GROOM, WeddingReceptionType.BRIDE, WeddingReceptionType.JOINT })
+            Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync($"/api/weddings/{legacy.Id}/receptions", new CreateReception(type))).StatusCode);
+    });
+
+    private static DatabaseApiFactory ReceptionFactory(InviteMeDbContext db) => new(db.Database.GetConnectionString()!,
+        additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
+
+    /// <summary>Test helper: what an admin does when it changes the reception limit of a plan.</summary>
+    internal static async Task SetReceptionLimit(InviteMeDbContext db, string planCode, int? receptions)
+    {
+        var plan = await db.Set<Plan>().SingleAsync(x => x.Code == planCode);
+        plan.Update(plan.Name, plan.Price, (PlanLimits.Parse(plan.LimitsJson) with { Receptions = receptions }).ToJson(), plan.Status);
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>A wedding created through the API, so it starts on the FREE plan.</summary>
+    private static async Task<Guid> CreateFreeWedding(HttpClient owner, string slug)
+    {
+        var at = DateTimeOffset.UtcNow.AddMonths(3);
+        return (await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings", new CreateWeddingInput("Reception plan", slug,
+            at, "Hall", "Address", 180, at.AddDays(-7))), HttpStatusCode.Created)).Id;
+    }
 
     /// <summary>Test helper: the wedding bought the BASIC plan (the payment flow comes in a later step).</summary>
     internal static async Task UseBasicPlan(InviteMeDbContext db, Guid weddingId)

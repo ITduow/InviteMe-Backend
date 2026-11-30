@@ -41,7 +41,12 @@ public sealed record PlanPaymentResult(string Status, string? Reason, Guid? Orde
 public sealed record AdminPlanDto(string Code, string Name, decimal Price, string Currency, string Status, PlanLimits Limits, int ActiveWeddings);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record UpdatePlan(string Name, decimal Price, string Status, PlanLimits Limits);
+public sealed record UpdatePlan(string Name, decimal Price, string Status, PlanLimits Limits)
+{
+    /// <summary>The request had no limits.receptions (an admin form that predates the field): keep the stored value
+    /// instead of the read default, so saving a plan never takes receptions away from it. Set by the endpoint.</summary>
+    [JsonIgnore] public bool ReceptionsOmitted { get; init; }
+}
 
 public sealed record AdminPlanOrderDto(Guid Id, Guid? WeddingId, string? WeddingTitle, string? OwnerEmail, string PlanCode, string Code,
     long Amount, long PaidAmount, string Status, string? Note, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, DateTimeOffset? PaidAt,
@@ -127,6 +132,8 @@ public sealed class UpdatePlanValidator : AbstractValidator<UpdatePlan>
         RuleFor(x => x.Limits).Must(l => new int?[] { l.GuestPlaces, l.MediaImages, l.EmailInvites, l.SmsInvites, l.ReminderRounds, l.CoHosts,
             l.SeatingTables, l.AiThankYouRuns, l.PublicLinkDaysAfterWedding, l.RetentionDaysAfterWedding }.All(x => x is null or >= 0))
             .When(x => x.Limits is not null).WithMessage("Hạn mức không được âm (để trống = không giới hạn).");
+        RuleFor(x => x.Limits.Receptions).Must(x => x is null or >= 1).When(x => x.Limits is not null)
+            .WithMessage("Số tiệc tối thiểu là 1 (để trống = không giới hạn).");
     }
 }
 

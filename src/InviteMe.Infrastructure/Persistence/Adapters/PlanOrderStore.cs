@@ -36,9 +36,9 @@ public sealed class PlanOrderStore(InviteMeDbContext db, TimeProvider clock, Bil
         if (current.Legacy)
             throw Rule("PLAN_NOT_NEEDED", "Đám cưới này đã có đầy đủ tính năng, không cần mua gói.");
         var currentPlan = await db.Set<Plan>().AsNoTracking().Where(x => x.Code == current.PlanCode).Select(x => new { x.Id, x.Price }).SingleAsync(ct);
-        // An upgrade only costs the difference with the plan already in force.
-        var amount = (long)(plan.Price - currentPlan.Price);
-        if (amount <= 0)
+        // An upgrade costs the full price of the new plan; only a more expensive plan can be bought.
+        var amount = (long)plan.Price;
+        if (plan.Price <= currentPlan.Price)
             throw Rule(plan.Code == current.PlanCode ? "PLAN_ALREADY_ACTIVE" : "PLAN_DOWNGRADE_NOT_ALLOWED",
                 plan.Code == current.PlanCode ? "Đám cưới đang dùng gói này." : "Chỉ có thể nâng lên gói cao hơn.");
 
@@ -147,10 +147,11 @@ public sealed class PlanOrderStore(InviteMeDbContext db, TimeProvider clock, Bil
         if (code == Plan.Free && (input.Price != 0 || input.Status != Plan.Active))
             throw Rule("PLAN_FREE_LOCKED", "Gói miễn phí phải giữ giá 0đ và luôn mở (đám cưới mới bắt đầu từ gói này).");
         var before = new { plan.Name, plan.Price, plan.Status, plan.LimitsJson };
-        plan.Update(input.Name.Trim(), input.Price, input.Limits.ToJson(), input.Status);
+        var limits = input.ReceptionsOmitted ? input.Limits with { Receptions = PlanLimits.Parse(plan.LimitsJson).Receptions } : input.Limits;
+        plan.Update(input.Name.Trim(), input.Price, limits.ToJson(), input.Status);
         // Open orders were priced with the old price: owners order again (orders that already got money wait for an admin).
         if (before.Price != plan.Price || before.Status != plan.Status)
-            await CancelUnpaidOrders(x => x.PlanId == plan.Id || x.BasePlanId == plan.Id, actor, "Giá hoặc trạng thái gói đã đổi", ct);
+            await CancelUnpaidOrders(x => x.PlanId == plan.Id, actor, "Giá hoặc trạng thái gói đã đổi", ct);
         db.AuditLogs.Add(AuditLog.ForPlatform(actor, "plans", plan.Id, "PLAN_UPDATED",
             JsonSerializer.Serialize(new { code, before, after = new { plan.Name, plan.Price, plan.Status, plan.LimitsJson } }, Json)));
         await db.SaveChangesAsync(ct);
@@ -250,8 +251,8 @@ public sealed class PlanOrderStore(InviteMeDbContext db, TimeProvider clock, Bil
     // ---------- helpers ----------
 
     /// <summary>
-    /// The amount was computed from the plan in force and the target price at order time. Money only activates the plan when
-    /// both still hold (locks the wedding so a parallel grant cannot slip in); otherwise an admin decides.
+    /// The amount is the full target price at order time, and the order was made on top of the plan then in force. Money only
+    /// activates the plan when both still hold (locks the wedding so a parallel grant cannot slip in); otherwise an admin decides.
     /// </summary>
     private async Task<bool> PriceStillValid(PlanOrder order, CancellationToken ct)
     {
@@ -263,9 +264,7 @@ public sealed class PlanOrderStore(InviteMeDbContext db, TimeProvider clock, Bil
         var current = await db.Set<Subscription>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Status == Subscription.Active)
             .Select(x => (Guid?)x.PlanId).SingleOrDefaultAsync(ct);
         if (current != order.BasePlanId) return false;
-        var basePrice = order.BasePlanId is { } baseId
-            ? await db.Set<Plan>().AsNoTracking().Where(x => x.Id == baseId).Select(x => x.Price).SingleAsync(ct) : 0m;
-        return (long)(target.Price - basePrice) == order.Amount;
+        return (long)target.Price == order.Amount;
     }
 
     private async Task CancelUnpaidOrders(System.Linq.Expressions.Expression<Func<PlanOrder, bool>> which, Guid actor, string note, CancellationToken ct)

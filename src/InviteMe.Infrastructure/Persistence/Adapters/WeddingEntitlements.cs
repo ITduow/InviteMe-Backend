@@ -30,7 +30,8 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
         var usage = new WeddingPlanUsage(await Used(weddingId, PlanQuota.GuestPlaces, ct), await Used(weddingId, PlanQuota.MediaImages, ct),
             await Used(weddingId, PlanQuota.EmailInvites, ct), await Used(weddingId, PlanQuota.SmsInvites, ct),
             await Used(weddingId, PlanQuota.ReminderRounds, ct), await Used(weddingId, PlanQuota.CoHosts, ct),
-            await Used(weddingId, PlanQuota.SeatingTables, ct), await Used(weddingId, PlanQuota.AiThankYouRuns, ct));
+            await Used(weddingId, PlanQuota.SeatingTables, ct), await Used(weddingId, PlanQuota.AiThankYouRuns, ct),
+            await Used(weddingId, PlanQuota.Receptions, ct));
         return new(weddingId, code, name, legacy, limits, usage, PlanRules.PublicLinkUntil(limits, weddingAt));
     }
 
@@ -108,6 +109,8 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
             PlanQuota.SeatingTables => await db.Set<PlanningTable>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == weddingId, ct),
             // The options of one generation share their creation time.
             PlanQuota.AiThankYouRuns => await db.Set<ThankYouTemplate>().Where(x => x.WeddingId == weddingId).Select(x => x.CreatedAt).Distinct().CountAsync(ct),
+            // Every reception row counts until its deletion purges it; data without a reception (legacy scope) is not one.
+            PlanQuota.Receptions => await db.Set<InviteMe.Domain.Weddings.WeddingReception>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == weddingId, ct),
             _ => throw new ArgumentOutOfRangeException(nameof(quota))
         };
     }
