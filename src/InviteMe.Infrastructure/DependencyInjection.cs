@@ -101,7 +101,7 @@ public static class DependencyInjection
         if (configuration.GetValue<bool>("MultiReception:DeletionWorkerEnabled")) services.AddHostedService<InviteMe.Infrastructure.Weddings.ReceptionDeletionWorker>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Receptions.IReceptionManagementStore, ReceptionManagementStore>();
         services.AddScoped(_ => new InviteMe.Application.Features.Weddings.Receptions.ReceptionExecutionContext(
-            configuration.GetValue<bool>("MultiReception:Enabled")));
+            configuration.GetValue("MultiReception:Enabled", true)));
         services.AddScoped<InviteMe.Application.Features.Weddings.Setup.IWeddingDeletionStore, WeddingDeletionStore>();
         services.AddScoped<InviteMe.Application.Features.Billing.IWeddingEntitlements, WeddingEntitlements>();
         services.AddScoped<InviteMe.Application.Features.Billing.IPlanOrderStore, PlanOrderStore>();

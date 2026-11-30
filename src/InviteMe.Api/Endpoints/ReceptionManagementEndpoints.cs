@@ -6,10 +6,10 @@ internal static class ReceptionManagementEndpoints
 {
     public static IEndpointRouteBuilder MapReceptionManagement(this IEndpointRouteBuilder endpoints, IConfiguration configuration)
     {
-        // Keep the incomplete rollout off by default for every deployed client/worker combination.
+        // Reception management is enabled by default; permanent deletion has separate gates.
         var group = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions").RequireAuthorization().WithTags("Receptions");
         var recovery = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions").RequireAuthorization().WithTags("Receptions");
-        group.AddEndpointFilter(async (context, next) => configuration.GetValue<bool>("MultiReception:Enabled")
+        group.AddEndpointFilter(async (context, next) => configuration.GetValue("MultiReception:Enabled", true)
             ? await next(context)
             : Results.NotFound());
         group.MapGet("", (Guid weddingId, ReceptionManagementHandler handler, CancellationToken ct) => handler.ListAsync(weddingId, ct));

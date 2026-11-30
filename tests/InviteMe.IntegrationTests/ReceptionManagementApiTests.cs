@@ -79,13 +79,31 @@ public sealed class ReceptionManagementApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task RolloutIsDisabledByDefaultWithoutWritingRows() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task RolloutCanBeExplicitlyDisabledWithoutWritingRows() => SchemaV2MigrationTests.InDatabase(async db =>
     {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration:
+            new Dictionary<string, string?> { ["MultiReception:Enabled"] = "false" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "reception-disabled-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception-disabled");
         var path = $"/api/weddings/{wedding.Id}/receptions";
         Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync(path)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM))).StatusCode);
         Assert.Empty(await db.Set<WeddingReception>().ToListAsync());
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task ReceptionManagementIsEnabledWithoutRolloutConfiguration() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    {
+        using var owner = await CoHostPermissionTests.SignIn(factory, "reception-default-owner");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception-default");
+        var path = $"/api/weddings/{wedding.Id}/receptions";
+        Assert.Empty((await owner.GetFromJsonAsync<ReceptionDto[]>(path))!);
+        var response = await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM));
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var reception = (await response.Content.ReadFromJsonAsync<ReceptionDto>())!;
+        Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync(path + $"/{reception.Id}/guest-planning/seating-plan/publication")).StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await owner.DeleteAsync(path + $"/{reception.Id}")).StatusCode);
+        Assert.Empty(await db.Set<ReceptionDeletionOperation>().ToListAsync());
     });
 }
