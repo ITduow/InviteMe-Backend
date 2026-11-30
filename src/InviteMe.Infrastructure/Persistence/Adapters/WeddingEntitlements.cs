@@ -25,7 +25,7 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
 
     public async Task<WeddingPlanDto> GetAsync(Guid weddingId, CancellationToken ct)
     {
-        var (code, name, legacy, limits) = await Current(weddingId, ct);
+        var (code, name, _, legacy, limits) = await Current(weddingId, ct);
         var weddingAt = await WeddingAt(weddingId, ct);
         var usage = new WeddingPlanUsage(await Used(weddingId, PlanQuota.GuestPlaces, ct), await Used(weddingId, PlanQuota.MediaImages, ct),
             await Used(weddingId, PlanQuota.EmailInvites, ct), await Used(weddingId, PlanQuota.SmsInvites, ct),
@@ -40,10 +40,12 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
     public async Task RequireQuotaAsync(Guid weddingId, PlanQuota quota, int adding, CancellationToken ct)
     {
         if (adding <= 0) return;
-        if (PlanRules.Limit(await LimitsAsync(weddingId, ct), quota) is not { } limit) return;
+        var current = await Current(weddingId, ct);
+        if (PlanRules.Limit(current.Limits, quota) is not { } limit) return;
         var used = await Used(weddingId, quota, ct);
         if (used + adding <= limit) return;
-        var required = PlanRules.RequiredPlan(await PlansAsync(ct), x => PlanRules.Limit(x, quota) is not { } other || other >= used + adding);
+        var required = PlanRules.RequiredPlan(await PlansAsync(ct),
+            x => PlanRules.Limit(x, quota) is not { } other || other >= used + adding, current.Price);
         throw PlanRules.Limit(PlanRules.Name(quota), limit, used, adding, required, limit == 0
             ? $"Gói hiện tại chưa có {PlanRules.Label(quota)}. Nâng cấp gói để dùng tính năng này."
             : $"Gói hiện tại cho tối đa {limit} {PlanRules.Label(quota)} (đã dùng {used}). Nâng cấp gói để thêm {adding}.");
@@ -51,8 +53,9 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
 
     public async Task RequireFeatureAsync(Guid weddingId, PlanFeature feature, CancellationToken ct)
     {
-        if (PlanRules.Allows(await LimitsAsync(weddingId, ct), feature)) return;
-        var required = PlanRules.RequiredPlan(await PlansAsync(ct), x => PlanRules.Allows(x, feature));
+        var current = await Current(weddingId, ct);
+        if (PlanRules.Allows(current.Limits, feature)) return;
+        var required = PlanRules.RequiredPlan(await PlansAsync(ct), x => PlanRules.Allows(x, feature), current.Price);
         throw PlanRules.Limit(PlanRules.Name(feature), null, 0, 1, required,
             $"Gói hiện tại không có {PlanRules.Label(feature)}. Nâng cấp gói để dùng tính năng này.");
     }
@@ -72,22 +75,22 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
         return PlanRules.PublicLinkOpen((await Current(id, ct)).Limits, await WeddingAt(id, ct), clock.GetUtcNow());
     }
 
-    private async Task<(string Code, string Name, bool Legacy, PlanLimits Limits)> Current(Guid weddingId, CancellationToken ct)
+    private async Task<(string Code, string Name, decimal Price, bool Legacy, PlanLimits Limits)> Current(Guid weddingId, CancellationToken ct)
     {
         if (!await db.Weddings.AnyAsync(x => x.Id == weddingId, ct))
             throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding was not found.");
         var plan = await (from s in db.Set<Subscription>().AsNoTracking()
                           join p in db.Set<Plan>().AsNoTracking() on s.PlanId equals p.Id
                           where s.WeddingId == weddingId && s.Status == Subscription.Active
-                          select new { p.Code, p.Name, p.LimitsJson }).SingleOrDefaultAsync(ct);
-        if (plan is not null) return (plan.Code, plan.Name, false, PlanLimits.Parse(plan.LimitsJson));
+                          select new { p.Code, p.Name, p.Price, p.LimitsJson }).SingleOrDefaultAsync(ct);
+        if (plan is not null) return (plan.Code, plan.Name, plan.Price, false, PlanLimits.Parse(plan.LimitsJson));
         if (await db.Set<Subscription>().AnyAsync(x => x.WeddingId == weddingId, ct))
         {
             // Had a plan that is no longer active (cancelled/suspended): back to FREE, never back to legacy.
             var free = await db.Set<Plan>().AsNoTracking().SingleAsync(x => x.Code == Plan.Free, ct);
-            return (free.Code, free.Name, false, PlanLimits.Parse(free.LimitsJson));
+            return (free.Code, free.Name, free.Price, false, PlanLimits.Parse(free.LimitsJson));
         }
-        return (Plan.Premium, LegacyName, true, PlanLimits.Unlimited);
+        return (Plan.Premium, LegacyName, decimal.MaxValue, true, PlanLimits.Unlimited);
     }
 
     private async Task<int> Used(Guid weddingId, PlanQuota quota, CancellationToken ct)
@@ -155,8 +158,28 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
         var lastReception = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE)
             .MaxAsync(x => x.EndsAt ?? x.StartsAt, ct);
-        return lastReception ?? await db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == weddingId)
-            .Select(x => x.MainEventAt).SingleOrDefaultAsync(ct);
+        var settings = await db.WeddingSettings.AsNoTracking()
+            .Where(x => x.WeddingId == weddingId)
+            .Select(x => new { x.MainEventAt, x.WebsiteStatus })
+            .SingleOrDefaultAsync(ct);
+        var eventAnchor = lastReception is { } reception && settings?.MainEventAt is { } main
+            ? (reception >= main ? reception : main)
+            : lastReception ?? settings?.MainEventAt;
+        if (eventAnchor is not null) return eventAnchor;
+
+        // Cách A: when neither receptions nor MainEventAt carry a date, anchor to first website publication
+        // (never resets on unpublish/republish); stay null while still an unpublished DRAFT.
+        var firstPublished = await db.AuditLogs.AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.EntityType == "wedding_website" && x.Action == "WEBSITE_PUBLISHED")
+            .MinAsync(x => (DateTimeOffset?)x.CreatedAt, ct);
+        if (firstPublished is not null) return firstPublished;
+        if (settings?.WebsiteStatus is InviteMe.Domain.Weddings.WebsitePublicationStatus.PUBLISHED
+            or InviteMe.Domain.Weddings.WebsitePublicationStatus.UNPUBLISHED)
+            return await db.Weddings.AsNoTracking()
+                .Where(x => x.Id == weddingId)
+                .Select(x => (DateTimeOffset?)x.CreatedAt)
+                .SingleOrDefaultAsync(ct);
+        return null;
     }
 
     private async Task<int> MediaCount(Guid weddingId, CancellationToken ct)

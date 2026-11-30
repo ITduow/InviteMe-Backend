@@ -296,24 +296,37 @@ public sealed class ReceptionDeletionTests
         var plan = await db.Plans.SingleAsync(x => x.Code == Plan.Free); db.Add(Subscription.ForWedding(w.OwnerUserId, plan.Id, w.Id, DateTimeOffset.UtcNow));
         db.Add(WeddingEvent.Create(w.Id, "Later Story event", null, boundary.AddMonths(9), null, "UTC", null, null, null, 0)); await db.SaveChangesAsync();
         var r = await Reception(owner, w.Id, "GROOM");
-        await Read<ReceptionDto>(await owner.PutAsJsonAsync(Root(w.Id, r.Id), new UpdateReception(r.Version, boundary.AddMonths(6), null, "UTC", "Independent reception", null, null, null)));
+        var receptionStart = boundary.AddMonths(6);
+        var receptionBoundary = receptionStart.AddDays(7);
+        await Read<ReceptionDto>(await owner.PutAsJsonAsync(Root(w.Id, r.Id), new UpdateReception(r.Version, receptionStart, null, "UTC", "Independent reception", null, null, null)));
         var guest = await Guest(owner, w.Id, r.Id, "Expiry recipient"); var token = await db.Set<PlanningGuest>().IgnoreQueryFilters().Where(g => g.Id == guest.Id).Select(g => g.InvitationToken).SingleAsync();
         var design = await Read<InvitationDesignDto>(await owner.PutAsJsonAsync(Root(w.Id, r.Id) + "/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Guest card"))));
         await Read<InvitationDesignDto>(await owner.PostAsJsonAsync(Root(w.Id, r.Id) + "/invitation-design/publish", new PublishInvitationDesign(design.Version, 0)));
         using var anonymous = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
-        clock.Now = boundary;
+        // Active reception extends the public link anchor past MainEventAt, while WeddingEvent stays ignored.
+        clock.Now = receptionBoundary;
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync("/api/public/weddings/expiry-anchor")).StatusCode);
-        clock.Now = boundary.AddTicks(1);
+        clock.Now = receptionBoundary.AddTicks(1);
         Assert.Equal(HttpStatusCode.Gone, (await anonymous.GetAsync("/api/public/weddings/expiry-anchor")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync($"/api/guest-invitations/{token}")).StatusCode);
         var before = JsonSerializer.Serialize(await db.WeddingSettings.AsNoTracking().SingleAsync(x => x.WeddingId == w.Id));
         var op = await Delete(owner, w.Id, r.Id, "expiry-reception"); await Pump(factory, op.Id);
         Assert.Equal(before, JsonSerializer.Serialize(await db.WeddingSettings.AsNoTracking().SingleAsync(x => x.WeddingId == w.Id)));
-        Assert.Equal(HttpStatusCode.Gone, (await anonymous.GetAsync("/api/public/weddings/expiry-anchor")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync($"/api/guest-invitations/{token}")).StatusCode);
-        settings.SetMainEvent(null, "Shared anchor", "Shared address"); await db.SaveChangesAsync();
-        clock.Now = boundary.AddYears(10);
+        // Once the reception is deleted, MainEventAt remains the anchor (still ignoring WeddingEvent).
+        clock.Now = boundary;
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync("/api/public/weddings/expiry-anchor")).StatusCode);
+        clock.Now = boundary.AddTicks(1);
+        Assert.Equal(HttpStatusCode.Gone, (await anonymous.GetAsync("/api/public/weddings/expiry-anchor")).StatusCode);
+        // Clearing MainEventAt on an already-published FREE wedding falls back to first publish / Wedding.CreatedAt.
+        settings.SetMainEvent(null, "Shared anchor", "Shared address"); await db.SaveChangesAsync();
+        var createdAt = await db.Weddings.AsNoTracking().Where(x => x.Id == w.Id).Select(x => x.CreatedAt).SingleAsync();
+        clock.Now = createdAt.AddDays(7);
+        Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync("/api/public/weddings/expiry-anchor")).StatusCode);
+        clock.Now = createdAt.AddDays(7).AddTicks(1);
+        Assert.Equal(HttpStatusCode.Gone, (await anonymous.GetAsync("/api/public/weddings/expiry-anchor")).StatusCode);
+        clock.Now = boundary.AddYears(10);
+        Assert.Equal(HttpStatusCode.Gone, (await anonymous.GetAsync("/api/public/weddings/expiry-anchor")).StatusCode);
         settings.SetMainEvent(anchor, "Shared anchor", "Shared address"); await db.SaveChangesAsync();
         await using var scope = factory.Services.CreateAsyncScope();
         Assert.False(await scope.ServiceProvider.GetRequiredService<IWeddingEntitlements>().PublicLinkOpenAsync(w.Slug, default));
