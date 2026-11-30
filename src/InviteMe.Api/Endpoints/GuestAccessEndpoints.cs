@@ -72,7 +72,8 @@ internal static class GuestAccessEndpoints
                 h.LookupAsync(weddingId, new SeatLookupQuery(code), ct))
             .WithName(namePrefix + "LookupGuestSeats")
             .WithSummary("Scanned QR link or token -> recipient, per-place RSVP state, check-in policy and seating. Read only: it never checks in.")
-            .Produces<SeatLookupDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status404NotFound);
+            .Produces<SeatLookupDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status409Conflict);
         group.MapGet("/reception/search", (Guid weddingId, string q, ReceptionHandler h, CancellationToken ct) =>
                 h.SearchAsync(weddingId, new ReceptionSearchQuery(q), ct))
             .WithName(namePrefix + "SearchReceptionGuests")
@@ -83,7 +84,7 @@ internal static class GuestAccessEndpoints
             .WithName(namePrefix + "CheckInGuests")
             .WithSummary("Confirm eligible places only. The latest RSVP and REQUIRED/OPTIONAL policy are rechecked in the transaction; declined places are always blocked.")
             .Produces<CheckInResultDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+            .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status409Conflict).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
         group.MapPost("/walk-ins", async (Guid weddingId, AddWalkIn input,
                 [Microsoft.AspNetCore.Mvc.FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, ReceptionHandler h, CancellationToken ct) =>
             {

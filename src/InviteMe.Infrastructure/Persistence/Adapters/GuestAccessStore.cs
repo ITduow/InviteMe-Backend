@@ -1,3 +1,4 @@
+using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Guests.Access;
 using InviteMe.Application.Features.Rsvps;
 using InviteMe.Domain.CheckIn;
@@ -25,7 +26,31 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                 (w.Status == "DRAFT" || w.Status == "PUBLISHED") && (weddingId == null || g.WeddingId == weddingId)
             select new { g.Id, g.WeddingId, g.RecipientName, g.Honorific, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") }).SingleOrDefaultAsync(ct);
         if (row is null) return null;
-        if ((weddingId.HasValue || db.CurrentReceptionId.HasValue) && db.CurrentReceptionId != row.ReceptionId) return null;
+        if ((weddingId.HasValue || db.CurrentReceptionId.HasValue) && db.CurrentReceptionId != row.ReceptionId)
+        {
+            if (weddingId.HasValue)
+            {
+                WeddingReceptionType? actualType = null;
+                if (row.ReceptionId is { } actualId)
+                {
+                    actualType = await db.Set<WeddingReception>().AsNoTracking()
+                        .Where(r => r.WeddingId == row.WeddingId && r.Id == actualId && r.Status == WeddingReceptionStatus.ACTIVE)
+                        .Select(r => (WeddingReceptionType?)r.Type)
+                        .SingleOrDefaultAsync(ct);
+                    if (actualType is null) return null;
+                }
+                throw new ApplicationProblemException(ProblemKind.Conflict, "WRONG_RECEPTION",
+                    "This invitation belongs to a different reception of this wedding.")
+                {
+                    Extensions = new Dictionary<string, object?>
+                    {
+                        ["receptionId"] = row.ReceptionId,
+                        ["receptionType"] = actualType?.ToString()
+                    }
+                };
+            }
+            return null;
+        }
         if (row.ReceptionId is { } receptionId)
         {
             if (db.ReceptionContext is not { Enabled: true } scope || !await db.Set<WeddingReception>().AnyAsync(r =>
@@ -59,6 +84,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                           {
                               place.Id, place.Position, place.ParticipantId, PersonName = person == null ? null : person.FullName,
                               Attending = person != null && person.AttendanceStatus == "ATTENDING",
+                              Declined = person != null && person.AttendanceStatus == "DECLINED",
                               Table = table == null ? null : table.Name, SeatNumber = assignment == null ? null : (int?)assignment.SeatNumber,
                               CheckedInAt = checkIn == null ? null : (DateTimeOffset?)checkIn.CheckedInAt,
                               CheckInKind = checkIn == null ? null : checkIn.Kind,
@@ -66,7 +92,9 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                               CheckInRsvpStatus = checkIn == null ? null : checkIn.OriginalRsvpStatus
                           }).ToListAsync(ct);
         return rows.Select(x => new ReceptionSeatDto(x.Id, x.Position, x.ParticipantId, x.PersonName,
-            x.CheckInKind == PlanningCheckInKind.WalkIn ? RsvpPlaceStatus.Used : RsvpPlaceStatus.Of(answered, x.Attending),
+            x.CheckInKind is PlanningCheckInKind.WalkIn or PlanningCheckInKind.InvitedCompanion
+                ? RsvpPlaceStatus.Used
+                : RsvpPlaceStatus.Of(answered, x.Attending, x.Declined),
             x.Table, x.SeatNumber, x.CheckedInAt, x.CheckInKind, x.CheckInMethod,
             x.CheckInKind == PlanningCheckInKind.WalkIn ? null : x.CheckInRsvpStatus ?? rsvp?.Status ?? "NOT_RESPONDED")).ToList();
     }

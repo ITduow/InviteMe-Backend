@@ -26,7 +26,7 @@ public sealed record ReceptionGuestDto(Guid GuestId, string RecipientName, strin
 /// Confirm arrival of places of one invitation: Code (scanned QR link or token) or GuestId (found by search), not both.
 /// The BE always validates the latest per-place RSVP and wedding policy inside the write transaction.
 /// </summary>
-public sealed record CheckInGuests(string? Code, Guid? GuestId, IReadOnlyList<Guid> PlaceIds);
+public sealed record CheckInGuests(string? Code, Guid? GuestId, IReadOnlyList<Guid> PlaceIds, string? CapacityOverrideReason = null);
 public static class CheckInOutcome
 {
     public const string CheckedIn = "CHECKED_IN", AlreadyCheckedIn = "ALREADY_CHECKED_IN";
@@ -79,6 +79,8 @@ public interface IReceptionStore
     Task<IReadOnlyList<ReceptionCandidate>> CandidatesScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope) => CandidatesAsync(weddingId, ct);
     // Inserts the missing check-ins (existing ones are kept) with one audit row each; returns the places checked in now.
     Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor, CancellationToken ct);
+    Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor, string? capacityOverrideReason, CancellationToken ct) =>
+        CheckInAsync(weddingId, guestId, placeIds, actor, ct);
     Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsAsync(Guid weddingId, CancellationToken ct);
     Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope) => PlaceStatsAsync(weddingId, ct);
     Task<Guid?> FindGuestIdByPlaceAsync(Guid weddingId, Guid placeId, CancellationToken ct) => Task.FromResult<Guid?>(null);
@@ -127,6 +129,8 @@ public sealed class CheckInGuestsValidator : AbstractValidator<CheckInGuests>
             .WithMessage("Scan the guest QR or paste the invitation link / token.");
         RuleFor(x => x.PlaceIds).NotNull().Must(x => x is { Count: >= 1 and <= 50 } && x.Distinct().Count() == x.Count)
             .WithMessage("Choose 1 to 50 different places.");
+        RuleFor(x => x.CapacityOverrideReason).Must(x => PlanningText.Valid(x, 500))
+            .WithMessage("Reason is at most 500 characters.");
     }
 }
 
@@ -170,7 +174,7 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
         await checkInValidation.ValidateAsync(input, ct);
         var actor = Actor();
         var guest = await Guest(weddingId, input, ct);
-        var inserted = await store.CheckInAsync(weddingId, guest.GuestId, input.PlaceIds, actor, ct);
+        var inserted = await store.CheckInAsync(weddingId, guest.GuestId, input.PlaceIds, actor, input.CapacityOverrideReason, ct);
         if (inserted.Count > 0) await changes.PublishAsync(weddingId, new("GuestCheckedIn", guest.GuestId), ct);
 
         var after = (await access.SeatsAsync(guest.GuestId, ct)).ToDictionary(x => x.PlaceId);
@@ -222,14 +226,16 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
             ? WeddingPermission.CHECKIN_MANAGE : WeddingPermission.RSVP_VIEW;
         var scope = await permissions.RequireScopeAsync(weddingId, permission, ct);
         var places = await store.PlaceStatsScopedAsync(weddingId, ct, scope.IsWeddingWide ? null : scope.GroupIds);
-        int Expected(IEnumerable<CheckInPlaceStats> x) => x.Count(p => !p.WalkIn && p.Status == RsvpPlaceStatus.Used);
+        static bool IsCounterAdded(CheckInPlaceStats p) =>
+            p.WalkIn || p.Kind == InviteMe.Domain.CheckIn.PlanningCheckInKind.InvitedCompanion;
+        int Expected(IEnumerable<CheckInPlaceStats> x) => x.Count(p => !IsCounterAdded(p) && p.Status == RsvpPlaceStatus.Used);
         int Arrived(IEnumerable<CheckInPlaceStats> x) => x.Count(p => p.CheckedIn);
-        int Snapshot(string status, string legacyStatus) => places.Count(p => p.CheckedIn && !p.WalkIn &&
+        int Snapshot(string status, string legacyStatus) => places.Count(p => p.CheckedIn && !IsCounterAdded(p) &&
             (p.OriginalRsvpStatus == status || p.OriginalRsvpStatus is null && p.Status == legacyStatus));
         return new(Expected(places), Arrived(places), Snapshot("ATTENDING", RsvpPlaceStatus.Used),
-            places.Count(p => p.CheckedIn && !p.WalkIn && (p.OriginalRsvpStatus is "MAYBE" or "NOT_RESPONDED" ||
+            places.Count(p => p.CheckedIn && !IsCounterAdded(p) && (p.OriginalRsvpStatus is "MAYBE" or "NOT_RESPONDED" ||
                 p.OriginalRsvpStatus is null && p.Status == RsvpPlaceStatus.Pending)),
-            places.Count(p => p.CheckedIn && !p.WalkIn && (p.OriginalRsvpStatus == "DECLINED" || p.HasLegacyReason)),
+            places.Count(p => p.CheckedIn && !IsCounterAdded(p) && (p.OriginalRsvpStatus == "DECLINED" || p.HasLegacyReason)),
             places.Count(p => p.CheckedIn && p.WalkIn),
             places.GroupBy(x => x.Side).OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new CheckInSideStats(x.Key, Expected(x), Arrived(x))).ToList(),
             places.Count(p => p.CheckedIn && p.CheckInMethod == InviteMe.Domain.CheckIn.PlanningCheckInMethod.CounterVerified),
