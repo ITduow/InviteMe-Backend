@@ -19,10 +19,13 @@ public sealed class WeddingSetupApiTests(ApiFactory apiFactory) : IClassFixture<
     public Task SimplifiedSetupAllowsOmittedOperationalFieldsAndPreservesLegacyValues() => WithApi(async (db, factory, owner, ownerId) =>
     {
         var input = Input("simplified-setup");
-        var body = new { input.Name, input.Slug, input.EventDateTime, input.VenueName, input.VenueAddress, input.CoverImageUrl };
+        var body = new { input.Name, input.Slug, input.CoverImageUrl };
         var response = await owner.PostAsJsonAsync("/api/weddings", body);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var fresh = (await response.Content.ReadFromJsonAsync<WeddingSetupDto>())!;
+        Assert.Null(fresh.EventDateTime);
+        Assert.Null(fresh.VenueName);
+        Assert.Null(fresh.VenueAddress);
         Assert.Null(fresh.Capacity);
         Assert.Null(fresh.RsvpDeadline);
 
@@ -34,8 +37,7 @@ public sealed class WeddingSetupApiTests(ApiFactory apiFactory) : IClassFixture<
         await db.SaveChangesAsync();
         var before = await db.WeddingSettings.AsNoTracking().SingleAsync(x => x.WeddingId == legacy.Id);
         var update = await owner.PutAsJsonAsync($"/api/weddings/{legacy.Id}", new {
-            Name = "Updated workspace", legacy.Slug, legacy.EventDateTime, legacy.VenueName,
-            legacy.VenueAddress, legacy.CoverImageUrl, ExpectedVersion = legacy.Version
+            Name = "Updated workspace", legacy.Slug, legacy.CoverImageUrl, ExpectedVersion = legacy.Version
         });
         Assert.Equal(HttpStatusCode.OK, update.StatusCode);
         var saved = (await update.Content.ReadFromJsonAsync<WeddingSetupDto>())!;

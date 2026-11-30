@@ -150,9 +150,14 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
         db.InvitationSendJobs.IgnoreQueryFilters().Where(x => x.WeddingId == weddingId && x.Channel == channel).Select(x => x.Id)
             .Union(db.Set<InviteMe.Domain.Weddings.InvitationDeliveryConsumption>().Where(x => x.WeddingId == weddingId && x.Channel == channel).Select(x => x.JobId)).CountAsync(ct);
 
-    private Task<DateTimeOffset?> WeddingAt(Guid weddingId, CancellationToken ct) =>
-        db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == weddingId)
+    private async Task<DateTimeOffset?> WeddingAt(Guid weddingId, CancellationToken ct)
+    {
+        var lastReception = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE)
+            .MaxAsync(x => x.EndsAt ?? x.StartsAt, ct);
+        return lastReception ?? await db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == weddingId)
             .Select(x => x.MainEventAt).SingleOrDefaultAsync(ct);
+    }
 
     private async Task<int> MediaCount(Guid weddingId, CancellationToken ct)
     {

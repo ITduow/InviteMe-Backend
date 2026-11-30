@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using InviteMe.Application.Common.Errors;
 
 namespace InviteMe.Application.Features.Weddings.Website;
 
@@ -34,6 +35,40 @@ public static class StoryBuilderV4Contract
     public static bool IsDocument(JsonElement document) =>
         Field(document, "kind", out var kind) && kind.ValueKind == JsonValueKind.String && kind.GetString() == "wedding-website" &&
         Field(document, "schemaVersion", out var version) && version.ValueKind == JsonValueKind.Number && version.TryGetInt32(out var number) && number == 4;
+
+    /// <summary>
+    /// Keeps a saved website on the template version it was created with. The snapshot is part
+    /// of the couple-owned document, so validate it with the same strict template contract
+    /// before using it; premium access is still checked against the current admin template.
+    /// </summary>
+    public static bool TryResolveTemplateVersion(JsonElement document, PublicStoryTemplateDto latest,
+        out PublicStoryTemplateDto resolved)
+    {
+        resolved = latest;
+        if (!IsDocument(document) || !Field(document, "templateVersion", out var versionValue)) return true;
+        if (versionValue.ValueKind != JsonValueKind.Number || !versionValue.TryGetInt32(out var version) || version < 1)
+            return false;
+        if (version == latest.Version) return true;
+        if (version > latest.Version) return false;
+        if (!Field(document, "templateSnapshot", out var snapshot) || snapshot.ValueKind != JsonValueKind.Object ||
+            snapshot.GetRawText().Length > 50_000) return false;
+
+        try
+        {
+            var config = JsonSerializer.Deserialize<StoryTemplateConfig>(snapshot.GetRawText(), StoryTemplateContract.Json);
+            StoryTemplateContract.Validate(config, latest.Key);
+            resolved = new PublicStoryTemplateDto(latest.Key, config!.Name, version, config);
+            return true;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+        catch (ApplicationProblemException)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Returns whether the published V4 document contains a guest-visible wishes section.</summary>
     public static bool WishesEnabled(JsonElement document)
@@ -223,6 +258,46 @@ public static class StoryBuilderV4Contract
                     if (field is not null) main[field] = value;
                 }
             }
+        }
+    }
+
+    // Materialize legacy Setup bindings before presenting the editable document.
+    public static void DetachSetupSchedule(JsonObject document, WebsiteBindingData setup)
+    {
+        if (document["schemaVersion"]?.GetValue<int>() != 4 || document["pages"] is not JsonArray pages) return;
+        ResolveBindings(document, setup, "static");
+        ResolveBindings(document, setup, "dynamic");
+        foreach (var section in pages.OfType<JsonObject>().SelectMany(page =>
+            (page["sections"] as JsonArray ?? []).OfType<JsonObject>()))
+        {
+            if (section["type"]?.GetValue<string>() == "hero") continue;
+            if (section["bindings"] is JsonArray bindings)
+                foreach (var binding in bindings.OfType<JsonObject>()) binding["mode"] = "manual";
+            if (section["content"] is not JsonObject content) continue;
+            if (content["targetEventId"]?.GetValue<string>() == "main")
+            {
+                if (setup.MainEventAt is { } at) content["targetDate"] = Format(at, setup.TimeZoneId);
+                content.Remove("targetEventId");
+            }
+            if (content["eventIds"] is JsonArray ids && ids.Any(x => x?.GetValue<string>() == "main"))
+            {
+                // Keep the legacy main event as editable inline content.
+                content.Remove("eventIds");
+                if (content["events"] is null && document["content"]?["events"] is JsonArray events)
+                    content["events"] = events.DeepClone();
+            }
+        }
+    }
+
+    public static void FreezeEventReferences(JsonObject document)
+    {
+        if (document["pages"] is not JsonArray pages) return;
+        foreach (var section in pages.OfType<JsonObject>().SelectMany(page =>
+            (page["sections"] as JsonArray ?? []).OfType<JsonObject>()))
+        {
+            if (section["content"] is not JsonObject content) continue;
+            if (section["type"]?.GetValue<string>() == "events") content.Remove("eventIds");
+            if (section["type"]?.GetValue<string>() == "countdown") content.Remove("targetEventId");
         }
     }
 
