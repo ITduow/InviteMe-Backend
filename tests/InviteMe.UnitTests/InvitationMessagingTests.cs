@@ -160,10 +160,10 @@ public sealed class InvitationMessagingTests
         Assert.Equal(2, SmsSegmentCounter.CountSegments(new string('a', 161)));
         Assert.Equal(1, SmsSegmentCounter.CountSegments(new string('ế', 70)));
         Assert.Equal(2, SmsSegmentCounter.CountSegments(new string('ế', 71)));
-        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 612)));
-        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 613)));
-        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 268)));
-        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 269)));
+        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 765)));
+        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 766)));
+        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 335)));
+        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 336)));
     }
 
     [Fact]
