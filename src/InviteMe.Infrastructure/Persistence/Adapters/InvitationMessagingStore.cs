@@ -251,7 +251,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                         weddingContext.VenueName, weddingContext.VenueAddress);
                     if (availableCopyUnits < 0)
                         throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_RECIPIENT_DETAILS_TOO_LONG",
-                            "A selected guest's name, wedding, reception, and venue details plus RSVP link exceed the four-part SMS limit.");
+                            "A selected guest's name, wedding, reception, and venue details plus RSVP link exceed the five-part SMS limit.");
 
                     var effectiveCopy = InvitationMessageTemplate.EffectiveSmsCopy(channelContent);
                     if (effectiveCopy.Length > availableCopyUnits)
@@ -265,7 +265,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                         weddingContext.ReceptionName, weddingContext.VenueName, weddingContext.VenueAddress);
                 if (channel == "SMS" && SmsSegmentCounter.CountSegments(rendered) > InvitationMessageTemplate.MaxSmsSegments)
                     throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_CONTENT_TOO_LONG",
-                        "The personalized SMS exceeds the four-part GSM-7/UCS-2 limit. Shorten the invitation copy; the personal link cannot be shortened automatically.");
+                        "The personalized SMS exceeds the five-part GSM-7/UCS-2 limit. Shorten the invitation copy; the personal link cannot be shortened automatically.");
                 db.InvitationSendJobs.Add(new InvitationSendJob
                 {
                     Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId, PlanningGuestId = guest.Id,
