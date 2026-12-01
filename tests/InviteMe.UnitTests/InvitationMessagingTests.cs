@@ -145,7 +145,7 @@ public sealed class InvitationMessagingTests
     }
 
     [Fact]
-    public void Sms_template_respects_three_concatenated_unicode_message_limit()
+    public void Sms_template_respects_four_concatenated_unicode_message_limit()
     {
         Assert.True(InvitationEmailRenderer.IsSafeGeneratedCopy(InvitationMessageTemplate.DefaultSms()));
         Assert.False(InvitationMessageTemplate.IsLegacySmsLead(InvitationMessageTemplate.DefaultSms()));
@@ -153,17 +153,17 @@ public sealed class InvitationMessagingTests
         Assert.True(InvitationMessageTemplate.IsSmsStarterCopy(InvitationMessageTemplate.DefaultSms()));
         Assert.True(InvitationMessageTemplate.IsSmsStarterCopy("Thân mời"));
         Assert.False(InvitationMessageTemplate.IsSmsStarterCopy("Mời bạn đến chung vui cùng chúng mình."));
-        var longGeneratedCopy = InvitationMessageTemplate.LimitSmsCopy(new string('ế', 121));
+        var longGeneratedCopy = InvitationMessageTemplate.LimitSmsCopy(new string('ế', 300));
         Assert.Equal(InvitationMessageTemplate.MaxSmsCopyCodeUnits, longGeneratedCopy.Length);
         Assert.EndsWith("…", longGeneratedCopy);
         Assert.Equal(1, SmsSegmentCounter.CountSegments(new string('a', 160)));
         Assert.Equal(2, SmsSegmentCounter.CountSegments(new string('a', 161)));
         Assert.Equal(1, SmsSegmentCounter.CountSegments(new string('ế', 70)));
         Assert.Equal(2, SmsSegmentCounter.CountSegments(new string('ế', 71)));
-        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 459)));
-        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 460)));
-        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 201)));
-        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 202)));
+        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 612)));
+        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 613)));
+        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 268)));
+        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 269)));
     }
 
     [Fact]
@@ -176,7 +176,7 @@ public sealed class InvitationMessagingTests
             new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.FromHours(7)), "Asia/Ho_Chi_Minh", rsvp,
             "Đám cưới Minh Anh & Hoàng Nam");
 
-        Assert.StartsWith($"Thân mời {guest} đến dự Đám cưới Minh Anh & Hoàng Nam ngày 20/12/2026.", sms);
+        Assert.StartsWith($"Thân mời {guest} đến dự Đám cưới Minh Anh & Hoàng Nam ngày 20/12/2026 lúc 10:00.", sms);
         Assert.EndsWith($"RSVP: {rsvp}", sms);
         Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(sms));
         Assert.Equal(1, sms.Split(rsvp, StringSplitOptions.None).Length - 1);
@@ -192,7 +192,7 @@ public sealed class InvitationMessagingTests
             new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.FromHours(7)), "Asia/Ho_Chi_Minh", rsvp,
             "Đám cưới Minh & Lan");
 
-        Assert.StartsWith($"Thân mời {guest} đến dự Đám cưới Minh & Lan ngày 20/12/2026.", sms);
+        Assert.StartsWith($"Thân mời {guest} đến dự Đám cưới Minh & Lan ngày 20/12/2026 lúc 10:00.", sms);
         Assert.EndsWith($"RSVP: {rsvp}", sms);
         Assert.Equal(1, sms.Split(rsvp, StringSplitOptions.None).Length - 1);
         Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(sms));

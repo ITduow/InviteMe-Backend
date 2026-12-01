@@ -20,7 +20,7 @@ public sealed record GenerateInvitationSmsDraft(int ExpectedVersion, string? Add
 // Tone remains optional for rolling compatibility with clients that still send it.
 public sealed record SaveInvitationDraft(string Subject, string Content, int ExpectedVersion, string? SmsContent = null, string? Tone = null);
 public sealed record InvitationDraftDto(Guid WeddingId, string Subject, string Content, int Version, bool UsedFallback,
-    string SmsContent, bool SmsUsedFallback, bool SmsCopyWasShortened = false, int SmsCopyLimit = 60);
+    string SmsContent, bool SmsUsedFallback, bool SmsCopyWasShortened = false, int SmsCopyLimit = 268);
 public sealed record InvitationPreviewDto(Guid GuestId, string RecipientName, string Subject, string Content, string SmsContent,
     string RsvpLink, string QrLink, string EmailHtml, string EmailPlainText, string? WeddingImageUrl,
     string? SmsEncoding = null, int SmsUnits = 0, int SmsSegments = 0, bool SmsCopyWasShortened = false);
@@ -143,12 +143,13 @@ public sealed class QueueInvitationBatchValidator : AbstractValidator<QueueInvit
 
 public static class InvitationMessageTemplate
 {
-    public const int MaxSmsSegments = 3;
-    // Maximum UTF-16 units in three concatenated UCS-2 SMS parts.
-    public const int MaxSmsCodeUnits = 201;
-    // Maximum editable shared SMS copy before recipient-specific envelope checks.
-    public const int MaxSmsCopyCodeUnits = 60;
-    // AI may use the full shared-copy allowance; recipient details and RSVP links are budgeted separately.
+    public const int PreferredSmsSegments = 3;
+    public const int MaxSmsSegments = 4;
+    // Four concatenated UCS-2 SMS parts have 67 UTF-16 units each. Invitation envelopes
+    // contain Vietnamese text, so the editable copy budget uses this conservative encoding.
+    public const int MaxSmsCodeUnits = 268;
+    // The final copy budget is calculated per recipient after reserving verified event details and RSVP link.
+    public const int MaxSmsCopyCodeUnits = MaxSmsCodeUnits;
     public const int MaxAiSmsCopyCodeUnits = MaxSmsCopyCodeUnits;
 
     // Starter copy shown before the Couple generates or writes a channel-specific SMS.
@@ -200,25 +201,26 @@ public static class InvitationMessageTemplate
 
     public static string RenderSms(string copy, string guestName, string coupleNames,
         DateTimeOffset? eventDateTime, string? timeZoneId, string rsvpLink, string? weddingTitle = null,
-        string? receptionName = null)
+        string? receptionName = null, string? venueName = null, string? venueAddress = null)
     {
         var (invitation, rsvpSuffix) = SmsEnvelope(guestName, coupleNames, eventDateTime, timeZoneId, rsvpLink,
-            weddingTitle, receptionName);
-        var maxCopyUnits = MaxSmsCopyUnits(invitation, rsvpSuffix);
+            weddingTitle, receptionName, venueName, venueAddress);
+        var maxCopyUnits = MaxSmsCopyUnits(invitation, rsvpSuffix, MaxSmsSegments);
         if (maxCopyUnits < 0)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_CONTENT_TOO_LONG",
-                "Guest, wedding, and reception details plus the personal RSVP link exceed the three-part SMS limit.");
-        var sendableBody = LimitSmsCopy(EffectiveSmsCopy(copy), maxCopyUnits);
-        if (string.IsNullOrWhiteSpace(sendableBody)) return invitation + rsvpSuffix;
-        return $"{invitation}. {sendableBody.TrimEnd('.', '!', '?', ' ', ',', ';', ':', '—', '-')}{rsvpSuffix}";
+                "Guest, wedding, reception, and venue details plus the personal RSVP link exceed the four-part SMS limit.");
+        var body = EffectiveSmsCopy(copy);
+        if (string.IsNullOrWhiteSpace(body)) return invitation + rsvpSuffix;
+        return $"{invitation}. {body.TrimEnd('.', '!', '?', ' ', ',', ';', ':', '—', '-')}{rsvpSuffix}";
     }
 
     public static int MaxSmsCopyUnitsForRecipient(string guestName, string coupleNames, DateTimeOffset? eventDateTime,
-        string? timeZoneId, string rsvpLink, string? weddingTitle = null, string? receptionName = null)
+        string? timeZoneId, string rsvpLink, string? weddingTitle = null, string? receptionName = null,
+        string? venueName = null, string? venueAddress = null, int maximumSegments = MaxSmsSegments)
     {
         var (invitation, rsvpSuffix) = SmsEnvelope(guestName, coupleNames, eventDateTime, timeZoneId, rsvpLink,
-            weddingTitle, receptionName);
-        return MaxSmsCopyUnits(invitation, rsvpSuffix);
+            weddingTitle, receptionName, venueName, venueAddress);
+        return MaxSmsCopyUnits(invitation, rsvpSuffix, maximumSegments);
     }
 
     public static string EffectiveSmsCopy(string? copy)
@@ -227,17 +229,20 @@ public static class InvitationMessageTemplate
         return IsLegacySmsLead(body) || string.IsNullOrWhiteSpace(body) ? DefaultSms() : body;
     }
 
-    private static int MaxSmsCopyUnits(string invitation, string rsvpSuffix)
+    private static int MaxSmsCopyUnits(string invitation, string rsvpSuffix, int maximumSegments)
     {
         var fixedContent = invitation + rsvpSuffix;
-        if (!IsSmsLengthSupported(fixedContent)) return -1;
-        // Use the conservative UCS-2 capacity so a shared Vietnamese copy fits every recipient.
-        return Math.Max(0, Math.Min(MaxSmsCopyCodeUnits,
-            MaxSmsCodeUnits - invitation.Length - 2 - rsvpSuffix.Length));
+        if (maximumSegments is < 1 or > MaxSmsSegments || SmsSegmentCounter.CountSegments(fixedContent) > maximumSegments)
+            return -1;
+        // Concatenated UCS-2 messages reserve a header in every segment. Invitation text is
+        // Vietnamese, so use 67 UTF-16 units per part and leave room for the separator.
+        var totalBudget = maximumSegments == 1 ? 70 : maximumSegments * 67;
+        return Math.Max(0, Math.Min(totalBudget, totalBudget - invitation.Length - 2 - rsvpSuffix.Length));
     }
 
     private static (string Invitation, string RsvpSuffix) SmsEnvelope(string guestName, string coupleNames,
-        DateTimeOffset? eventDateTime, string? timeZoneId, string rsvpLink, string? weddingTitle, string? receptionName)
+        DateTimeOffset? eventDateTime, string? timeZoneId, string rsvpLink, string? weddingTitle,
+        string? receptionName, string? venueName, string? venueAddress)
     {
         var guest = CleanSmsValue(guestName);
         var couple = CleanSmsValue(coupleNames);
@@ -271,8 +276,11 @@ public static class InvitationMessageTemplate
             }
             catch (TimeZoneNotFoundException) { }
             catch (InvalidTimeZoneException) { }
-            invitation += $" ngày {eventAt.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)}";
+            invitation += $" ngày {eventAt.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture)} lúc {eventAt.ToString("HH:mm", CultureInfo.InvariantCulture)}";
         }
+        var venue = string.Join(", ", new[] { CleanSmsValue(venueName), CleanSmsValue(venueAddress) }
+            .Where(value => !string.IsNullOrWhiteSpace(value)).Distinct(StringComparer.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(venue)) invitation += $" tại {venue}";
         return (invitation, $". RSVP: {link.AbsoluteUri}");
     }
 
@@ -414,7 +422,17 @@ public sealed class InvitationMessagingHandler(
         var weddingContext = await store.WeddingContextAsync(weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding setup is unavailable.");
 
-        var copyLimit = InvitationMessageTemplate.MaxAiSmsCopyCodeUnits;
+        var sampleRsvp = Links(new string('x', 64)).Rsvp;
+        var copyLimit = InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient("bạn", weddingContext.CoupleNames,
+            weddingContext.EventDateTime, weddingContext.TimeZoneId, sampleRsvp, weddingContext.WeddingTitle,
+            weddingContext.ReceptionName, weddingContext.VenueName, weddingContext.VenueAddress);
+        var preferredCopyLimit = InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient("bạn", weddingContext.CoupleNames,
+            weddingContext.EventDateTime, weddingContext.TimeZoneId, sampleRsvp, weddingContext.WeddingTitle,
+            weddingContext.ReceptionName, weddingContext.VenueName, weddingContext.VenueAddress,
+            InvitationMessageTemplate.PreferredSmsSegments);
+        if (copyLimit < 0)
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_RECIPIENT_DETAILS_TOO_LONG",
+                "Wedding, reception, venue details, and the RSVP link exceed the four-part SMS limit.");
         if (input.GuestIds is { Count: > 0 } guestIds)
         {
             var recipients = await store.FindRecipientsAsync(weddingId, guestIds, ct);
@@ -423,6 +441,7 @@ public sealed class InvitationMessagingHandler(
                 throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this wedding.");
 
             var limits = new List<int>(recipients.Count);
+            var preferredLimits = new List<int>(recipients.Count);
             foreach (var recipient in recipients)
             {
                 if (string.IsNullOrWhiteSpace(recipient.Phone)) continue;
@@ -432,34 +451,47 @@ public sealed class InvitationMessagingHandler(
                 var (rsvp, _) = Links(recipient.Token);
                 var available = InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(recipient.RecipientName,
                     weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
-                    weddingContext.WeddingTitle, weddingContext.ReceptionName);
+                    weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
+                    weddingContext.VenueAddress);
                 if (available < 0)
                     throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_RECIPIENT_DETAILS_TOO_LONG",
-                    "A selected guest's name, wedding and reception details, and RSVP link already exceed the three-part SMS limit.");
+                    "A selected guest's name, wedding, reception, and venue details plus RSVP link exceed the four-part SMS limit.");
                 limits.Add(available);
+                preferredLimits.Add(InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(recipient.RecipientName,
+                    weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
+                    weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
+                    weddingContext.VenueAddress, InvitationMessageTemplate.PreferredSmsSegments));
             }
-            if (limits.Count > 0) copyLimit = Math.Min(copyLimit, limits.Min());
+            if (limits.Count > 0)
+            {
+                copyLimit = Math.Min(copyLimit, limits.Min());
+                preferredCopyLimit = Math.Min(preferredCopyLimit, preferredLimits.Min());
+            }
             if (copyLimit < 15)
                 throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_COPY_BUDGET_TOO_SMALL",
-                    "The selected guests' details, reception, and RSVP links leave too little room for a useful shared SMS invitation. Shorten the message or select fewer guests.");
+                    "The selected guests' details and RSVP links leave too little room for an invitation of up to four SMS parts. Shorten event details or select fewer guests.");
         }
 
         var facts = JsonSerializer.Serialize(new
         {
             // Keep recipient and wedding facts out of the model context. The renderer adds
             // verified names, date, and the personal RSVP link after generating the shared copy.
-            maxSmsCopyUtf16Units = copyLimit
+            maxSmsCopyUtf16Units = copyLimit,
+            preferredSmsCopyUtf16Units = Math.Max(0, preferredCopyLimit)
         });
         var generated = await ai.GenerateAsync(new("", "vi", input.AdditionalInstructions, "WEDDING_INVITATION_SMS", facts), ct);
         var normalizedSms = InvitationMessageTemplate.NormalizeSmsCopy(generated.Text);
         if (!InvitationEmailRenderer.IsSafeGeneratedCopy(normalizedSms))
             throw new ApplicationProblemException(ProblemKind.BadGateway, "AI_SMS_COPY_INVALID",
                 "AI returned SMS text that cannot be used safely. Try generating again or edit the draft manually.");
-        var rawSms = InvitationMessageTemplate.LimitSmsCopy(normalizedSms, copyLimit);
+        if (normalizedSms.Length > copyLimit)
+            throw new ApplicationProblemException(ProblemKind.BadGateway, "AI_SMS_COPY_INVALID",
+                "AI suggestion exceeded the available SMS space. The current draft was kept; try again or shorten it manually.");
+        var rawSms = normalizedSms;
 
         var saved = await store.SaveSmsDraftAsync(weddingId, actor, input.ExpectedVersion, rawSms,
             smsUsedFallback: false, ct);
-        return saved with { SmsCopyWasShortened = rawSms.Length < normalizedSms.Length, SmsCopyLimit = copyLimit };
+        return saved with { SmsCopyWasShortened = false, SmsCopyLimit = copyLimit };
     }
 
     public async Task<InvitationSmsPreflightDto> PreviewSmsRecipientsAsync(Guid weddingId,
@@ -496,7 +528,8 @@ public sealed class InvitationMessagingHandler(
                 var (rsvp, _) = Links(recipient.Token);
                 var available = InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(recipient.RecipientName,
                     weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
-                    weddingContext.WeddingTitle, weddingContext.ReceptionName);
+                    weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
+                    weddingContext.VenueAddress);
                 recommendedCopyLimit = recommendedCopyLimit is null
                     ? Math.Max(available, 0)
                     : Math.Min(recommendedCopyLimit.Value, Math.Max(available, 0));
@@ -504,11 +537,11 @@ public sealed class InvitationMessagingHandler(
                 else
                 {
                     var effective = InvitationMessageTemplate.EffectiveSmsCopy(draft.SmsContent);
-                    var sendableCopy = InvitationMessageTemplate.LimitSmsCopy(effective, available);
-                    shortened = !string.Equals(effective, sendableCopy, StringComparison.Ordinal);
+                    shortened = effective.Length > available;
                     var rendered = InvitationMessageTemplate.RenderSms(draft.SmsContent, recipient.RecipientName,
                         weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
-                        weddingContext.WeddingTitle, weddingContext.ReceptionName);
+                        weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
+                        weddingContext.VenueAddress);
                     segments = SmsSegmentCounter.CountSegments(rendered);
                     maximumSegments = Math.Max(maximumSegments, segments);
                     if (segments > InvitationMessageTemplate.MaxSmsSegments) issueCode = "SMS_CONTENT_TOO_LONG";
@@ -553,13 +586,14 @@ public sealed class InvitationMessagingHandler(
             weddingContext.CoverImageUrl, links.PublicApiUrl, rsvp, qr, weddingContext.ReceptionName);
         var renderedSms = InvitationMessageTemplate.RenderSms(draft.SmsContent, guest.RecipientName,
             weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
-            weddingContext.WeddingTitle, weddingContext.ReceptionName);
+            weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
+            weddingContext.VenueAddress);
         var availableSmsCopy = InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(guest.RecipientName,
             weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
-            weddingContext.WeddingTitle, weddingContext.ReceptionName);
+            weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
+            weddingContext.VenueAddress);
         var effectiveSmsCopy = InvitationMessageTemplate.EffectiveSmsCopy(draft.SmsContent);
-        var smsCopyWasShortened = availableSmsCopy >= 0 &&
-            !string.Equals(effectiveSmsCopy, InvitationMessageTemplate.LimitSmsCopy(effectiveSmsCopy, availableSmsCopy), StringComparison.Ordinal);
+        var smsCopyWasShortened = availableSmsCopy >= 0 && effectiveSmsCopy.Length > availableSmsCopy;
         var smsLength = SmsSegmentCounter.Measure(renderedSms);
         return new(guest.Id, guest.RecipientName, subject, InvitationMessageTemplate.CleanLegacyCopy(draft.Content),
             renderedSms, rsvp, qr, email.Html, email.PlainText, email.ImageUrl,

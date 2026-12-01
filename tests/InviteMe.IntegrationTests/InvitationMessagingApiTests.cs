@@ -111,13 +111,14 @@ public sealed class InvitationMessagingApiTests
         Assert.Equal("WEDDING_INVITATION_SMS", ai.LastRequest!.Purpose);
         using var smsAiContext = System.Text.Json.JsonDocument.Parse(ai.LastRequest.Context!);
         // SMS AI generates shared copy only; verified wedding/recipient facts are added by the renderer.
-        Assert.Equal("maxSmsCopyUtf16Units", Assert.Single(smsAiContext.RootElement.EnumerateObject()).Name);
+        Assert.True(smsAiContext.RootElement.TryGetProperty("maxSmsCopyUtf16Units", out _));
+        Assert.True(smsAiContext.RootElement.TryGetProperty("preferredSmsCopyUtf16Units", out _));
         Assert.True(smsAiContext.RootElement.GetProperty("maxSmsCopyUtf16Units").GetInt32() > 0);
         draft = (await smsGenerated.Content.ReadFromJsonAsync<InvitationDraftDto>())!;
         Assert.Equal(savedBeforeSmsGeneration.Subject, draft.Subject);
         Assert.Equal(savedBeforeSmsGeneration.Content, draft.Content);
-        Assert.Equal("Rất mong được đón…", draft.SmsContent);
-        Assert.True(draft.SmsCopyWasShortened);
+        Assert.Equal("Rất mong được đón bạn trong ngày vui.", draft.SmsContent);
+        Assert.False(draft.SmsCopyWasShortened);
         Assert.Equal(smsAiContext.RootElement.GetProperty("maxSmsCopyUtf16Units").GetInt32(), draft.SmsCopyLimit);
         Assert.False(draft.SmsUsedFallback);
         var preview = await owner.PostAsync(path + "/preview/" + guestId, null);
@@ -135,7 +136,7 @@ public sealed class InvitationMessagingApiTests
         Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(previewBody.SmsContent));
         Assert.Contains("Minh & Lan", previewBody.SmsContent);
         Assert.Contains("01/11/2026", previewBody.SmsContent);
-        Assert.StartsWith($"Thân mời Nguyễn Văn An đến dự Minh & Lan ngày 01/11/2026. {draft.SmsContent}", previewBody.SmsContent);
+        Assert.StartsWith($"Thân mời Nguyễn Văn An đến dự Minh & Lan ngày 01/11/2026 lúc 10:00 tại Nhà hàng Hoa Sen, 12 Đường Hoa. {draft.SmsContent}", previewBody.SmsContent);
         Assert.EndsWith($"RSVP: {previewBody.RsvpLink}", previewBody.SmsContent);
         Assert.Equal("UCS-2", previewBody.SmsEncoding);
         Assert.Equal(SmsSegmentCounter.Measure(previewBody.SmsContent).Units, previewBody.SmsUnits);
@@ -274,8 +275,8 @@ public sealed class InvitationMessagingApiTests
         Assert.Equal(HttpStatusCode.OK, longSmsResponse.StatusCode);
         var generatedSmsDraft = (await longSmsResponse.Content.ReadFromJsonAsync<InvitationDraftDto>())!;
         Assert.Equal("WEDDING_INVITATION_SMS", ai.LastRequest!.Purpose);
-        Assert.Equal(InvitationMessageTemplate.LimitSmsCopy(ai.SmsText, InvitationMessageTemplate.MaxAiSmsCopyCodeUnits), generatedSmsDraft.SmsContent);
-        Assert.Equal(InvitationMessageTemplate.MaxAiSmsCopyCodeUnits, generatedSmsDraft.SmsContent.Length);
+        Assert.Equal(ai.SmsText, generatedSmsDraft.SmsContent);
+        Assert.False(generatedSmsDraft.SmsCopyWasShortened);
         Assert.False(generatedSmsDraft.SmsUsedFallback);
 
         ai.SmsText = "<p>unsafe generated SMS</p>";
