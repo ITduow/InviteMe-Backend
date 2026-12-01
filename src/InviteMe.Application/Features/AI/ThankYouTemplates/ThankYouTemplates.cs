@@ -13,11 +13,11 @@ namespace InviteMe.Application.Features.AI.ThankYouTemplates;
 
 public sealed record GenerateThankYouTemplate(string Tone = "WARM", string Language = "vi", string? AdditionalInstructions = null, bool IncludeGiftAmount = false);
 public sealed record GenerateThankYouTemplateOptions(IReadOnlyList<Guid> GuestIds, int VariantCount = 1,
-    string Tone = "WARM", bool IncludeGiftAmount = false, string? AdditionalInstructions = null);
+    string Tone = "WARM", bool IncludeGiftAmount = false, string? AdditionalInstructions = null, Guid? ReceptionId = null);
 public sealed record UpdateThankYouTemplate(string Content, int ExpectedVersion, bool IncludeGiftAmount = false);
 public sealed record ApproveThankYouTemplate(int ExpectedVersion);
 // WeddingGuestId is a Guest Planning v2 guest id (planning_guests.Id); the name keeps the existing request shape.
-public sealed record PreviewThankYouTemplate(Guid WeddingGuestId);
+public sealed record PreviewThankYouTemplate(Guid WeddingGuestId, Guid? ReceptionId = null);
 public sealed record ThankYouTemplateDto(Guid Id, Guid WeddingId, string Content, string Tone, string Language,
     string Status, string Model, long? InputTokens, long? OutputTokens, bool UsedFallback, int Version,
     Guid CreatedBy, Guid? ApprovedBy, DateTimeOffset? ApprovedAt, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
@@ -156,7 +156,7 @@ public sealed class ThankYouTemplateHandler(InviteMe.Application.Features.Billin
         await optionsValidation.ValidateAsync(input, ct);
         await store.EnsureEditableAsync(weddingId, actor, ct);
         await plans.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.AiThankYouRuns, 1, ct);
-        var audience = await guests.AudienceAsync(weddingId, input.GuestIds, ct)
+        var audience = await guests.AudienceAsync(weddingId, input.GuestIds, input.ReceptionId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this wedding.");
         var context = JsonSerializer.Serialize(audience);
         string[] contents;
@@ -216,7 +216,7 @@ public sealed class ThankYouTemplateHandler(InviteMe.Application.Features.Billin
     {
         await Owner(weddingId, ct); await previewValidation.ValidateAsync(input, ct);
         var template = await store.GetAsync(weddingId, id, ct);
-        var guest = await guests.PreviewAsync(weddingId, input.WeddingGuestId, ct)
+        var guest = await guests.PreviewAsync(weddingId, input.WeddingGuestId, input.ReceptionId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
         return new(id, input.WeddingGuestId, guest.Name, renderer.Render(template.Content, guest.Name,
             template.IncludesGiftAmount ? guest.PaidGiftAmount : null));

@@ -28,6 +28,9 @@ public sealed class GuestPlanningModel :
         guests.Property(x => x.Email).HasMaxLength(254);
         guests.Property(x => x.InvitationToken).HasMaxLength(64);
         guests.Property(x => x.GiftTransferCode).HasMaxLength(10);
+        guests.Property(x => x.ThankYouIdentityId).HasColumnName("thank_you_identity_id");
+        guests.HasIndex(x => new { x.WeddingId, x.ThankYouIdentityId })
+            .HasDatabaseName("ix_planning_guests_thank_you_identity");
         guests.HasIndex(x => x.GiftTransferCode).IsUnique().HasFilter("\"GiftTransferCode\" IS NOT NULL")
             .HasDatabaseName("uq_planning_guests_gift_transfer_code");
         guests.HasIndex(x => x.InvitationToken).IsUnique().HasFilter("\"InvitationToken\" IS NOT NULL");

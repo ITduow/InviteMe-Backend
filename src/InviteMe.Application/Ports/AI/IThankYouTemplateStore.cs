@@ -19,8 +19,8 @@ public sealed record ThankYouGuestPreview(string Name, long? PaidGiftAmount);
 public interface IThankYouGuestReader
 {
     Task<string?> NameAsync(Guid weddingId, Guid weddingGuestId, CancellationToken ct);
-    Task<ThankYouGuestPreview?> PreviewAsync(Guid weddingId, Guid weddingGuestId, CancellationToken ct);
-    Task<ThankYouAudienceSummary?> AudienceAsync(Guid weddingId, IReadOnlyList<Guid> guestIds, CancellationToken ct);
+    Task<ThankYouGuestPreview?> PreviewAsync(Guid weddingId, Guid weddingGuestId, Guid? receptionId, CancellationToken ct);
+    Task<ThankYouAudienceSummary?> AudienceAsync(Guid weddingId, IReadOnlyList<Guid> guestIds, Guid? receptionId, CancellationToken ct);
 }
 public interface IThankYouTemplateStore
 {

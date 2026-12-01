@@ -101,6 +101,16 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         {
             var property = entry.Metadata.FindProperty("ReceptionId");
             if (property is null || !property.IsShadowProperty()) continue;
+
+            // Linking the same person across reception-specific guest profiles is a wedding-wide,
+            // owner-only operation. Permit only its identity marker and concurrency version to
+            // change across reception scope; all other guest edits remain scoped below.
+            var modifiedProperties = entry.Properties.Where(x => x.IsModified).Select(x => x.Metadata.Name).ToArray();
+            if (entry.Entity is PlanningGuest && entry.State == EntityState.Modified &&
+                (!receptionContext.WeddingId.HasValue || Equals(entry.Property("WeddingId").CurrentValue, receptionContext.WeddingId.Value)) &&
+                modifiedProperties.Contains(nameof(PlanningGuest.ThankYouIdentityId)) &&
+                modifiedProperties.All(x => x is nameof(PlanningGuest.ThankYouIdentityId) or nameof(PlanningGuest.Version))) continue;
+
             var ownership = entry.Property("ReceptionId");
             if (entry.State == EntityState.Added && CurrentReceptionId.HasValue)
                 ownership.CurrentValue = CurrentReceptionId;
