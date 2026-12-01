@@ -10,6 +10,10 @@ internal static class ThankYouMessageEndpoints
             .RequireAuthorization().WithTags("AI Thank You Messages");
         host.MapGet("/recipients", (Guid weddingId, ThankYouMessageHandler handler, CancellationToken ct, Guid? receptionId = null, int page = 1, int pageSize = 100) =>
             handler.RecipientsAsync(weddingId, receptionId, new(page, pageSize), ct));
+        host.MapPost("/recipients/link-duplicates", async (Guid weddingId, LinkThankYouRecipientGuests input,
+                ThankYouMessageHandler handler, CancellationToken ct) =>
+            Results.Ok(new { thankYouIdentityId = await handler.LinkRecipientProfilesAsync(weddingId, input, ct) }))
+            .ProducesProblem(403).ProducesValidationProblem();
         host.MapPost("/sms/generate", (Guid weddingId, GenerateThankYouSmsRequest input, ThankYouMessageHandler handler, CancellationToken ct) => handler.GenerateSmsAsync(weddingId, input, ct)).RequireRateLimiting("AiThankYouGeneration");
         host.MapPost("/sms/preview", (Guid weddingId, ThankYouSmsPreviewRequest input, ThankYouMessageHandler handler, HttpContext http, CancellationToken ct) =>
         { http.Response.Headers.CacheControl = "no-store"; return handler.PreviewSmsAsync(weddingId, input, ct); });

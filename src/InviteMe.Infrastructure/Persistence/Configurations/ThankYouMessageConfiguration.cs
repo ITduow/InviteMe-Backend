@@ -49,6 +49,8 @@ public sealed class ThankYouMessageConfiguration : IEntityTypeConfiguration<Than
         });
         b.HasKey(x => x.Id).HasName("thank_you_send_batches_pkey");
         b.Property(x => x.Id).HasColumnName("id"); b.Property(x => x.WeddingId).HasColumnName("wedding_id");
+        b.Property(x => x.ReceptionId).HasColumnName("reception_id");
+        b.Property(x => x.ReceptionTypeSnapshot).HasColumnName("reception_type_snapshot").HasMaxLength(16);
         b.Property(x => x.IdempotencyHash).HasColumnName("idempotency_hash").HasMaxLength(64);
         b.Property(x => x.RequestHash).HasColumnName("request_hash").HasMaxLength(64);
         b.Property(x => x.CreatedAt).HasColumnName("created_at");

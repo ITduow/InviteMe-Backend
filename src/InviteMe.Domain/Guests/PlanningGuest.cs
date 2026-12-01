@@ -17,6 +17,8 @@ public sealed class PlanningGuest
     public string? InvitationToken { get; set; }
     /// <summary>Reusable transfer reference of this invitation, shared by its receiving-account QRs.</summary>
     public string? GiftTransferCode { get; set; }
+    /// <summary>Shared thank-you recipient identity for explicitly linked profiles across wedding receptions.</summary>
+    public Guid? ThankYouIdentityId { get; set; }
     public int Version { get; set; } = 1;
     public DateTimeOffset? ArchivedAt { get; set; }
 }

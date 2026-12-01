@@ -148,6 +148,15 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(64)")
                         .HasColumnName("idempotency_hash");
 
+                    b.Property<Guid?>("ReceptionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("reception_id");
+
+                    b.Property<string>("ReceptionTypeSnapshot")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("reception_type_snapshot");
+
                     b.Property<string>("RequestHash")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -1408,6 +1417,10 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("ThankYouIdentityId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("thank_you_identity_id");
+
                     b.Property<int>("Version")
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
@@ -1429,6 +1442,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.HasIndex("WeddingId", "ReceptionId");
 
                     b.HasIndex("WeddingId", "RecipientName");
+
+                    b.HasIndex("WeddingId", "ThankYouIdentityId")
+                        .HasDatabaseName("ix_planning_guests_thank_you_identity");
 
                     b.ToTable("planning_guests", "inviteme", t =>
                         {

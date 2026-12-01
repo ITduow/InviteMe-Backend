@@ -13,12 +13,15 @@ namespace InviteMe.Application.Features.AI.ThankYouMessages;
 
 public sealed record EditThankYouMessage(string Content, int ExpectedVersion, bool IncludeGiftAmount = false);
 public sealed record ApproveThankYouMessage(int ExpectedVersion);
-public sealed record QueueThankYouMessages(IReadOnlyList<Guid> MessageIds, IReadOnlyList<string> Channels);
-public sealed record QueueThankYouTemplateMessages(Guid TemplateId, IReadOnlyList<Guid> GuestIds, IReadOnlyList<string> Channels, string? SmsContent = null);
-public sealed record ThankYouSmsPreviewRequest(IReadOnlyList<Guid> GuestIds, string? SmsContent);
+public sealed record LinkThankYouRecipientGuests(IReadOnlyList<Guid> GuestIds);
+public sealed record QueueThankYouMessages(IReadOnlyList<Guid> MessageIds, IReadOnlyList<string> Channels,
+    Guid? ReceptionId = null, bool ConfirmReceptionsEnded = false);
+public sealed record QueueThankYouTemplateMessages(Guid TemplateId, IReadOnlyList<Guid> GuestIds, IReadOnlyList<string> Channels,
+    string? SmsContent = null, Guid? ReceptionId = null, bool ConfirmReceptionsEnded = false);
+public sealed record ThankYouSmsPreviewRequest(IReadOnlyList<Guid> GuestIds, string? SmsContent, Guid? ReceptionId = null);
 public sealed record ThankYouSmsPreviewItem(Guid GuestId, string GuestName, string Content, string Encoding, int Units, int Segments, bool HasPhone);
 public sealed record ThankYouSmsGenerated(string Content);
-public sealed record GenerateThankYouSmsRequest(IReadOnlyList<Guid>? GuestIds);
+public sealed record GenerateThankYouSmsRequest(IReadOnlyList<Guid>? GuestIds, Guid? ReceptionId = null);
 
 public static class ThankYouSmsText
 {
@@ -45,7 +48,8 @@ public sealed record ThankYouSendJobDto(Guid Id, Guid? MessageId, Guid? Template
     DateTimeOffset? DeliveredAt = null);
 public sealed record ThankYouSendBatchDto(Guid Id, string Status, int TotalCount, int SentCount, int FailedCount,
     int PendingCount, DateTimeOffset CreatedAt, IReadOnlyList<ThankYouSendJobDto> Jobs,
-    int AcceptedCount = 0, int DeliveredCount = 0, int UnknownCount = 0, int SimulatedCount = 0);
+    int AcceptedCount = 0, int DeliveredCount = 0, int UnknownCount = 0, int SimulatedCount = 0,
+    Guid? ReceptionId = null, string? ReceptionTypeSnapshot = null);
 public sealed record ThankYouBatchQueued(Guid Id, bool Replayed);
 public sealed record ThankYouDeliveryMessage(Guid JobId, Guid WeddingId, Guid? MessageId, Guid? TemplateId, Guid GuestId, string Channel,
     string Recipient, string Content, string Subject, string PublicLink);
@@ -53,6 +57,7 @@ public sealed record ThankYouDeliveryMessage(Guid JobId, Guid WeddingId, Guid? M
 public interface IThankYouMessageStore
 {
     Task<InviteMe.Application.Features.Guests.Planning.PlanningGuestPage> RecipientsAsync(Guid weddingId, Guid? receptionId, PageRequest page, CancellationToken ct);
+    Task<Guid> LinkRecipientProfilesAsync(Guid weddingId, Guid actor, IReadOnlyList<Guid> guestIds, CancellationToken ct);
     Task<IReadOnlyList<ThankYouGuestContext>> GuestsAsync(Guid weddingId, IReadOnlyList<Guid> guestIds, CancellationToken ct);
     Task<ThankYouMessageDto> CreateAsync(ThankYouMessage message, CancellationToken ct);
     Task<IReadOnlyList<ThankYouMessageDto>> ListAsync(Guid weddingId, CancellationToken ct);
@@ -60,10 +65,11 @@ public interface IThankYouMessageStore
     Task<ThankYouMessageDto> EditAsync(Guid weddingId, Guid messageId, Guid actor, EditThankYouMessage input, CancellationToken ct);
     Task<ThankYouMessageDto> ApproveAsync(Guid weddingId, Guid messageId, Guid actor, int expectedVersion, CancellationToken ct);
     Task<ThankYouBatchQueued> QueueAsync(Guid weddingId, Guid actor, string key, IReadOnlyList<Guid> messageIds,
-        IReadOnlyList<string> channels, string frontendUrl, CancellationToken ct);
+        IReadOnlyList<string> channels, Guid? receptionId, string frontendUrl, bool confirmReceptionsEnded, CancellationToken ct);
     Task<ThankYouBatchQueued> QueueTemplateAsync(Guid weddingId, Guid actor, string key, Guid templateId,
-        IReadOnlyList<Guid> guestIds, IReadOnlyList<string> channels, string frontendUrl, string? smsContent, CancellationToken ct);
-    Task<IReadOnlyList<ThankYouSmsPreviewItem>> PreviewSmsAsync(Guid weddingId, IReadOnlyList<Guid> guestIds, string frontendUrl, string? smsContent, CancellationToken ct);
+        IReadOnlyList<Guid> guestIds, IReadOnlyList<string> channels, Guid? receptionId, string frontendUrl,
+        string? smsContent, bool confirmReceptionsEnded, CancellationToken ct);
+    Task<IReadOnlyList<ThankYouSmsPreviewItem>> PreviewSmsAsync(Guid weddingId, IReadOnlyList<Guid> guestIds, Guid? receptionId, string frontendUrl, string? smsContent, CancellationToken ct);
     Task<ThankYouSendBatchDto> BatchAsync(Guid weddingId, Guid batchId, CancellationToken ct);
     Task<int> RetryAsync(Guid weddingId, Guid batchId, Guid actor, CancellationToken ct);
     Task<ThankYouPublicLetterDto?> PublicLetterAsync(string token, CancellationToken ct);
@@ -108,6 +114,14 @@ public sealed class ThankYouMessageHandler(IThankYouMessageStore store, IWedding
         if (page.Page < 1 || page.PageSize is < 1 or > 100) throw new ValidationException("Choose a valid recipient page.");
         return await store.RecipientsAsync(weddingId, receptionId, page, ct);
     }
+    public async Task<Guid> LinkRecipientProfilesAsync(Guid weddingId, LinkThankYouRecipientGuests input, CancellationToken ct)
+    {
+        var actor = await Owner(weddingId, ct);
+        if (input.GuestIds is not { Count: >= 2 and <= 25 } || input.GuestIds.Any(x => x == Guid.Empty) ||
+            input.GuestIds.Distinct().Count() != input.GuestIds.Count)
+            throw new ValidationException([new("GuestIds", "Select 2–25 unique guest profiles to link.")]);
+        return await store.LinkRecipientProfilesAsync(weddingId, actor, input.GuestIds, ct);
+    }
 
     public async Task<IReadOnlyList<ThankYouMessageDto>> ListAsync(Guid weddingId, CancellationToken ct)
     { await Owner(weddingId, ct); return await store.ListAsync(weddingId, ct); }
@@ -131,7 +145,8 @@ public sealed class ThankYouMessageHandler(IThankYouMessageStore store, IWedding
             if (!sender.IsAvailable(channel)) throw new ApplicationProblemException(ProblemKind.Unavailable, "THANK_YOU_CHANNEL_NOT_CONFIGURED", $"{channel} delivery is not configured.");
         if (!Uri.TryCreate(links.FrontendUrl, UriKind.Absolute, out var frontend) || frontend.Scheme is not ("http" or "https"))
             throw new ApplicationProblemException(ProblemKind.Unavailable, "THANK_YOU_LINKS_NOT_CONFIGURED", "Frontend URL is not configured.");
-        return await store.QueueAsync(weddingId, actor, idempotencyKey.Trim(), input.MessageIds, channels, frontend.ToString().TrimEnd('/'), ct);
+        return await store.QueueAsync(weddingId, actor, idempotencyKey.Trim(), input.MessageIds, channels, input.ReceptionId,
+            frontend.ToString().TrimEnd('/'), input.ConfirmReceptionsEnded, ct);
     }
     public async Task<ThankYouBatchQueued> SendTemplateAsync(Guid weddingId, string? idempotencyKey,
         QueueThankYouTemplateMessages input, CancellationToken ct)
@@ -152,14 +167,15 @@ public sealed class ThankYouMessageHandler(IThankYouMessageStore store, IWedding
         if ((!Uri.TryCreate(links.FrontendUrl, UriKind.Absolute, out var frontend) || frontend.Scheme is not ("http" or "https")) && channels.Contains("EMAIL"))
             throw new ApplicationProblemException(ProblemKind.Unavailable, "THANK_YOU_LINKS_NOT_CONFIGURED", "Frontend URL is not configured.");
         return await store.QueueTemplateAsync(weddingId, actor, idempotencyKey.Trim(), input.TemplateId, input.GuestIds,
-            channels, frontend?.ToString().TrimEnd('/') ?? "", input.SmsContent, ct);
+            channels, input.ReceptionId, frontend?.ToString().TrimEnd('/') ?? "", input.SmsContent,
+            input.ConfirmReceptionsEnded, ct);
     }
     public async Task<IReadOnlyList<ThankYouSmsPreviewItem>> PreviewSmsAsync(Guid weddingId, ThankYouSmsPreviewRequest input, CancellationToken ct)
     {
         await Owner(weddingId, ct);
         if (input.GuestIds is not { Count: > 0 } || input.GuestIds.Count > MessageRecipientLimits.Maximum || input.GuestIds.Any(x => x == Guid.Empty) || input.GuestIds.Distinct().Count() != input.GuestIds.Count)
             throw new ValidationException([new("GuestIds", "Select valid unique guests.")]);
-        return await store.PreviewSmsAsync(weddingId, input.GuestIds, "", input.SmsContent, ct);
+        return await store.PreviewSmsAsync(weddingId, input.GuestIds, input.ReceptionId, "", input.SmsContent, ct);
     }
     public async Task<ThankYouSmsGenerated> GenerateSmsAsync(Guid weddingId, GenerateThankYouSmsRequest input, CancellationToken ct)
     {
@@ -168,14 +184,15 @@ public sealed class ThankYouMessageHandler(IThankYouMessageStore store, IWedding
         var limit = 150;
         if (input.GuestIds is { Count: > 0 })
         {
-            var examples = await PreviewSmsAsync(weddingId, new(input.GuestIds, "x"), ct);
+            var examples = await PreviewSmsAsync(weddingId, new(input.GuestIds, "x", input.ReceptionId), ct);
             limit = Math.Min(limit, examples.Min(x => 201 - x.Content.Length + 1));
             if (limit < 10) throw new ApplicationProblemException(ProblemKind.BusinessRule, "THANK_YOU_SMS_TOO_LONG", "Recipient details leave too little space for a message.");
         }
         var generated = await ai.GenerateAsync(new("WARM", "vi", null, "THANK_YOU_SMS", limit.ToString(global::System.Globalization.CultureInfo.InvariantCulture)), ct);
         var text = ThankYouSmsText.Validate(generated.Text);
         if (text.Length > limit) throw new ApplicationProblemException(ProblemKind.BadGateway, "AI_SMS_COPY_INVALID", "AI suggestion is too long; please try again.");
-        if (input.GuestIds is { Count: > 0 } && (await PreviewSmsAsync(weddingId, new(input.GuestIds, text), ct)).Any(x => x.Segments > 3))
+        if (input.GuestIds is { Count: > 0 } &&
+            (await PreviewSmsAsync(weddingId, new(input.GuestIds, text, input.ReceptionId), ct)).Any(x => x.Segments > 3))
             throw new ApplicationProblemException(ProblemKind.BadGateway, "AI_SMS_COPY_INVALID", "AI suggestion exceeds the SMS limit for a selected guest.");
         await store.RecordAiSmsRunAsync(weddingId, actor, ct);
         return new(text);

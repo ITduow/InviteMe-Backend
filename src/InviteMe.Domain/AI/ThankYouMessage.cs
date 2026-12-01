@@ -74,12 +74,19 @@ public sealed class ThankYouSendBatch
 {
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
+    public Guid? ReceptionId { get; private set; }
+    public string? ReceptionTypeSnapshot { get; private set; }
     public string IdempotencyHash { get; private set; } = "";
     public string RequestHash { get; private set; } = "";
     public DateTimeOffset CreatedAt { get; private set; }
 
-    public static ThankYouSendBatch Create(Guid weddingId, string idempotencyHash, string requestHash, DateTimeOffset now) => new()
-    { Id = Guid.NewGuid(), WeddingId = weddingId, IdempotencyHash = idempotencyHash, RequestHash = requestHash, CreatedAt = now };
+    public static ThankYouSendBatch Create(Guid weddingId, string idempotencyHash, string requestHash, DateTimeOffset now,
+        Guid? receptionId = null, string? receptionTypeSnapshot = null) => new()
+    {
+        Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionId = receptionId,
+        ReceptionTypeSnapshot = receptionTypeSnapshot, IdempotencyHash = idempotencyHash,
+        RequestHash = requestHash, CreatedAt = now
+    };
 }
 
 /// <summary>A durable EMAIL/SMS attempt for a legacy message or a shared thank-you template.</summary>
