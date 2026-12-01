@@ -38,7 +38,15 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         if (db.CurrentReceptionId is { } receptionId)
         {
             var reception = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking().SingleAsync(x => x.WeddingId == weddingId && x.Id == receptionId, ct);
-            return new(CoupleNames(wedding.Title, wedding.WebsiteJson), reception.StartsAt, reception.VenueName, reception.VenueAddress, reception.Timezone, wedding.CoverImageUrl, wedding.Title);
+            var receptionName = reception.Type switch
+            {
+                InviteMe.Domain.Weddings.WeddingReceptionType.GROOM => "Tiệc nhà trai",
+                InviteMe.Domain.Weddings.WeddingReceptionType.BRIDE => "Tiệc nhà gái",
+                InviteMe.Domain.Weddings.WeddingReceptionType.JOINT => "Tiệc chung",
+                _ => null
+            };
+            return new(CoupleNames(wedding.Title, wedding.WebsiteJson), reception.StartsAt, reception.VenueName,
+                reception.VenueAddress, reception.Timezone, wedding.CoverImageUrl, wedding.Title, receptionName);
         }
         var coupleNames = CoupleNames(wedding.Title, wedding.WebsiteJson);
         return new(coupleNames, eventInfo?.MainEventAt, eventInfo?.VenueName, eventInfo?.VenueAddress,
@@ -233,16 +241,16 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                 var email = channel == "EMAIL"
                     ? InvitationEmailRenderer.Render(weddingId, weddingContext.CoupleNames, guest.RecipientName, emailContent,
                         weddingContext.EventDateTime, weddingContext.VenueName, weddingContext.VenueAddress, weddingContext.TimeZoneId,
-                        weddingContext.CoverImageUrl, publicApiUrl, rsvp, qr)
+                        weddingContext.CoverImageUrl, publicApiUrl, rsvp, qr, weddingContext.ReceptionName)
                     : null;
                 if (channel == "SMS")
                 {
                     var availableCopyUnits = InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(
                         guest.RecipientName, weddingContext.CoupleNames, weddingContext.EventDateTime,
-                        weddingContext.TimeZoneId, rsvp, weddingContext.WeddingTitle);
+                        weddingContext.TimeZoneId, rsvp, weddingContext.WeddingTitle, weddingContext.ReceptionName);
                     if (availableCopyUnits < 0)
                         throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_RECIPIENT_DETAILS_TOO_LONG",
-                            "A selected guest's name, wedding details and RSVP link already exceed the three-part SMS limit.");
+                            "A selected guest's name, wedding and reception details, and RSVP link already exceed the three-part SMS limit.");
 
                     var effectiveCopy = InvitationMessageTemplate.EffectiveSmsCopy(channelContent);
                     var sendableCopy = InvitationMessageTemplate.LimitSmsCopy(effectiveCopy, availableCopyUnits);
@@ -253,7 +261,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                 var rendered = channel == "EMAIL"
                     ? emailContent
                     : InvitationMessageTemplate.RenderSms(channelContent, guest.RecipientName, weddingContext.CoupleNames,
-                        weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp, weddingContext.WeddingTitle);
+                        weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp, weddingContext.WeddingTitle,
+                        weddingContext.ReceptionName);
                 if (channel == "SMS" && SmsSegmentCounter.CountSegments(rendered) > 3)
                     throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_CONTENT_TOO_LONG",
                         "The personalized SMS exceeds the three-part GSM-7/UCS-2 limit. Shorten the invitation copy; the personal link cannot be shortened automatically.");

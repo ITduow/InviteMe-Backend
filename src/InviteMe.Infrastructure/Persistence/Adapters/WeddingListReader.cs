@@ -33,7 +33,14 @@ public sealed class WeddingListReader(InviteMeDbContext db) : IWeddingListReader
                    select new
                    {
                        Wedding = wedding,
-                       EventStart = settings == null ? (DateTimeOffset?)null : settings.MainEventAt,
+                       EventStart = settings != null && settings.MainEventAt.HasValue
+                           ? settings.MainEventAt
+                           : db.Set<WeddingReception>().AsNoTracking()
+                               .Where(reception => reception.WeddingId == wedding.Id &&
+                                   reception.Status == WeddingReceptionStatus.ACTIVE && reception.StartsAt.HasValue)
+                               .OrderBy(reception => reception.StartsAt)
+                               .Select(reception => reception.StartsAt)
+                               .FirstOrDefault(),
                        TimeZone = settings == null ? "Asia/Ho_Chi_Minh" : settings.Timezone,
                        ActivePlanName = wedding.OwnerUserId != userId ? null :
                            (from subscription in db.Set<Subscription>().AsNoTracking()

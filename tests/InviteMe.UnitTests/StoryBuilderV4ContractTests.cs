@@ -21,6 +21,21 @@ public sealed class StoryBuilderV4ContractTests
     [Fact]
     public void AcceptsValidOnePageDocument() => AssertValid(Document());
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("GROOM")]
+    [InlineData("BRIDE")]
+    [InlineData("JOINT")]
+    [InlineData("UNCLASSIFIED")]
+    [InlineData("MAIN")]
+    public void AcceptsReceptionTypeOnResolvedWebsiteEvents(string? receptionType)
+    {
+        var doc = Document();
+        doc["pages"]![0]!["sections"]![1]!["content"]!["events"]![0]!["receptionType"] = receptionType;
+
+        AssertValid(doc);
+    }
+
     [Fact]
     public void AcceptsMultiPageDocumentWithIndependentSections()
     {
@@ -95,6 +110,46 @@ public sealed class StoryBuilderV4ContractTests
         Assert.Single(projected["pages"]!.AsArray());
         Assert.Single(projected["pages"]![0]!["sections"]!.AsArray());
         Assert.Null(projected["pages"]![0]!["sections"]![0]!["bindings"]);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void AcceptsAndNormalizesAnUnsetCountdownTargetDate(string? targetDate)
+    {
+        var doc = Document();
+        var countdown = JsonNode.Parse("""
+            {"id":"countdown-1","type":"countdown","variant":"classic","visible":true,"content":{"targetDate":null}}
+            """)!;
+        countdown["content"]!["targetDate"] = targetDate;
+        doc["pages"]![0]!["sections"]!.AsArray().Add(countdown);
+
+        AssertValid(doc);
+        StoryBuilderV4Contract.NormalizeCountdownTargetDates(doc);
+
+        Assert.False(countdown["content"]!.AsObject().ContainsKey("targetDate"));
+    }
+
+    [Fact]
+    public void PublicProjectionHidesLegacyUnclassifiedReceptionLabel()
+    {
+        var source = JsonNode.Parse("""
+            {"pages":[{"id":"home","sections":[
+              {"id":"events","type":"events","content":{"events":[{"id":"legacy","title":"Tiệc cũ","receptionType":"UNCLASSIFIED"}]}},
+              {"id":"countdown","type":"countdown","content":{"targetEventLabel":"Tiệc cũ","targetEventType":"UNCLASSIFIED"}}
+            ]}]}
+            """)!.AsObject();
+
+        var projected = StoryBuilderV4Contract.PublicProjection(source);
+        var projectedEvents = projected["pages"]![0]!["sections"]![0]!["content"]!["events"]![0]!;
+        var projectedCountdown = projected["pages"]![0]!["sections"]![1]!["content"]!;
+
+        Assert.Equal("Lễ cưới", projectedEvents["title"]!.GetValue<string>());
+        Assert.Equal("MAIN", projectedEvents["receptionType"]!.GetValue<string>());
+        Assert.Equal("Lễ cưới", projectedCountdown["targetEventLabel"]!.GetValue<string>());
+        Assert.Equal("MAIN", projectedCountdown["targetEventType"]!.GetValue<string>());
+        Assert.DoesNotContain("Tiệc cũ", projected.ToJsonString());
+        Assert.DoesNotContain("UNCLASSIFIED", projected.ToJsonString());
     }
 
     private static void AssertValid(JsonObject doc)

@@ -13,7 +13,8 @@ public sealed record InvitationWeddingContext(
     string? VenueAddress,
     string TimeZoneId,
     string? CoverImageUrl,
-    string? WeddingTitle = null);
+    string? WeddingTitle = null,
+    string? ReceptionName = null);
 
 public sealed record RenderedInvitationEmail(string Html, string PlainText, string? ImageUrl);
 
@@ -40,7 +41,8 @@ public static class InvitationEmailRenderer
         string? storedCoverImageUrl,
         string publicApiUrl,
         string rsvpLink,
-        string qrLink)
+        string qrLink,
+        string? receptionName = null)
     {
         var cleanCopy = InvitationMessageTemplate.CleanLegacyCopy(content);
         if (string.IsNullOrWhiteSpace(cleanCopy)) cleanCopy = InvitationMessageTemplate.Default();
@@ -51,6 +53,7 @@ public static class InvitationEmailRenderer
         var safeGuestName = CleanDisplayText(guestName);
         var eventLabel = FormatEventDateTime(eventDateTime, timeZoneId);
         var details = new List<(string Label, string Value)>();
+        if (!string.IsNullOrWhiteSpace(receptionName)) details.Add(("Buổi tiệc", CleanDisplayText(receptionName)));
         if (!string.IsNullOrWhiteSpace(eventLabel)) details.Add(("Thời gian", eventLabel));
         if (!string.IsNullOrWhiteSpace(venueName)) details.Add(("Địa điểm", CleanDisplayText(venueName!)));
         if (!string.IsNullOrWhiteSpace(venueAddress)) details.Add(("Địa chỉ", CleanDisplayText(venueAddress!)));

@@ -34,7 +34,7 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
             .OrderBy(x => x.Type).ToListAsync(ct);
         var receptionEvents = receptions.Select((reception, index) => new WeddingEventDto(
             $"reception:{reception.Id}", ReceptionEventTitle(reception.Type), null, reception.StartsAt, reception.EndsAt,
-            reception.Timezone, reception.VenueName, reception.VenueAddress, null, 100 + index));
+            reception.Timezone, reception.VenueName, reception.VenueAddress, null, 100 + index, reception.Type.ToString()));
         return [.. events, .. receptionEvents];
     }
 
@@ -50,26 +50,69 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
     public async Task<WebsiteDto> GetAsync(Guid id, CancellationToken ct)
     {
         var row = await db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == id)
-            .Select(x => new { x.WebsiteVersion, x.WebsiteDraftJson, x.WebsiteStatus, x.MainEventAt, x.Timezone, x.VenueName, x.VenueAddress }).SingleOrDefaultAsync(ct);
+            .Select(x => new { x.WebsiteVersion, x.WebsiteDraftJson, x.WebsitePublishedJson, x.WebsiteStatus, x.MainEventAt, x.Timezone, x.VenueName, x.VenueAddress }).SingleOrDefaultAsync(ct);
+        if (row is null) return new(0, null, "DRAFT", false, []);
         JsonElement? editable = null;
-        if (row?.WebsiteDraftJson is { } json)
+        IReadOnlyList<WeddingEventDto>? currentEvents = null;
+        var setup = new WebsiteBindingData(null, row.MainEventAt, row.Timezone, row.VenueName, row.VenueAddress);
+        if (row.WebsiteDraftJson is { } json)
         {
             var document = JsonNode.Parse(json)!.AsObject();
             if (document["kind"]?.GetValue<string>() == "wedding-website" && document["schemaVersion"]?.GetValue<int>() == 4)
             {
                 // Cover synchronization is independent of the schedule.
                 var cover = await db.Weddings.Where(x => x.Id == id).Select(x => x.CoverImageUrl).SingleAsync(ct);
-                var events = await WebsiteEventsAsync(id, ct);
-                var main = new WeddingEventDto("main", "Lễ cưới", null, row.MainEventAt, null, row.Timezone, row.VenueName, row.VenueAddress, null, 0);
-                StoryBuilderV4Contract.ResolveEventReferences(document, [main, .. events]);
-                StoryBuilderV4Contract.DetachSetupSchedule(document,
-                    new(cover, row.MainEventAt, row.Timezone, row.VenueName, row.VenueAddress));
+                currentEvents = await WebsiteEventsAsync(id, ct);
+                setup = setup with { CoverImageUrl = cover };
+                var main = new WeddingEventDto("main", "Lễ cưới", null, row.MainEventAt, null, row.Timezone, row.VenueName, row.VenueAddress, null, 0, "MAIN");
+                StoryBuilderV4Contract.ResolveEventReferences(document, [main, .. currentEvents]);
+                StoryBuilderV4Contract.DetachSetupSchedule(document, setup);
+                StoryBuilderV4Contract.NormalizeCountdownTargetDates(document);
             }
             editable = JsonDocument.Parse(document.ToJsonString()).RootElement.Clone();
         }
-        return row is null ? new(0, null, "DRAFT", false, []) : new(row.WebsiteVersion,
-            editable,
-            row.WebsiteStatus.ToString(), await PublicationJson.WebsiteChanged(db, id, ct), []);
+        var hasUnpublishedChanges = await PublicationJson.WebsiteChanged(db, id, ct);
+        if (row.WebsiteStatus == WebsitePublicationStatus.PUBLISHED && row.WebsiteDraftJson is { } draftJson)
+        {
+            using var currentDraft = JsonDocument.Parse(draftJson);
+            if (StoryBuilderV4Contract.IsDocument(currentDraft.RootElement))
+            {
+                var currentSnapshot = await BuildCurrentV4SnapshotAsync(id, draftJson, setup,
+                    currentEvents ?? await WebsiteEventsAsync(id, ct), ct);
+                hasUnpublishedChanges = currentSnapshot is null || !SamePublishedV4Snapshot(row.WebsitePublishedJson, currentSnapshot);
+            }
+        }
+        return new(row.WebsiteVersion, editable, row.WebsiteStatus.ToString(), hasUnpublishedChanges, []);
+    }
+
+    private async Task<string?> BuildCurrentV4SnapshotAsync(Guid id, string draftJson, WebsiteBindingData setup,
+        IReadOnlyList<WeddingEventDto> events, CancellationToken ct)
+    {
+        using var draft = JsonDocument.Parse(draftJson);
+        if (!StoryBuilderV4Contract.IsDocument(draft.RootElement)) return null;
+        var selectedKey = draft.RootElement.GetProperty("templateKey").GetString();
+        if (string.IsNullOrWhiteSpace(selectedKey)) return null;
+        var templateRow = await db.StoryTemplates.AsNoTracking().SingleOrDefaultAsync(
+            x => x.Key == (selectedKey == "story-classic" ? "romantic" : selectedKey) && x.PublishedConfigJson != null, ct);
+        if (templateRow is null) return null;
+        var config = JsonSerializer.Deserialize<StoryTemplateConfig>(templateRow.PublishedConfigJson!, StoryTemplateContract.Json);
+        if (config is null) return null;
+        var latestTemplate = new PublicStoryTemplateDto(templateRow.Key, templateRow.Name, templateRow.PublishedVersion, config);
+        if (!StoryBuilderV4Contract.TryResolveTemplateVersion(draft.RootElement, latestTemplate, out var template)) return null;
+        return BuildV4PublishedSnapshot(draftJson, template, setup, events);
+    }
+
+    private static string BuildV4PublishedSnapshot(string draftJson, PublicStoryTemplateDto template, WebsiteBindingData setup,
+        IReadOnlyList<WeddingEventDto> events)
+    {
+        var snapshot = JsonNode.Parse(StoryTemplateSnapshot.BuildV4(draftJson, template, setup))!.AsObject();
+        var main = new WeddingEventDto("main", "Lễ cưới", null, setup.MainEventAt, null,
+            setup.TimeZoneId, setup.VenueName, setup.VenueAddress, null, 0, "MAIN");
+        StoryBuilderV4Contract.ResolveEventReferences(snapshot, [main, .. events]);
+        StoryBuilderV4Contract.DetachSetupSchedule(snapshot, setup);
+        StoryBuilderV4Contract.FreezeEventReferences(snapshot);
+        StoryBuilderV4Contract.NormalizeCountdownTargetDates(snapshot);
+        return snapshot.ToJsonString();
     }
 
     public async Task<WebsiteDto> SaveAsync(Guid id, SaveWebsite input, CancellationToken ct)
@@ -90,8 +133,15 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
         var settings = await db.WeddingSettings.SingleOrDefaultAsync(x => x.WeddingId == id, ct);
         if (settings is null) { settings = WeddingSettings.Create(id); db.Add(settings); }
         Version(settings.WebsiteVersion, input.ExpectedVersion);
-        await AddAutoSnapshotIfNeededAsync(id, settings, input.Document.GetRawText(), ct);
-        settings.SaveWebsiteDraft(input.Document.GetRawText());
+        var documentJson = input.Document.GetRawText();
+        if (StoryBuilderV4Contract.IsDocument(input.Document))
+        {
+            var normalizedDocument = JsonNode.Parse(documentJson)!;
+            StoryBuilderV4Contract.NormalizeCountdownTargetDates(normalizedDocument);
+            documentJson = normalizedDocument.ToJsonString();
+        }
+        await AddAutoSnapshotIfNeededAsync(id, settings, documentJson, ct);
+        settings.SaveWebsiteDraft(documentJson);
         await db.SaveChangesAsync(ct);
         await PruneVersionsAsync(id, ct);
         await tx.CommitAsync(ct);
@@ -110,6 +160,7 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
         PublicStoryTemplateDto? storyTemplate = null;
         var v4 = StoryBuilderV4Contract.IsDocument(draft.RootElement);
         var v3 = StoryV3Contract.IsDraft(draft.RootElement);
+        IReadOnlyList<WeddingEventDto>? weddingEvents = null;
         if (v4 || v3 || WeddingStoryDocumentValidator.IsStory(draft.RootElement))
         {
             var selectedKey = draft.RootElement.GetProperty(v4 || v3 ? "templateKey" : "templateId").GetString()!;
@@ -125,6 +176,15 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
             if (v4 ? !StoryBuilderV4Contract.ValidDraft(draft.RootElement, validationConfig) : v3 ? !StoryV3Contract.ValidDraft(draft.RootElement, config) :
                 !WeddingStoryDocumentValidator.Valid(draft.RootElement, selectedKey == "story-classic" ? null : config))
                 throw Rule("WEBSITE_DRAFT_REQUIRED", "Save valid website content before publishing.");
+            if (v4)
+            {
+                var activeEvents = await WebsiteEventsAsync(id, ct);
+                weddingEvents = activeEvents;
+                var main = new WeddingEventDto("main", "Lễ cưới", null, settings.MainEventAt, null, settings.Timezone,
+                    settings.VenueName, settings.VenueAddress, null, 0, "MAIN");
+                if (StoryBuilderV4Contract.FindInvalidCountdownEventReference(draft.RootElement, [main, .. activeEvents]) is { } sectionId)
+                    throw Rule("WEBSITE_EVENT_REFERENCE_INVALID", $"Countdown section {sectionId} points to an unavailable reception or one without a date and time. Choose another target before publishing.");
+            }
             if (!v4) storyTemplate = latestTemplate;
         }
         else if (!WeddingWebsiteHandler.Valid(draft.RootElement))
@@ -144,13 +204,15 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
         {
             var weddingCover = await db.Weddings.AsNoTracking().Where(x => x.Id == id).Select(x => x.CoverImageUrl).SingleAsync(ct);
             var setup = new WebsiteBindingData(weddingCover, settings.MainEventAt, settings.Timezone, settings.VenueName, settings.VenueAddress);
-            var snapshot = JsonNode.Parse(StoryTemplateSnapshot.BuildV4(settings.WebsiteDraftJson, storyTemplate, setup))!.AsObject();
-            var events = await WebsiteEventsAsync(id, ct);
-            var main = new WeddingEventDto("main", "Lễ cưới", null, settings.MainEventAt, null, settings.Timezone, settings.VenueName, settings.VenueAddress, null, 0);
-            StoryBuilderV4Contract.ResolveEventReferences(snapshot, [main, .. events]);
-            StoryBuilderV4Contract.DetachSetupSchedule(snapshot, setup);
-            StoryBuilderV4Contract.FreezeEventReferences(snapshot);
-            settings.PublishWebsite(snapshot.ToJsonString());
+            var events = weddingEvents ?? await WebsiteEventsAsync(id, ct);
+            var snapshotJson = BuildV4PublishedSnapshot(settings.WebsiteDraftJson, storyTemplate, setup, events);
+            if (settings.WebsiteStatus == WebsitePublicationStatus.PUBLISHED && !templateVersionChanged &&
+                SamePublishedV4Snapshot(settings.WebsitePublishedJson, snapshotJson))
+            {
+                await tx.CommitAsync(ct);
+                return await GetAsync(id, ct);
+            }
+            settings.PublishWebsite(snapshotJson);
         }
         else settings.PublishWebsite(storyTemplate is null ? null : v3
             ? StoryTemplateSnapshot.BuildV3(settings.WebsiteDraftJson, storyTemplate)
@@ -266,6 +328,20 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
         catch (JsonException) { return string.Equals(left, right, StringComparison.Ordinal); }
     }
 
+    private static bool SamePublishedV4Snapshot(string? current, string candidate)
+    {
+        if (current is null) return false;
+        try
+        {
+            var currentDocument = JsonNode.Parse(current);
+            var candidateDocument = JsonNode.Parse(candidate);
+            if (currentDocument is JsonObject currentObject) currentObject.Remove("publishedAt");
+            if (candidateDocument is JsonObject candidateObject) candidateObject.Remove("publishedAt");
+            return JsonNode.DeepEquals(currentDocument, candidateDocument);
+        }
+        catch (JsonException) { return false; }
+    }
+
     public async Task<PublicWebsiteDto?> PublicAsync(string slug, CancellationToken ct)
     {
         slug = slug.Trim().ToLowerInvariant();
@@ -295,8 +371,9 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
                 new WebsiteBindingData(row.CoverImageUrl, row.MainEventAt, row.Timezone, row.VenueName, row.VenueAddress), "dynamic");
             var events = await WebsiteEventsAsync(row.Id, ct);
             var mainEvent = new WeddingEventDto("main", "Lễ cưới", null, row.MainEventAt, null, row.Timezone,
-                row.VenueName, row.VenueAddress, null, 0);
+                row.VenueName, row.VenueAddress, null, 0, "MAIN");
             StoryBuilderV4Contract.ResolveEventReferences(publicJson, [mainEvent, .. events]);
+            StoryBuilderV4Contract.NormalizeCountdownTargetDates(publicJson);
             await ResolvePublicGiftAccounts(publicJson, row.Id, ct);
             publicJson = StoryBuilderV4Contract.PublicProjection(publicJson);
         }

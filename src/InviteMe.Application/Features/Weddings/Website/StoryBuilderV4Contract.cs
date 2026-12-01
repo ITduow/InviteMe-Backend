@@ -216,6 +216,10 @@ public static class StoryBuilderV4Contract
                 if (bindingMode != mode) continue;
                 var source = binding["source"]?.GetValue<string>();
                 var target = binding["target"]?.GetValue<string>();
+                var selectedEventId = target == "countdown.targetDate" && section["content"] is JsonObject selectedCountdown
+                    ? selectedCountdown["targetEventId"]?.GetValue<string>()
+                    : null;
+                if (!string.IsNullOrWhiteSpace(selectedEventId) && selectedEventId != "main") continue;
                 var value = source switch
                 {
                     "wedding.coverImageUrl" => data.CoverImageUrl,
@@ -289,6 +293,20 @@ public static class StoryBuilderV4Contract
         }
     }
 
+    /// <summary>Clearing an optional countdown date is represented by omission in stored documents.</summary>
+    public static void NormalizeCountdownTargetDates(JsonNode document)
+    {
+        if (document["pages"] is not JsonArray pages) return;
+        foreach (var section in pages.OfType<JsonObject>().SelectMany(page =>
+            (page["sections"] as JsonArray ?? []).OfType<JsonObject>()))
+        {
+            if (section["type"]?.GetValue<string>() != "countdown" || section["content"] is not JsonObject content ||
+                !content.TryGetPropertyValue("targetDate", out var targetDate)) continue;
+            if (targetDate is null || targetDate is JsonValue value && value.TryGetValue<string>(out var date) && string.IsNullOrWhiteSpace(date))
+                content.Remove("targetDate");
+        }
+    }
+
     public static void FreezeEventReferences(JsonObject document)
     {
         if (document["pages"] is not JsonArray pages) return;
@@ -320,6 +338,7 @@ public static class StoryBuilderV4Contract
                         if (section["visible"]?.GetValue<bool>() == false) continue;
                         var publicSection = (JsonObject)section.DeepClone();
                         publicSection.Remove("bindings");
+                        SanitizePublicReceptionLabels(publicSection);
                         publicSections.Add(publicSection);
                     }
                     copy["sections"] = publicSections;
@@ -329,6 +348,38 @@ public static class StoryBuilderV4Contract
             result["pages"] = publicPages;
         }
         return result;
+    }
+
+    private static void SanitizePublicReceptionLabels(JsonObject section)
+    {
+        if (section["content"] is not JsonObject content) return;
+        if (section["type"]?.GetValue<string>() == "countdown")
+        {
+            var unclassifiedType = content["targetEventType"] is JsonValue targetType &&
+                targetType.TryGetValue<string>(out var targetTypeName) && targetTypeName == "UNCLASSIFIED";
+            var staleLabel = content["targetEventLabel"] is JsonValue targetLabel &&
+                targetLabel.TryGetValue<string>(out var targetLabelText) && targetLabelText == "Tiệc cũ";
+            if (unclassifiedType || staleLabel)
+            {
+                content["targetEventLabel"] = "Lễ cưới";
+                content["targetEventType"] = "MAIN";
+            }
+        }
+
+        if (section["type"]?.GetValue<string>() == "events" && content["events"] is JsonArray events)
+        {
+            foreach (var item in events.OfType<JsonObject>())
+            {
+                var unclassifiedType = item["receptionType"] is JsonValue receptionType &&
+                    receptionType.TryGetValue<string>(out var typeName) && typeName == "UNCLASSIFIED";
+                var staleLabel = item["title"] is JsonValue title &&
+                    title.TryGetValue<string>(out var titleText) && titleText == "Tiệc cũ";
+                var isLegacyUnclassified = unclassifiedType || staleLabel;
+                if (!isLegacyUnclassified) continue;
+                item["title"] = "Lễ cưới";
+                if (item.ContainsKey("receptionType")) item["receptionType"] = "MAIN";
+            }
+        }
     }
 
     public static void ResolveEventReferences(JsonObject document, IReadOnlyCollection<WeddingEventDto> events)
@@ -349,11 +400,18 @@ public static class StoryBuilderV4Contract
                         countdown.Remove("targetDate");
                     if (!string.IsNullOrWhiteSpace(targetEvent.TimeZoneId))
                         countdown["timeZoneId"] = targetEvent.TimeZoneId;
+                    countdown["targetEventLabel"] = targetEvent.Title;
+                    if (targetEvent.ReceptionType is "GROOM" or "BRIDE" or "JOINT" or "UNCLASSIFIED" or "MAIN")
+                        countdown["targetEventType"] = targetEvent.ReceptionType;
+                    else
+                        countdown.Remove("targetEventType");
                 }
                 else
                 {
                     countdown.Remove("targetDate");
                     countdown.Remove("timeZoneId");
+                    countdown.Remove("targetEventLabel");
+                    countdown.Remove("targetEventType");
                 }
                 continue;
             }
@@ -365,6 +423,26 @@ public static class StoryBuilderV4Contract
                     resolved.Add(JsonSerializer.SerializeToNode(value, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
             content["events"] = resolved;
         }
+    }
+
+    public static string? FindInvalidCountdownEventReference(JsonElement document, IReadOnlyCollection<WeddingEventDto> events)
+    {
+        if (!Field(document, "pages", out var pages) || pages.ValueKind != JsonValueKind.Array) return null;
+        var byId = events.ToDictionary(item => item.Id, StringComparer.Ordinal);
+        foreach (var page in pages.EnumerateArray())
+        {
+            if (!Field(page, "sections", out var sections) || sections.ValueKind != JsonValueKind.Array) continue;
+            foreach (var section in sections.EnumerateArray())
+            {
+                if (GetText(section, "type") != "countdown" || !Field(section, "content", out var content) ||
+                    !Field(content, "targetEventId", out var target) || target.ValueKind != JsonValueKind.String) continue;
+                var targetId = target.GetString();
+                if (string.IsNullOrWhiteSpace(targetId) || targetId == "manual") continue;
+                if (!byId.TryGetValue(targetId, out var selectedEvent) || selectedEvent.StartsAt is null)
+                    return GetText(section, "id") ?? "countdown";
+            }
+        }
+        return null;
     }
 
     private static bool ValidSharedContent(JsonElement content)
@@ -426,7 +504,7 @@ public static class StoryBuilderV4Contract
         {
             "hero" => common.Concat(["eyebrow", "subtitle", "ctaLabel", "imageUrl", "imageAlt", "imageFocus", "overlayStrength", "slides"]).ToArray(),
             "couple" => common.Concat(["groom", "bride"]).ToArray(),
-            "countdown" => common.Concat(["targetDate", "targetEventId", "timeZoneId", "showSeconds", "completedMessage"]).ToArray(),
+            "countdown" => common.Concat(["targetDate", "targetEventId", "targetEventLabel", "targetEventType", "timeZoneId", "showSeconds", "completedMessage"]).ToArray(),
             "loveStory" => common.Concat(["items"]).ToArray(),
             "events" => common.Concat(["events", "eventIds"]).ToArray(),
             "weddingParty" => common.Concat(["groom", "bride"]).ToArray(),
@@ -439,7 +517,9 @@ public static class StoryBuilderV4Contract
         if (!OnlyFields(content, fields)) return false;
         if (!OptionalText(content, "title", 150) || !OptionalText(content, "intro", type == "couple" ? 1000 : 500) ||
             !OptionalText(content, "eyebrow", 120) || !OptionalText(content, "subtitle", 500) || !OptionalText(content, "ctaLabel", 60) || !OptionalText(content, "imageAlt", 200) || !OptionalText(content, "submitLabel", 60) ||
-            !OptionalText(content, "targetEventId", 100) || !OptionalDate(content, "targetDate") || !OptionalImage(content, "imageUrl")) return false;
+            !OptionalText(content, "targetEventId", 100) || !OptionalText(content, "targetEventLabel", 150) ||
+            !OptionalChoice(content, "targetEventType", "GROOM", "BRIDE", "JOINT", "UNCLASSIFIED", "MAIN") ||
+            !OptionalDateOrEmpty(content, "targetDate") || !OptionalImage(content, "imageUrl")) return false;
         if (type == "hero" && Field(content, "imageFocus", out var imageFocus) &&
             (!OnlyFields(imageFocus, ["x", "y"]) || !Int(imageFocus, "x", 0, 100) || !Int(imageFocus, "y", 0, 100))) return false;
         if (type == "hero" && Field(content, "overlayStrength", out var overlay) &&
@@ -495,11 +575,11 @@ public static class StoryBuilderV4Contract
         });
     }
 
-    private static bool ValidEvent(JsonElement value) => value.ValueKind == JsonValueKind.Object && OnlyFields(value, ["id", "title", "description", "startsAt", "endsAt", "sortOrder", "timeZoneId", "venueName", "address", "mapUrl"]) &&
+    private static bool ValidEvent(JsonElement value) => value.ValueKind == JsonValueKind.Object && OnlyFields(value, ["id", "title", "description", "startsAt", "endsAt", "sortOrder", "timeZoneId", "venueName", "address", "mapUrl", "receptionType"]) &&
         Text(value, "id", 100, true) && Text(value, "title", 150, true) && OptionalNullableText(value, "description", 1000) && OptionalNullableDate(value, "startsAt") && OptionalNullableDate(value, "endsAt") &&
         (!Field(value, "sortOrder", out var order) || order.ValueKind == JsonValueKind.Number && order.TryGetInt32(out var orderValue) && orderValue >= 0) &&
         OptionalText(value, "timeZoneId", 100) && OptionalNullableText(value, "venueName", 150) && OptionalNullableText(value, "address", 300) &&
-        OptionalNullableHttps(value, "mapUrl");
+        OptionalNullableHttps(value, "mapUrl") && OptionalNullableChoice(value, "receptionType", "GROOM", "BRIDE", "JOINT", "UNCLASSIFIED", "MAIN");
 
     private static bool ValidWeddingPartyMember(JsonElement value) => value.ValueKind == JsonValueKind.Object &&
         OnlyFields(value, ["id", "name", "role", "bio", "photoUrl"]) && Text(value, "id", 100, true) &&
@@ -549,6 +629,13 @@ public static class StoryBuilderV4Contract
     private static bool OptionalDate(JsonElement obj, string name) => !Field(obj, name, out var value) ||
         value.ValueKind == JsonValueKind.String && DateTimeOffset.TryParse(value.GetString(), out _) &&
         Regex.IsMatch(value.GetString()!, @"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,7})?)?(Z|[+-]\d{2}:\d{2})$");
+    private static bool OptionalChoice(JsonElement obj, string name, params string[] allowed) => !Field(obj, name, out var value) ||
+        value.ValueKind == JsonValueKind.String && allowed.Contains(value.GetString(), StringComparer.Ordinal);
+    private static bool OptionalNullableChoice(JsonElement obj, string name, params string[] allowed) => !Field(obj, name, out var value) ||
+        value.ValueKind == JsonValueKind.Null || value.ValueKind == JsonValueKind.String && allowed.Contains(value.GetString(), StringComparer.Ordinal);
+    private static bool OptionalDateOrEmpty(JsonElement obj, string name) => !Field(obj, name, out var value) ||
+        value.ValueKind == JsonValueKind.Null || value.ValueKind == JsonValueKind.String &&
+        (string.IsNullOrWhiteSpace(value.GetString()) || OptionalDate(obj, name));
     private static bool OptionalNullableText(JsonElement obj, string name, int max) =>
         !Field(obj, name, out var value) || value.ValueKind == JsonValueKind.Null || Text(obj, name, max);
     private static bool OptionalNullableDate(JsonElement obj, string name) =>

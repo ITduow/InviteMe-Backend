@@ -69,6 +69,11 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
         var oldSlug = wedding.Slug;
         var settings = await db.WeddingSettings.SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         if (settings is null) { settings = WeddingSettings.Create(weddingId); db.WeddingSettings.Add(settings); }
+        var effectiveEventDateTime = input.EventDateTime ?? settings.MainEventAt;
+        var effectiveRsvpDeadline = input.RsvpDeadline ?? settings.RsvpDeadline;
+        if (effectiveEventDateTime is { } eventDateTime && effectiveRsvpDeadline is { } rsvpDeadline && rsvpDeadline > eventDateTime)
+            throw new ApplicationProblemException(ProblemKind.BadRequest, "RSVP_DEADLINE_AFTER_WEDDING",
+                "RSVP deadline must not be after the wedding date.");
         if (!string.Equals(oldSlug, normalizedSlug, StringComparison.OrdinalIgnoreCase))
         {
             await entitlements.RequireFeatureAsync(weddingId, InviteMe.Application.Features.Billing.PlanFeature.CustomSlug, ct);
