@@ -66,7 +66,7 @@ public static class PlanRules
 {
     public const string LimitReached = "PLAN_LIMIT_REACHED", PublicLinkExpired = "PUBLIC_LINK_EXPIRED";
 
-    /// <summary>The public link closes PublicLinkDaysAfterWedding days after the wedding day (no date yet = open).</summary>
+    /// <summary>The public link closes PublicLinkDaysAfterWedding days after the anchor date (no anchor yet = open).</summary>
     public static DateTimeOffset? PublicLinkUntil(PlanLimits limits, DateTimeOffset? weddingAt) =>
         limits.PublicLinkDaysAfterWedding is { } days && weddingAt is { } at ? at.AddDays(days) : null;
 
@@ -106,9 +106,11 @@ public static class PlanRules
         PlanFeature.PremiumTemplates => "mẫu thiệp cao cấp", _ => "tra chỗ ngồi công khai"
     };
 
-    /// <summary>The cheapest active plan that allows the request, so the app can offer the right upgrade.</summary>
-    public static string? RequiredPlan(IEnumerable<PlanDto> plans, Func<PlanLimits, bool> allows) =>
-        plans.OrderBy(x => x.Price).FirstOrDefault(x => allows(x.Limits))?.Code;
+    /// <summary>The cheapest active upgrade plan (strictly pricier than currentPrice when given) that allows the request.</summary>
+    public static string? RequiredPlan(IEnumerable<PlanDto> plans, Func<PlanLimits, bool> allows, decimal? currentPrice = null) =>
+        plans.Where(x => currentPrice is null || x.Price > currentPrice.Value)
+            .OrderBy(x => x.Price)
+            .FirstOrDefault(x => allows(x.Limits))?.Code;
 
     public static ApplicationProblemException Limit(string feature, int? limit, int used, int requested, string? requiredPlan,
         string message) => new(ProblemKind.Forbidden, LimitReached, message)

@@ -39,6 +39,10 @@ public sealed class PlanRulesTests
         Assert.Equal("BASIC", PlanRules.RequiredPlan(plans, x => x.GuestPlaces >= 51));
         Assert.Equal("PREMIUM", PlanRules.RequiredPlan(plans, x => x.GuestPlaces >= 301));
         Assert.Null(PlanRules.RequiredPlan(plans, x => x.GuestPlaces >= 5000));
+        Assert.Equal("PREMIUM", PlanRules.RequiredPlan(plans, x => x.GuestPlaces >= 10, currentPrice: 299_000m));
+        Assert.Null(PlanRules.RequiredPlan(plans, x => x.GuestPlaces >= 10, currentPrice: 699_000m));
+        var misconfigured = new[] { Plan("FREE", 0, 100), Plan("BASIC", 299_000, 10), Plan("PREMIUM", 699_000, 1000) };
+        Assert.Equal("PREMIUM", PlanRules.RequiredPlan(misconfigured, x => x.GuestPlaces >= 50, currentPrice: 299_000m));
         var error = PlanRules.Limit("guestPlaces", 50, 45, 6, "BASIC", "msg");
         Assert.Equal((PlanRules.LimitReached, (object?)"BASIC"), (error.Code, error.Extensions!["requiredPlan"]));
     }

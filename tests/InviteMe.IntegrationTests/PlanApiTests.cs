@@ -574,6 +574,122 @@ public sealed class PlanApiTests
         Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wRem}/plan"))!.Usage.ReminderRounds);
     });
 
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task PublicLinkUsesLatestDateBetweenMainEventAndReceptionsAndFallsBackToFirstPublish() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        var clock = new MutableClock();
+        await using var baseFactory = ReceptionFactory(db);
+        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton<TimeProvider>(clock);
+        }));
+        using var owner = await SignIn(factory, "link-anchor-owner");
+        using var anonymous = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
+
+        // Part A: Max(lastReception, mainEventAt) — an earlier reception must NOT shorten MainEventAt.
+        await SetReceptionLimit(db, Plan.Free, 2);
+        var mainAt = new DateTimeOffset(2027, 3, 20, 11, 0, 0, TimeSpan.Zero);
+        var w1 = (await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings",
+            new CreateWeddingInput("Anchor Max", "anchor-max", mainAt, "Hall", "Address", 150, mainAt.AddDays(-7))), HttpStatusCode.Created)).Id;
+
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w1}/receptions",
+            new CreateReception(WeddingReceptionType.BRIDE)), HttpStatusCode.Created);
+        await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{w1}/receptions/{bride.Id}",
+            new UpdateReception(bride.Version, mainAt.AddDays(-5), null, "UTC", "Bride Hall", null, null, null)), HttpStatusCode.OK);
+        var afterEarlierReception = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w1}/plan"))!;
+        Assert.Equal(mainAt.AddDays(7).ToUnixTimeSeconds(), afterEarlierReception.PublicLinkUntil!.Value.ToUnixTimeSeconds());
+
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w1}/receptions",
+            new CreateReception(WeddingReceptionType.GROOM)), HttpStatusCode.Created);
+        await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{w1}/receptions/{groom.Id}",
+            new UpdateReception(groom.Version, mainAt.AddDays(10), null, "UTC", "Groom Hall", null, null, null)), HttpStatusCode.OK);
+        var afterLaterReception = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w1}/plan"))!;
+        Assert.Equal(mainAt.AddDays(17).ToUnixTimeSeconds(), afterLaterReception.PublicLinkUntil!.Value.ToUnixTimeSeconds());
+
+        // Part B: No-date FREE wedding stays null in DRAFT, anchors to first publish once published, and does NOT reset on republish.
+        var w2 = (await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings",
+            new CreateWeddingInput("No Date Free", "no-date-free", null, null, null, null, null)), HttpStatusCode.Created)).Id;
+        Assert.Null((await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!.PublicLinkUntil);
+
+        var draft = await Read<WebsiteDto>(await owner.PutAsJsonAsync($"/api/weddings/{w2}/website",
+            new SaveWebsite(0, PublicationLifecycleTests.WebsiteDesign("No date story"))), HttpStatusCode.OK);
+        var firstPub = await Read<WebsiteDto>(await owner.PostAsJsonAsync($"/api/weddings/{w2}/website/publish",
+            new { expectedVersion = draft.Version }), HttpStatusCode.OK);
+        var firstAudit = await db.AuditLogs.AsNoTracking()
+            .Where(x => x.WeddingId == w2 && x.EntityType == "wedding_website" && x.Action == "WEBSITE_PUBLISHED")
+            .OrderBy(x => x.CreatedAt)
+            .FirstAsync();
+        var planAfterFirstPublish = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!;
+        Assert.Equal(firstAudit.CreatedAt.AddDays(7).ToUnixTimeSeconds(), planAfterFirstPublish.PublicLinkUntil!.Value.ToUnixTimeSeconds());
+
+        var backdated = new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE inviteme.audit_logs SET created_at = {backdated} WHERE id = {firstAudit.Id}");
+        var unpublished = await Read<WebsiteDto>(await owner.PostAsJsonAsync($"/api/weddings/{w2}/website/unpublish",
+            new { expectedVersion = firstPub.Version }), HttpStatusCode.OK);
+        await Read<WebsiteDto>(await owner.PostAsJsonAsync($"/api/weddings/{w2}/website/publish",
+            new { expectedVersion = unpublished.Version }), HttpStatusCode.OK);
+        var planAfterRepublish = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!;
+        Assert.Equal(backdated.AddDays(7), planAfterRepublish.PublicLinkUntil);
+
+        clock.Now = backdated.AddDays(7);
+        Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync("/api/public/weddings/no-date-free")).StatusCode);
+        clock.Now = backdated.AddDays(7).AddTicks(1);
+        var expired = await anonymous.GetAsync("/api/public/weddings/no-date-free");
+        Assert.Equal(HttpStatusCode.Gone, expired.StatusCode);
+        Assert.Equal(PlanRules.PublicLinkExpired,
+            JsonDocument.Parse(await expired.Content.ReadAsStringAsync()).RootElement.GetProperty("code").GetString());
+
+        // Adding a future reception later lifts the fallback and re-opens the public website.
+        var w2Groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w2}/receptions",
+            new CreateReception(WeddingReceptionType.GROOM)), HttpStatusCode.Created);
+        var w2ReceptionDate = backdated.AddDays(40);
+        await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{w2}/receptions/{w2Groom.Id}",
+            new UpdateReception(w2Groom.Version, w2ReceptionDate, null, "UTC", "Future Hall", null, null, null)), HttpStatusCode.OK);
+        Assert.Equal(w2ReceptionDate.AddDays(7), (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!.PublicLinkUntil);
+        Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync("/api/public/weddings/no-date-free")).StatusCode);
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task RequiredPlanNeverSuggestsACheaperOrSamePricePlan() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        using var owner = await SignIn(factory, "required-plan-upgrade");
+        var w = await CreateFreeWedding(owner, "required-plan-upgrade");
+        await UseBasicPlan(db, w);
+
+        // Misconfigure BASIC below FREE's default 50: hitting BASIC limit must still suggest PREMIUM, never FREE.
+        var basic = await db.Set<Plan>().SingleAsync(x => x.Code == Plan.Basic);
+        basic.Update(basic.Name, basic.Price, (PlanLimits.Parse(basic.LimitsJson) with { GuestPlaces = 3 }).ToJson(), basic.Status);
+        await db.SaveChangesAsync();
+
+        Assert.Equal(HttpStatusCode.Created, (await Import(owner, w, 3)).StatusCode);
+        await AssertLimit(await AddGuest(owner, w, 1), "guestPlaces", 3, 3, 1, Plan.Premium);
+
+        // On the highest plan (PREMIUM), exceeding its limit yields requiredPlan = null (no pricier upgrade exists).
+        foreach (var old in await db.Set<Subscription>().Where(x => x.WeddingId == w && x.Status == Subscription.Active).ToListAsync())
+            old.Cancel();
+        await db.SaveChangesAsync();
+        var premium = await db.Set<Plan>().SingleAsync(x => x.Code == Plan.Premium);
+        premium.Update(premium.Name, premium.Price, (PlanLimits.Parse(premium.LimitsJson) with { GuestPlaces = 3 }).ToJson(), premium.Status);
+        var ownerId = (await db.Weddings.AsNoTracking().SingleAsync(x => x.Id == w)).OwnerUserId;
+        db.Add(Subscription.ForWedding(ownerId, premium.Id, w, DateTimeOffset.UtcNow));
+        await db.SaveChangesAsync();
+
+        var blocked = await AddGuest(owner, w, 1);
+        var body = await blocked.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.Forbidden, blocked.StatusCode);
+        var root = JsonDocument.Parse(body).RootElement;
+        Assert.Equal(PlanRules.LimitReached, root.GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("requiredPlan").ValueKind);
+    });
+
+    private sealed class MutableClock : TimeProvider
+    { public DateTimeOffset Now = DateTimeOffset.UtcNow; public override DateTimeOffset GetUtcNow() => Now; }
+
     private static DatabaseApiFactory ReceptionFactory(InviteMeDbContext db) => new(db.Database.GetConnectionString()!,
         additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
 
