@@ -20,10 +20,13 @@ public sealed record GenerateInvitationSmsDraft(int ExpectedVersion, string? Add
 // Tone remains optional for rolling compatibility with clients that still send it.
 public sealed record SaveInvitationDraft(string Subject, string Content, int ExpectedVersion, string? SmsContent = null, string? Tone = null);
 public sealed record InvitationDraftDto(Guid WeddingId, string Subject, string Content, int Version, bool UsedFallback,
-    string SmsContent, bool SmsUsedFallback, bool SmsCopyWasShortened = false, int SmsCopyLimit = 335);
+    string SmsContent, bool SmsUsedFallback, bool SmsCopyWasShortened = false, int SmsCopyLimit = 402);
 public sealed record InvitationPreviewDto(Guid GuestId, string RecipientName, string Subject, string Content, string SmsContent,
     string RsvpLink, string QrLink, string EmailHtml, string EmailPlainText, string? WeddingImageUrl,
-    string? SmsEncoding = null, int SmsUnits = 0, int SmsSegments = 0, bool SmsCopyWasShortened = false);
+    string? SmsEncoding = null, int SmsUnits = 0, int SmsSegments = 0, bool SmsCopyWasShortened = false,
+    InvitationSmsTemplateValues? SmsTemplateValues = null);
+public sealed record InvitationSmsTemplateValues(string GuestName, string CoupleNames, string WeddingTitle,
+    string? ReceptionName, string? EventDateTime, string? VenueName, string? VenueAddress);
 public sealed record PreviewInvitationSmsRecipients(IReadOnlyList<Guid> GuestIds);
 public sealed record InvitationSmsFitIssue(Guid GuestId, string RecipientName, string Code);
 public sealed record InvitationSmsPreflightDto(int RecipientCount, int RecommendedCopyLimit, int MaximumSegments, int ShortenedCount,
@@ -117,7 +120,7 @@ public sealed class SaveInvitationDraftValidator : AbstractValidator<SaveInvitat
         RuleFor(x => x.Content).NotEmpty().MaximumLength(10000)
             .Must(InvitationEmailRenderer.IsSafeGeneratedCopy).WithMessage("Invitation copy must be plain text without placeholders, URLs, QR instructions, or HTML.");
         RuleFor(x => x.SmsContent).MaximumLength(10000)
-            .Must(x => x is null || InvitationEmailRenderer.IsSafeGeneratedCopy(x)).WithMessage("SMS copy must be plain text without placeholders, URLs, QR instructions, or HTML.");
+            .Must(x => x is null || InvitationMessageTemplate.IsSafeSmsCopy(x)).WithMessage("SMS must be plain text with only supported personalization fields and one RSVP button.");
         RuleFor(x => x.ExpectedVersion).GreaterThanOrEqualTo(0);
     }
 }
@@ -135,7 +138,7 @@ public sealed class QueueInvitationBatchValidator : AbstractValidator<QueueInvit
             (batch.Channels?.Contains("EMAIL", StringComparer.Ordinal) == true
                 ? InvitationEmailRenderer.IsSafeGeneratedCopy(content)
                 : InvitationEmailRenderer.IsSafeGeneratedCopy(content)));
-        RuleFor(x => x.SmsContent).MaximumLength(10000).Must(x => x is null || InvitationEmailRenderer.IsSafeGeneratedCopy(x));
+        RuleFor(x => x.SmsContent).MaximumLength(10000).Must(x => x is null || InvitationMessageTemplate.IsSafeSmsCopy(x));
         RuleFor(x => x.SmsContent).Must((batch, content) => content is null || batch.Channels?.Contains("SMS", StringComparer.Ordinal) == true)
             .WithMessage("SmsContent can only be provided when SMS is selected.");
     }
@@ -143,14 +146,29 @@ public sealed class QueueInvitationBatchValidator : AbstractValidator<QueueInvit
 
 public static class InvitationMessageTemplate
 {
+    private static readonly Regex SmsTemplateToken = new(
+        @"\{\{(?<name>GuestName|CoupleNames|WeddingTitle|ReceptionName|EventDateTime|VenueName|VenueAddress|RsvpButton)(?::(?<label>[^{}\r\n]{1,40}))?\}\}",
+        global::System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    private static readonly Regex GeneratedSmsToken = new(
+        @"\{\{?\s*(?<name>Guest\s*Name|Couple\s*Names|Wedding\s*Title|Reception\s*Name|Event\s*Date\s*Time|Venue\s*Name|Venue\s*Address|RSVP(?:Button)?)\s*(?::\s*(?<label>[^{}\r\n]*))?\s*\}\}?",
+        global::System.Text.RegularExpressions.RegexOptions.CultureInvariant | global::System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static readonly Regex UnsafeSmsTemplateContent = new(
+        @"https?://|<[^>]*>|\bQR\b|mã QR",
+        global::System.Text.RegularExpressions.RegexOptions.CultureInvariant | global::System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+    private static readonly Regex SmsTechnicalDirections = new(
+        @"(?:link|đường dẫn|đường link)\s*(?:ở\s*)?(?:bên dưới|phía dưới)|below\s+(?:the\s+)?link",
+        global::System.Text.RegularExpressions.RegexOptions.CultureInvariant | global::System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
     public const int PreferredSmsSegments = 3;
-    public const int MaxSmsSegments = 5;
-    // Five concatenated UCS-2 SMS parts have 67 UTF-16 units each. Invitation envelopes
+    public const int MaxSmsSegments = 6;
+    // Six concatenated UCS-2 SMS parts have 67 UTF-16 units each. Invitation envelopes
     // contain Vietnamese text, so the editable copy budget uses this conservative encoding.
-    public const int MaxSmsCodeUnits = 335;
+    public const int MaxSmsCodeUnits = 402;
     // The final copy budget is calculated per recipient after reserving verified event details and RSVP link.
     public const int MaxSmsCopyCodeUnits = MaxSmsCodeUnits;
-    public const int MaxAiSmsCopyCodeUnits = MaxSmsCopyCodeUnits;
+    // Stored SMS templates contain field markers whose expanded values can be longer or shorter.
+    // The final rendered message is measured per guest at preview and queue time.
+    public const int MaxAiSmsCopyCodeUnits = 10_000;
 
     // Starter copy shown before the Couple generates or writes a channel-specific SMS.
     // Legacy drafts containing only "Thân mời" are still recognized by the renderer below.
@@ -158,6 +176,199 @@ public static class InvitationMessageTemplate
 
     public static bool IsSmsLengthSupported(string renderedContent) =>
         SmsSegmentCounter.CountSegments(renderedContent) <= MaxSmsSegments;
+
+    public static bool HasSmsTemplateTokens(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && SmsTemplateToken.IsMatch(value);
+
+    public static bool IsSafeSmsCopy(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) || value.Length > 10000 || UnsafeSmsTemplateContent.IsMatch(value)) return false;
+        var tokens = SmsTemplateToken.Matches(value);
+        var remaining = SmsTemplateToken.Replace(value, "");
+        if (remaining.Contains("{{", StringComparison.Ordinal) || remaining.Contains("}}", StringComparison.Ordinal)) return false;
+        if (tokens.Count == 0) return InvitationEmailRenderer.IsSafeGeneratedCopy(value);
+
+        var ctaCount = 0;
+        foreach (global::System.Text.RegularExpressions.Match token in tokens)
+        {
+            var name = token.Groups["name"].Value;
+            var label = token.Groups["label"];
+            if (name == "RsvpButton") ctaCount++;
+            else if (label.Success) return false;
+            if (label.Success && (string.IsNullOrWhiteSpace(label.Value) || label.Value.Length > 40 ||
+                                  UnsafeSmsTemplateContent.IsMatch(label.Value))) return false;
+        }
+        // A template's RSVP button is appended immediately after the copy, so valid lead-ins
+        // such as "Xác nhận tham dự:" must not be rejected by the email-only technical-copy rule.
+        return ctaCount == 1 && !SmsTechnicalDirections.IsMatch(remaining) &&
+               !remaining.Contains("mã xác nhận", StringComparison.OrdinalIgnoreCase) &&
+               !remaining.Contains("placeholder", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool HasCompleteGeneratedSmsTemplate(string? value, IReadOnlyCollection<string> requiredTokens)
+    {
+        if (!IsSafeSmsCopy(value)) return false;
+        var matches = SmsTemplateToken.Matches(value!);
+        if (matches.Count < requiredTokens.Count) return false;
+        foreach (var required in requiredTokens)
+        {
+            var count = 0;
+            foreach (global::System.Text.RegularExpressions.Match match in matches)
+                if (string.Equals(match.Groups["name"].Value, required, StringComparison.Ordinal)) count++;
+            if (count == 0) return false;
+        }
+        foreach (global::System.Text.RegularExpressions.Match match in matches)
+            if (!requiredTokens.Contains(match.Groups["name"].Value, StringComparer.Ordinal)) return false;
+        var finalToken = matches[^1];
+        if (!string.Equals(finalToken.Groups["name"].Value, "RsvpButton", StringComparison.Ordinal) ||
+            !string.IsNullOrWhiteSpace(value![(finalToken.Index + finalToken.Length)..])) return false;
+        return true;
+    }
+
+    // Count only authored prose; field markers and their recipient values have a
+    // separate budget checked on the complete personalized message before sending.
+    public static bool IsConciseGeneratedSms(string value) =>
+        SmsTemplateToken.Replace(value, "").Trim().Length <= 120;
+
+    public static bool TryBuildGeneratedSmsTemplate(string? generatedJson,
+        IReadOnlyCollection<string> availableTokens, out string template)
+    {
+        template = "";
+        if (string.IsNullOrWhiteSpace(generatedJson)) return false;
+
+        try
+        {
+            string generatedCopy;
+            try
+            {
+                using var document = JsonDocument.Parse(generatedJson);
+                var root = document.RootElement;
+                if (root.ValueKind == JsonValueKind.String)
+                    generatedCopy = root.GetString() ?? "";
+                else if (root.ValueKind == JsonValueKind.Object &&
+                         root.TryGetProperty("template", out var generatedTemplate) &&
+                         generatedTemplate.ValueKind == JsonValueKind.String)
+                    generatedCopy = generatedTemplate.GetString() ?? "";
+                else if (root.ValueKind == JsonValueKind.Object)
+                {
+                    var firstText = root.EnumerateObject().Select(property => property.Value)
+                        .FirstOrDefault(value => value.ValueKind == JsonValueKind.String);
+                    generatedCopy = firstText.ValueKind == JsonValueKind.String
+                        ? firstText.GetString() ?? ""
+                        : generatedJson;
+                }
+                else
+                    generatedCopy = generatedJson;
+            }
+            catch (JsonException)
+            {
+                // Some model responses can miss the requested JSON wrapper while still
+                // containing usable prose. The app supplies/repairs every system field.
+                generatedCopy = Regex.Replace(generatedJson.Trim(), @"^```(?:json)?\s*|\s*```$", "",
+                    global::System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+                    global::System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            }
+
+            var normalizedTemplate = GeneratedSmsToken.Replace(generatedCopy, match =>
+            {
+                var name = CanonicalSmsTokenName(match.Groups["name"].Value);
+                if (name == "RsvpButton" && match.Groups["label"].Success &&
+                    match.Groups["label"].Value.Trim().Length is > 0 and <= 40)
+                    return $"{{{{RsvpButton: {match.Groups["label"].Value.Trim()}}}}}";
+                return $"{{{{{name}}}}}";
+            });
+            // The RSVP button is rendered by the application. Remove model-added URLs,
+            // QR/HTML fragments and directions that would otherwise collide with that button.
+            normalizedTemplate = Regex.Replace(normalizedTemplate,
+                @"https?://\S+|<[^>]*>|\bQR\b|mã QR|mã xác nhận|placeholder",
+                " ", global::System.Text.RegularExpressions.RegexOptions.CultureInvariant |
+                     global::System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            normalizedTemplate = SmsTechnicalDirections.Replace(normalizedTemplate, " ");
+            normalizedTemplate = SmsTemplateToken.Replace(normalizedTemplate, match =>
+                match.Groups["name"].Value == "RsvpButton" ||
+                availableTokens.Contains(match.Groups["name"].Value, StringComparer.Ordinal)
+                    ? match.Value
+                    : " ");
+            var preservedTokens = new List<string>();
+            normalizedTemplate = SmsTemplateToken.Replace(normalizedTemplate, match =>
+            {
+                var marker = $"\uE000{preservedTokens.Count}\uE001";
+                preservedTokens.Add(match.Value);
+                return marker;
+            });
+            normalizedTemplate = Regex.Replace(normalizedTemplate, @"[{}]", " ",
+                global::System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+            for (var index = 0; index < preservedTokens.Count; index++)
+                normalizedTemplate = normalizedTemplate.Replace($"\uE000{index}\uE001", preservedTokens[index], StringComparison.Ordinal);
+            // Unsupported model placeholders are unnecessary because this application
+            // owns the complete supported field set and always adds the private RSVP button.
+            template = NormalizeSmsCopy(normalizedTemplate);
+            if (template.Length > MaxAiSmsCopyCodeUnits) return false;
+            template = CompleteGeneratedSmsTemplate(template, availableTokens);
+            if (template.Length > MaxAiSmsCopyCodeUnits) return false;
+            return HasCompleteGeneratedSmsTemplate(template, availableTokens);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
+    private static string CompleteGeneratedSmsTemplate(string template, IReadOnlyCollection<string> availableTokens)
+    {
+        var matches = SmsTemplateToken.Matches(template);
+        var existing = matches.Select(match => match.Groups["name"].Value).ToHashSet(StringComparer.Ordinal);
+        var buttonLabel = matches.Cast<global::System.Text.RegularExpressions.Match>()
+            .FirstOrDefault(match => match.Groups["name"].Value == "RsvpButton")?.Groups["label"].Value;
+
+        // Keep the generated prose, but repair omitted personalization fields instead of
+        // discarding the whole AI response. This handles models that obey the JSON schema
+        // while occasionally omitting one of the requested template markers.
+        template = SmsTemplateToken.Replace(template, match =>
+            match.Groups["name"].Value == "RsvpButton" ? "" : match.Value).Trim();
+        var missingPeople = new List<string>();
+        if (availableTokens.Contains("GuestName", StringComparer.Ordinal) && !existing.Contains("GuestName"))
+            missingPeople.Add("Thân mời {{GuestName}}");
+        if (availableTokens.Contains("CoupleNames", StringComparer.Ordinal) && !existing.Contains("CoupleNames"))
+            missingPeople.Add(missingPeople.Count == 0 ? "Chung vui cùng {{CoupleNames}}" : "cùng {{CoupleNames}}");
+        if (missingPeople.Count > 0)
+            template = string.Join(" ", missingPeople) + (template.Length == 0 ? "." : $". {template}");
+
+        var missingDetails = new List<string>();
+        AddMissingDetail("WeddingTitle", "Đám cưới", availableTokens, existing, missingDetails);
+        AddMissingDetail("ReceptionName", "Buổi tiệc", availableTokens, existing, missingDetails);
+        AddMissingDetail("EventDateTime", "Thời gian", availableTokens, existing, missingDetails);
+        AddMissingDetail("VenueName", "Địa điểm", availableTokens, existing, missingDetails);
+        AddMissingDetail("VenueAddress", "Địa chỉ", availableTokens, existing, missingDetails);
+        if (missingDetails.Count > 0)
+            template += (template.Length == 0 ? "" : "\n") + string.Join(" · ", missingDetails) + ".";
+
+        var safeButtonLabel = !string.IsNullOrWhiteSpace(buttonLabel) && buttonLabel.Trim().Length <= 40
+            ? buttonLabel.Trim()
+            : "Xác nhận tham dự";
+        return $"{template.TrimEnd(' ', '\r', '\n', '.', ',', ';', ':')}\n{{{{RsvpButton: {safeButtonLabel}}}}}".Trim();
+    }
+
+    private static void AddMissingDetail(string token, string label, IReadOnlyCollection<string> availableTokens,
+        HashSet<string> existing, List<string> details)
+    {
+        if (availableTokens.Contains(token, StringComparer.Ordinal) && !existing.Contains(token))
+            details.Add($"{label}: {{{{{token}}}}}");
+    }
+
+    private static string CanonicalSmsTokenName(string name) => name.Replace(" ", "", StringComparison.Ordinal).ToLowerInvariant() switch
+    {
+        "guestname" => "GuestName",
+        "couplenames" => "CoupleNames",
+        "weddingtitle" => "WeddingTitle",
+        "receptionname" => "ReceptionName",
+        "eventdatetime" => "EventDateTime",
+        "venuename" => "VenueName",
+        "venueaddress" => "VenueAddress",
+        "rsvp" => "RsvpButton",
+        "rsvpbutton" => "RsvpButton",
+        _ => name
+    };
 
     public static string CleanLegacyCopy(string? copy)
     {
@@ -203,15 +414,111 @@ public static class InvitationMessageTemplate
         DateTimeOffset? eventDateTime, string? timeZoneId, string rsvpLink, string? weddingTitle = null,
         string? receptionName = null, string? venueName = null, string? venueAddress = null)
     {
+        var body = EffectiveSmsCopy(copy);
+        if (HasSmsTemplateTokens(body))
+        {
+            if (!IsSafeSmsCopy(body))
+                throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_INVITATION_TEMPLATE",
+                    "The SMS template contains an unsupported field or RSVP button.");
+            return RenderSmsTemplate(body, guestName, coupleNames, eventDateTime, timeZoneId, rsvpLink,
+                weddingTitle, receptionName, venueName, venueAddress);
+        }
+
         var (invitation, rsvpSuffix) = SmsEnvelope(guestName, coupleNames, eventDateTime, timeZoneId, rsvpLink,
             weddingTitle, receptionName, venueName, venueAddress);
         var maxCopyUnits = MaxSmsCopyUnits(invitation, rsvpSuffix, MaxSmsSegments);
         if (maxCopyUnits < 0)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_CONTENT_TOO_LONG",
-                "Guest, wedding, reception, and venue details plus the personal RSVP link exceed the five-part SMS limit.");
-        var body = EffectiveSmsCopy(copy);
+                "Guest, wedding, reception, and venue details plus the personal RSVP link exceed the six-part SMS limit.");
         if (string.IsNullOrWhiteSpace(body)) return invitation + rsvpSuffix;
         return $"{invitation}. {body.TrimEnd('.', '!', '?', ' ', ',', ';', ':', '—', '-')}{rsvpSuffix}";
+    }
+
+    public static InvitationSmsTemplateValues TemplateValues(string guestName, string coupleNames,
+        DateTimeOffset? eventDateTime, string? timeZoneId, string? weddingTitle, string? receptionName,
+        string? venueName, string? venueAddress)
+    {
+        var localEvent = ToLocalEventTime(eventDateTime, timeZoneId);
+        var safeCoupleNames = CleanSmsValue(coupleNames);
+        var safeWeddingTitle = CleanSmsValue(weddingTitle);
+        if (safeCoupleNames.Length == 0) safeCoupleNames = safeWeddingTitle.Length == 0 ? "cô dâu và chú rể" : safeWeddingTitle;
+        if (safeWeddingTitle.Length == 0) safeWeddingTitle = safeCoupleNames;
+        var safeGuestName = CleanSmsValue(guestName);
+        if (safeGuestName.Length == 0) safeGuestName = "bạn";
+        return new(safeGuestName, safeCoupleNames, safeWeddingTitle,
+            OptionalSmsValue(receptionName), localEvent?.ToString("dd/MM/yyyy 'lúc' HH:mm", CultureInfo.GetCultureInfo("vi-VN")),
+            OptionalSmsValue(venueName), OptionalSmsValue(venueAddress));
+    }
+
+    private static string RenderSmsTemplate(string template, string guestName, string coupleNames,
+        DateTimeOffset? eventDateTime, string? timeZoneId, string rsvpLink, string? weddingTitle,
+        string? receptionName, string? venueName, string? venueAddress)
+    {
+        var link = ValidateSmsLink(rsvpLink);
+        var values = TemplateValues(guestName, coupleNames, eventDateTime, timeZoneId, weddingTitle,
+            receptionName, venueName, venueAddress);
+        var rendered = SmsTemplateToken.Replace(template, match =>
+        {
+            var name = match.Groups["name"].Value;
+            if (name == "RsvpButton")
+            {
+                var label = match.Groups["label"].Success
+                    ? CleanSmsValue(match.Groups["label"].Value)
+                    : "Xác nhận tham dự";
+                return $"\n{label}: {link.AbsoluteUri}";
+            }
+
+            var value = name switch
+            {
+                "GuestName" => values.GuestName,
+                "CoupleNames" => values.CoupleNames,
+                "WeddingTitle" => values.WeddingTitle,
+                "ReceptionName" => values.ReceptionName,
+                "EventDateTime" => values.EventDateTime,
+                "VenueName" => values.VenueName,
+                "VenueAddress" => values.VenueAddress,
+                _ => ""
+            };
+            return value ?? "";
+        });
+
+        rendered = InvitationEmailRenderer.NormalizeNewlines(rendered);
+        rendered = Regex.Replace(rendered, @"[ \t]+", " ", global::System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        rendered = Regex.Replace(rendered, @"[ \t]+([,.;:!?])", "$1", global::System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        rendered = Regex.Replace(rendered, @"\b(?:tại|vào|ngày|lúc)\s*(?=[,.;!?])", "",
+            global::System.Text.RegularExpressions.RegexOptions.CultureInvariant | global::System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        rendered = Regex.Replace(rendered, @"([,;:])\s*([,;:])", "$1", global::System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        rendered = Regex.Replace(rendered, @" *\n *", "\n", global::System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        rendered = Regex.Replace(rendered, @"\n{3,}", "\n\n", global::System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+        return rendered.Trim(' ', '\r', '\n', ',', ':', ';', '-', '—');
+    }
+
+    private static Uri ValidateSmsLink(string rsvpLink)
+    {
+        if (!Uri.TryCreate(rsvpLink, UriKind.Absolute, out var link) ||
+            (link.Scheme != Uri.UriSchemeHttp && link.Scheme != Uri.UriSchemeHttps) ||
+            !string.IsNullOrEmpty(link.UserInfo) || rsvpLink.Any(char.IsWhiteSpace))
+            throw new ApplicationProblemException(ProblemKind.BadRequest, "INVITATION_LINK_INVALID",
+                "The personal invitation link is invalid. Reload the guest invitation link before previewing or sending.");
+        return link;
+    }
+
+    private static string? OptionalSmsValue(string? value)
+    {
+        var clean = CleanSmsValue(value);
+        return clean.Length == 0 ? null : clean;
+    }
+
+    private static DateTimeOffset? ToLocalEventTime(DateTimeOffset? value, string? timeZoneId)
+    {
+        if (value is null) return null;
+        try
+        {
+            return TimeZoneInfo.ConvertTime(value.Value,
+                TimeZoneInfo.FindSystemTimeZoneById(string.IsNullOrWhiteSpace(timeZoneId) ? "Asia/Ho_Chi_Minh" : timeZoneId));
+        }
+        catch (TimeZoneNotFoundException) { return value; }
+        catch (InvalidTimeZoneException) { return value; }
     }
 
     public static int MaxSmsCopyUnitsForRecipient(string guestName, string coupleNames, DateTimeOffset? eventDateTime,
@@ -284,7 +591,12 @@ public static class InvitationMessageTemplate
         return (invitation, $". RSVP: {link.AbsoluteUri}");
     }
 
-    public static string NormalizeSmsCopy(string? copy) => CleanLegacyCopy(copy).Trim();
+    public static string NormalizeSmsCopy(string? copy)
+    {
+        if (string.IsNullOrWhiteSpace(copy)) return "";
+        if (!HasSmsTemplateTokens(copy)) return CleanLegacyCopy(copy).Trim();
+        return InvitationEmailRenderer.NormalizeNewlines(copy).Trim();
+    }
 
     public static string LimitSmsCopy(string? copy) => LimitSmsCopy(copy, MaxSmsCopyCodeUnits);
 
@@ -422,71 +734,70 @@ public sealed class InvitationMessagingHandler(
         var weddingContext = await store.WeddingContextAsync(weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding setup is unavailable.");
 
-        // Generating a reusable draft must work before recipients are selected. A synthetic
-        // guest/link can incorrectly reject the draft when long event details consume the
-        // envelope; actual personalized limits are calculated below once real recipients exist
-        // and are enforced again during preview/preflight/send.
-        var copyLimit = InvitationMessageTemplate.MaxSmsCopyCodeUnits;
-        var preferredCopyLimit = InvitationMessageTemplate.PreferredSmsSegments * 67;
+        // The reusable template is generated independently of recipient-specific link values.
+        // The final personalized message is measured by preview/preflight and again at queue time.
         if (input.GuestIds is { Count: > 0 } guestIds)
         {
             var recipients = await store.FindRecipientsAsync(weddingId, guestIds, ct);
             if (recipients.Count != guestIds.Count || recipients.Any(x => !scope.IsWeddingWide &&
                     (x.Group is null || !scope.GroupIds.Contains(x.Group.Value))))
                 throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this wedding.");
-
-            var limits = new List<int>(recipients.Count);
-            var preferredLimits = new List<int>(recipients.Count);
             foreach (var recipient in recipients)
             {
                 if (string.IsNullOrWhiteSpace(recipient.Phone)) continue;
                 if (recipient.Token is not { Length: 64 })
                     throw new ApplicationProblemException(ProblemKind.BusinessRule, "INVITATION_LINK_INVALID",
                         "A selected guest does not have a valid invitation link. Reload the guest list before generating SMS.");
-                var (rsvp, _) = Links(recipient.Token);
-                var available = InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(recipient.RecipientName,
-                    weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
-                    weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
-                    weddingContext.VenueAddress);
-                if (available < 0)
-                    throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_RECIPIENT_DETAILS_TOO_LONG",
-                    "A selected guest's name, wedding, reception, and venue details plus RSVP link exceed the five-part SMS limit.");
-                limits.Add(available);
-                preferredLimits.Add(InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(recipient.RecipientName,
-                    weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
-                    weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
-                    weddingContext.VenueAddress, InvitationMessageTemplate.PreferredSmsSegments));
             }
-            if (limits.Count > 0)
-            {
-                copyLimit = Math.Min(copyLimit, limits.Min());
-                preferredCopyLimit = Math.Min(preferredCopyLimit, preferredLimits.Min());
-            }
-            if (copyLimit < 15)
-                throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_COPY_BUDGET_TOO_SMALL",
-                    "The selected guests' details and RSVP links leave too little room for an invitation of up to four SMS parts. Shorten event details or select fewer guests.");
         }
 
-        var facts = JsonSerializer.Serialize(new
+        var availableTemplateTokens = new List<string> { "GuestName", "CoupleNames" };
+        if (!string.IsNullOrWhiteSpace(weddingContext.ReceptionName)) availableTemplateTokens.Add("ReceptionName");
+        else if (!string.IsNullOrWhiteSpace(weddingContext.WeddingTitle)) availableTemplateTokens.Add("WeddingTitle");
+        if (weddingContext.EventDateTime is not null) availableTemplateTokens.Add("EventDateTime");
+        if (!string.IsNullOrWhiteSpace(weddingContext.VenueName)) availableTemplateTokens.Add("VenueName");
+        if (!string.IsNullOrWhiteSpace(weddingContext.VenueAddress)) availableTemplateTokens.Add("VenueAddress");
+        availableTemplateTokens.Add("RsvpButton");
+
+        var smsContext = JsonSerializer.Serialize(new
         {
-            // Keep recipient and wedding facts out of the model context. The renderer adds
-            // verified names, date, and the personal RSVP link after generating the shared copy.
-            maxSmsCopyUtf16Units = copyLimit,
-            preferredSmsCopyUtf16Units = Math.Max(0, preferredCopyLimit)
+            availableFields = availableTemplateTokens.Where(token => token != "RsvpButton")
+                .Select(token => new { key = token, label = token switch
+                {
+                    "GuestName" => "Tên khách mời",
+                    "CoupleNames" => "Tên cô dâu chú rể",
+                    "WeddingTitle" => "Tên đám cưới",
+                    "ReceptionName" => "Tên buổi tiệc",
+                    "EventDateTime" => "Ngày và giờ",
+                    "VenueName" => "Địa điểm",
+                    "VenueAddress" => "Địa chỉ",
+                    _ => token
+                } }),
+            includeRsvpButton = true
         });
-        var generated = await ai.GenerateAsync(new("", "vi", input.AdditionalInstructions, "WEDDING_INVITATION_SMS", facts), ct);
-        var normalizedSms = InvitationMessageTemplate.NormalizeSmsCopy(generated.Text);
-        if (!InvitationEmailRenderer.IsSafeGeneratedCopy(normalizedSms))
+        var normalizedSms = "";
+        var usable = false;
+        for (var attempt = 0; attempt < 2; attempt++)
+        {
+            var preferences = attempt == 0 ? input.AdditionalInstructions :
+                $"{input.AdditionalInstructions}\nRút gọn còn một câu mời. Chỉ dùng tối đa 90 đơn vị UTF-16 cho lời văn ngoài các trường thông tin. Không thêm lời kết hoặc lặp lời mời.";
+            var generated = await ai.GenerateAsync(new("", "vi", preferences,
+                "WEDDING_INVITATION_SMS", smsContext), ct);
+            usable = InvitationMessageTemplate.TryBuildGeneratedSmsTemplate(generated.Text, availableTemplateTokens, out normalizedSms) &&
+                     InvitationMessageTemplate.IsConciseGeneratedSms(normalizedSms);
+            if (usable) break;
+        }
+        if (!usable)
             throw new ApplicationProblemException(ProblemKind.BadGateway, "AI_SMS_COPY_INVALID",
-                "AI returned SMS text that cannot be used safely. Try generating again or edit the draft manually.");
-        if (normalizedSms.Length > copyLimit)
+                "AI could not create a complete SMS invitation with the required guest, event and RSVP fields. The current draft was kept; try again or edit it manually.");
+        if (normalizedSms.Length > InvitationMessageTemplate.MaxAiSmsCopyCodeUnits)
             throw new ApplicationProblemException(ProblemKind.BadGateway, "AI_SMS_COPY_INVALID",
-                "AI suggestion exceeded the available SMS space. The current draft was kept; try again or shorten it manually.");
+                "AI template exceeded the SMS draft limit. The current draft was kept; try again or shorten it manually.");
         var rawSms = normalizedSms;
 
         var saved = await store.SaveSmsDraftAsync(weddingId, actor, input.ExpectedVersion, rawSms,
             smsUsedFallback: false, ct);
-        return saved with { SmsCopyWasShortened = false, SmsCopyLimit = copyLimit };
+        return saved with { SmsCopyWasShortened = false, SmsCopyLimit = InvitationMessageTemplate.MaxSmsCodeUnits };
     }
 
     public async Task<InvitationSmsPreflightDto> PreviewSmsRecipientsAsync(Guid weddingId,
@@ -521,25 +832,31 @@ public sealed class InvitationMessagingHandler(
             else
             {
                 var (rsvp, _) = Links(recipient.Token);
-                var available = InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(recipient.RecipientName,
-                    weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
-                    weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
-                    weddingContext.VenueAddress);
+                var templateMode = InvitationMessageTemplate.HasSmsTemplateTokens(draft.SmsContent);
+                var available = templateMode ? InvitationMessageTemplate.MaxSmsCopyCodeUnits :
+                    InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(recipient.RecipientName,
+                        weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
+                        weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
+                        weddingContext.VenueAddress);
                 recommendedCopyLimit = recommendedCopyLimit is null
                     ? Math.Max(available, 0)
                     : Math.Min(recommendedCopyLimit.Value, Math.Max(available, 0));
-                if (available < 0) issueCode = "SMS_RECIPIENT_DETAILS_TOO_LONG";
+                if (!templateMode && available < 0) issueCode = "SMS_RECIPIENT_DETAILS_TOO_LONG";
                 else
                 {
                     var effective = InvitationMessageTemplate.EffectiveSmsCopy(draft.SmsContent);
-                    shortened = effective.Length > available;
+                    shortened = templateMode ? false : effective.Length > available;
                     var rendered = InvitationMessageTemplate.RenderSms(draft.SmsContent, recipient.RecipientName,
                         weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
                         weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
                         weddingContext.VenueAddress);
                     segments = SmsSegmentCounter.CountSegments(rendered);
                     maximumSegments = Math.Max(maximumSegments, segments);
-                    if (segments > InvitationMessageTemplate.MaxSmsSegments) issueCode = "SMS_CONTENT_TOO_LONG";
+                    if (segments > InvitationMessageTemplate.MaxSmsSegments)
+                    {
+                        shortened = true;
+                        issueCode = templateMode ? "SMS_COPY_WILL_BE_SHORTENED" : "SMS_CONTENT_TOO_LONG";
+                    }
                 }
             }
             if (shortened)
@@ -583,16 +900,24 @@ public sealed class InvitationMessagingHandler(
             weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
             weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
             weddingContext.VenueAddress);
-        var availableSmsCopy = InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(guest.RecipientName,
-            weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
+        var smsLength = SmsSegmentCounter.Measure(renderedSms);
+        var templateMode = InvitationMessageTemplate.HasSmsTemplateTokens(draft.SmsContent);
+        var availableSmsCopy = templateMode ? InvitationMessageTemplate.MaxSmsCopyCodeUnits :
+            InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(guest.RecipientName,
+                weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
+                weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
+                weddingContext.VenueAddress);
+        var effectiveSmsCopy = InvitationMessageTemplate.EffectiveSmsCopy(draft.SmsContent);
+        var smsCopyWasShortened = templateMode
+            ? smsLength.Segments > InvitationMessageTemplate.MaxSmsSegments
+            : availableSmsCopy >= 0 && effectiveSmsCopy.Length > availableSmsCopy;
+        var smsTemplateValues = InvitationMessageTemplate.TemplateValues(guest.RecipientName,
+            weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId,
             weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
             weddingContext.VenueAddress);
-        var effectiveSmsCopy = InvitationMessageTemplate.EffectiveSmsCopy(draft.SmsContent);
-        var smsCopyWasShortened = availableSmsCopy >= 0 && effectiveSmsCopy.Length > availableSmsCopy;
-        var smsLength = SmsSegmentCounter.Measure(renderedSms);
         return new(guest.Id, guest.RecipientName, subject, InvitationMessageTemplate.CleanLegacyCopy(draft.Content),
             renderedSms, rsvp, qr, email.Html, email.PlainText, email.ImageUrl,
-            smsLength.Encoding, smsLength.Units, smsLength.Segments, smsCopyWasShortened);
+            smsLength.Encoding, smsLength.Units, smsLength.Segments, smsCopyWasShortened, smsTemplateValues);
     }
 
     public async Task<InvitationSendBatchDto> QueueAsync(Guid weddingId, string? idempotencyKey, QueueInvitationBatch input, CancellationToken ct)
