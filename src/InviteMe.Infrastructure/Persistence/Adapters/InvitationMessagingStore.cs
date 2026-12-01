@@ -173,7 +173,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             ? draft.SmsContent
             : input.Content ?? draft.SmsContent);
         if (channels.Contains("EMAIL", StringComparer.Ordinal) && !InvitationEmailRenderer.IsSafeGeneratedCopy(emailContent) ||
-            channels.Contains("SMS", StringComparer.Ordinal) && !InvitationEmailRenderer.IsSafeGeneratedCopy(smsContent))
+            channels.Contains("SMS", StringComparer.Ordinal) && !InvitationMessageTemplate.IsSafeSmsCopy(smsContent))
             throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_INVITATION_TEMPLATE", "The invitation template is invalid for the selected channel.");
         var storedContent = channels.Contains("EMAIL", StringComparer.Ordinal) ? emailContent : smsContent;
         var requestHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
@@ -245,18 +245,21 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                     : null;
                 if (channel == "SMS")
                 {
-                    var availableCopyUnits = InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(
-                        guest.RecipientName, weddingContext.CoupleNames, weddingContext.EventDateTime,
-                        weddingContext.TimeZoneId, rsvp, weddingContext.WeddingTitle, weddingContext.ReceptionName,
-                        weddingContext.VenueName, weddingContext.VenueAddress);
-                    if (availableCopyUnits < 0)
-                        throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_RECIPIENT_DETAILS_TOO_LONG",
-                            "A selected guest's name, wedding, reception, and venue details plus RSVP link exceed the five-part SMS limit.");
+                    if (!InvitationMessageTemplate.HasSmsTemplateTokens(channelContent))
+                    {
+                        var availableCopyUnits = InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(
+                            guest.RecipientName, weddingContext.CoupleNames, weddingContext.EventDateTime,
+                            weddingContext.TimeZoneId, rsvp, weddingContext.WeddingTitle, weddingContext.ReceptionName,
+                            weddingContext.VenueName, weddingContext.VenueAddress);
+                        if (availableCopyUnits < 0)
+                            throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_RECIPIENT_DETAILS_TOO_LONG",
+                                "A selected guest's name, wedding, reception, and venue details plus RSVP link exceed the six-part SMS limit.");
 
-                    var effectiveCopy = InvitationMessageTemplate.EffectiveSmsCopy(channelContent);
-                    if (effectiveCopy.Length > availableCopyUnits)
-                        throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_COPY_WILL_BE_SHORTENED",
-                            "The invitation copy does not fit every selected recipient. Shorten or regenerate the SMS before sending.");
+                        var effectiveCopy = InvitationMessageTemplate.EffectiveSmsCopy(channelContent);
+                        if (effectiveCopy.Length > availableCopyUnits)
+                            throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_COPY_WILL_BE_SHORTENED",
+                                "The invitation copy does not fit every selected recipient. Shorten or regenerate the SMS before sending.");
+                    }
                 }
                 var rendered = channel == "EMAIL"
                     ? emailContent
@@ -265,7 +268,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                         weddingContext.ReceptionName, weddingContext.VenueName, weddingContext.VenueAddress);
                 if (channel == "SMS" && SmsSegmentCounter.CountSegments(rendered) > InvitationMessageTemplate.MaxSmsSegments)
                     throw new ApplicationProblemException(ProblemKind.BusinessRule, "SMS_CONTENT_TOO_LONG",
-                        "The personalized SMS exceeds the five-part GSM-7/UCS-2 limit. Shorten the invitation copy; the personal link cannot be shortened automatically.");
+                        "The personalized SMS exceeds the six-part GSM-7/UCS-2 limit. Shorten the invitation copy; the personal link cannot be shortened automatically.");
                 db.InvitationSendJobs.Add(new InvitationSendJob
                 {
                     Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId, PlanningGuestId = guest.Id,
@@ -486,7 +489,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
 
     private static InvitationDraftDto Dto(InvitationDraft x) => new(x.WeddingId, x.Subject,
         InvitationMessageTemplate.CleanLegacyCopy(x.Content), x.Version,
-        x.UsedFallback, InvitationMessageTemplate.CleanLegacyCopy(x.SmsContent),
+        x.UsedFallback, InvitationMessageTemplate.NormalizeSmsCopy(x.SmsContent),
         x.SmsUsedFallback && !InvitationMessageTemplate.IsSmsStarterCopy(x.SmsContent));
 
     private static string NormalizeSmsPhone(string? value)
