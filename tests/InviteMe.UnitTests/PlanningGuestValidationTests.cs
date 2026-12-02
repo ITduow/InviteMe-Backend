@@ -41,6 +41,6 @@ public sealed class PlanningGuestValidationTests
     [Fact]
     public void PhoneKeyIgnoresFormattingForDuplicateDetection()
     {
-        Assert.Equal(PlanningText.PhoneKey("+84 (900) 123-456"), PlanningText.PhoneKey("84900123456"));
+        Assert.Equal(PlanningImportMatching.PhoneKey("+84 (900) 123-456"), PlanningImportMatching.PhoneKey("84900123456"));
     }
 }

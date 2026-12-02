@@ -78,8 +78,9 @@ public sealed class CoHostPermissionTests
     });
 
     // Permissions an owner can delegate to a co-host (CoHostPermissionCodes): WEDDING_VIEW comes with the membership,
-    // wedding editing, invitations, gifts and analytics stay with the owner.
-    internal static readonly string[] Delegable = ["GUEST_VIEW", "GUEST_EDIT", "RSVP_VIEW", "SEATING_VIEW", "SEATING_EDIT", "CHECKIN_MANAGE"];
+    // wedding editing, invitations, gift money and analytics stay with the owner.
+    internal static readonly string[] Delegable =
+        ["GUEST_VIEW", "GUEST_EDIT", "RSVP_VIEW", "SEATING_VIEW", "SEATING_EDIT", "CHECKIN_MANAGE", "GIFT_RECORD", "WALK_IN_MANAGE"];
 
     internal static Task WithApi(Func<InviteMeDbContext, DatabaseApiFactory, Task> action) =>
         SchemaV2MigrationTests.InDatabase(async db =>

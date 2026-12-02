@@ -78,6 +78,9 @@ public sealed class RsvpValidationTests
         Assert.True(settings.Validate(new SaveRsvpSettings(3, 20)).IsValid);
         Assert.False(settings.Validate(new SaveRsvpSettings(0, 21)).IsValid);
         Assert.False(settings.Validate(new SaveRsvpSettings(-1, 1)).IsValid);
+        Assert.True(settings.Validate(new SaveRsvpSettings(0, 0, "REQUIRED", true)).IsValid);
+        Assert.True(settings.Validate(new SaveRsvpSettings(0, 0, "OPTIONAL")).IsValid);
+        Assert.False(settings.Validate(new SaveRsvpSettings(0, 0, "ALWAYS")).IsValid);
         var locks = new LockRsvpsValidator();
         Assert.True(locks.Validate(new LockRsvps(true, [A])).IsValid);
         Assert.True(locks.Validate(new LockRsvps(false, Group: InviteMe.Domain.Guests.PlanningGroupKind.RELATIVES)).IsValid);

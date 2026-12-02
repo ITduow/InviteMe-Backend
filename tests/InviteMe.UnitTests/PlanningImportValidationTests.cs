@@ -84,10 +84,10 @@ public sealed class PlanningImportValidationTests
     }
 
     [Fact]
-    public void GroupNormalizationPreservesMeaningAndOnlyNormalizesUnicodeSpacingAndCase()
+    public void NameKeyIgnoresSpacingAndCaseButKeepsAccents()
     {
-        Assert.Equal(PlanningText.Key("Họ ngoại"), PlanningText.Key("  họ   ngoại  "));
-        Assert.NotEqual(PlanningText.Key("Bạn đại học"), PlanningText.Key("Bạn đai học"));
+        Assert.Equal(PlanningImportMatching.NameKey("Nguyễn Văn An"), PlanningImportMatching.NameKey("  nguyễn   văn an  "));
+        Assert.NotEqual(PlanningImportMatching.NameKey("Nguyễn Văn An"), PlanningImportMatching.NameKey("Nguyen Van An"));
     }
 
     [Fact]

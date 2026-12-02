@@ -33,7 +33,9 @@ public sealed class ReceptionExpansionTests
         var settings = await Scalar<string>(db, $"SELECT to_jsonb(s)::text FROM inviteme.wedding_settings s WHERE wedding_id='{wedding}'");
         var keys = await Keys(db);
         await db.Database.MigrateAsync();
-        Assert.Equal(before, await Scalar<string>(db, $"SELECT (to_jsonb(g)-'reception_id')::text FROM inviteme.planning_guests g WHERE \"Id\"='{guest}'"));
+        // Later additive migrations may append nullable guest columns; the legacy data itself must be unchanged.
+        Assert.Equal(before, await Scalar<string>(db, $"SELECT (to_jsonb(g)-'reception_id'-'thank_you_identity_id')::text FROM inviteme.planning_guests g WHERE \"Id\"='{guest}'"));
+        Assert.True(await Scalar<bool>(db, $"SELECT thank_you_identity_id IS NULL FROM inviteme.planning_guests WHERE \"Id\"='{guest}'"));
         Assert.Equal(settings, await Scalar<string>(db, $"SELECT to_jsonb(s)::text FROM inviteme.wedding_settings s WHERE wedding_id='{wedding}'"));
         var afterKeys = await Keys(db);
         foreach (var (name, definition) in keys)

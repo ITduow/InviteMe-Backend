@@ -294,6 +294,8 @@ public sealed class RsvpApiTests
         db.Add(policy);
         await db.SaveChangesAsync();
         var a = await Party(db, owner, w, "A", people: 2);
+        // The policy above was saved once (Version 1): the API expects that version back.
+        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(policy.Version, 0, AllowWalkIns: true)));
         using var walkIn = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{w}/guest-planning/walk-ins")
         { Content = JsonContent.Create(new InviteMe.Application.Features.Guests.Reception.AddWalkIn(null, "Khách vãng lai", 2)) };
         walkIn.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());

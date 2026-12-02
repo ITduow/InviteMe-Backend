@@ -100,7 +100,8 @@ public sealed class AuthCookieSecurityTests(ApiFactory factory) : IClassFixture<
             ["InvitationMessaging:Sms:Enabled"] = "false",
             ["Authentication:RefreshCookie:Secure"] = secure,
             ["Authentication:RefreshCookie:SameSite"] = sameSite,
-            ["Frontend:Url"] = "http://localhost:5173"
+            ["Frontend:Url"] = "http://localhost:5173",
+            ["InvitationMessaging:Sms:Enabled"] = "false" // the Mock SMS provider is refused in Production and would fail first
         }).Build();
         // Use the real application registrations via the test host.
         using var configured = factory.WithWebHostBuilder(builder =>

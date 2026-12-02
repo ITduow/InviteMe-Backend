@@ -517,7 +517,14 @@ public sealed class PlanApiTests
     public Task ConcurrentSeatingTablesMediaAndReminderRoundsHoldPlanLimits() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
-        await using var factory = ReceptionFactory(db);
+        // Manual reminders require a configured channel; use a recording sender so the race
+        // does not depend on SMTP settings from the developer machine or CI environment.
+        await using var baseFactory = ReceptionFactory(db);
+        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<IInvitationChannelSender>();
+            services.AddSingleton<IInvitationChannelSender>(new RecordingReminderSender());
+        }));
         using var owner = await SignIn(factory, "lock-race");
         var ownerId = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!.Id;
 

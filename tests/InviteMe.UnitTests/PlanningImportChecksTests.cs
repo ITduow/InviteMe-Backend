@@ -36,13 +36,13 @@ public sealed class PlanningImportChecksTests
         Assert.Equal(new[] { "expectedPeople", "note" }, result.Matches[0].Differences.Select(x => x.Field));
     }
     [Fact]
-    public void D04_SameNameDifferentContactIsOnlyWarning()
+    public void D04_SameNameDifferentContactNeedsADecision()
     {
         var result = Check(Row() with { Phone = "0902222222", Email = "other@example.com" }, Existing());
         Assert.Equal("NEED_DECISION", result.Status); Assert.Contains("SAME_NAME_DIFFERENT_CONTACT", result.Reasons);
     }
     [Fact]
-    public void D05_SameNameWithoutContactWithDifferentDetailsIsOnlyWarning()
+    public void D05_SameNameWithoutContactWithDifferentDetailsNeedsADecision()
     {
         var result = Check(Row() with { Phone = null, Email = null, Note = "Khác" }, Existing(Row() with { Phone = null, Email = null }));
         Assert.Equal("NEED_DECISION", result.Status); Assert.Contains("SAME_NAME_NO_CONTACT", result.Reasons);
@@ -57,7 +57,7 @@ public sealed class PlanningImportChecksTests
         Assert.Equal("NEED_DECISION", result.Status); Assert.Contains(reason, result.Reasons);
     }
     [Fact]
-    public void D09_SameNameDifferentSideGroupWithoutSharedContactIsWarning()
+    public void D09_SameNameDifferentSideGroupWithoutSharedContactNeedsADecision()
     {
         var result = Check(Row() with { Side = "GROOM", Group = PlanningGroupKind.FRIENDS, Phone = null, Email = null }, Existing());
         Assert.Equal("NEED_DECISION", result.Status); Assert.Contains("SAME_NAME_OTHER_SIDE_GROUP", result.Reasons);

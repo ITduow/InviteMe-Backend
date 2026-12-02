@@ -55,7 +55,7 @@ public sealed class ThankYouMessageApiTests
         Assert.Equal("APPROVED", approved.Status);
 
         using var send = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{f.WeddingId}/ai/thank-you-messages/send")
-        { Content = JsonContent.Create(new QueueThankYouTemplateMessages(template.Id, [f.GuestId, f.OtherGuestId], ["EMAIL"])) };
+        { Content = JsonContent.Create(new QueueThankYouTemplateMessages(template.Id, [f.GuestId, f.OtherGuestId], ["EMAIL"], ConfirmReceptionsEnded: true)) };
         send.Headers.Add("Idempotency-Key", "thank-you-shared-test-one");
         var queuedResponse = await f.Owner.SendAsync(send);
         Assert.Equal(HttpStatusCode.Accepted, queuedResponse.StatusCode);
@@ -63,7 +63,7 @@ public sealed class ThankYouMessageApiTests
         Assert.False(queued.Replayed);
 
         using var replay = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{f.WeddingId}/ai/thank-you-messages/send")
-        { Content = JsonContent.Create(new QueueThankYouTemplateMessages(template.Id, [f.GuestId, f.OtherGuestId], ["EMAIL"])) };
+        { Content = JsonContent.Create(new QueueThankYouTemplateMessages(template.Id, [f.GuestId, f.OtherGuestId], ["EMAIL"], ConfirmReceptionsEnded: true)) };
         replay.Headers.Add("Idempotency-Key", "thank-you-shared-test-one");
         var replayedResponse = await f.Owner.SendAsync(replay);
         Assert.Equal(HttpStatusCode.OK, replayedResponse.StatusCode);
@@ -131,7 +131,7 @@ public sealed class ThankYouMessageApiTests
             new ApproveThankYouTemplate(template.Version)));
         var sendRoot = $"/api/weddings/{f.WeddingId}/ai/thank-you-messages";
         using var request = new HttpRequestMessage(HttpMethod.Post, sendRoot + "/send")
-        { Content = JsonContent.Create(new QueueThankYouTemplateMessages(template.Id, ids, ["EMAIL"])) };
+        { Content = JsonContent.Create(new QueueThankYouTemplateMessages(template.Id, ids, ["EMAIL"], ConfirmReceptionsEnded: true)) };
         request.Headers.Add("Idempotency-Key", "all-guests-one-template");
         var result = await f.Owner.SendAsync(request);
         Assert.Equal(HttpStatusCode.Accepted, result.StatusCode);
@@ -141,7 +141,7 @@ public sealed class ThankYouMessageApiTests
         Assert.All(batch.Jobs, job => Assert.Equal(template.Id, job.TemplateId));
         Assert.Equal(1, f.Ai.Calls);
         using var replay = new HttpRequestMessage(HttpMethod.Post, sendRoot + "/send")
-        { Content = JsonContent.Create(new QueueThankYouTemplateMessages(template.Id, ids.Reverse().ToArray(), ["EMAIL"])) };
+        { Content = JsonContent.Create(new QueueThankYouTemplateMessages(template.Id, ids.Reverse().ToArray(), ["EMAIL"], ConfirmReceptionsEnded: true)) };
         replay.Headers.Add("Idempotency-Key", "all-guests-one-template");
         var replayed = await Read<ThankYouBatchQueued>(await f.Owner.SendAsync(replay));
         Assert.True(replayed.Replayed);
