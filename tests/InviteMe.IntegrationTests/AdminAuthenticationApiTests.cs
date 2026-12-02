@@ -117,6 +117,7 @@ public sealed class AdminAuthenticationApiTests
             Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
             var updated = (await profile.Content.ReadFromJsonAsync<AccountDto>())!;
             Assert.Equal("USER", updated.Role);
+            Assert.Equal(HttpStatusCode.Forbidden, (await userClient.GetAsync("/api/admin/dashboard")).StatusCode);
 
             using var anonymous = factory.CreateHttpsClient();
             Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/admin/dashboard")).StatusCode);

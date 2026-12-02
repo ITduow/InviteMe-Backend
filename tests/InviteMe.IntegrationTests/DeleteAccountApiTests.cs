@@ -200,6 +200,9 @@ public sealed class DeleteAccountApiTests
         Assert.NotNull(audit.Metadata);
         Assert.Contains("USER_ACCOUNT_DELETED", audit.Metadata);
         Assert.DoesNotContain(coHostEmail, audit.Metadata);
+        var deleted = await db.AuditLogs.SingleAsync(a => a.Action == "ACCOUNT_DELETED");
+        Assert.Equal((coHostUser.Id, "users", coHostUser.Id), (deleted.ActorUserId!.Value, deleted.EntityType, deleted.EntityId!.Value));
+        Assert.Null(deleted.Metadata);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

@@ -22,12 +22,21 @@ public sealed class CoHostInvitationValidationTests
     [Fact]
     public void RejectsUnsupportedPermissionAndEmptyGroupScope()
     {
-        var input = new CreateCoHostInvitationInput("cohost@example.com", [
-            new("WEDDING_EDIT", [PlanningGroupKind.RELATIVES]),
-            new("GUEST_EDIT", [])
-        ]);
+        bool Valid(CoHostPermissionScopeInput grant) => validator.Validate(new CreateCoHostInvitationInput("cohost@example.com", [grant])).IsValid;
 
-        Assert.False(validator.Validate(input).IsValid);
+        Assert.True(Valid(new("GUEST_EDIT", [PlanningGroupKind.RELATIVES])));
+        Assert.False(Valid(new("WEDDING_EDIT", [PlanningGroupKind.RELATIVES])));
+        Assert.False(Valid(new("GUEST_EDIT", [])));
+    }
+
+    [Theory]
+    [InlineData("CHECKIN_MANAGE")]
+    [InlineData("WALK_IN_MANAGE")]
+    [InlineData("GIFT_RECORD")]
+    public void ReceptionPermissionsAreNeverLimitedToAGuestGroup(string permission)
+    {
+        Assert.False(updateValidator.Validate(new UpdateCoHostScopesInput([new(permission, [PlanningGroupKind.RELATIVES])])).IsValid);
+        Assert.True(updateValidator.Validate(new UpdateCoHostScopesInput([new(permission, [], WeddingWide: true)])).IsValid);
     }
 
     [Fact]

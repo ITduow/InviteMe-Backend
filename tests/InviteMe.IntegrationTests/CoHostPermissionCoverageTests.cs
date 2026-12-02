@@ -62,10 +62,10 @@ public sealed class CoHostPermissionCoverageTests
         var cohostAccount = await Me(cohost);
         var ownerAccount = await Me(owner);
         var allPermissions = CoHostPermissionTests.Delegable;
-        Assert.Equal(6, allPermissions.Length);
+        Assert.Equal(8, allPermissions.Length);
 
         var added = await CoHostPermissionTests.AddCoHostAsync(owner, cohost, wedding.Id, allPermissions);
-        Assert.Equal(6, added.Permissions.Count);
+        Assert.Equal(8, added.Permissions.Count);
         var root = Root(wedding.Id);
 
         await AssertStatus(HttpStatusCode.Forbidden, cohost.GetAsync(root), "GET list");
@@ -77,7 +77,7 @@ public sealed class CoHostPermissionCoverageTests
 
         var stored = (await owner.GetFromJsonAsync<CoHostDto>($"{root}/{cohostAccount.Id}"))!;
         Assert.Equal("ACTIVE", stored.Status);
-        Assert.Equal(6, stored.Permissions.Count);
+        Assert.Equal(8, stored.Permissions.Count);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

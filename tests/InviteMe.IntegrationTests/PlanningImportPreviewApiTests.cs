@@ -139,6 +139,10 @@ public sealed class PlanningImportPreviewApiTests
         var expired = retryBody with { PreviewToken = protector.Protect(stamp.ToJsonString()) };
         var expiredError = await Assert.ThrowsAsync<ApplicationProblemException>(() => larger.ImportAsync(wedding.Id, Guid.NewGuid(), expired, wedding.OwnerUserId, default));
         Assert.Equal("PREVIEW_STALE", expiredError.Code);
+        var elsewhere = await CoHostPermissionTests.CreateWedding(db, owner, "import-quota-elsewhere");
+        var fresh = Commit(retryInput, await larger.CheckImportAsync(wedding.Id, retryInput, default));
+        var foreignError = await Assert.ThrowsAsync<ApplicationProblemException>(() => larger.ImportAsync(elsewhere.Id, Guid.NewGuid(), fresh, elsewhere.OwnerUserId, default));
+        Assert.Equal("PREVIEW_STALE", foreignError.Code);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

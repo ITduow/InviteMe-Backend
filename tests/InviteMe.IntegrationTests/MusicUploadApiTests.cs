@@ -26,7 +26,7 @@ public sealed class MusicUploadApiTests(ApiFactory factory) : IClassFixture<ApiF
     {
         var store = new Store();
         var files = new Files();
-        // Isolate the HTTP/storage contract from PostgreSQL; production authorization is tested separately.
+        // Isolate the HTTP/storage contract from PostgreSQL; AdminManagementApiTests checks who may manage music.
         await using var host = factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.RemoveAll<IMusicTrackStore>(); services.AddSingleton<IMusicTrackStore>(store);

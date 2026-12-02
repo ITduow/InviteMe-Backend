@@ -62,11 +62,11 @@ public sealed class UpdateProfileApiTests
         await using var factory = new ApiFactory();
         using var client = CreateAuthenticatedClient(factory, Guid.NewGuid());
 
-        // 1. DisplayName > 150 chars
+        // 1. DisplayName > 50 chars
         var tooLongNameRes = await client.PutAsJsonAsync("/api/auth/me", new UpdateProfile(new string('A', 51)));
         Assert.Equal(HttpStatusCode.BadRequest, tooLongNameRes.StatusCode);
 
-        // 2. Phone > 30 chars
+        // 2. Phone does not start with 0
         var tooLongPhoneRes = await client.PutAsJsonAsync("/api/auth/me", new UpdateProfile("Valid Name", "1234567890"));
         Assert.Equal(HttpStatusCode.BadRequest, tooLongPhoneRes.StatusCode);
 
@@ -136,7 +136,7 @@ public sealed class UpdateProfileApiTests
         var whitespaceRes = await authed.PutAsJsonAsync("/api/auth/me", new UpdateProfile("     "));
         Assert.Equal(HttpStatusCode.BadRequest, whitespaceRes.StatusCode);
 
-        // 3. Exceeds 150 chars
+        // 3. Exceeds 50 chars
         var tooLongRes = await authed.PutAsJsonAsync("/api/auth/me", new UpdateProfile(new string('A', 51)));
         Assert.Equal(HttpStatusCode.BadRequest, tooLongRes.StatusCode);
 
