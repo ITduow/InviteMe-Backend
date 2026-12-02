@@ -145,7 +145,7 @@ public sealed class InvitationMessagingTests
     }
 
     [Fact]
-    public void Sms_template_respects_four_concatenated_unicode_message_limit()
+    public void Sms_template_respects_six_concatenated_message_limit()
     {
         Assert.True(InvitationEmailRenderer.IsSafeGeneratedCopy(InvitationMessageTemplate.DefaultSms()));
         Assert.False(InvitationMessageTemplate.IsLegacySmsLead(InvitationMessageTemplate.DefaultSms()));
@@ -153,17 +153,17 @@ public sealed class InvitationMessagingTests
         Assert.True(InvitationMessageTemplate.IsSmsStarterCopy(InvitationMessageTemplate.DefaultSms()));
         Assert.True(InvitationMessageTemplate.IsSmsStarterCopy("Thân mời"));
         Assert.False(InvitationMessageTemplate.IsSmsStarterCopy("Mời bạn đến chung vui cùng chúng mình."));
-        var longGeneratedCopy = InvitationMessageTemplate.LimitSmsCopy(new string('ế', 300));
+        var longGeneratedCopy = InvitationMessageTemplate.LimitSmsCopy(new string('ế', InvitationMessageTemplate.MaxSmsCopyCodeUnits + 100));
         Assert.Equal(InvitationMessageTemplate.MaxSmsCopyCodeUnits, longGeneratedCopy.Length);
         Assert.EndsWith("…", longGeneratedCopy);
         Assert.Equal(1, SmsSegmentCounter.CountSegments(new string('a', 160)));
         Assert.Equal(2, SmsSegmentCounter.CountSegments(new string('a', 161)));
         Assert.Equal(1, SmsSegmentCounter.CountSegments(new string('ế', 70)));
         Assert.Equal(2, SmsSegmentCounter.CountSegments(new string('ế', 71)));
-        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 765)));
-        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 766)));
-        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 335)));
-        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 336)));
+        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 6 * 153)));
+        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 6 * 153 + 1)));
+        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 6 * 67)));
+        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 6 * 67 + 1)));
     }
 
     [Fact]
@@ -224,7 +224,7 @@ public sealed class InvitationMessagingTests
     [Fact]
     public void Sms_over_limit_is_not_truncated_and_invalid_links_are_rejected()
     {
-        var hugeGuestName = new string('Đ', 130);
+        var hugeGuestName = new string('Đ', 6 * 67);
         var rsvp = "https://www.inviteme.asia/invite/" + new string('x', 64);
         var tooLong = Assert.Throws<ApplicationProblemException>(() => InvitationMessageTemplate.RenderSms("Thân mời", hugeGuestName,
             "Minh & Lan", new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.FromHours(7)),
@@ -248,7 +248,7 @@ public sealed class InvitationMessagingTests
     {
         var rsvp = "https://www.inviteme.asia/invite/" + new string('a', 64);
         var error = Assert.Throws<ApplicationProblemException>(() => InvitationMessageTemplate.RenderSms(
-            InvitationMessageTemplate.DefaultSms(), new string('N', 210), "Minh & Lan", null, null, rsvp));
+            InvitationMessageTemplate.DefaultSms(), new string('N', 6 * 67), "Minh & Lan", null, null, rsvp));
         Assert.Equal("SMS_CONTENT_TOO_LONG", error.Code);
     }
 

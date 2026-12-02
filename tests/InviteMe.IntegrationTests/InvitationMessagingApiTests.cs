@@ -104,22 +104,33 @@ public sealed class InvitationMessagingApiTests
             "Thiệp mời", draft.Content, draft.Version, draft.SmsContent));
         Assert.Equal(HttpStatusCode.OK, personalised.StatusCode);
         var savedBeforeSmsGeneration = (await personalised.Content.ReadFromJsonAsync<InvitationDraftDto>())!;
-        ai.SmsText = "Rất mong được đón bạn trong ngày vui.";
+        const string smsTemplate = "Thân mời {{GuestName}} đến dự lễ cưới của {{CoupleNames}} vào {{EventDateTime}} " +
+            "tại {{VenueName}}, {{VenueAddress}}. Rất mong được đón bạn. {{RsvpButton: Xác nhận tham dự}}";
+        ai.SmsText = System.Text.Json.JsonSerializer.Serialize(new { template = smsTemplate });
         var smsGenerated = await owner.PostAsJsonAsync(path + "/draft/generate-sms",
             new GenerateInvitationSmsDraft(savedBeforeSmsGeneration.Version));
         Assert.Equal(HttpStatusCode.OK, smsGenerated.StatusCode);
         Assert.Equal("WEDDING_INVITATION_SMS", ai.LastRequest!.Purpose);
         using var smsAiContext = System.Text.Json.JsonDocument.Parse(ai.LastRequest.Context!);
-        // SMS AI generates shared copy only; verified wedding/recipient facts are added by the renderer.
-        Assert.True(smsAiContext.RootElement.TryGetProperty("maxSmsCopyUtf16Units", out _));
-        Assert.True(smsAiContext.RootElement.TryGetProperty("preferredSmsCopyUtf16Units", out _));
-        Assert.True(smsAiContext.RootElement.GetProperty("maxSmsCopyUtf16Units").GetInt32() > 0);
+        // SMS AI writes a reusable template: it only sees field keys, never recipient or wedding values.
+        var availableFields = smsAiContext.RootElement.GetProperty("availableFields").EnumerateArray()
+            .Select(x => x.GetProperty("key").GetString()).ToArray();
+        Assert.Contains("GuestName", availableFields);
+        Assert.Contains("CoupleNames", availableFields);
+        Assert.Contains("EventDateTime", availableFields);
+        Assert.Contains("VenueName", availableFields);
+        Assert.Contains("VenueAddress", availableFields);
+        Assert.True(smsAiContext.RootElement.GetProperty("includeRsvpButton").GetBoolean());
+        Assert.DoesNotContain("Nguyễn Văn An", ai.LastRequest.Context!);
+        Assert.DoesNotContain("Nhà hàng Hoa Sen", ai.LastRequest.Context!);
         draft = (await smsGenerated.Content.ReadFromJsonAsync<InvitationDraftDto>())!;
         Assert.Equal(savedBeforeSmsGeneration.Subject, draft.Subject);
         Assert.Equal(savedBeforeSmsGeneration.Content, draft.Content);
-        Assert.Equal("Rất mong được đón bạn trong ngày vui.", draft.SmsContent);
+        Assert.StartsWith("Thân mời {{GuestName}} đến dự lễ cưới của {{CoupleNames}} vào {{EventDateTime}}", draft.SmsContent);
+        Assert.EndsWith("{{RsvpButton: Xác nhận tham dự}}", draft.SmsContent);
+        Assert.True(InvitationMessageTemplate.IsSafeSmsCopy(draft.SmsContent));
         Assert.False(draft.SmsCopyWasShortened);
-        Assert.Equal(smsAiContext.RootElement.GetProperty("maxSmsCopyUtf16Units").GetInt32(), draft.SmsCopyLimit);
+        Assert.Equal(InvitationMessageTemplate.MaxSmsCodeUnits, draft.SmsCopyLimit);
         Assert.False(draft.SmsUsedFallback);
         var preview = await owner.PostAsync(path + "/preview/" + guestId, null);
         Assert.Equal(HttpStatusCode.OK, preview.StatusCode);
@@ -136,8 +147,13 @@ public sealed class InvitationMessagingApiTests
         Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(previewBody.SmsContent));
         Assert.Contains("Minh & Lan", previewBody.SmsContent);
         Assert.Contains("01/11/2026", previewBody.SmsContent);
-        Assert.StartsWith($"Thân mời Nguyễn Văn An đến dự Minh & Lan ngày 01/11/2026 lúc 10:00 tại Nhà hàng Hoa Sen, 12 Đường Hoa. {draft.SmsContent}", previewBody.SmsContent);
-        Assert.EndsWith($"RSVP: {previewBody.RsvpLink}", previewBody.SmsContent);
+        Assert.StartsWith("Thân mời Nguyễn Văn An đến dự lễ cưới của Minh & Lan vào 01/11/2026 lúc 10:00 " +
+            "tại Nhà hàng Hoa Sen, 12 Đường Hoa, TP. Hồ Chí Minh. Rất mong được đón bạn.", previewBody.SmsContent);
+        Assert.EndsWith($"Xác nhận tham dự: {previewBody.RsvpLink}", previewBody.SmsContent);
+        Assert.Equal(1, previewBody.SmsContent.Split(previewBody.RsvpLink, StringSplitOptions.None).Length - 1);
+        Assert.DoesNotContain("{{", previewBody.SmsContent);
+        Assert.Equal("Nguyễn Văn An", previewBody.SmsTemplateValues!.GuestName);
+        Assert.Equal("Nhà hàng Hoa Sen", previewBody.SmsTemplateValues.VenueName);
         Assert.Equal("UCS-2", previewBody.SmsEncoding);
         Assert.Equal(SmsSegmentCounter.Measure(previewBody.SmsContent).Units, previewBody.SmsUnits);
         Assert.Equal(SmsSegmentCounter.Measure(previewBody.SmsContent).Segments, previewBody.SmsSegments);
@@ -166,9 +182,7 @@ public sealed class InvitationMessagingApiTests
         var smsJob = Assert.Single(queuedJobs, x => x.Channel == "SMS");
         var emailJob = Assert.Single(queuedJobs, x => x.Channel == "EMAIL");
         Assert.Equal("Thiệp mời — Minh & Lan mời Nguyễn Văn An", emailJob.Subject);
-        Assert.Equal(InvitationMessageTemplate.RenderSms(draft.SmsContent, "Nguyễn Văn An", "Minh & Lan",
-            new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.FromHours(7)), "Asia/Ho_Chi_Minh",
-            previewBody.RsvpLink, wedding.Title), smsJob.Content);
+        // The queued SMS is rendered with the same verified values as the preview.
         Assert.Equal(previewBody.SmsContent, smsJob.Content);
         Assert.Null(smsJob.EmailHtmlContent);
         Assert.Null(smsJob.EmailPlainTextContent);
@@ -269,17 +283,24 @@ public sealed class InvitationMessagingApiTests
         Assert.Equal(smsBeforeEmailRegeneration, emailDraft.SmsContent);
         Assert.False(emailDraft.SmsUsedFallback);
 
-        ai.SmsText = new string('a', 25);
-        var longSmsResponse = await owner.PostAsJsonAsync(path + "/draft/generate-sms",
+        // Plain AI prose without fields is kept, cleaned of markup/URLs, and completed with every field plus one RSVP button.
+        ai.SmsText = "<p>Rất mong được đón bạn trong ngày vui.</p> https://evil.example/x";
+        var repairedSmsResponse = await owner.PostAsJsonAsync(path + "/draft/generate-sms",
             new GenerateInvitationSmsDraft(emailDraft.Version));
-        Assert.Equal(HttpStatusCode.OK, longSmsResponse.StatusCode);
-        var generatedSmsDraft = (await longSmsResponse.Content.ReadFromJsonAsync<InvitationDraftDto>())!;
+        Assert.Equal(HttpStatusCode.OK, repairedSmsResponse.StatusCode);
+        var generatedSmsDraft = (await repairedSmsResponse.Content.ReadFromJsonAsync<InvitationDraftDto>())!;
         Assert.Equal("WEDDING_INVITATION_SMS", ai.LastRequest!.Purpose);
-        Assert.Equal(ai.SmsText, generatedSmsDraft.SmsContent);
+        Assert.Contains("Rất mong được đón bạn trong ngày vui", generatedSmsDraft.SmsContent);
+        Assert.DoesNotContain("<p>", generatedSmsDraft.SmsContent);
+        Assert.DoesNotContain("evil.example", generatedSmsDraft.SmsContent);
+        foreach (var field in new[] { "{{GuestName}}", "{{CoupleNames}}", "{{EventDateTime}}", "{{VenueName}}", "{{VenueAddress}}" })
+            Assert.Contains(field, generatedSmsDraft.SmsContent);
+        Assert.EndsWith("{{RsvpButton: Xác nhận tham dự}}", generatedSmsDraft.SmsContent);
         Assert.False(generatedSmsDraft.SmsCopyWasShortened);
         Assert.False(generatedSmsDraft.SmsUsedFallback);
 
-        ai.SmsText = "<p>unsafe generated SMS</p>";
+        // Prose that stays too long after the retry is rejected and the saved draft is kept.
+        ai.SmsText = new string('x', 200);
         var invalidSmsResponse = await owner.PostAsJsonAsync(path + "/draft/generate-sms",
             new GenerateInvitationSmsDraft(generatedSmsDraft.Version));
         Assert.Equal(HttpStatusCode.BadGateway, invalidSmsResponse.StatusCode);
@@ -295,7 +316,7 @@ public sealed class InvitationMessagingApiTests
         Assert.True(fallback.UsedFallback);
         Assert.False(fallback.SmsUsedFallback);
         Assert.True(InvitationEmailRenderer.IsSafeGeneratedCopy(fallback.Content));
-        Assert.True(InvitationEmailRenderer.IsSafeGeneratedCopy(fallback.SmsContent));
+        Assert.True(InvitationMessageTemplate.IsSafeSmsCopy(fallback.SmsContent));
 
         var conflictRequest = new HttpRequestMessage(HttpMethod.Post, path + "/send")
         {
