@@ -76,7 +76,7 @@ internal sealed class S3ObjectClient(HttpClient httpClient, WeddingMediaOptions 
         CancellationToken ct, string canonicalQuery = "")
     {
         var creds = await ResolveCredentialsAsync(ct);
-        var region = string.IsNullOrWhiteSpace(options.S3Region) ? "ap-southeast-1" : options.S3Region.Trim();
+        var region = string.IsNullOrWhiteSpace(options.S3Region) ? "ap-southeast-2" : options.S3Region.Trim();
         var bucket = options.S3BucketName.Trim();
         var host = $"{bucket}.s3.{region}.amazonaws.com";
         var canonicalUri = string.IsNullOrEmpty(objectKey) ? "/" : "/" + objectKey.TrimStart('/');

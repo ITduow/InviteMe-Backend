@@ -11,7 +11,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  AWS_REGION: ap-southeast-1
+  AWS_REGION: ap-southeast-2
   EB_APPLICATION_NAME: inviteme-backend
   EB_ENVIRONMENT_NAME: Inviteme-backend-env
 
