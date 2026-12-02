@@ -342,9 +342,9 @@ public sealed class DeleteAccountApiTests
         var results = await Task.WhenAll(task1, task2);
         var statusCodes = results.Select(r => r.StatusCode).ToList();
 
-        // Exactly one should succeed with 204, and the other gets rejected (401 or conflict), NO 500 error!
-        Assert.Contains(HttpStatusCode.NoContent, statusCodes);
-        Assert.DoesNotContain(HttpStatusCode.InternalServerError, statusCodes);
+        // Exactly one request deletes the account (204); the other is refused with a client error, never a 500.
+        Assert.Single(statusCodes, code => code == HttpStatusCode.NoContent);
+        Assert.All(statusCodes.Where(code => code != HttpStatusCode.NoContent), code => Assert.InRange((int)code, 400, 499));
     });
 
     private static Task WithApi(Func<TestGoogleTokenValidator, HttpClient, InviteMeDbContext, Task> action) => SchemaV2MigrationTests.InDatabase(async db =>

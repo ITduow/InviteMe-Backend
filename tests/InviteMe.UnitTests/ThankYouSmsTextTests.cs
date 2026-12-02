@@ -20,8 +20,12 @@ public class ThankYouSmsTextTests
     [Fact]
     public void Segment_count_includes_the_full_recipient_name()
     {
-        var content = ThankYouSmsText.Render(new string('ế', 180), "Nguyễn Thị Minh Anh", "Đám cưới Minh và Lan");
-        Assert.True(SmsSegmentCounter.CountSegments(content) > 3);
+        // 160 + 34 fixed characters fit in 3 UCS-2 parts (201 units); only the 19-character name pushes it to a 4th part.
+        var text = new string('ế', 160);
+        var withoutName = ThankYouSmsText.Render(text, "", "Đám cưới Minh và Lan");
+        var withName = ThankYouSmsText.Render(text, "Nguyễn Thị Minh Anh", "Đám cưới Minh và Lan");
+        Assert.Equal(3, SmsSegmentCounter.CountSegments(withoutName));
+        Assert.Equal(4, SmsSegmentCounter.CountSegments(withName));
     }
 
     [Theory]

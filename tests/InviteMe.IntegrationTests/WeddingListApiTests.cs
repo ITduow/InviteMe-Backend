@@ -60,8 +60,6 @@ public sealed class WeddingListApiTests(ApiFactory apiFactory) : IClassFixture<A
             db.Set<WeddingReception>().Add(reception);
             await db.SaveChangesAsync();
             foreach (var paid in new[] { aprilTwelve.Id, aprilTen.Id, aprilThirteen.Id }) await PlanApiTests.UseBasicPlan(db, paid); // co-hosts need a paid plan
-            var coHostAccount = (await coHost.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
-            var guestAccount = (await guestOnly.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
             var revokedAccount = (await revoked.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
 
             await CoHostPermissionTests.AddCoHostAsync(owner, coHost, aprilTen.Id, "CHECKIN_MANAGE");

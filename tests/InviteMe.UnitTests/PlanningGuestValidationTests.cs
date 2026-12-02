@@ -38,9 +38,22 @@ public sealed class PlanningGuestValidationTests
             error => error.PropertyName == nameof(update.Phone));
     }
 
+    // Manual create/update flags a possible duplicate with PlanningText.PhoneKey (GuestPlanningStore.HasPossibleDuplicateAsync).
     [Fact]
-    public void PhoneKeyIgnoresFormattingForDuplicateDetection()
+    public void ManualDuplicateCheckPhoneKeyIgnoresFormatting()
     {
-        Assert.Equal(PlanningImportMatching.PhoneKey("+84 (900) 123-456"), PlanningImportMatching.PhoneKey("84900123456"));
+        Assert.Equal("84900123456", PlanningText.PhoneKey("+84 (900) 123-456"));
+        Assert.Equal(PlanningText.PhoneKey("+84 (900) 123-456"), PlanningText.PhoneKey("84900123456"));
+        Assert.Equal("", PlanningText.PhoneKey(null));
+    }
+
+    // Import matching also folds the national prefix: 0900…, 84900… and +84900… are the same phone.
+    [Theory]
+    [InlineData("+84 (900) 123-456")]
+    [InlineData("84900123456")]
+    [InlineData("0900 123 456")]
+    public void ImportPhoneKeyFoldsTheVietnameseNationalPrefix(string phone)
+    {
+        Assert.Equal("+84900123456", PlanningImportMatching.PhoneKey(phone));
     }
 }

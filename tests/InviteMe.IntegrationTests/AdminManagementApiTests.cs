@@ -120,6 +120,46 @@ public sealed class AdminManagementApiTests
         });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task AdminMusicPermissionsAreEnforced() =>
+        SchemaV2MigrationTests.InDatabase(async db =>
+        {
+            await db.Database.MigrateAsync();
+            await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+            using var admin = await RegisterAndPromote(factory, db, "music-admin");
+            using var ordinary = await SignIn(factory, "music-ordinary");
+            using var anonymous = factory.CreateHttpsClient();
+            var track = Guid.NewGuid();
+            HttpContent Upload() => new MultipartFormDataContent { { new StringContent("Song"), "name" } };
+
+            // Only platform admins reach the music administration.
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync("/api/admin/music-tracks")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await ordinary.GetAsync("/api/admin/music-tracks")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await ordinary.GetAsync($"/api/admin/music-tracks/{track}")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await ordinary.PostAsync("/api/admin/music-tracks", Upload())).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await ordinary.PutAsync($"/api/admin/music-tracks/{track}", Upload())).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await ordinary.PutAsJsonAsync($"/api/admin/music-tracks/{track}/status", new { isActive = true, expectedVersion = 0 })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/api/admin/music-tracks")).StatusCode);
+
+            // ADMIN_MUSIC_VIEW lets an admin read the library but not change it.
+            Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/admin/roles/ADMIN/permissions", new
+            {
+                permissions = new[] { "ADMIN_RBAC_VIEW", "ADMIN_RBAC_MANAGE", "ADMIN_MUSIC_VIEW" }
+            })).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/api/admin/music-tracks")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await admin.PostAsync("/api/admin/music-tracks", Upload())).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await admin.PutAsync($"/api/admin/music-tracks/{track}", Upload())).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await admin.PutAsJsonAsync($"/api/admin/music-tracks/{track}/status", new { isActive = true, expectedVersion = 0 })).StatusCode);
+
+            // Without any music permission the library is closed too.
+            Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/admin/roles/ADMIN/permissions", new
+            {
+                permissions = new[] { "ADMIN_RBAC_VIEW", "ADMIN_RBAC_MANAGE" }
+            })).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await admin.GetAsync("/api/admin/music-tracks")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await admin.GetAsync($"/api/admin/music-tracks/{track}")).StatusCode);
+        });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task AdminManagementUsesScopedPermissionsAndAuditsChanges() =>
         SchemaV2MigrationTests.InDatabase(async db =>
         {

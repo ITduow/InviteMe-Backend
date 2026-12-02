@@ -10,7 +10,9 @@ using Microsoft.EntityFrameworkCore;
 
 // Load the nearest .env (including the repository root) before configuration is built.
 // Environment variables supplied by the host take precedence over local values.
-DotNetEnv.Env.NoClobber().TraversePath().Load();
+// Automated tests set INVITEME_SKIP_DOTENV so a developer's local secrets (SMTP, AI keys, cookies) never reach the test host.
+if (!string.Equals(Environment.GetEnvironmentVariable("INVITEME_SKIP_DOTENV"), "true", StringComparison.OrdinalIgnoreCase))
+    DotNetEnv.Env.NoClobber().TraversePath().Load();
 
 var builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
