@@ -80,7 +80,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
     public async Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor,
         string? capacityOverrideReason, CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         await LockWedding(db, weddingId, ct);
         _ = await db.Set<PlanningGuest>()
             .FromSqlInterpolated($"SELECT * FROM inviteme.planning_guests WHERE \"Id\"={guestId} AND \"WeddingId\"={weddingId} AND \"ArchivedAt\" IS NULL FOR UPDATE")
@@ -99,6 +99,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                                        place.Id, place.ParticipantId,
                                        Attending = participant != null && participant.AttendanceStatus == Attending,
                                        Declined = participant != null && participant.AttendanceStatus == "DECLINED",
+                                       Undecided = participant != null && participant.AttendanceStatus == "PENDING",
                                        AlreadyCheckedIn = db.Set<PlanningCheckIn>().Any(x => x.PlaceId == place.Id)
                                    }).ToListAsync(ct);
         if (currentPlaces.Count != placeIds.Count || requestedIds.Length != placeIds.Count)
@@ -107,7 +108,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         foreach (var place in currentPlaces)
         {
             if (place.AlreadyCheckedIn) continue;
-            var status = RsvpPlaceStatus.Of(answered, place.Attending, place.Declined);
+            var status = RsvpPlaceStatus.Of(answered && !place.Undecided, place.Attending, place.Declined);
             if (status == RsvpPlaceStatus.Unused)
                 throw Rule(rsvp?.Status == PlanningRsvp.Declined ? "RSVP_DECLINED" : "RSVP_PLACE_NOT_ATTENDING",
                     rsvp?.Status == PlanningRsvp.Declined
@@ -190,7 +191,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         }
         if (inserted.Count > 0) await ReceptionPolicyPersistence.Lock(db, weddingId, ct);
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         return inserted;
     }
 
@@ -211,12 +212,13 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                               RsvpStatus = db.Set<PlanningRsvp>().Where(r => r.GuestId == g.Id).Select(r => r.Status).FirstOrDefault(),
                               Attending = person != null && person.AttendanceStatus == Attending,
                               Declined = person != null && person.AttendanceStatus == "DECLINED",
+                              Undecided = person != null && person.AttendanceStatus == "PENDING",
                               CheckIn = db.Set<PlanningCheckIn>().Where(c => c.PlaceId == place.Id)
                                   .Select(c => new { c.Kind, c.CheckInMethod, c.OriginalRsvpStatus, c.ExceptionReason }).FirstOrDefault(),
                               Assigned = db.Set<PlanningSeatAssignment>().Any(a => a.PlaceId == place.Id)
                           }).ToListAsync(ct);
         return rows.Select(x => new CheckInPlaceStats(x.Side,
-            RsvpPlaceStatus.Of(x.RsvpStatus is not null && x.RsvpStatus != PlanningRsvp.Maybe, x.Attending, x.Declined), x.CheckIn is not null,
+            RsvpPlaceStatus.Of(x.RsvpStatus is not null && x.RsvpStatus != PlanningRsvp.Maybe && !x.Undecided, x.Attending, x.Declined), x.CheckIn is not null,
             x.CheckIn?.Kind == PlanningCheckInKind.WalkIn, x.CheckIn?.Kind, x.CheckIn?.CheckInMethod,
             x.CheckIn?.OriginalRsvpStatus, x.Assigned,
             x.CheckIn?.ExceptionReason is not null)).ToList();
@@ -235,7 +237,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
     public async Task<WalkInOutcome> AddWalkInAsync(Guid weddingId, Guid key, AddWalkIn input, Guid actor, CancellationToken ct)
     {
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("WALK_IN:" + JsonSerializer.Serialize(input))));
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         await LockWedding(db, weddingId, ct);
         var prior = await db.Set<PlanningRequestReceipt>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Key == key, ct);
         if (prior is not null)
@@ -295,6 +297,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var previousExpected = guest?.ExpectedPeople ?? 0;
         // Charge only the people added at the counter (not places that earlier RSVP responses grew beyond ExpectedPeople).
         var nextExpected = Math.Min(500, previousExpected + input.People);
+        await GuestCapacity.Require(db, weddingId, input.People, ct);
         await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, input.People, ct);
         var batch = new PlanningRequestReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
@@ -343,7 +346,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var outcome = new WalkInOutcome(guest.Id, guest.RecipientName, guest.Honorific, placeIds, newGuest, overCapacity);
         batch.ResultJson = JsonSerializer.Serialize(outcome);
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         return outcome;
     }
 

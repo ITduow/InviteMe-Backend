@@ -61,6 +61,7 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         builder.HasDefaultSchema("inviteme");
         builder.ApplyConfigurationsFromAssembly(typeof(InviteMeDbContext).Assembly);
         Configurations.ReceptionExpansion.Configure(builder);
+        FilterReception<InviteMe.Domain.CheckIn.ReceptionArrivalRecord>(builder);
         FilterReception<PlanningGuest>(builder); FilterReception<PlanningRequestReceipt>(builder);
         FilterReception<PlanningImportTask>(builder); FilterReception<InviteMe.Domain.Seating.PlanningTable>(builder);
         FilterReception<InviteMe.Domain.Seating.PlanningSeatingPlan>(builder); FilterReception<PlanningRsvp>(builder);
@@ -100,7 +101,7 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         foreach (var entry in ChangeTracker.Entries().Where(x => x.State is EntityState.Added or EntityState.Modified or EntityState.Deleted))
         {
             var property = entry.Metadata.FindProperty("ReceptionId");
-            if (property is null || !property.IsShadowProperty()) continue;
+            if (property is null || (!property.IsShadowProperty() && entry.Entity is not InviteMe.Domain.CheckIn.ReceptionArrivalRecord)) continue;
 
             // Linking the same person across reception-specific guest profiles is a wedding-wide,
             // owner-only operation. Permit only its identity marker and concurrency version to

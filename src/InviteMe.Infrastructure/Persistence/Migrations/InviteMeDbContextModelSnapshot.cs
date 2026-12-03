@@ -916,6 +916,77 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("InviteMe.Domain.CheckIn.ReceptionArrivalRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("ArrivedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("DecidedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("GuestName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<Guid?>("LinkedGuestId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.PrimitiveCollection<Guid[]>("OfficialPlaceIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]");
+
+                    b.Property<int>("PeopleCount")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid?>("ReceptionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("RecordedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("WeddingId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WeddingId", "ReceptionId", "ArrivedAt");
+
+                    b.ToTable("reception_arrival_records", "inviteme", t =>
+                        {
+                            t.HasCheckConstraint("ck_arrival_exception", "\"Status\" <> 'EXCEPTION_ENTRY' OR (\"DecidedBy\" IS NOT NULL AND \"DecidedAt\" IS NOT NULL AND \"Note\" IS NOT NULL AND length(trim(\"Note\")) > 0)");
+
+                            t.HasCheckConstraint("ck_arrival_official", "\"Status\" <> 'OFFICIAL' OR (\"LinkedGuestId\" IS NOT NULL AND cardinality(\"OfficialPlaceIds\") = \"PeopleCount\")");
+
+                            t.HasCheckConstraint("ck_arrival_people", "\"PeopleCount\" BETWEEN 1 AND 50");
+
+                            t.HasCheckConstraint("ck_arrival_status", "\"Status\" IN ('WAITING','OFFICIAL','NOT_ADMITTED','EXCEPTION_ENTRY')");
+                        });
+                });
+
             modelBuilder.Entity("InviteMe.Domain.Gifts.BankDirectoryCache", b =>
                 {
                     b.Property<string>("Key")
@@ -2408,6 +2479,10 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("reception_id");
 
+                    b.Property<string>("ResponsePayload")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("response_payload");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -2446,7 +2521,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_planning_rsvps_accepted_party_size", "accepted_party_size IS NULL OR accepted_party_size >= 0");
 
-                            t.HasCheckConstraint("ck_planning_rsvps_party_size", "(status = 'ATTENDING' AND confirmed_party_size >= 0 AND maybe_party_size = 0) OR (status = 'MAYBE' AND confirmed_party_size = 0 AND maybe_party_size >= 1) OR (status = 'DECLINED' AND confirmed_party_size = 0 AND maybe_party_size = 0)");
+                            t.HasCheckConstraint("ck_planning_rsvps_party_size", "(status = 'ATTENDING' AND confirmed_party_size >= 0 AND maybe_party_size >= 0) OR (status = 'MAYBE' AND confirmed_party_size = 0 AND maybe_party_size >= 1) OR (status = 'DECLINED' AND confirmed_party_size = 0 AND maybe_party_size = 0)");
 
                             t.HasCheckConstraint("ck_planning_rsvps_status", "status IN ('ATTENDING','MAYBE','DECLINED')");
                         });
@@ -2726,7 +2801,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.ToTable("planning_rsvp_requests", "inviteme", t =>
                         {
-                            t.HasCheckConstraint("ck_planning_rsvp_requests_reason", "reason IN ('DEADLINE_PASSED','LOCKED')");
+                            t.HasCheckConstraint("ck_planning_rsvp_requests_reason", "reason IN ('DEADLINE_PASSED','LOCKED','EXTRA_PEOPLE')");
 
                             t.HasCheckConstraint("ck_planning_rsvp_requests_status", "status IN ('PENDING','APPROVED','REJECTED','SUPERSEDED')");
                         });
@@ -4683,6 +4758,26 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_planning_check_ins_wedding");
+
+                    b.HasOne("InviteMe.Domain.Weddings.WeddingReception", null)
+                        .WithMany()
+                        .HasForeignKey("WeddingId", "ReceptionId")
+                        .HasPrincipalKey("WeddingId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("InviteMe.Domain.CheckIn.ReceptionArrivalRecord", b =>
+                {
+                    b.HasOne("InviteMe.Domain.Guests.PlanningGuest", null)
+                        .WithMany()
+                        .HasForeignKey("LinkedGuestId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("InviteMe.Domain.Weddings.Wedding", null)
+                        .WithMany()
+                        .HasForeignKey("WeddingId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
 
                     b.HasOne("InviteMe.Domain.Weddings.WeddingReception", null)
                         .WithMany()

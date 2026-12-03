@@ -74,6 +74,12 @@ internal static class GuestAccessEndpoints
             .WithSummary("Scanned QR link or token -> recipient, per-place RSVP state, check-in policy and seating. Read only: it never checks in.")
             .Produces<SeatLookupDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status409Conflict);
+        group.MapGet("/arrivals", (Guid weddingId, ReceptionArrivalHandler handler, CancellationToken ct, int page = 1) => handler.ListAsync(weddingId, page, ct));
+        group.MapPost("/arrivals", (Guid weddingId, RecordArrival input, ReceptionArrivalHandler handler, CancellationToken ct) => handler.RecordAsync(weddingId, input, ct));
+        group.MapPut("/arrivals/{arrivalId:guid}", (Guid weddingId, Guid arrivalId, ChangeArrival input, ReceptionArrivalHandler handler, CancellationToken ct) => handler.ChangeAsync(weddingId, arrivalId, input, ct));
+        group.MapPost("/arrivals/{arrivalId:guid}/admit", (Guid weddingId, Guid arrivalId, AdmitArrival input, ReceptionArrivalHandler handler, CancellationToken ct) => handler.AdmitAsync(weddingId, arrivalId, input, ct));
+        group.MapDelete("/arrivals/{arrivalId:guid}", async (Guid weddingId, Guid arrivalId, int expectedVersion, string reason, ReceptionArrivalHandler handler, CancellationToken ct) =>
+        { await handler.DeleteAsync(weddingId, arrivalId, expectedVersion, reason, ct); return Results.NoContent(); });
         group.MapGet("/reception/search", (Guid weddingId, string q, ReceptionHandler h, CancellationToken ct) =>
                 h.SearchAsync(weddingId, new ReceptionSearchQuery(q), ct))
             .WithName(namePrefix + "SearchReceptionGuests")

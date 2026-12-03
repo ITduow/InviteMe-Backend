@@ -21,6 +21,7 @@ internal static class GuestPlanningEndpoints
 
     private static void MapGuestRoutes(RouteGroupBuilder g, string namePrefix)
     {
+        g.MapGet("/capacity", (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct) => handler.CapacityAsync(weddingId, ct));
         g.MapPost("/guests", async (Guid weddingId, CreatePlanningGuest input,
             [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
             GuestPlanningHandler handler, HttpContext http, CancellationToken ct) =>

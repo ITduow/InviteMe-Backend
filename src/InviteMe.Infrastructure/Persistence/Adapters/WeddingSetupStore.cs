@@ -84,6 +84,10 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
                 history.Add(new(oldSlug.ToLowerInvariant(), DateTimeOffset.UtcNow));
             settings.SetPreviousSlugsJson(JsonSerializer.Serialize(history, AuditJson));
         }
+        var allocated = (await GuestCapacity.Allocations(db, weddingId, ct)).Values.Sum();
+        if (input.Capacity is { } limit && limit < allocated)
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, "CAPACITY_BELOW_ALLOCATED",
+                $"Không thể giảm sức chứa xuống {limit} vì hiện có {allocated} suất đã phân bổ.");
         wedding.UpdateSetup(input.Name!.Trim(), normalizedSlug, input.Capacity ?? wedding.MaxCapacity, NormalizeCover(input.CoverImageUrl));
         if (input.EventDateTime is not null || input.VenueName is not null || input.VenueAddress is not null)
             settings.SetMainEvent(input.EventDateTime ?? settings.MainEventAt, input.VenueName ?? settings.VenueName, input.VenueAddress ?? settings.VenueAddress);

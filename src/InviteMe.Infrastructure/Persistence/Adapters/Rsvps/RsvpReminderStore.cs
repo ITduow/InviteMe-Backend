@@ -34,7 +34,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
         }
         var guests = await db.Set<PlanningGuest>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
             .Select(x => new { x.Id, x.RecipientName, x.Email, x.InvitationToken }).ToListAsync(ct);
-        var answers = await db.Set<PlanningRsvp>().AsNoTracking().Where(x => x.WeddingId == weddingId).ToDictionaryAsync(x => x.GuestId, x => x.Status, ct);
+        var answers = await db.Set<PlanningRsvp>().AsNoTracking().Where(x => x.WeddingId == weddingId).ToDictionaryAsync(x => x.GuestId, x => x.MaybePartySize > 0 ? PlanningRsvp.Maybe : x.Status, ct);
         var locked = (await db.Set<PlanningRsvpLock>().AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         var invited = (await db.InvitationSendJobs.AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.PlanningGuestId != null && x.Channel == PlanningRsvpReminder.Email && x.Status == "SENT")
@@ -161,7 +161,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
             .Select(x => new { x.WeddingId, x.RsvpDeadline, x.Timezone }).ToDictionaryAsync(x => x.WeddingId, ct);
         var autoOff = (await db.Set<PlanningRsvpSettings>().AsNoTracking().Where(x => weddingIds.Contains(x.WeddingId) && !x.AutoRemindersEnabled)
             .Select(x => x.WeddingId).ToListAsync(ct)).ToHashSet();
-        var answers = await db.Set<PlanningRsvp>().AsNoTracking().Where(x => guestIds.Contains(x.GuestId)).ToDictionaryAsync(x => x.GuestId, x => x.Status, ct);
+        var answers = await db.Set<PlanningRsvp>().AsNoTracking().Where(x => guestIds.Contains(x.GuestId)).ToDictionaryAsync(x => x.GuestId, x => x.MaybePartySize > 0 ? PlanningRsvp.Maybe : x.Status, ct);
         var locked = (await db.Set<PlanningRsvpLock>().AsNoTracking().Where(x => guestIds.Contains(x.GuestId)).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         if (db.CurrentReceptionId is { } scopedReception)
         {
@@ -189,7 +189,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
         return row is not null && await ReceptionDispatchPersistence.Admit(db, row.WeddingId, row.ReceptionId, reminderId, "REMINDER", leaseId,
             now, () => db.Set<PlanningRsvpReminder>().AsNoTracking().AnyAsync(r => r.Id == reminderId && r.LeaseId == leaseId && r.Status == "SENDING" && r.LeaseUntil > now &&
                 db.Set<PlanningGuest>().Any(g => g.Id == r.GuestId && g.ArchivedAt == null) &&
-                !db.Set<PlanningRsvp>().Any(answer => answer.GuestId == r.GuestId && answer.Status != PlanningRsvp.Maybe) &&
+                !db.Set<PlanningRsvp>().Any(answer => answer.GuestId == r.GuestId && answer.Status != PlanningRsvp.Maybe && answer.MaybePartySize == 0) &&
                 !db.Set<PlanningRsvpLock>().Any(locked => locked.GuestId == r.GuestId), ct), ct);
     }
 

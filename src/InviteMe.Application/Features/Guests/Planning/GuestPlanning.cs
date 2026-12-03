@@ -61,8 +61,11 @@ public sealed class UpdatePlanningGuestValidator : AbstractValidator<UpdatePlann
     }
 }
 public sealed record PlanningGuestPage(IReadOnlyList<PlanningGuestDto> Items, int Page, int PageSize, int TotalItems);
+public sealed record PlanningCapacityDto(int? Remaining, int? Limit, int Allocated = 0);
+
 public interface IGuestPlanningStore
 {
+    Task<PlanningCapacityDto> CapacityAsync(Guid weddingId, CancellationToken ct);
     Task<IReadOnlyList<PlanningImportTaskDto>> ImportTasksAsync(Guid weddingId, CancellationToken ct) => throw new NotSupportedException();
     Task ResolveImportTaskAsync(Guid weddingId, Guid taskId, bool resolved, CancellationToken ct) => throw new NotSupportedException();
     Task<PlanningImportPreview> CheckImportAsync(Guid weddingId, PlanningImport input, CancellationToken ct) => throw new NotSupportedException();
@@ -201,6 +204,12 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         if (!await permissions.HasPermissionAsync(weddingId, WeddingPermission.INVITATION_SEND, ct))
             return page with { Items = page.Items.Select(x => x with { InvitationPath = null }).ToArray() };
         return page;
+    }
+
+    public async Task<PlanningCapacityDto> CapacityAsync(Guid weddingId, CancellationToken ct)
+    {
+        await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
+        return await store.CapacityAsync(weddingId, ct);
     }
 
     public async Task<PlanningGroupList> ListGroupsAsync(Guid weddingId, CancellationToken ct)

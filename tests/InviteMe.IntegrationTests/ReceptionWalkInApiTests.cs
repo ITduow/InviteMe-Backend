@@ -25,7 +25,7 @@ public sealed class ReceptionWalkInApiTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         using var owner = await CoHostPermissionTests.SignIn(factory, "walkin-owner");
         var account = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
-        var wedding = Wedding.Create(account.Id, "Walk-in Wedding", "walk-in", 3);
+        var wedding = Wedding.Create(account.Id, "Walk-in Wedding", "walk-in", 4);
         db.Weddings.Add(wedding);
         var policy = PlanningRsvpSettings.Create(wedding.Id); policy.Update(0, PlanningRsvpSettings.CheckInRequired, true); db.Add(policy);
         await db.SaveChangesAsync();
@@ -39,7 +39,7 @@ public sealed class ReceptionWalkInApiTests
         using var anonymous = factory.CreateHttpsClient();
         Assert.Equal(HttpStatusCode.Created,
             (await anonymous.PostAsJsonAsync($"/api/rsvp/{cuong.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
-        // Capacity 3, 1 person attending.
+        // Four reserved places: two invited and two walk-in; only three are ATTENDING.
 
         var stranger = new AddWalkIn(null, "Phạm Thị Dung", 2, "Chị", "BRIDE", ["Bé Na"]);
         await Problem(HttpStatusCode.BadRequest, "VALIDATION_FAILED", await owner.PostAsJsonAsync(path + "/walk-ins", stranger));
@@ -59,9 +59,9 @@ public sealed class ReceptionWalkInApiTests
         // Physical capacity is hard: an old-client override reason cannot bypass it.
         // Increase the venue capacity legitimately before adding the companion.
         var extra = new AddWalkIn(cuong.Id, null, 1);
-        await Problem(HttpStatusCode.UnprocessableEntity, "CAPACITY_EXCEEDED", await Send(owner, path, Guid.NewGuid().ToString(), extra));
-        await Problem(HttpStatusCode.UnprocessableEntity, "CAPACITY_EXCEEDED", await Send(owner, path, Guid.NewGuid().ToString(), extra with { OverrideReason = "Con của anh Cường" }));
-        await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 4));
+        await Problem(HttpStatusCode.UnprocessableEntity, "RECEPTION_CAPACITY_EXCEEDED", await Send(owner, path, Guid.NewGuid().ToString(), extra));
+        await Problem(HttpStatusCode.UnprocessableEntity, "RECEPTION_CAPACITY_EXCEEDED", await Send(owner, path, Guid.NewGuid().ToString(), extra with { OverrideReason = "Con của anh Cường" }));
+        await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 5));
         var added = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), extra));
         var cuongExtra = Assert.Single(added.Places);
         Assert.Equal((false, false, 3, "Người đi cùng 3"), (added.NewGuest, added.OverCapacity, cuongExtra.Position, cuongExtra.PersonName));
@@ -143,7 +143,7 @@ public sealed class ReceptionWalkInApiTests
         var account = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
 
         // Wedding A: OPTIONAL check-in capacity enforcement + voided companion cannot be re-checked in.
-        var wedding = Wedding.Create(account.Id, "Optional Cap Wedding", "optional-cap", 2);
+        var wedding = Wedding.Create(account.Id, "Optional Cap Wedding", "optional-cap", 4);
         db.Weddings.Add(wedding);
         var policy = PlanningRsvpSettings.Create(wedding.Id);
         policy.Update(0, PlanningRsvpSettings.CheckInOptional, true);
@@ -160,6 +160,8 @@ public sealed class ReceptionWalkInApiTests
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
+        // Simulate historical over-allocation imported before the hard allocation limit existed.
+        await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 2));
         var guests = await db.Set<PlanningGuest>().AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
         var g1 = guests.Single(x => x.RecipientName == "Khách Một");
         var g2 = guests.Single(x => x.RecipientName == "Khách Hai");
@@ -208,6 +210,8 @@ public sealed class ReceptionWalkInApiTests
         // Voiding both of Guest 2's OPTIONAL check-ins frees committed capacity back to 1/2 -> adding an InvitedCompanion succeeds.
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{g2Places[0]}/void", new VoidCheckIn("Nhầm người 1")));
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{g2Places[1]}/void", new VoidCheckIn("Nhầm người 2")));
+        // Voiding frees actual attendance, not reserved invitations. Allocate room before adding a new official companion.
+        await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 5));
         var comp = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(g2.Id, null, 1)));
         var compPlaceId = Assert.Single(comp.Places).PlaceId;
         // Voiding that InvitedCompanion turns it UNUSED on BOTH the counter and the RSVP API, and blocks re-checking it in.

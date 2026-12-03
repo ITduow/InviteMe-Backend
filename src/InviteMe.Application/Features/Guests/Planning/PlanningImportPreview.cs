@@ -7,7 +7,7 @@ namespace InviteMe.Application.Features.Guests.Planning;
 
 public sealed record PlanningImportPreview(string? PreviewToken, DateTimeOffset? ExpiresAt,
     IReadOnlyList<PlanningImportRowCheck> Rows, IReadOnlyList<ImportIssue> Errors,
-    int? QuotaRemaining, int ProposedPlaces, IReadOnlyList<PlanningImportUpdateCheck>? Updates = null);
+    int? QuotaRemaining, int ProposedPlaces, IReadOnlyList<PlanningImportUpdateCheck>? Updates = null, int? CapacityRemaining = null);
 public sealed record PlanningImportUpdateCheck(int RowNumber, Guid GuestId, string[] Fields, bool NoChange,
     int PlaceDelta, IReadOnlyList<ImportIssue> Errors, IReadOnlyList<ImportIssue> Warnings);
 public sealed record PlanningImportRowCheck(int RowNumber, string Status, string[] Reasons,
