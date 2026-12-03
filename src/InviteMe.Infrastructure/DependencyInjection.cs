@@ -179,6 +179,9 @@ public static class DependencyInjection
         services.AddHttpClient<InviteMe.Application.Features.Gifts.IBankHubClient, InviteMe.Infrastructure.Gifts.BankHubClient>(client =>
             client.Timeout = TimeSpan.FromSeconds(15));
         services.AddSingleton<InviteMe.Application.Ports.Rsvps.IRsvpReminderFailureClassifier, InviteMe.Infrastructure.Rsvps.RsvpReminderFailureClassifier>();
+        services.AddOptions<InviteMe.Infrastructure.Rsvps.DemoRsvpOptions>().BindConfiguration("DemoRsvp");
+        services.AddSingleton<InviteMe.Infrastructure.Rsvps.DemoRsvpJob>();
+        services.AddHostedService(sp => sp.GetRequiredService<InviteMe.Infrastructure.Rsvps.DemoRsvpJob>());
         services.AddOptions<InviteMe.Infrastructure.Rsvps.RsvpReminderOptions>().BindConfiguration(InviteMe.Infrastructure.Rsvps.RsvpReminderOptions.SectionName);
         if (configuration.GetValue($"{InviteMe.Infrastructure.Rsvps.RsvpReminderOptions.SectionName}:WorkerEnabled", true))
             services.AddHostedService<InviteMe.Infrastructure.Rsvps.RsvpReminderWorker>();

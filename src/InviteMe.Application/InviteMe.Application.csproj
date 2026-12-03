@@ -3,5 +3,6 @@
     <ProjectReference Include="../InviteMe.Domain/InviteMe.Domain.csproj" />
     <PackageReference Include="FluentValidation.DependencyInjectionExtensions" />
     <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="ClosedXML" />
   </ItemGroup>
 </Project>

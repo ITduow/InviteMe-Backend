@@ -224,6 +224,149 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             x.CheckIn?.ExceptionReason is not null)).ToList();
     }
 
+    public async Task<CheckInExportData> ExportDataAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<PlanningGroupKind>? groupScope)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
+        var scopeIds = groupScope?.ToArray();
+
+        string? receptionLabel = null;
+        string timezone;
+        if (db.CurrentReceptionId is { } receptionId)
+        {
+            var reception = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
+                .Where(r => r.Id == receptionId && r.WeddingId == weddingId)
+                .Select(r => new { r.Type, r.VenueName, r.Timezone })
+                .SingleOrDefaultAsync(ct);
+            receptionLabel = reception is null ? null : reception.Type switch
+            {
+                InviteMe.Domain.Weddings.WeddingReceptionType.GROOM => "Nhà trai",
+                InviteMe.Domain.Weddings.WeddingReceptionType.BRIDE => "Nhà gái",
+                InviteMe.Domain.Weddings.WeddingReceptionType.JOINT => "Tiệc chung",
+                _ => reception.Type.ToString()
+            };
+            if (!string.IsNullOrWhiteSpace(reception?.VenueName))
+                receptionLabel = $"{receptionLabel} — {reception.VenueName}";
+            timezone = reception?.Timezone ?? "Asia/Ho_Chi_Minh";
+        }
+        else
+        {
+            timezone = await db.WeddingSettings.AsNoTracking()
+                .Where(s => s.WeddingId == weddingId)
+                .Select(s => s.Timezone)
+                .SingleOrDefaultAsync(ct) ?? "Asia/Ho_Chi_Minh";
+        }
+
+        var guestRows = await db.Set<PlanningGuest>().AsNoTracking()
+            .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || g.Group.HasValue && scopeIds.Contains(g.Group.Value)))
+            .OrderBy(g => g.RecipientName).ThenBy(g => g.Id)
+            .Select(g => new { g.Id, g.RecipientName, g.Honorific, g.Side, g.Group, g.ExpectedPeople })
+            .ToListAsync(ct);
+
+        var guestIds = guestRows.Select(g => g.Id).ToArray();
+        var rsvps = await db.Set<PlanningRsvp>().AsNoTracking()
+            .Where(r => r.WeddingId == weddingId && guestIds.Contains(r.GuestId))
+            .ToDictionaryAsync(r => r.GuestId, ct);
+
+        var placeAssignments = await (from place in db.Set<PlanningPlace>().AsNoTracking()
+                                      join g in db.Set<PlanningGuest>().AsNoTracking() on place.GuestId equals g.Id
+                                      where g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || g.Group.HasValue && scopeIds.Contains(g.Group.Value))
+                                      join assignment in db.Set<PlanningSeatAssignment>().AsNoTracking() on place.Id equals assignment.PlaceId into assignments
+                                      from assignment in assignments.DefaultIfEmpty()
+                                      join table in db.Set<PlanningTable>().AsNoTracking() on assignment.TableId equals table.Id into tables
+                                      from table in tables.DefaultIfEmpty()
+                                      select new
+                                      {
+                                          place.Id,
+                                          place.GuestId,
+                                          TableName = table == null ? null : table.Name,
+                                          SeatNumber = assignment == null ? (int?)null : assignment.SeatNumber
+                                      }).ToListAsync(ct);
+
+        var seatByPlace = placeAssignments.ToDictionary(x => x.Id, x => (x.TableName, x.SeatNumber));
+        var tablesByGuest = placeAssignments.Where(x => x.TableName != null)
+            .GroupBy(x => x.GuestId)
+            .ToDictionary(x => x.Key, x => (IReadOnlyList<string>)x.Select(t => t.TableName!).Distinct().Order(StringComparer.Ordinal).ToList());
+
+        var checkInRows = await (from c in db.Set<PlanningCheckIn>().AsNoTracking()
+                                 join g in db.Set<PlanningGuest>().AsNoTracking() on c.GuestId equals g.Id
+                                 where c.WeddingId == weddingId && g.WeddingId == weddingId && g.ArchivedAt == null
+                                       && (scopeIds == null || g.Group.HasValue && scopeIds.Contains(g.Group.Value))
+                                 join p in db.Set<PlanningParticipant>().AsNoTracking() on c.ParticipantId equals (Guid?)p.Id into people
+                                 from p in people.DefaultIfEmpty()
+                                 join staff in db.Users.AsNoTracking() on c.CheckedInBy equals staff.Id into staffs
+                                 from staff in staffs.DefaultIfEmpty()
+                                 orderby c.CheckedInAt, c.Id
+                                 select new
+                                 {
+                                     c.GuestId,
+                                     c.PlaceId,
+                                     GuestName = g.Honorific != null && g.Honorific != "" ? g.Honorific + " " + g.RecipientName : g.RecipientName,
+                                     ParticipantName = p == null ? null : p.FullName,
+                                     c.Kind,
+                                     c.CheckInMethod,
+                                     c.CheckedInAt,
+                                     StaffName = staff == null ? null : (string.IsNullOrWhiteSpace(staff.FullName) ? staff.Email : staff.FullName),
+                                     c.OriginalRsvpStatus,
+                                     c.ExceptionReason
+                                 }).ToListAsync(ct);
+
+        var checkInsByGuest = checkInRows.GroupBy(x => x.GuestId).ToDictionary(x => x.Key, x => x.Count());
+        var walkInGuestIds = checkInRows.Where(x => x.Kind == PlanningCheckInKind.WalkIn).Select(x => x.GuestId).ToHashSet();
+
+        var guests = guestRows.Select(g =>
+        {
+            rsvps.TryGetValue(g.Id, out var rsvp);
+            return new CheckInExportGuestRow(
+                g.Id,
+                g.RecipientName,
+                g.Honorific,
+                g.Side,
+                g.Group,
+                g.ExpectedPeople,
+                rsvp?.Status,
+                rsvp?.ConfirmedPartySize ?? 0,
+                checkInsByGuest.GetValueOrDefault(g.Id, 0),
+                tablesByGuest.GetValueOrDefault(g.Id, []),
+                walkInGuestIds.Contains(g.Id) && rsvp is null);
+        }).ToList();
+
+        var checkIns = checkInRows.Select(c =>
+        {
+            seatByPlace.TryGetValue(c.PlaceId, out var seat);
+            return new CheckInExportDetailRow(
+                c.GuestName,
+                c.ParticipantName,
+                c.Kind,
+                c.CheckInMethod,
+                c.CheckedInAt,
+                c.StaffName,
+                seat.TableName,
+                seat.SeatNumber,
+                c.OriginalRsvpStatus,
+                c.ExceptionReason);
+        }).ToList();
+
+        var arrivalQuery = db.Set<ReceptionArrivalRecord>().AsNoTracking()
+            .Where(a => a.WeddingId == weddingId && a.DeletedAt == null && a.Status != ReceptionArrivalRecord.Official);
+        if (scopeIds is not null)
+            arrivalQuery = arrivalQuery.Where(a => a.LinkedGuestId != null && guestIds.Contains(a.LinkedGuestId.Value));
+
+        var arrivals = await (from a in arrivalQuery
+                              join staff in db.Users.AsNoTracking() on a.RecordedBy equals staff.Id into staffs
+                              from staff in staffs.DefaultIfEmpty()
+                              orderby a.ArrivedAt, a.Id
+                              select new CheckInExportArrivalRow(
+                                  a.GuestName,
+                                  a.PeopleCount,
+                                  a.Status,
+                                  a.ArrivedAt,
+                                  staff == null ? null : (string.IsNullOrWhiteSpace(staff.FullName) ? staff.Email : staff.FullName),
+                                  a.Note)).ToListAsync(ct);
+
+        await tx.CommitAsync(ct);
+        return new CheckInExportData(receptionLabel, timezone, guests, checkIns, arrivals);
+    }
+
     public Task<Guid?> FindGuestIdByPlaceAsync(Guid weddingId, Guid placeId, CancellationToken ct) =>
         (from place in db.Set<PlanningPlace>().AsNoTracking()
          join guest in db.Set<PlanningGuest>().AsNoTracking() on place.GuestId equals guest.Id

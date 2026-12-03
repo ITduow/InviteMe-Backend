@@ -177,6 +177,24 @@ public sealed class GiftHostHandler(IGiftStore store, IWeddingPermissionService 
         return new(GiftBook.Csv(GiftBook.Filter(await store.GiftsAsync(weddingId, ct), filter)), $"so-mung-{clock.GetUtcNow():yyyyMMdd-HHmm}.csv");
     }
 
+    public async Task<GiftExportFile> ExportExcelAsync(Guid weddingId, GiftLedgerFilter filter, CancellationToken ct)
+    {
+        await Require(weddingId, WeddingPermission.GIFT_VIEW, ct);
+        await plans.RequireFeatureAsync(weddingId, InviteMe.Application.Features.Billing.PlanFeature.GiftExport, ct);
+        await filterValidation.ValidateAsync(filter, ct);
+        var allGifts = await store.GiftsAsync(weddingId, ct);
+        var filtered = GiftBook.Filter(allGifts, filter);
+        var transactions = await store.AllTransactionsAsync(weddingId, ct);
+        var needsReview = await store.NeedsReviewAsync(weddingId, ct);
+        var accounts = await store.AccountsAsync(weddingId, ct);
+        var timezone = await store.TimezoneAsync(weddingId, ct);
+        var isFiltered = !string.IsNullOrWhiteSpace(filter.Status)
+            || !string.IsNullOrWhiteSpace(filter.Method)
+            || !string.IsNullOrWhiteSpace(filter.Search)
+            || filter.GuestId is not null;
+        return new(GiftExcelExport.Build(allGifts, filtered, transactions, needsReview, accounts.Count, timezone, isFiltered), "SoQuaMung.xlsx");
+    }
+
     /// <summary>
     /// The owner records any gift in the gift book. At the reception desk (a co-host with GIFT_RECORD, or the owner on the desk
     /// screen) only what is handed over is written down: a sealed envelope that the couple counts later, or a present, both

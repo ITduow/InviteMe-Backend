@@ -36,6 +36,10 @@ public interface IGiftStore
     /// <summary>Every gift of the wedding, newest first (a wedding has a few hundred at most).</summary>
     Task<IReadOnlyList<GiftDto>> GiftsAsync(Guid weddingId, CancellationToken ct);
     Task<int> NeedsReviewAsync(Guid weddingId, CancellationToken ct);
+    Task<IReadOnlyList<GiftTransactionDto>> AllTransactionsAsync(Guid weddingId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<GiftTransactionDto>>([]);
+    Task<string> TimezoneAsync(Guid weddingId, CancellationToken ct) =>
+        Task.FromResult("Asia/Ho_Chi_Minh");
     /// <summary>atReception = recorded at the desk. The handler only lets envelopes and presents through there; should a TRANSFER
     /// ever arrive, it stays a claim the couple confirms, never money already received.</summary>
     Task<GiftDto> RecordAsync(Guid weddingId, RecordGift input, Guid actor, string? idempotencyKey, CancellationToken ct, bool atReception = false);
