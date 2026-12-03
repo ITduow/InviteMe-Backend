@@ -475,8 +475,11 @@ public sealed class AccountStore(
         // Bước 3 & 4: Atomic Execution in 1 Database Transaction (D3)
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
 
-        var currentUser = await db.Set<ApplicationUser>().SingleOrDefaultAsync(u => u.Id == user.Id, ct);
-        if (currentUser is null || currentUser.Status != "ACTIVE")
+        // Serialize concurrent deletion requests for the same account.
+        await db.Database.ExecuteSqlInterpolatedAsync(
+            $"SELECT 1 FROM inviteme.users WHERE id = {user.Id} FOR UPDATE", ct);
+        await db.Entry(user).ReloadAsync(ct);
+        if (db.Entry(user).State == EntityState.Detached || user.Status != "ACTIVE")
         {
             throw InvalidLogin();
         }
