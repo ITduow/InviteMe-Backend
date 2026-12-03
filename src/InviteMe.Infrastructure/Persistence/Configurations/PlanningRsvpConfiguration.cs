@@ -17,7 +17,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<Plannin
         {
             t.HasCheckConstraint("ck_planning_rsvps_status", "status IN ('ATTENDING','MAYBE','DECLINED')");
             t.HasCheckConstraint("ck_planning_rsvps_party_size",
-                "(status = 'ATTENDING' AND confirmed_party_size >= 0 AND maybe_party_size = 0) OR " +
+                "(status = 'ATTENDING' AND confirmed_party_size >= 0 AND maybe_party_size >= 0) OR " +
                 "(status = 'MAYBE' AND confirmed_party_size = 0 AND maybe_party_size >= 1) OR " +
                 "(status = 'DECLINED' AND confirmed_party_size = 0 AND maybe_party_size = 0)");
             t.HasCheckConstraint("ck_planning_rsvps_accepted_party_size", "accepted_party_size IS NULL OR accepted_party_size >= 0");
@@ -31,6 +31,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<Plannin
         b.Property(x => x.MaybePartySize).HasColumnName("maybe_party_size");
         b.Property(x => x.AcceptedPartySize).HasColumnName("accepted_party_size");
         b.Property(x => x.Note).HasColumnName("note").HasMaxLength(500);
+        b.Property(x => x.ResponsePayload).HasColumnName("response_payload").HasColumnType("jsonb");
         b.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken();
         b.Property(x => x.SubmittedAt).HasColumnName("submitted_at");
         b.Property(x => x.UpdatedAt).HasColumnName("updated_at");

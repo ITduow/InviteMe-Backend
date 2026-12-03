@@ -99,6 +99,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                                        place.Id, place.ParticipantId,
                                        Attending = participant != null && participant.AttendanceStatus == Attending,
                                        Declined = participant != null && participant.AttendanceStatus == "DECLINED",
+                                       Undecided = participant != null && participant.AttendanceStatus == "PENDING",
                                        AlreadyCheckedIn = db.Set<PlanningCheckIn>().Any(x => x.PlaceId == place.Id)
                                    }).ToListAsync(ct);
         if (currentPlaces.Count != placeIds.Count || requestedIds.Length != placeIds.Count)
@@ -107,7 +108,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         foreach (var place in currentPlaces)
         {
             if (place.AlreadyCheckedIn) continue;
-            var status = RsvpPlaceStatus.Of(answered, place.Attending, place.Declined);
+            var status = RsvpPlaceStatus.Of(answered && !place.Undecided, place.Attending, place.Declined);
             if (status == RsvpPlaceStatus.Unused)
                 throw Rule(rsvp?.Status == PlanningRsvp.Declined ? "RSVP_DECLINED" : "RSVP_PLACE_NOT_ATTENDING",
                     rsvp?.Status == PlanningRsvp.Declined
@@ -211,12 +212,13 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                               RsvpStatus = db.Set<PlanningRsvp>().Where(r => r.GuestId == g.Id).Select(r => r.Status).FirstOrDefault(),
                               Attending = person != null && person.AttendanceStatus == Attending,
                               Declined = person != null && person.AttendanceStatus == "DECLINED",
+                              Undecided = person != null && person.AttendanceStatus == "PENDING",
                               CheckIn = db.Set<PlanningCheckIn>().Where(c => c.PlaceId == place.Id)
                                   .Select(c => new { c.Kind, c.CheckInMethod, c.OriginalRsvpStatus, c.ExceptionReason }).FirstOrDefault(),
                               Assigned = db.Set<PlanningSeatAssignment>().Any(a => a.PlaceId == place.Id)
                           }).ToListAsync(ct);
         return rows.Select(x => new CheckInPlaceStats(x.Side,
-            RsvpPlaceStatus.Of(x.RsvpStatus is not null && x.RsvpStatus != PlanningRsvp.Maybe, x.Attending, x.Declined), x.CheckIn is not null,
+            RsvpPlaceStatus.Of(x.RsvpStatus is not null && x.RsvpStatus != PlanningRsvp.Maybe && !x.Undecided, x.Attending, x.Declined), x.CheckIn is not null,
             x.CheckIn?.Kind == PlanningCheckInKind.WalkIn, x.CheckIn?.Kind, x.CheckIn?.CheckInMethod,
             x.CheckIn?.OriginalRsvpStatus, x.Assigned,
             x.CheckIn?.ExceptionReason is not null)).ToList();

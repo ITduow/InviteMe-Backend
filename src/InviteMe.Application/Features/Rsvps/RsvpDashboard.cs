@@ -16,7 +16,7 @@ public sealed record RsvpDashboardPerson(Guid GuestId, string Role, string Atten
 public sealed record RsvpDashboardGuest(Guid Id, string RecipientName, string Side, InviteMe.Domain.Guests.PlanningGroupKind? Group, string? GroupName,
     string? Phone, string? Email, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, int MaxPeople, bool OverLimit, string? Note,
     DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, bool Locked, bool PendingRequest, IReadOnlyList<RsvpDashboardPerson> People, int RemindersSent = 0, DateTimeOffset? LastRemindedAt = null, string? LastReminderStatus = null);
-public sealed record RsvpDashboardData(Guid WeddingId, int? Capacity, long Occupied, DateTimeOffset? RsvpDeadline, IReadOnlyList<RsvpDashboardGuest> Guests);
+public sealed record RsvpDashboardData(Guid WeddingId, int? Capacity, long Occupied, DateTimeOffset? RsvpDeadline, IReadOnlyList<RsvpDashboardGuest> Guests, long? Allocated = null);
 
 // ---------- API contracts ----------
 
@@ -27,7 +27,7 @@ public sealed record RsvpDashboardFilter(string? Side = null, InviteMe.Domain.Gu
 /// Wedding-wide. Expected = people coming (ATTENDING answers + walk-ins). Nothing is ever refused because of the capacity:
 /// OverCapacity / OverBy only warn the couple. MaybeMayExceed = expected + MAYBE people would be more than the capacity.
 /// </summary>
-public sealed record RsvpCapacityStats(int? Max, long Expected, long? Remaining, bool OverCapacity, long OverBy, bool MaybeMayExceed);
+public sealed record RsvpCapacityStats(int? Max, long Expected, long? Remaining, bool OverCapacity, long OverBy, bool MaybeMayExceed, long? Allocated = null, long? AllocationRemaining = null);
 /// <summary>Invitations by answer: Attending + Maybe + Declined + NotResponded = Invited. ResponseRate = firm answers (Có/Không) / invited, in percent.</summary>
 public sealed record RsvpInvitationStats(int Invited, int Attending, int Maybe, int Declined, int NotResponded, decimal ResponseRate);
 /// <summary>"Cần xử lý": invitations over their threshold that the couple has not marked as seen, and changes sent after the deadline / lock.</summary>
@@ -161,7 +161,8 @@ public static class RsvpDashboardMath
         return new(data.WeddingId, now, data.RsvpDeadline,
             new(data.Capacity, data.Occupied, data.Capacity is { } max ? Math.Max(0, max - data.Occupied) : null,
                 data.Capacity is { } over && data.Occupied > over, data.Capacity is { } by ? Math.Max(0, data.Occupied - by) : 0,
-                data.Capacity is { } cap && data.Occupied + data.Guests.Sum(g => g.MaybePartySize) > cap),
+                data.Capacity is { } cap && data.Occupied + data.Guests.Sum(g => g.MaybePartySize) > cap,
+                data.Allocated, data.Capacity is { } capacity && data.Allocated is { } allocated ? Math.Max(0, capacity - allocated) : null),
             new(invited, attending, maybe, declined, invited - attending - maybe - declined,
                 invited == 0 ? 0 : Math.Round(100m * (attending + declined) / invited, 1)),
             new(guests.Count(RsvpGuestStatus.WaitsForCouple), guests.Count(g => g.OverLimit), guests.Count(g => g.PendingRequest)),

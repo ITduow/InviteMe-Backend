@@ -85,6 +85,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                               place.Id, place.Position, place.ParticipantId, PersonName = person == null ? null : person.FullName,
                               Attending = person != null && person.AttendanceStatus == "ATTENDING",
                               Declined = person != null && person.AttendanceStatus == "DECLINED",
+                              Undecided = person != null && person.AttendanceStatus == "PENDING",
                               Table = table == null ? null : table.Name, SeatNumber = assignment == null ? null : (int?)assignment.SeatNumber,
                               CheckedInAt = checkIn == null ? null : (DateTimeOffset?)checkIn.CheckedInAt,
                               CheckInKind = checkIn == null ? null : checkIn.Kind,
@@ -94,7 +95,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         return rows.Select(x => new ReceptionSeatDto(x.Id, x.Position, x.ParticipantId, x.PersonName,
             x.CheckInKind is PlanningCheckInKind.WalkIn or PlanningCheckInKind.InvitedCompanion
                 ? RsvpPlaceStatus.Used
-                : RsvpPlaceStatus.Of(answered, x.Attending, x.Declined),
+                : RsvpPlaceStatus.Of(answered && !x.Undecided, x.Attending, x.Declined),
             x.Table, x.SeatNumber, x.CheckedInAt, x.CheckInKind, x.CheckInMethod,
             x.CheckInKind == PlanningCheckInKind.WalkIn ? null : x.CheckInRsvpStatus ?? rsvp?.Status ?? "NOT_RESPONDED")).ToList();
     }

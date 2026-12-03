@@ -20,6 +20,8 @@ public sealed class PlanningRsvp
     public int MaybePartySize { get; private set; }
     public int? AcceptedPartySize { get; private set; }
     public string? Note { get; private set; }
+    public string? ResponsePayload { get; private set; }
+    public void SetResponse(string? payload) => ResponsePayload = payload;
     public int Version { get; private set; }
     public DateTimeOffset SubmittedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
@@ -31,7 +33,7 @@ public sealed class PlanningRsvp
     {
         var valid = status switch
         {
-            Attending => confirmed >= 0 && maybe == 0,
+            Attending => confirmed >= 0 && maybe >= 0,
             Maybe => confirmed == 0 && maybe >= 1,
             Declined => confirmed == 0 && maybe == 0,
             _ => false

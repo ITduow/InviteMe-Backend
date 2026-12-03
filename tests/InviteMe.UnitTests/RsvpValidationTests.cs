@@ -37,6 +37,20 @@ public sealed class RsvpValidationTests
     }
 
     [Fact]
+    public void DetailedResponsesAllowOptionalNamesAndDeriveCountsFromOneList()
+    {
+        var people = new RsvpAttendee[] { new(A, null, "ATTENDING"), new(null, "", "MAYBE"), new(B, "Bình", "DECLINED") };
+        Assert.True(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: people)));
+        Assert.True(Valid(new SubmitRsvp(0, "DECLINED", Attendees: people))); // summary is derived by persistence
+        Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: [])));
+        Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: [people[0], people[0]])));
+        Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: [people[0] with { Decision = "WAITLISTED" }])));
+        Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: [people[0] with { FullName = new string('a', 151) }])));
+        Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: Enumerable.Repeat(new RsvpAttendee(null, null, "ATTENDING"), 51).ToArray())));
+        Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", People: [new(null, "An")], Attendees: people)));
+    }
+
+    [Fact]
     public void OverLimitMessageAndThankYouFollowTheAnswer()
     {
         Assert.Contains("tối đa 3 người", RsvpMessages.OverLimit(3));
@@ -121,7 +135,9 @@ public sealed class RsvpValidationTests
         Assert.Equal((0, 3), (rsvp.ConfirmedPartySize, rsvp.MaybePartySize));
         Assert.Throws<ArgumentException>(() => rsvp.Submit("MAYBE", 1, 3, DateTimeOffset.UtcNow));
         Assert.Throws<ArgumentException>(() => rsvp.Submit("MAYBE", 0, 0, DateTimeOffset.UtcNow));
-        Assert.Throws<ArgumentException>(() => rsvp.Submit("ATTENDING", 1, 1, DateTimeOffset.UtcNow));
+        rsvp.Submit("ATTENDING", 1, 1, DateTimeOffset.UtcNow);
+        Assert.Equal((1, 1), (rsvp.ConfirmedPartySize, rsvp.MaybePartySize));
+        Assert.Throws<ArgumentException>(() => rsvp.Submit("ATTENDING", 1, -1, DateTimeOffset.UtcNow));
         Assert.Throws<ArgumentException>(() => rsvp.Submit("DECLINED", 1, 0, DateTimeOffset.UtcNow));
         Assert.Throws<ArgumentException>(() => rsvp.Submit("PENDING", 0, 0, DateTimeOffset.UtcNow));
     }

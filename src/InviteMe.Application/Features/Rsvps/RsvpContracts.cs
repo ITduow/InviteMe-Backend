@@ -7,14 +7,19 @@ namespace InviteMe.Application.Features.Rsvps;
 /// <summary>
 /// RSVP form body. <c>expectedVersion</c> is the RSVP version last read by the client (0 before the first answer).
 /// <c>decision</c>: ATTENDING (Có), MAYBE (Phân vân) or DECLINED (Không). <c>partySize</c> = how many people come
-/// (or may come, for MAYBE), the recipient included; companions get automatic names ("Khách đi kèm 1 của …").
+/// (or may come, for MAYBE), the recipient included; optional people provide attendee names without changing the invitation recipient.
 /// Invited people are confirmed immediately. Additional requested people wait for host approval;
 /// only approval allocates extra places, subject to reception capacity and wedding quota.
 /// <c>note</c> and <c>dietaryNote</c> are optional: omitted = unchanged, empty string = cleared.
 /// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SubmitRsvp(int ExpectedVersion, string Decision, int? PartySize = null, string? Note = null,
-    string? DietaryNote = null, string? Source = null);
+    string? DietaryNote = null, string? Source = null, IReadOnlyList<RsvpPersonName>? People = null, IReadOnlyList<RsvpAttendee>? Attendees = null);
+
+public sealed record RsvpPersonName(Guid? ParticipantId, string FullName);
+
+/// <summary>One person in the response. Blank names use the existing name or a companion label. IDs belong to this invitation only.</summary>
+public sealed record RsvpAttendee(Guid? ParticipantId, string? FullName, string Decision);
 
 /// <summary>
 /// Where an RSVP answer came from. The guest link always records GUEST_LINK; a host entering an answer on the guest's
@@ -55,7 +60,8 @@ public sealed record RsvpRequestDto(Guid Id, Guid GuestId, string RecipientName,
 public sealed record RsvpDto(Guid GuestId, string RecipientName, int Version, Guid? RsvpId, string Status, int PartySize, int MaxPeople,
     bool OverLimit, string? ThankYouMessage, string? Message, string? Note, string? DietaryNote, IReadOnlyList<RsvpPlaceDto> Places,
     IReadOnlyList<RsvpParticipantDto> Participants, bool Locked, DateTimeOffset? RsvpDeadline, RsvpRequestDto? PendingRequest,
-    DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, Guid? ReceptionId = null);
+    DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, Guid? ReceptionId = null,
+    SubmitRsvp? Response = null, DateTimeOffset? ResponseReceivedAt = null, string? ReceiptNotice = null, int MaybePartySize = 0);
 
 /// <summary>
 /// Store result: the wedding is needed for the realtime notification but never shown to the guest.
@@ -111,12 +117,28 @@ public sealed class SubmitRsvpValidator : AbstractValidator<SubmitRsvp>
         RuleFor(x => x.Decision).Must(x => x is PlanningRsvp.Attending or PlanningRsvp.Maybe or PlanningRsvp.Declined)
             .WithMessage("Decision must be ATTENDING, MAYBE or DECLINED.");
         RuleFor(x => x.PartySize).NotNull().InclusiveBetween(1, PlanningRsvpSettings.MaxPartySize)
-            .When(x => x.Decision is PlanningRsvp.Attending or PlanningRsvp.Maybe)
+            .When(x => x.Attendees is null && x.Decision is PlanningRsvp.Attending or PlanningRsvp.Maybe)
             .WithMessage($"Party size must be between 1 and {PlanningRsvpSettings.MaxPartySize}.");
-        RuleFor(x => x.PartySize).Must(x => x is null or 0).When(x => x.Decision == PlanningRsvp.Declined)
+        RuleFor(x => x.PartySize).Must(x => x is null or 0).When(x => x.Attendees is null && x.Decision == PlanningRsvp.Declined)
             .WithMessage("Declined RSVP must not bring people.");
+        RuleFor(x => x.Attendees).Must(items => items is null ||
+            (items.Count is >= 1 and <= PlanningRsvpSettings.MaxPartySize
+             && items.All(p => p is not null && (p.FullName?.Trim().Length ?? 0) <= 150
+                 && p.Decision is PlanningRsvp.Attending or PlanningRsvp.Maybe or PlanningRsvp.Declined)
+             && items.Where(p => p.ParticipantId is not null).Select(p => p.ParticipantId).Distinct().Count()
+                 == items.Count(p => p.ParticipantId is not null)))
+            .WithMessage("Provide 1–50 people with valid decisions, names up to 150 characters and unique participant IDs.");
+        RuleFor(x => x).Must(x => x.Attendees is null || x.People is null)
+            .WithMessage("Use attendees or legacy people, not both.");
         RuleFor(x => x.Note).MaximumLength(NoteMaxLength);
         RuleFor(x => x.DietaryNote).MaximumLength(DietaryNoteMaxLength);
+        RuleFor(x => x.People).Must((input, people) => people is null ||
+            (input.Decision != PlanningRsvp.Declined && people.Count == input.PartySize
+             && people.Count <= PlanningRsvpSettings.MaxPartySize
+             && people.All(p => p is not null && !string.IsNullOrWhiteSpace(p.FullName) && p.FullName.Trim().Length <= 150)
+             && people.Where(p => p.ParticipantId is not null).Select(p => p.ParticipantId).Distinct().Count()
+                == people.Count(p => p.ParticipantId is not null)))
+            .WithMessage("Provide one name (1–150 characters) for each person, without duplicate participant IDs.");
         RuleFor(x => x.Source).Must(x => x is null || RsvpSource.HostEntered.Contains(x))
             .WithMessage("Source must be PHONE, CHAT, IN_PERSON or OTHER.");
     }
