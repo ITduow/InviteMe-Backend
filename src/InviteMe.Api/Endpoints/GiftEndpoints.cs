@@ -130,6 +130,14 @@ internal static class GiftEndpoints
                 return Results.File(file.Content, "application/octet-stream", file.FileName);
             })
             .WithName("ExportGifts").Produces(StatusCodes.Status200OK, contentType: "application/octet-stream").ProducesProblem(StatusCodes.Status403Forbidden);
+        host.MapGet("/export.xlsx", async (Guid weddingId, GiftHostHandler h, HttpContext http, CancellationToken ct, string? status = null,
+                string? method = null, string? search = null, Guid? guestId = null) =>
+            {
+                var file = await h.ExportExcelAsync(weddingId, new GiftLedgerFilter(status, method, search, guestId), ct);
+                http.Response.Headers.CacheControl = "no-store";
+                return Results.File(file.Content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", file.FileName);
+            })
+            .WithName("ExportGiftsExcel").Produces(StatusCodes.Status200OK, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet").ProducesProblem(StatusCodes.Status403Forbidden);
         host.MapPost("", async (Guid weddingId, RecordGift input, [Microsoft.AspNetCore.Mvc.FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
                 GiftHostHandler h, CancellationToken ct) =>
                 Results.Json(await h.RecordAsync(weddingId, input, idempotencyKey, ct), statusCode: StatusCodes.Status201Created))

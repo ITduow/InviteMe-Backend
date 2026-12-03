@@ -111,6 +111,16 @@ internal static class GuestAccessEndpoints
             .WithName(namePrefix + "GetCheckInSummary")
             .WithSummary("Actual attendance, RSVP snapshot, check-in method, unassigned seats and totals by side. Refetch on GuestCheckedIn.")
             .Produces<CheckInSummaryDto>().ProducesProblem(StatusCodes.Status403Forbidden);
+        group.MapGet("/check-ins/export.xlsx", async (Guid weddingId, ReceptionHandler h, HttpContext http, CancellationToken ct) =>
+            {
+                var file = await h.ExportExcelAsync(weddingId, ct);
+                http.Response.Headers.CacheControl = "no-store";
+                return Results.File(file.Content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", file.FileName);
+            })
+            .WithName(namePrefix + "ExportCheckInsExcel")
+            .WithSummary("Export reception check-in report (.xlsx).")
+            .Produces(StatusCodes.Status200OK, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+            .ProducesProblem(StatusCodes.Status403Forbidden);
     }
 
 }

@@ -451,6 +451,21 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
     // ---------- bank transactions ----------
 
+    public async Task<IReadOnlyList<GiftTransactionDto>> AllTransactionsAsync(Guid weddingId, CancellationToken ct)
+    {
+        await RequireWedding(weddingId, ct);
+        return (await db.Set<PlanningGiftTransaction>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId)
+            .OrderByDescending(x => x.TransactionAt).ThenBy(x => x.Id)
+            .ToListAsync(ct)).Select(Dto).ToList();
+    }
+
+    public async Task<string> TimezoneAsync(Guid weddingId, CancellationToken ct) =>
+        await db.WeddingSettings.AsNoTracking()
+            .Where(x => x.WeddingId == weddingId)
+            .Select(x => x.Timezone)
+            .SingleOrDefaultAsync(ct) ?? "Asia/Ho_Chi_Minh";
+
     public async Task<IReadOnlyList<GiftTransactionDto>> TransactionsAsync(Guid weddingId, string status, CancellationToken ct)
     {
         await RequireWedding(weddingId, ct);

@@ -83,6 +83,8 @@ public interface IReceptionStore
         CheckInAsync(weddingId, guestId, placeIds, actor, ct);
     Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsAsync(Guid weddingId, CancellationToken ct);
     Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope) => PlaceStatsAsync(weddingId, ct);
+    Task<CheckInExportData> ExportDataAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope) =>
+        Task.FromResult(new CheckInExportData(null, "Asia/Ho_Chi_Minh", [], [], []));
     Task<Guid?> FindGuestIdByPlaceAsync(Guid weddingId, Guid placeId, CancellationToken ct) => Task.FromResult<Guid?>(null);
     // Idempotent by key: the same key and body replays the first outcome. Adds ATTENDING people with WALK_IN check-ins.
     Task<WalkInOutcome> AddWalkInAsync(Guid weddingId, Guid key, AddWalkIn input, Guid actor, CancellationToken ct);
@@ -241,6 +243,17 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
             places.Count(p => p.CheckedIn && p.CheckInMethod == InviteMe.Domain.CheckIn.PlanningCheckInMethod.CounterVerified),
             places.Count(p => p.CheckedIn && p.Kind == InviteMe.Domain.CheckIn.PlanningCheckInKind.InvitedCompanion),
             places.Count(p => p.CheckedIn && !p.Assigned));
+    }
+
+    public async Task<CheckInExportFile> ExportExcelAsync(Guid weddingId, CancellationToken ct)
+    {
+        await plans.RequireFeatureAsync(weddingId, InviteMe.Application.Features.Billing.PlanFeature.Checkin, ct);
+        var permission = await permissions.HasPermissionAsync(weddingId, WeddingPermission.CHECKIN_MANAGE, ct)
+            ? WeddingPermission.CHECKIN_MANAGE : WeddingPermission.RSVP_VIEW;
+        var scope = await permissions.RequireScopeAsync(weddingId, permission, ct);
+        var summary = await SummaryAsync(weddingId, ct);
+        var data = await store.ExportDataAsync(weddingId, ct, scope.IsWeddingWide ? null : scope.GroupIds);
+        return new(CheckInExcelExport.Build(summary, data), "DanhSachCheckIn.xlsx");
     }
 
     private Guid Actor() => user.UserId
