@@ -16,6 +16,7 @@ public sealed partial class ReceptionDeletionStore
     private async Task Purge(ReceptionDeletionOperation op, CancellationToken ct)
     {
         var w = op.WeddingId; var r = op.ReceptionId;
+        await Owned<ReceptionArrivalRecord>(w, r).ExecuteDeleteAsync(ct);
         var guests = await Owned<PlanningGuest>(w, r).AsNoTracking().ToListAsync(ct);
         var ids = guests.Select(g => g.Id).ToArray(); var names = guests.ToDictionary(g => g.Id, g => g.RecipientName);
         var participants = await db.Set<PlanningParticipant>().AsNoTracking().Where(p => ids.Contains(p.GuestId)).ToListAsync(ct);

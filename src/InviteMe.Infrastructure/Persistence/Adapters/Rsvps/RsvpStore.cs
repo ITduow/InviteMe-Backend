@@ -17,19 +17,13 @@ namespace InviteMe.Infrastructure.Persistence.Adapters.Rsvps;
 /// RSVP module persistence (Guest03 + Guest04 + Couple06 rules) on Guest Planning v2 data:
 /// party = planning_guests row, people = planning_participants (AttendanceStatus = the RSVP answer read by the guest list
 /// and seating), reserved places = planning_places. Place usage (PENDING / USED / UNUSED, "RSVP DOC") is derived, not stored.
-/// Rules (27/10/2026, "đăng ký bao nhiêu tính bấy nhiêu"):
-/// - The guest answers ATTENDING / MAYBE / DECLINED with a number of people; companions get automatic names.
-/// - Every person of an ATTENDING answer is counted. Nothing is refused because of a limit or the wedding capacity.
-/// - Threshold of an invitation = people invited on it (ExpectedPeople) + the wedding plus-one limit. An answer over it is saved
-///   and flagged for the couple, who either enters the number again on the guest's behalf or marks it as seen ("Đã xem").
-/// - MAYBE never takes a place: its number is only shown on the dashboard.
-/// - After the RSVP deadline, or when the couple locked the guest/group, a guest change becomes a request the couple approves.
-/// - Places left empty after an answer become UNUSED (no fake people). Seated places that stop being used keep their seat
-///   and are flagged (SEAT_NEEDS_ATTENTION) for the couple.
-/// Capacity source: weddings.max_capacity, only compared on the dashboard (ATTENDING people + walk-ins).
+/// Invited places are confirmed immediately; extra people are a separate pending change request.
+/// A host approval allocates the extra places after checking reception capacity and wedding quota.
+/// Legacy confirmed/check-in attendance is preserved. MAYBE does not create attending people.
+/// Deadline/explicit locks continue to queue the whole change until a host approves it.
 /// Lock order for every write: wedding row → planning guest row (FOR UPDATE).
 /// </summary>
-public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe.Infrastructure.Notifications.WeddingNotifier notifier) : IRsvpStore
+public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe.Infrastructure.Notifications.WeddingNotifier notifier, InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements) : IRsvpStore
 {
     private static readonly JsonSerializerOptions SnapshotJson = new(JsonSerializerDefaults.Web);
     private const string Primary = "PRIMARY", Companion = "COMPANION", Attending = "ATTENDING", Declined = "DECLINED", Pending = "PENDING";
@@ -99,7 +93,6 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             .Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         var reminders = (await db.Set<PlanningRsvpReminder>().AsNoTracking().Where(x => x.WeddingId == weddingId)
             .Select(x => new { x.GuestId, x.Status, x.SentAt, x.CreatedAt }).ToListAsync(ct)).ToLookup(x => x.GuestId);
-        var plusOneLimit = (await SettingsAsync(weddingId, ct)).PlusOneLimit;
         var deadline = await Deadline(weddingId, ct);
         var lateForAll = deadline <= clock.GetUtcNow();
         var occupied = await Occupied(weddingId, ct, scopedIds);
@@ -110,7 +103,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         return new(weddingId, scopedIds is null ? capacity : null, occupied, deadline, guests.Select(g =>
         {
             var rsvp = rsvps.GetValueOrDefault(g.Id);
-            var threshold = PlanningRsvpSettings.Threshold(g.ExpectedPeople, plusOneLimit);
+            var threshold = g.ExpectedPeople;
             return new RsvpDashboardGuest(g.Id, g.RecipientName, g.Side, g.Group, g.Group?.Vietnamese(), g.Phone, g.Email,
                 rsvp?.Status, rsvp?.ConfirmedPartySize ?? 0, rsvp?.MaybePartySize ?? 0, threshold, rsvp?.OverThreshold(threshold) ?? false,
                 rsvp?.Note, rsvp?.SubmittedAt, rsvp?.UpdatedAt,
@@ -165,7 +158,29 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (actor is null && await LockReason(wedding.Id, guest.Id, now, ct) is { } reason)
             return await Queue(wedding, guest, input, reason, now, ct);
 
-        // 3-4. How many people come ("đăng ký bao nhiêu tính bấy nhiêu"), and who is who.
+        // Preserve already accepted/legacy attendance. Additional people require an explicit host decision.
+        var requested = input.Decision == PlanningRsvp.Attending ? input.PartySize ?? 1 : 0;
+        var reserved = Math.Max(guest.ExpectedPeople, rsvp?.ConfirmedPartySize ?? 0);
+        if (actor is null && requested > reserved)
+        {
+            var saved = await Submit(wedding, guest, null, input with { PartySize = reserved }, mode, null, ct);
+            var queued = await Queue(wedding, guest, input, PlanningRsvpRequest.ExtraPeopleReason, now, ct);
+            return queued with { SeatsNeedAttention = saved.SeatsNeedAttention, OverLimit = true };
+        }
+        var allocationChanged = actor is not null && requested > guest.ExpectedPeople;
+        if (allocationChanged)
+        {
+            var allocated = (await GuestCapacity.Allocations(db, wedding.Id, ct))[guest.Id];
+            var delta = Math.Max(0, requested - allocated);
+            await GuestCapacity.Require(db, wedding.Id, delta, ct);
+            await entitlements.RequireQuotaAsync(wedding.Id, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, delta, ct);
+            guest.ExpectedPeople = requested;
+            guest.Version++;
+            db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "planning_guests", guest.Id, "RSVP_EXTRA_PLACES_ALLOCATED", actor,
+                metadata: JsonSerializer.Serialize(new { expectedPeople = requested, additionalPlaces = delta }, SnapshotJson)));
+        }
+
+        // Only accepted people become ATTENDING participants and receive places.
         var participants = await db.Set<PlanningParticipant>().Where(x => x.GuestId == guest.Id).ToListAsync(ct);
         var places = await db.Set<PlanningPlace>().Where(x => x.GuestId == guest.Id).OrderBy(x => x.Position).ToListAsync(ct);
         var checkedInPlaceIds = await db.Set<InviteMe.Domain.CheckIn.PlanningCheckIn>().AsNoTracking()
@@ -193,7 +208,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var wantedDietary = input.DietaryNote is null ? dietary?.Note : Normalize(input.DietaryNote);
         var notesChanged = wantedNote != rsvp?.Note || wantedDietary != dietary?.Note;
 
-        var attendanceUnchanged = rsvp is not null && plan.NewPeople.Count == 0 && plan.Placements.Count == 0 && rsvp.Status == input.Decision
+        var attendanceUnchanged = !allocationChanged && rsvp is not null && plan.NewPeople.Count == 0 && plan.Placements.Count == 0 && rsvp.Status == input.Decision
             && rsvp.ConfirmedPartySize == confirm && rsvp.MaybePartySize == maybe && participants.All(p => p.AttendanceStatus == plan.Targets[p])
             && (!hostAccepts || rsvp.AcceptedPartySize == confirm);
         if (attendanceUnchanged && !notesChanged)
@@ -258,7 +273,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         return new(wedding.Id, await State(guest, ct), seatsFlagged || grew, OverLimit: overLimit);
     }
 
-    // How many people come (ATTENDING) and how many a MAYBE guest expects. No limit and no capacity check: the couple is only warned.
+    // Accepted attendance, after the allocation/request gate above; MAYBE is tracked separately.
     private static (int Confirm, int Maybe) Headcount(SubmitRsvp input) => input.Decision switch
     {
         PlanningRsvp.Attending => (input.PartySize ?? 1, 0),
@@ -334,7 +349,6 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     private async Task<bool> Settle(Guid guestId, PlanningRsvpRequest? approved, Guid? actor, DateTimeOffset now, CancellationToken ct)
     {
         if (approved is not null) { approved.Resolve(PlanningRsvpRequest.Approved, actor, now); return true; }
-        if (actor is null) return false;
         var pending = await db.Set<PlanningRsvpRequest>().Where(x => x.GuestId == guestId && x.Status == PlanningRsvpRequest.Pending).ToListAsync(ct);
         foreach (var request in pending) request.Resolve(PlanningRsvpRequest.Superseded, actor, now);
         return pending.Count > 0;
@@ -504,7 +518,9 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         return new(guest.Id, guest.RecipientName, rsvp?.Version ?? 0, rsvp?.Id, status,
             status == PlanningRsvp.Maybe ? rsvp!.MaybePartySize : rsvp?.ConfirmedPartySize ?? 0, threshold, over,
             rsvp is null ? null : RsvpMessages.ThankYou(status, deadline),
-            pending is not null ? RsvpMessages.Locked : over ? RsvpMessages.OverLimit(threshold) : null, rsvp?.Note, dietary,
+            pending?.Reason == PlanningRsvpRequest.ExtraPeopleReason
+                ? $"Đã xác nhận {rsvp?.ConfirmedPartySize ?? 0} người. Yêu cầu tổng {ReadChange(pending.Payload).PartySize} người đang chờ cô dâu chú rể duyệt thêm; phần phát sinh chưa được xác nhận."
+                : pending is not null ? RsvpMessages.Locked : over ? RsvpMessages.OverLimit(threshold) : null, rsvp?.Note, dietary,
             places.Select(x => new RsvpPlaceDto(x.Id, x.Position, RsvpPlaceStatus.Of(answered,
                 people.Any(p => p.Id == x.ParticipantId && p.AttendanceStatus == Attending),
                 people.Any(p => p.Id == x.ParticipantId && p.AttendanceStatus == Declined)), x.ParticipantId)).ToList(),
@@ -515,8 +531,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     // Threshold of the invitation: people invited on it + the wedding plus-one limit.
     private async Task<int> Threshold(PlanningGuest guest, CancellationToken ct)
     {
-        var plusOneLimit = (await SettingsAsync(guest.WeddingId, ct)).PlusOneLimit;
-        return PlanningRsvpSettings.Threshold(guest.ExpectedPeople, plusOneLimit);
+        await Task.CompletedTask;
+        return guest.ExpectedPeople;
     }
 
     // "Khách đi kèm 2 của Nguyễn Văn An" (planning_participants.full_name is at most 150 characters).

@@ -80,7 +80,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
     public async Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor,
         string? capacityOverrideReason, CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         await LockWedding(db, weddingId, ct);
         _ = await db.Set<PlanningGuest>()
             .FromSqlInterpolated($"SELECT * FROM inviteme.planning_guests WHERE \"Id\"={guestId} AND \"WeddingId\"={weddingId} AND \"ArchivedAt\" IS NULL FOR UPDATE")
@@ -190,7 +190,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         }
         if (inserted.Count > 0) await ReceptionPolicyPersistence.Lock(db, weddingId, ct);
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         return inserted;
     }
 
@@ -235,7 +235,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
     public async Task<WalkInOutcome> AddWalkInAsync(Guid weddingId, Guid key, AddWalkIn input, Guid actor, CancellationToken ct)
     {
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("WALK_IN:" + JsonSerializer.Serialize(input))));
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         await LockWedding(db, weddingId, ct);
         var prior = await db.Set<PlanningRequestReceipt>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Key == key, ct);
         if (prior is not null)
@@ -295,6 +295,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var previousExpected = guest?.ExpectedPeople ?? 0;
         // Charge only the people added at the counter (not places that earlier RSVP responses grew beyond ExpectedPeople).
         var nextExpected = Math.Min(500, previousExpected + input.People);
+        await GuestCapacity.Require(db, weddingId, input.People, ct);
         await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, input.People, ct);
         var batch = new PlanningRequestReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
@@ -343,7 +344,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var outcome = new WalkInOutcome(guest.Id, guest.RecipientName, guest.Honorific, placeIds, newGuest, overCapacity);
         batch.ResultJson = JsonSerializer.Serialize(outcome);
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         return outcome;
     }
 

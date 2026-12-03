@@ -45,6 +45,14 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
             throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_DELETING", "Reception is being deleted.");
         if (row.Version != input.ExpectedVersion)
             throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_CONCURRENCY_CONFLICT", "Reception changed. Reload before saving.");
+        var guests = await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true);
+        var receptionGuestIds = await db.Set<InviteMe.Domain.Guests.PlanningGuest>().IgnoreQueryFilters()
+            .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == receptionId)
+            .Select(g => g.Id).ToListAsync(ct);
+        var allocated = receptionGuestIds.Sum(id => guests[id]);
+        if (input.MaxCapacity is { } limit && limit < allocated)
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, "CAPACITY_BELOW_ALLOCATED",
+                $"Không thể giảm sức chứa xuống {limit} vì tiệc hiện có {allocated} suất đã phân bổ. Vui lòng điều chỉnh danh sách khách trước khi giảm sức chứa.");
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
             input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow());
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_UPDATED", actorId));

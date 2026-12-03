@@ -8,8 +8,8 @@ namespace InviteMe.Application.Features.Rsvps;
 /// RSVP form body. <c>expectedVersion</c> is the RSVP version last read by the client (0 before the first answer).
 /// <c>decision</c>: ATTENDING (Có), MAYBE (Phân vân) or DECLINED (Không). <c>partySize</c> = how many people come
 /// (or may come, for MAYBE), the recipient included; companions get automatic names ("Khách đi kèm 1 của …").
-/// Every person of an ATTENDING answer is counted. More people than the invitation's <c>maxPeople</c> is still saved;
-/// the couple only gets a warning to look at it.
+/// Invited people are confirmed immediately. Additional requested people wait for host approval;
+/// only approval allocates extra places, subject to reception capacity and wedding quota.
 /// <c>note</c> and <c>dietaryNote</c> are optional: omitted = unchanged, empty string = cleared.
 /// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -49,7 +49,7 @@ public sealed record RsvpRequestDto(Guid Id, Guid GuestId, string RecipientName,
 /// <summary>
 /// Current RSVP of one invitation (planning guest). Status: PENDING (chưa trả lời, RsvpId null, Version 0), ATTENDING, MAYBE, DECLINED.
 /// PartySize = people coming (ATTENDING) or who may come (MAYBE); 0 otherwise. MaxPeople = the invitation's threshold
-/// (people invited on it + plus-one limit). OverLimit = more people than the threshold and the couple has not marked it as seen.
+/// (allocated invited places). Additional requested people appear in PendingRequest, not in PartySize.
 /// ThankYouMessage = the text the form shows after a saved answer; Message = extra information (over the threshold / locked).
 /// </summary>
 public sealed record RsvpDto(Guid GuestId, string RecipientName, int Version, Guid? RsvpId, string Status, int PartySize, int MaxPeople,
@@ -59,7 +59,7 @@ public sealed record RsvpDto(Guid GuestId, string RecipientName, int Version, Gu
 
 /// <summary>
 /// Store result: the wedding is needed for the realtime notification but never shown to the guest.
-/// Queued = the change was stored as a request for the couple (HTTP 202), not applied. OverLimit = the answer has just gone over
+/// Queued = a change (or only its additional people) waits for the couple (HTTP 202). OverLimit = the answer has just gone over
 /// the invitation's threshold (the couple is told).
 /// </summary>
 public sealed record RsvpWriteResult(Guid WeddingId, RsvpDto Rsvp, bool SeatsNeedAttention = false, bool Queued = false, bool OverLimit = false);

@@ -101,7 +101,7 @@ public sealed class PlanningDietaryNote
 public sealed class PlanningRsvpRequest
 {
     public const string Pending = "PENDING", Approved = "APPROVED", Rejected = "REJECTED", Superseded = "SUPERSEDED";
-    public const string LateReason = "DEADLINE_PASSED", LockedReason = "LOCKED";
+    public const string LateReason = "DEADLINE_PASSED", LockedReason = "LOCKED", ExtraPeopleReason = "EXTRA_PEOPLE";
 
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }

@@ -155,6 +155,7 @@ public static class DependencyInjection
         services.AddSingleton<InviteMe.Application.Features.Seating.Planning.ISeatingDragLeaseService, SeatingDragLeaseService>();
         services.AddScoped<InviteMe.Application.Features.Guests.Access.IGuestAccessStore, GuestAccessStore>();
         services.AddScoped<InviteMe.Application.Features.Guests.Reception.IReceptionStore, ReceptionStore>();
+        services.AddScoped<InviteMe.Application.Features.Guests.Reception.IReceptionArrivalStore, ReceptionArrivalStore>();
         services.AddSingleton<InviteMe.Application.Ports.Invitations.IQrCodeRenderer, InviteMe.Infrastructure.Invitations.QrCodeRenderer>();
         services.AddScoped<InviteMe.Application.Ports.Rsvps.IRsvpStore, InviteMe.Infrastructure.Persistence.Adapters.Rsvps.RsvpStore>();
         services.AddScoped<InviteMe.Infrastructure.Notifications.WeddingNotifier>();

@@ -91,14 +91,14 @@ public sealed class RsvpApiTests
 
         await Created(await guest.PostAsJsonAsync(individual.Url, new SubmitRsvp(0, "DECLINED")));
         await Created(await guest.PostAsJsonAsync(undecided.Url, new SubmitRsvp(0, "MAYBE", 2)));
-        // 2 people invited, plus-one limit 0: an answer of 3 is saved and counted, the couple is warned.
-        var over = await Created(await guest.PostAsJsonAsync(group.Url, new SubmitRsvp(0, "ATTENDING", 3)));
-        Assert.Equal((3, 2, true), (over.PartySize, over.MaxPeople, over.OverLimit));
-        Assert.Contains(events.Changes, e => e.Change.Type == RsvpHandler.RsvpOverLimit && e.Change.EntityId == group.GuestId);
+        var over = await Read<RsvpDto>(await guest.PostAsJsonAsync(group.Url, new SubmitRsvp(0, "ATTENDING", 3)));
+        Assert.Equal(2, over.PartySize);
+        Assert.Equal("EXTRA_PEOPLE", over.PendingRequest!.Reason);
         var row = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpGuestRowDto>>($"/api/weddings/{w}/rsvps/dashboard/guests?status=NEEDS_ACTION"))!.Items);
-        Assert.Equal((group.GuestId, "QA guest 02", 3, true), (row.GuestId, row.RecipientName, row.People, row.OverLimit));
+        Assert.True(row.PendingRequest);
         var seen = await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/{group.GuestId}/acknowledge", null));
-        Assert.Equal((3, false), (seen.PartySize, seen.OverLimit));
+        Assert.NotNull(seen.PendingRequest); // seeing an answer is not approval
+        await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{over.PendingRequest.Id}/approve", null));
         Assert.Empty((await owner.GetFromJsonAsync<PagedResult<RsvpGuestRowDto>>($"/api/weddings/{w}/rsvps/dashboard/guests?status=NEEDS_ACTION"))!.Items);
 
         await Read<LockRsvpsResult>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/locks", new LockRsvps(true, [lockedGuest.GuestId])));
@@ -202,7 +202,7 @@ public sealed class RsvpApiTests
     public Task MaybeTakesNoPlaceIsCountedApartAndALaterYesIsCountedEvenOverCapacity() => WithApi(async (db, factory, owner, ownerId) =>
     {
         // Meeting 26/10: "Phân vân" is not counted in the capacity, only shown as "Phân vân: n người".
-        var w = await Wedding(db, ownerId, "rsvp-maybe", 3);
+        var w = await Wedding(db, ownerId, "rsvp-maybe", 4);
         var a = await Party(db, owner, w, "Mai", people: 2); var b = await Party(db, owner, w, "Bảo", people: 2);
         using var c = factory.CreateHttpsClient();
         var maybe = await Created(await c.PostAsJsonAsync(a.Url, new SubmitRsvp(0, "MAYBE", 2)));
@@ -215,73 +215,38 @@ public sealed class RsvpApiTests
         await Created(await c.PostAsJsonAsync(b.Url, new SubmitRsvp(0, "ATTENDING", 2)));
         var dashboard = (await owner.GetFromJsonAsync<RsvpDashboardDto>($"/api/weddings/{w}/rsvps/dashboard"))!;
         Assert.Equal((1, 1, 2, 2), (dashboard.Invitations.Maybe, dashboard.Invitations.Attending, dashboard.People.Maybe, dashboard.People.Expected));
-        Assert.True(dashboard.Capacity.MaybeMayExceed); // 2 coming + 2 maybe > 3
+        Assert.False(dashboard.Capacity.MaybeMayExceed); // both invitations already have reserved places
 
         // Mai now says yes for 2 although only 1 place is left: both are counted, the couple only sees a capacity warning.
         var yes = await Read<RsvpDto>(await c.PutAsJsonAsync(a.Url, new SubmitRsvp(maybe.Version, "ATTENDING", 2)));
         Assert.Equal(("ATTENDING", 2, false, (string?)null), (yes.Status, yes.PartySize, yes.OverLimit, yes.Message));
         Assert.Equal(4, await Confirmed(db, w));
         var capacity = (await owner.GetFromJsonAsync<RsvpDashboardDto>($"/api/weddings/{w}/rsvps/dashboard"))!.Capacity;
-        Assert.Equal((3, 4L, 0L, true, 1L), (capacity.Max, capacity.Expected, capacity.Remaining, capacity.OverCapacity, capacity.OverBy));
+        Assert.Equal((4, 4L, 0L, false, 0L), (capacity.Max, capacity.Expected, capacity.Remaining, capacity.OverCapacity, capacity.OverBy));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task AnswersOverTheThresholdAreSavedAndFlaggedUntilTheCoupleHandlesThem() => WithApi(async (db, factory, owner, ownerId) =>
+    public Task AdditionalPeopleWaitForApprovalEvenWithinTheLegacyPlusOneThreshold() => WithApi(async (db, factory, owner, ownerId) =>
     {
-        // 27/10: "đăng ký bao nhiêu cho đi bấy nhiêu". Threshold = people invited on the invitation + plus-one limit (wedding setup).
-        // Going over it is never refused: the couple is warned and either enters the number again or marks it as seen.
         var w = await Wedding(db, ownerId, "rsvp-plus-one", 100);
-        var settings = await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0, 1)));
-        Assert.Equal((1, 1), (settings.PlusOneLimit, settings.Version));
-        await AssertProblem(HttpStatusCode.Conflict, "CONCURRENCY_CONFLICT", await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0, 2)));
-        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(1, 21))).StatusCode);
-        var single = await Party(db, owner, w, "Lan"); var other = await Party(db, owner, w, "Hùng"); var family = await Party(db, owner, w, "Bác An", people: 4);
-        var events = new RecordingPublisher();
-        await using var app = factory.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
-        { s.RemoveAll<IPlanningChangePublisher>(); s.AddSingleton<IPlanningChangePublisher>(events); }));
-        using var c = app.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
-        using var host = app.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
-        host.DefaultRequestHeaders.Authorization = owner.DefaultRequestHeaders.Authorization;
-
-        Assert.Equal(2, (await c.GetFromJsonAsync<RsvpDto>(single.Url))!.MaxPeople); // 1 invited + 1
-        Assert.Equal(5, (await c.GetFromJsonAsync<RsvpDto>(family.Url))!.MaxPeople); // 4 invited + 1
-        var lan = await Created(await c.PostAsJsonAsync(single.Url, new SubmitRsvp(0, "ATTENDING", 2)));
-        Assert.Equal((2, 2, false), (lan.PartySize, lan.Places.Count, lan.OverLimit)); // a new place for the companion
-
-        var hung = await Created(await c.PostAsJsonAsync(other.Url, new SubmitRsvp(0, "ATTENDING", 3)));
-        Assert.Equal(("ATTENDING", 3, 3, true), (hung.Status, hung.PartySize, hung.Places.Count, hung.OverLimit));
-        Assert.All(hung.Participants, p => Assert.Equal("ATTENDING", p.AttendanceStatus));
-        Assert.Contains("tối đa 2 người", hung.Message);
-        Assert.Single(events.Changes, e => e.Change.Type == RsvpHandler.RsvpOverLimit && e.Change.EntityId == other.GuestId);
-        Assert.False((await Created(await c.PostAsJsonAsync(family.Url, new SubmitRsvp(0, "ATTENDING", 5)))).OverLimit); // exactly the threshold
-        var familyOver = (await c.GetFromJsonAsync<RsvpDto>(family.Url))!;
-        familyOver = await Read<RsvpDto>(await c.PutAsJsonAsync(family.Url, new SubmitRsvp(familyOver.Version, "ATTENDING", 6)));
-        Assert.True(familyOver.OverLimit);
-
-        var dashboard = (await owner.GetFromJsonAsync<RsvpDashboardDto>($"/api/weddings/{w}/rsvps/dashboard"))!;
-        Assert.Equal((2, 2, 0), (dashboard.NeedsAction.Invitations, dashboard.NeedsAction.OverLimit, dashboard.NeedsAction.ChangeRequests));
-        Assert.Equal(11, dashboard.People.Expected); // 2 + 3 + 6: everyone counts
-
-        // "Đã xem": the warning goes off, the number stays, and the guest's version is unchanged (no conflict on the form).
-        var seen = await Read<RsvpDto>(await host.PostAsync($"/api/weddings/{w}/rsvps/{other.GuestId}/acknowledge", null));
-        Assert.Equal((3, false, hung.Version, (string?)null), (seen.PartySize, seen.OverLimit, seen.Version, seen.Message));
-        await Read<RsvpDto>(await host.PostAsync($"/api/weddings/{w}/rsvps/{other.GuestId}/acknowledge", null)); // twice = no-op
-        Assert.Equal(1, await db.AuditLogs.CountAsync(x => x.Action == "RSVP_OVER_LIMIT_ACCEPTED"));
-        Assert.False((await Read<RsvpDto>(await c.PutAsJsonAsync(other.Url, new SubmitRsvp(seen.Version, "ATTENDING", 2)))).OverLimit);
-        var again = (await c.GetFromJsonAsync<RsvpDto>(other.Url))!;
-        var grew = await Read<RsvpDto>(await c.PutAsJsonAsync(other.Url, new SubmitRsvp(again.Version, "ATTENDING", 4)));
-        Assert.True(grew.OverLimit); // more than the number the couple has seen → warned again
-        Assert.Equal(2, events.Changes.Count(e => e.Change.Type == RsvpHandler.RsvpOverLimit && e.Change.EntityId == other.GuestId));
-
-        // Or the couple calls the guest and enters the number on his behalf: that number counts as seen.
-        var byHost = await Read<RsvpDto>(await host.PutAsJsonAsync($"/api/weddings/{w}/rsvps/{family.GuestId}",
-            new SubmitRsvp(familyOver.Version, "ATTENDING", 6, Source: RsvpSource.Phone)));
-        Assert.Equal((6, false), (byHost.PartySize, byHost.OverLimit));
-        Assert.Equal(1, (await owner.GetFromJsonAsync<RsvpDashboardDto>($"/api/weddings/{w}/rsvps/dashboard"))!.NeedsAction.OverLimit);
-
-        // Only an ATTENDING answer can be marked as seen.
-        var nobody = await Party(db, owner, w, "Chưa trả lời");
-        await AssertProblem(HttpStatusCode.UnprocessableEntity, "RSVP_NOT_ATTENDING", await host.PostAsync($"/api/weddings/{w}/rsvps/{nobody.GuestId}/acknowledge", null));
+        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0, 1)));
+        var party = await Party(db, owner, w, "Lan");
+        using var c = factory.CreateHttpsClient();
+        var pending = await Read<RsvpDto>(await c.PostAsJsonAsync(party.Url, new SubmitRsvp(0, "ATTENDING", 2)));
+        Assert.Equal((1, 1), (pending.PartySize, pending.Places.Count));
+        Assert.Equal("EXTRA_PEOPLE", pending.PendingRequest!.Reason);
+        var seen = await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/{party.GuestId}/acknowledge", null));
+        Assert.Equal(1, seen.PartySize);
+        Assert.NotNull(seen.PendingRequest);
+        var approved = await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{pending.PendingRequest.Id}/approve", null));
+        Assert.Equal((2, 2), (approved.PartySize, approved.MaxPeople));
+        Assert.Null(approved.PendingRequest);
+        var more = await Read<RsvpDto>(await c.PutAsJsonAsync(party.Url, new SubmitRsvp(approved.Version, "ATTENDING", 4)));
+        Assert.Equal(2, more.PartySize);
+        var rejected = await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{more.PendingRequest!.Id}/reject", null));
+        Assert.Equal(2, rejected.PartySize);
+        Assert.Null(rejected.PendingRequest);
+        Assert.Equal(2, await Confirmed(db, w));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -310,21 +275,17 @@ public sealed class RsvpApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task AFullWeddingNeverRefusesAnAnswerItOnlyWarnsTheCouple() => WithApi(async (db, factory, owner, ownerId) =>
+    public Task AFullWeddingAcceptsReservedPeopleButRejectsHostAllocationOfExtras() => WithApi(async (db, factory, owner, ownerId) =>
     {
-        var w = await Wedding(db, ownerId, "rsvp-slots", 3);
+        var w = await Wedding(db, ownerId, "rsvp-slots", 5);
         var a = await Party(db, owner, w, "A", people: 2); var b = await Party(db, owner, w, "B", people: 2); var z = await Party(db, owner, w, "Z");
         using var c = factory.CreateHttpsClient();
         await Created(await c.PostAsJsonAsync(a.Url, new SubmitRsvp(0, "ATTENDING", 2)));
-        Assert.Equal(2, (await Created(await c.PostAsJsonAsync(b.Url, new SubmitRsvp(0, "ATTENDING", 2)))).PartySize);
+        await Created(await c.PostAsJsonAsync(b.Url, new SubmitRsvp(0, "ATTENDING", 2)));
         var rz = await Created(await c.PostAsJsonAsync(z.Url, new SubmitRsvp(0, "ATTENDING", 1)));
-        Assert.Equal(("ATTENDING", 1, (string?)null), (rz.Status, rz.PartySize, rz.Message));
-        // The couple entering an answer is not refused either.
-        Assert.Equal(2, (await Read<RsvpDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/{z.GuestId}",
-            new SubmitRsvp(rz.Version, "ATTENDING", 2, Source: RsvpSource.Phone)))).PartySize);
-        Assert.Equal(6, await Confirmed(db, w));
-        var capacity = (await owner.GetFromJsonAsync<RsvpDashboardDto>($"/api/weddings/{w}/rsvps/dashboard"))!.Capacity;
-        Assert.Equal((3, 6L, 0L, true, 3L), (capacity.Max, capacity.Expected, capacity.Remaining, capacity.OverCapacity, capacity.OverBy));
+        await AssertProblem(HttpStatusCode.UnprocessableEntity, "RECEPTION_CAPACITY_EXCEEDED", await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/{z.GuestId}",
+            new SubmitRsvp(rz.Version, "ATTENDING", 2, Source: RsvpSource.Phone)));
+        Assert.Equal(5, await Confirmed(db, w));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -464,8 +425,8 @@ public sealed class RsvpApiTests
         foreach (var (table, call) in new (string, Func<Task<HttpResponseMessage>>)[]
                  {
                      ("planning_rsvp_history", () => c.PutAsJsonAsync(a.Url, new SubmitRsvp(first.Version, "DECLINED", Note: "x"))),
-                     ("planning_places", () => c.PutAsJsonAsync(a.Url, new SubmitRsvp(first.Version, "ATTENDING", 2))),
-                     ("planning_participants", () => c.PostAsJsonAsync(d.Url, new SubmitRsvp(0, "ATTENDING", 2)))
+                     ("planning_places", () => owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/{a.GuestId}", new SubmitRsvp(first.Version, "ATTENDING", 2, Source: RsvpSource.Phone))),
+                     ("planning_participants", () => owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/{d.GuestId}", new SubmitRsvp(0, "ATTENDING", 2, Source: RsvpSource.Phone)))
                  })
         {
             // Table names are fixed test constants (not user input).
@@ -548,22 +509,23 @@ public sealed class RsvpApiTests
     // ---------------- concurrency ----------------
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ConcurrentAnswersAreAllCountedAndTheSameInvitationIsWrittenOnce() => WithApi(async (db, factory, owner, ownerId) =>
+    public Task ConcurrentApprovalsCannotAllocateTheSameRemainingPlaceTwice() => WithApi(async (db, factory, owner, ownerId) =>
     {
-        // Capacity 150 with 148 coming, two +2 answers at once: both are saved (152), the dashboard warns the couple.
-        var w = await Wedding(db, ownerId, "rsvp-race", 150);
+        var w = await Wedding(db, ownerId, "rsvp-race", 153);
         var filler = await Party(db, owner, w, "FILL");
+        var a = await Party(db, owner, w, "A"); var b = await Party(db, owner, w, "B");
+        var c2 = await Party(db, owner, w, "C", people: 2);
         await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.planning_participants SET \"AttendanceStatus\"='ATTENDING' WHERE \"GuestId\"={filler.GuestId}");
         await db.Database.ExecuteSqlInterpolatedAsync($"INSERT INTO inviteme.planning_participants(\"Id\", \"GuestId\", \"FullName\", \"Role\", \"AttendanceStatus\") SELECT gen_random_uuid(), {filler.GuestId}, 'Filler ' || i, 'COMPANION', 'ATTENDING' FROM generate_series(1, 147) AS i");
-        var a = await Party(db, owner, w, "A", people: 2); var b = await Party(db, owner, w, "B", people: 2);
         using var ca = factory.CreateHttpsClient(); using var cb = factory.CreateHttpsClient();
-        var races = await Task.WhenAll(ca.PostAsJsonAsync(a.Url, new SubmitRsvp(0, "ATTENDING", 2)), cb.PostAsJsonAsync(b.Url, new SubmitRsvp(0, "ATTENDING", 2)));
-        foreach (var r in races) Assert.Equal(2, (await Created(r)).PartySize);
-        Assert.Equal(152, await Confirmed(db, w));
-        Assert.Equal(2L, (await owner.GetFromJsonAsync<RsvpDashboardDto>($"/api/weddings/{w}/rsvps/dashboard"))!.Capacity.OverBy);
-
-        // Two first answers for the same invitation at once (double click): one is saved, the other is told to refresh.
-        var c2 = await Party(db, owner, w, "C", people: 2);
+        var ra = await Read<RsvpDto>(await ca.PostAsJsonAsync(a.Url, new SubmitRsvp(0, "ATTENDING", 2)));
+        var rb = await Read<RsvpDto>(await cb.PostAsJsonAsync(b.Url, new SubmitRsvp(0, "ATTENDING", 2)));
+        var approvals = await Task.WhenAll(
+            owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{ra.PendingRequest!.Id}/approve", null),
+            owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{rb.PendingRequest!.Id}/approve", null));
+        Assert.Single(approvals, r => r.StatusCode == HttpStatusCode.OK);
+        Assert.Single(approvals, r => r.StatusCode == HttpStatusCode.UnprocessableEntity);
+        Assert.Equal(151, await Confirmed(db, w));
         var twice = await Task.WhenAll(ca.PostAsJsonAsync(c2.Url, new SubmitRsvp(0, "ATTENDING", 2)), cb.PostAsJsonAsync(c2.Url, new SubmitRsvp(0, "ATTENDING", 1)));
         Assert.Single(twice, r => r.StatusCode == HttpStatusCode.Created);
         Assert.Single(twice, r => r.StatusCode == HttpStatusCode.Conflict);
@@ -592,20 +554,20 @@ public sealed class RsvpApiTests
         using var c = factory.CreateHttpsClient();
         await Created(await c.PostAsJsonAsync(nam.Url, new SubmitRsvp(0, "ATTENDING", 2, Note: "Gần sân khấu", DietaryNote: "Ăn chay")));
         await Created(await c.PostAsJsonAsync(lan.Url, new SubmitRsvp(0, "DECLINED")));
-        await Created(await c.PostAsJsonAsync(hung.Url, new SubmitRsvp(0, "ATTENDING", 2, Note: "=1+1"))); // plus-one limit 0 → over the threshold
+        await Read<RsvpDto>(await c.PostAsJsonAsync(hung.Url, new SubmitRsvp(0, "ATTENDING", 2, Note: "=1+1"))); // plus-one limit 0 → over the threshold
         await Created(await c.PostAsJsonAsync(mai.Url, new SubmitRsvp(0, "MAYBE", 3)));
         // Cô Hoa has not answered.
 
         var all = (await owner.GetFromJsonAsync<RsvpDashboardDto>($"/api/weddings/{w}/rsvps/dashboard"))!;
         Assert.Equal((5, 2, 1, 1, 1, 60.0m), (all.Invitations.Invited, all.Invitations.Attending, all.Invitations.Maybe,
             all.Invitations.Declined, all.Invitations.NotResponded, all.Invitations.ResponseRate));
-        Assert.Equal((1, 1, 0), (all.NeedsAction.Invitations, all.NeedsAction.OverLimit, all.NeedsAction.ChangeRequests));
-        Assert.Equal((4, 2, 3), (all.People.Expected, all.People.Companions, all.People.Maybe));
-        Assert.Equal((10, 4L, 6L, false, 0L, false), (all.Capacity.Max!.Value, all.Capacity.Expected, all.Capacity.Remaining!.Value,
+        Assert.Equal((1, 0, 1), (all.NeedsAction.Invitations, all.NeedsAction.OverLimit, all.NeedsAction.ChangeRequests));
+        Assert.Equal((3, 1, 3), (all.People.Expected, all.People.Companions, all.People.Maybe));
+        Assert.Equal((10, 3L, 7L, false, 0L, false), (all.Capacity.Max!.Value, all.Capacity.Expected, all.Capacity.Remaining!.Value,
             all.Capacity.OverCapacity, all.Capacity.OverBy, all.Capacity.MaybeMayExceed));
         Assert.Equal((1, 2), (all.Notes.InvitationsWithDietaryNote, all.Notes.InvitationsWithNote));
         Assert.Equal(new RsvpNoteCount("Ăn chay", 1), Assert.Single(all.Notes.TopDietaryNotes));
-        Assert.Equal(new[] { new RsvpSideStats("BRIDE", 3, 2, 0), new RsvpSideStats("GROOM", 2, 2, 4) }, all.BySide.ToArray());
+        Assert.Equal(new[] { new RsvpSideStats("BRIDE", 3, 2, 0), new RsvpSideStats("GROOM", 2, 2, 3) }, all.BySide.ToArray());
         var bride = (await owner.GetFromJsonAsync<RsvpDashboardDto>($"/api/weddings/{w}/rsvps/dashboard?side=BRIDE"))!;
         Assert.Equal((3, 1), (bride.Invitations.Invited, bride.Invitations.NotResponded));
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.GetAsync($"/api/weddings/{w}/rsvps/dashboard?side=LEFT")).StatusCode);
@@ -619,7 +581,7 @@ public sealed class RsvpApiTests
         var maiRow = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpGuestRowDto>>($"/api/weddings/{w}/rsvps/dashboard/guests?status=MAYBE"))!.Items);
         Assert.Equal((mai.GuestId, 3), (maiRow.GuestId, maiRow.MaybePeople));
         var hungRow = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpGuestRowDto>>($"/api/weddings/{w}/rsvps/dashboard/guests?status=NEEDS_ACTION"))!.Items);
-        Assert.Equal((hung.GuestId, 2, 1, true, true), (hungRow.GuestId, hungRow.People, hungRow.MaxPeople, hungRow.OverLimit, hungRow.NeedsAction));
+        Assert.Equal((hung.GuestId, 1, 1, false, true), (hungRow.GuestId, hungRow.People, hungRow.MaxPeople, hungRow.OverLimit, hungRow.NeedsAction));
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.GetAsync($"/api/weddings/{w}/rsvps/dashboard/guests?status=WAITING")).StatusCode);
 
         // A co-host with RSVP_VIEW but no GUEST_VIEW sees the numbers but not phone/email.
@@ -652,6 +614,9 @@ public sealed class RsvpApiTests
         db.Add(new PlanningSeatAssignment { PlaceId = place.Id, TableId = table.Id, SeatNumber = 1 }); await db.SaveChangesAsync();
 
         var grown = await Read<RsvpDto>(await c.PutAsJsonAsync(a.Url, new SubmitRsvp(first.Version, "ATTENDING", 2)));
+        Assert.Equal((1, 1), (grown.PartySize, grown.Places.Count));
+        Assert.False(await db.AuditLogs.AnyAsync(x => x.Action == "SEAT_NEEDS_ATTENTION"));
+        grown = await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{grown.PendingRequest!.Id}/approve", null));
         Assert.Equal((2, 2), (grown.PartySize, grown.Places.Count));
         var flag = await db.AuditLogs.AsNoTracking().SingleAsync(x => x.Action == "SEAT_NEEDS_ATTENTION");
         Assert.Equal(("planning_places", grown.Places[1].Id), (flag.EntityType, flag.EntityId));

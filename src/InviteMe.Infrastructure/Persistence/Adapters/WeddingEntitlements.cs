@@ -99,7 +99,7 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
         return quota switch
         {
             // Shared commercial usage includes retained legacy rows and every reception, regardless of request scope.
-            PlanQuota.GuestPlaces => await db.Set<PlanningGuest>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null).SumAsync(x => x.ExpectedPeople, ct),
+            PlanQuota.GuestPlaces => (await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true)).Values.Sum(),
             PlanQuota.MediaImages => await MediaCount(weddingId, ct),
             // Every queued delivery counts, also failed ones: the provider may already have been paid for them.
             PlanQuota.EmailInvites => await DeliveryUsage(weddingId, "EMAIL", ct),

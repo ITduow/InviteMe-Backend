@@ -80,7 +80,7 @@ public sealed class ReceptionGuestRsvpApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ContactsPreviewDeadlineAndRsvpHistoryAreReceptionScopedWithoutNewRsvpLimits() => SchemaV2MigrationTests.InDatabase(async db =>
+    public Task ContactsPreviewDeadlineAndRsvpHistoryAreReceptionScopedWithAdditionalPeopleRequests() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration:
@@ -114,9 +114,10 @@ public sealed class ReceptionGuestRsvpApiTests
         using var anonymous = factory.CreateHttpsClient();
         var queued = await Read<RsvpDto>(await anonymous.PostAsJsonAsync($"/api/rsvp/{tokens[a.Id]}", new SubmitRsvp(0, "ATTENDING", 2)), HttpStatusCode.Accepted);
         Assert.Equal(groom.Id, queued.ReceptionId);
-        var accepted = await Read<RsvpDto>(await anonymous.PostAsJsonAsync($"/api/rsvp/{tokens[b.Id]}", new SubmitRsvp(0, "ATTENDING", 4)), HttpStatusCode.Created);
-        Assert.True(accepted.OverLimit);
-        Assert.Equal(4, accepted.PartySize);
+        var accepted = await Read<RsvpDto>(await anonymous.PostAsJsonAsync($"/api/rsvp/{tokens[b.Id]}", new SubmitRsvp(0, "ATTENDING", 4)), HttpStatusCode.Accepted);
+        Assert.False(accepted.OverLimit);
+        Assert.Equal(2, accepted.PartySize);
+        Assert.Equal("EXTRA_PEOPLE", accepted.PendingRequest!.Reason);
         Assert.Equal(bride.Id, accepted.ReceptionId);
         Assert.Equal(4, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
         Assert.NotNull(queued.PendingRequest);

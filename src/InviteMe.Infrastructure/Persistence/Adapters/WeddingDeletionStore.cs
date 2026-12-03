@@ -113,6 +113,8 @@ public sealed class WeddingDeletionStore(InviteMeDbContext db, TimeProvider cloc
             return;
         }
 
+        await db.Set<InviteMe.Domain.CheckIn.ReceptionArrivalRecord>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
+
         // RSVP history is normally immutable. This transaction-local flag is set only by the owner-confirmed aggregate purge.
         await db.Database.ExecuteSqlRawAsync("SET LOCAL inviteme.allow_wedding_purge = 'on'", ct);
         await db.Set<ThankYouSendJob>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);

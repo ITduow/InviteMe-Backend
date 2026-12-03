@@ -18,6 +18,13 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     IDataProtectionProvider protection)
     : IGuestPlanningStore
 {
+    public async Task<PlanningCapacityDto> CapacityAsync(Guid weddingId, CancellationToken ct)
+    {
+        var allocated = (await GuestCapacity.Allocations(db, weddingId, ct)).Values.Sum();
+        var limit = await GuestCapacity.Limit(db, weddingId, ct);
+        return new(limit - allocated, limit, allocated);
+    }
+
     private sealed record ImportPreviewStamp(Guid WeddingId, string RowsHash, string SnapshotHash, DateTimeOffset ExpiresAt, Guid? ReceptionId = null);
     private IDataProtector PreviewProtector => protection.CreateProtector("InviteMe.GuestImportPreview.v1");
 
@@ -55,11 +62,11 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         int? remaining = plan.Limits.GuestPlaces.HasValue ? Math.Max(0, plan.Limits.GuestPlaces.Value - plan.Usage.GuestPlaces) : null;
         var expires = DateTimeOffset.UtcNow.AddMinutes(15);
         var token = PreviewProtector.Protect(JsonSerializer.Serialize(new ImportPreviewStamp(weddingId,
-            PlanningImportChecks.RowsHash(input), PlanningImportChecks.SnapshotHash(guests, remaining), expires, db.CurrentReceptionId)));
+            PlanningImportChecks.RowsHash(input), PlanningImportChecks.SnapshotHash(guests, remaining) + ":" + await GuestCapacity.Remaining(db, weddingId, ct), expires, db.CurrentReceptionId)));
         var updates = PlanUpdates(input, guests);
         CheckImportContacts(input, guests, updates);
         var result = new PlanningImportPreview(token, expires, PlanningImportChecks.Match(input.Rows!, guests), updates.Errors, remaining,
-            input.Rows!.Sum(x => x!.ExpectedPeople ?? 1), updates.Checks);
+            input.Rows!.Sum(x => x!.ExpectedPeople ?? 1), updates.Checks, await GuestCapacity.Remaining(db, weddingId, ct));
         await tx.CommitAsync(ct);
         return result;
     }
@@ -76,7 +83,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var guests = await ImportSnapshot(weddingId, ct, lockRows: true);
         var plan = await entitlements.GetAsync(weddingId, ct);
         int? remaining = plan.Limits.GuestPlaces.HasValue ? Math.Max(0, plan.Limits.GuestPlaces.Value - plan.Usage.GuestPlaces) : null;
-        if (stamp.SnapshotHash != PlanningImportChecks.SnapshotHash(guests, remaining)) throw Conflict("PREVIEW_STALE");
+        if (stamp.SnapshotHash != PlanningImportChecks.SnapshotHash(guests, remaining) + ":" + await GuestCapacity.Remaining(db, weddingId, ct)) throw Conflict("PREVIEW_STALE");
         var checks = PlanningImportChecks.Match(input.Rows!, guests);
         var rowNumbers = checks.Select(x => x.RowNumber).ToHashSet();
         var decisions = input.Decisions;
@@ -105,6 +112,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         if (groupScope is not null && (groupScope.Count == 0 || !groupScope.Contains(input.Group)))
             throw Missing("GROUP_NOT_FOUND");
         await RequireUniqueContacts(weddingId, input.Phone, input.Email, null, ct);
+        await GuestCapacity.Require(db, weddingId, input.ExpectedPeople, ct);
         await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, input.ExpectedPeople, ct);
 
         var possibleDuplicate = await HasPossibleDuplicateAsync(weddingId, input.RecipientName, input.Phone,
@@ -222,7 +230,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         if (guest.Version != expectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
 
         await RequireUniqueContacts(weddingId, guest.Phone, guest.Email, guestId, ct);
-        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, guest.ExpectedPeople, ct);
+        var restoredAllocation = (await GuestCapacity.Allocations(db, weddingId, ct, includeArchived: true))[guest.Id];
+        await GuestCapacity.Require(db, weddingId, restoredAllocation, ct);
+        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, restoredAllocation, ct);
 
         guest.ArchivedAt = null;
         // Archival revokes the old public link. Restoring creates a fresh token; callers must share the returned link.
@@ -256,6 +266,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         CheckImportContacts(input, guests, updates);
         if (updates.Errors.Count > 0) return new(null, updates.Errors);
         var delta = selected.Sum(x => x!.ExpectedPeople ?? 1) + updates.Plans.Sum(x => x.Plan.After.ExpectedPeople - x.Plan.Before.ExpectedPeople);
+        await GuestCapacity.Require(db, weddingId, delta, ct);
         await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, Math.Max(0, delta), ct);
         var batch = new PlanningRequestReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
