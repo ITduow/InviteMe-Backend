@@ -17,6 +17,7 @@ public sealed class CoHostInvitationConfiguration : IEntityTypeConfiguration<CoH
             t.HasCheckConstraint("ck_cohost_invitations_status", "\"Status\" IN ('PENDING','SENT','ACCEPTED','REVOKED')");
         });
         b.HasKey(x => x.Id);
+        b.Property(x => x.ReceptionGrantsJson).HasColumnName("reception_grants").HasColumnType("jsonb");
         b.Property(x => x.Email).HasMaxLength(256).IsRequired();
         b.Property(x => x.NormalizedEmail).HasMaxLength(256).IsRequired();
         b.Property(x => x.TokenHash).HasMaxLength(64).IsRequired();

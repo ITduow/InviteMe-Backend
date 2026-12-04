@@ -84,7 +84,8 @@ public sealed class RsvpHandler(IRsvpStore store, IWeddingPermissionService perm
 
     public async Task<RsvpSettingsDto> SettingsAsync(Guid weddingId, CancellationToken ct)
     {
-        if (!await permissions.HasPermissionAsync(weddingId, WeddingPermission.RSVP_VIEW, ct))
+        if (!await permissions.HasPermissionAsync(weddingId, WeddingPermission.RSVP_VIEW, ct) &&
+            !await permissions.HasPermissionAsync(weddingId, WeddingPermission.WALK_IN_MANAGE, ct))
             await permissions.RequireWeddingWideAsync(weddingId, WeddingPermission.CHECKIN_MANAGE, ct);
         return await store.SettingsAsync(weddingId, ct);
     }

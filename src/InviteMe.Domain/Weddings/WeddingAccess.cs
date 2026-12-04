@@ -5,8 +5,11 @@ public sealed record WeddingAccess(
     bool IsActiveMember,
     IReadOnlySet<WeddingPermission> Permissions,
     IReadOnlySet<WeddingPermission>? WeddingWidePermissions = null,
-    IReadOnlyDictionary<WeddingPermission, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>>? GroupPermissions = null)
+    IReadOnlyDictionary<WeddingPermission, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>>? GroupPermissions = null,
+    IReadOnlySet<Guid>? ReceptionIds = null)
 {
+    public bool AllowsReception(Guid receptionId) => ReceptionIds is null || ReceptionIds.Contains(receptionId);
+
     public bool IsOwner(Guid userId)
     {
         return userId != Guid.Empty && OwnerId == userId;

@@ -19,7 +19,7 @@ public sealed class CoHostInvitationStore(InviteMeDbContext db, InviteMe.Applica
         .Where(x => x.Id == weddingId).Select(x => x.Title).SingleOrDefaultAsync(ct);
 
     public async Task<Guid> CreateAsync(Guid weddingId, string email, string tokenHash, Guid actorId, DateTimeOffset expiresAt,
-        IReadOnlyList<(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds)> grants, CancellationToken ct)
+        IReadOnlyList<CoHostGrant> grants, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE").SingleOrDefaultAsync(ct)
@@ -41,11 +41,12 @@ public sealed class CoHostInvitationStore(InviteMeDbContext db, InviteMe.Applica
         await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.CoHosts, 1, ct);
         var invitation = new CoHostInvitation { Id = Guid.NewGuid(), WeddingId = weddingId, Email = email.Trim(), NormalizedEmail = normalized,
             TokenHash = tokenHash, InvitedBy = actorId, ExpiresAt = expiresAt, Status = "PENDING" };
+        invitation.ReceptionGrantsJson = await CoHostReceptionGrants.ValidateAndSerializeAsync(db, weddingId, grants, ct);
         db.Add(invitation);
         var permissionCodes = grants.Select(x => x.Permission.ToString()).Distinct().ToArray();
         var permissions = await db.Permissions.Where(x => x.Scope == "WEDDING" && permissionCodes.Contains(x.Code)).ToDictionaryAsync(x => x.Code, ct);
         if (permissions.Count != permissionCodes.Length) throw new ApplicationProblemException(ProblemKind.BusinessRule, "PERMISSION_UNAVAILABLE", "One or more requested permissions are unavailable.");
-        foreach (var grant in grants)
+        foreach (var grant in grants.Where(g => g.ReceptionId is null))
         {
             var permissionId = permissions[grant.Permission.ToString()].Id;
             if (grant.WeddingWide) db.Add(new CoHostInvitationGrant { Id = Guid.NewGuid(), InvitationId = invitation.Id, PermissionId = permissionId, ScopeType = "WEDDING" });
@@ -53,17 +54,16 @@ public sealed class CoHostInvitationStore(InviteMeDbContext db, InviteMe.Applica
                 db.Add(new CoHostInvitationGrant { Id = Guid.NewGuid(), InvitationId = invitation.Id, PermissionId = permissionId, ScopeType = "GUEST_GROUP", Group = group });
         }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "cohost_invitations", invitation.Id, "COHOST_INVITATION_CREATED", actorId,
-            metadata: JsonSerializer.Serialize(new { grants = grants.Select(x => new { permission = x.Permission.ToString(), x.WeddingWide, groupIds = x.GroupIds }) }, Json)));
+            metadata: JsonSerializer.Serialize(new { grants = grants.Select(x => new { permission = x.Permission.ToString(), x.WeddingWide, groupIds = x.GroupIds, x.ReceptionId }) }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return invitation.Id;
     }
 
     public async Task MarkSentAsync(Guid invitationId, CancellationToken ct)
     {
-        var invitation = await db.Set<CoHostInvitation>().SingleOrDefaultAsync(x => x.Id == invitationId && x.Status == "PENDING", ct);
-        if (invitation is null) return;
-        invitation.Status = "SENT"; invitation.SentAt = DateTimeOffset.UtcNow;
-        await db.SaveChangesAsync(ct);
+        await db.Set<CoHostInvitation>().Where(x => x.Id == invitationId && x.Status == "PENDING")
+            .ExecuteUpdateAsync(update => update.SetProperty(x => x.Status, "SENT")
+                .SetProperty(x => x.SentAt, DateTimeOffset.UtcNow), ct);
     }
 
     public async Task<CoHostInvitationDto?> GetForAcceptAsync(string tokenHash, Guid userId, CancellationToken ct)
@@ -81,6 +81,11 @@ public sealed class CoHostInvitationStore(InviteMeDbContext db, InviteMe.Applica
     public async Task AcceptAsync(string tokenHash, Guid userId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var weddingId = await db.Set<CoHostInvitation>().Where(x => x.TokenHash == tokenHash)
+            .Select(x => (Guid?)x.WeddingId).SingleOrDefaultAsync(ct);
+        if (weddingId is null || await db.Weddings.FromSqlInterpolated(
+            $"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE").SingleOrDefaultAsync(ct) is null)
+            throw new ApplicationProblemException(ProblemKind.NotFound, "COHOST_INVITATION_NOT_FOUND", "Invitation is invalid, expired, or not available to this account.");
         var invite = await db.Set<CoHostInvitation>().FromSqlInterpolated($"SELECT * FROM inviteme.cohost_invitations WHERE \"TokenHash\"={tokenHash} FOR UPDATE").SingleOrDefaultAsync(ct);
         var user = await db.Users.SingleOrDefaultAsync(x => x.Id == userId && x.Status == "ACTIVE" && x.EmailConfirmed, ct);
         if (invite is null || user is null || invite.NormalizedEmail != user.NormalizedEmail || invite.ExpiresAt <= DateTimeOffset.UtcNow || invite.Status is not ("PENDING" or "SENT"))
@@ -89,6 +94,8 @@ public sealed class CoHostInvitationStore(InviteMeDbContext db, InviteMe.Applica
         if (member?.Status == "ACTIVE") throw new ApplicationProblemException(ProblemKind.Conflict, "COHOST_ALREADY_ACTIVE", "This account is already an active co-host for this wedding.");
         if (member is null) { member = WeddingMember.Create(invite.WeddingId, userId, "CO_HOST", "ACTIVE"); db.Add(member); }
         else member.Activate();
+        member.ReceptionGrantsJson = await CoHostReceptionGrants.ValidateAndSerializeAsync(db, invite.WeddingId,
+            CoHostReceptionGrants.Read(invite.ReceptionGrantsJson), ct);
         await db.SaveChangesAsync(ct);
         var invitationGrants = await db.Set<CoHostInvitationGrant>().Where(x => x.InvitationId == invite.Id).ToListAsync(ct);
         var oldWedding = await db.WeddingMemberPermissions.Where(x => x.MemberId == member.Id).ToListAsync(ct);
@@ -121,16 +128,30 @@ public sealed class CoHostInvitationStore(InviteMeDbContext db, InviteMe.Applica
     {
         var weddingOwner = await GetWeddingOwnerIdAsync(weddingId, ct);
         if (weddingOwner != actorId) throw new ApplicationProblemException(ProblemKind.Forbidden, "OWNER_ONLY", "Only the wedding owner can manage co-host invitations.");
-        var invite = await db.Set<CoHostInvitation>().SingleOrDefaultAsync(x => x.Id == invitationId && x.WeddingId == weddingId, ct)
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var invite = await db.Set<CoHostInvitation>().FromSqlInterpolated(
+            $"SELECT * FROM inviteme.cohost_invitations WHERE \"Id\"={invitationId} AND \"WeddingId\"={weddingId} FOR UPDATE").SingleOrDefaultAsync(ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "COHOST_INVITATION_NOT_FOUND", "Invitation not found.");
         if (invite.Status is "ACCEPTED" or "REVOKED") return;
         invite.Status = "REVOKED"; invite.RevokedAt = DateTimeOffset.UtcNow;
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "cohost_invitations", invitationId, "COHOST_INVITATION_REVOKED", actorId));
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
     }
 
     private async Task<CoHostInvitationDto> MapAsync(CoHostInvitation invite, string title, CancellationToken ct)
     {
+        if (invite.ReceptionGrantsJson is not null)
+        {
+            var receptionGrants = CoHostReceptionGrants.Read(invite.ReceptionGrantsJson);
+            var ids = receptionGrants.Select(g => g.ReceptionId).OfType<Guid>().Distinct().ToArray();
+            var types = await db.Set<WeddingReception>().Where(r => r.WeddingId == invite.WeddingId && ids.Contains(r.Id))
+                .ToDictionaryAsync(r => r.Id, r => (WeddingReceptionType?)r.Type, ct);
+            var scoped = receptionGrants.Select(g => new CoHostInvitationGrantDto(g.Permission.ToString(), g.WeddingWide,
+                g.GroupIds, g.ReceptionId, types.GetValueOrDefault(g.ReceptionId ?? Guid.Empty))).ToArray();
+            return new(invite.Id, invite.WeddingId, invite.Email, invite.Status, invite.ExpiresAt, title, scoped);
+        }
+
         var rows = await (from grant in db.Set<CoHostInvitationGrant>().AsNoTracking()
             join permission in db.Permissions.AsNoTracking() on grant.PermissionId equals permission.Id
             where grant.InvitationId == invite.Id

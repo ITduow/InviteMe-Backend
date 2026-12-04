@@ -26,6 +26,9 @@ public sealed class WeddingAccessReader(InviteMeDbContext db) : IWeddingAccessRe
             return null;
         }
 
+        if (rows[0].OwnerUserId != userId && rows[0].ReceptionGrantsJson is { } json)
+            return ScopedAccess(rows[0].OwnerUserId, weddingId, json);
+
         var weddingPermissions = rows
             .Where(x => x.PermissionCode is not null && PermissionMap.ContainsKey(x.PermissionCode))
             .Select(x => PermissionMap[x.PermissionCode!])
@@ -41,6 +44,9 @@ public sealed class WeddingAccessReader(InviteMeDbContext db) : IWeddingAccessRe
         var groupPermissions = groupRows.Where(x => PermissionMap.ContainsKey(x.Code))
             .GroupBy(x => PermissionMap[x.Code])
             .ToDictionary(x => x.Key, x => (IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>)x.Select(row => row.Group).ToHashSet());
+
+        IncludeGuestView(weddingPermissions, groupPermissions);
+
         var allPermissions = weddingPermissions.Concat(groupPermissions.Keys).ToHashSet();
 
         return new WeddingAccess(
@@ -49,6 +55,30 @@ public sealed class WeddingAccessReader(InviteMeDbContext db) : IWeddingAccessRe
             allPermissions,
             weddingPermissions,
             groupPermissions);
+    }
+
+    private static void IncludeGuestView(HashSet<WeddingPermission> wide,
+        Dictionary<WeddingPermission, IReadOnlySet<PlanningGroupKind>> groups)
+    {
+        if (wide.Contains(WeddingPermission.GUEST_EDIT))
+            wide.Add(WeddingPermission.GUEST_VIEW);
+        if (groups.TryGetValue(WeddingPermission.GUEST_EDIT, out var editableGroups))
+            groups[WeddingPermission.GUEST_VIEW] = groups
+                .GetValueOrDefault(WeddingPermission.GUEST_VIEW, new HashSet<PlanningGroupKind>())
+                .Concat(editableGroups).ToHashSet();
+    }
+
+    private WeddingAccess ScopedAccess(Guid ownerId, Guid weddingId, string json)
+    {
+        var grants = CoHostReceptionGrants.Read(json);
+        var receptionIds = grants.Select(g => g.ReceptionId).OfType<Guid>().ToHashSet();
+        var current = grants.Where(g => db.ReceptionContext?.WeddingId == weddingId &&
+            g.ReceptionId == db.CurrentReceptionId).ToArray();
+        var wide = current.Where(g => g.WeddingWide).Select(g => g.Permission).ToHashSet();
+        var groups = current.Where(g => !g.WeddingWide).ToDictionary(g => g.Permission,
+            g => (IReadOnlySet<PlanningGroupKind>)g.GroupIds.ToHashSet());
+        IncludeGuestView(wide, groups);
+        return new WeddingAccess(ownerId, true, wide.Concat(groups.Keys).ToHashSet(), wide, groups, receptionIds);
     }
 
     public Task<IReadOnlyDictionary<InviteMe.Domain.Guests.PlanningGroupKind, string>> FindGroupNamesAsync(Guid weddingId, IReadOnlyCollection<InviteMe.Domain.Guests.PlanningGroupKind> groupIds,
@@ -74,11 +104,13 @@ public sealed class WeddingAccessReader(InviteMeDbContext db) : IWeddingAccessRe
                select new WeddingAccessRow(
                    wedding.OwnerUserId,
                    member != null,
-                   permission == null ? null : permission.Code);
+                   permission == null ? null : permission.Code,
+                   member == null ? null : member.ReceptionGrantsJson);
     }
 }
 
 internal sealed record WeddingAccessRow(
     Guid OwnerUserId,
     bool IsActiveMember,
-    string? PermissionCode);
+    string? PermissionCode,
+    string? ReceptionGrantsJson);

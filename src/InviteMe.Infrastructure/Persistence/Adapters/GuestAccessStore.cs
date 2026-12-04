@@ -28,6 +28,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         if (row is null) return null;
         if ((weddingId.HasValue || db.CurrentReceptionId.HasValue) && db.CurrentReceptionId != row.ReceptionId)
         {
+            if (db.ReceptionContext?.IsRestrictedCoHost == true) return null;
             if (weddingId.HasValue)
             {
                 WeddingReceptionType? actualType = null;
