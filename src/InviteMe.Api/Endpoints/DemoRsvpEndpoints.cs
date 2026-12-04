@@ -10,9 +10,8 @@ namespace InviteMe.Api.Endpoints;
 
 internal static class DemoRsvpEndpoints
 {
-    public static IEndpointRouteBuilder MapDemoRsvp(this IEndpointRouteBuilder endpoints, IConfiguration configuration)
+    public static IEndpointRouteBuilder MapDemoRsvp(this IEndpointRouteBuilder endpoints)
     {
-        if (!configuration.GetValue<bool>("DemoRsvp:Enabled")) return endpoints;
         var group = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}/demo-rsvp")
             .RequireAuthorization().WithTags("Demo RSVP").AddEndpointFilter<ReceptionScopeFilter>();
         group.MapPost("", async (Guid weddingId, Guid receptionId, StartDemoRsvp input, DemoRsvpJob job,
@@ -26,7 +25,6 @@ internal static class DemoRsvpEndpoints
             ICurrentUser user, CancellationToken ct) =>
         {
             await RequireOwner(db, user, weddingId, ct);
-            job.RequireEnabled(weddingId);
             return job.Get(weddingId, receptionId);
         }).WithName("GetDemoRsvpJob").Produces<DemoRsvpProgress>().ProducesProblem(403);
         return endpoints;

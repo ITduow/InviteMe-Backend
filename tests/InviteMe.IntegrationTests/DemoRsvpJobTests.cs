@@ -6,22 +6,42 @@ using InviteMe.Domain.Gifts;
 using InviteMe.Domain.Rsvps;
 using InviteMe.Infrastructure.Rsvps;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Options;
 
 namespace InviteMe.IntegrationTests;
 
 public sealed class DemoRsvpJobTests
 {
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task DemoIsAlwaysAvailableButOnlyToTheWeddingOwner() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration:
+            new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true", ["DemoRsvp:Enabled"] = "false" });
+        using var owner = await CoHostPermissionTests.SignIn(factory, "always-demo-owner");
+        using var outsider = await CoHostPermissionTests.SignIn(factory, "always-demo-outsider");
+        foreach (var name in new[] { "always-demo-one", "always-demo-two" })
+        {
+            var wedding = await CoHostPermissionTests.CreateWedding(db, owner, name);
+            var receptionResponse = await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "JOINT" });
+            Assert.Equal(HttpStatusCode.Created, receptionResponse.StatusCode);
+            var reception = (await receptionResponse.Content.ReadFromJsonAsync<ReceptionDto>())!;
+            var path = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}/demo-rsvp";
+            var response = await owner.GetAsync(path);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("NOT_STARTED", (await response.Content.ReadFromJsonAsync<DemoRsvpProgress>())!.Status);
+            Assert.Equal(HttpStatusCode.Forbidden, (await outsider.GetAsync(path)).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await outsider.PostAsJsonAsync(path, new StartDemoRsvp())).StatusCode);
+        }
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task DemoAnswersEveryInvitationAndRerunDoesNotDuplicateCashGifts() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration:
-            new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true", ["DemoRsvp:Enabled"] = "true" });
+            new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "demo-rsvp-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "demo-rsvp");
-        factory.Services.GetRequiredService<IOptions<DemoRsvpOptions>>().Value.AllowedWeddingIds = [wedding.Id];
         var receptionResponse = await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "JOINT" });
         Assert.Equal(HttpStatusCode.Created, receptionResponse.StatusCode);
         var reception = (await receptionResponse.Content.ReadFromJsonAsync<ReceptionDto>())!;

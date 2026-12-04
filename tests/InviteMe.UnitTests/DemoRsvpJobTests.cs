@@ -1,39 +1,32 @@
 using InviteMe.Application.Common.Errors;
 using InviteMe.Infrastructure.Rsvps;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 
 namespace InviteMe.UnitTests;
 
 public sealed class DemoRsvpJobTests
 {
     [Fact]
-    public void ThreeHundredInvitationsHaveExactlyFifteenDeclines()
+    public void ThreeHundredInvitationsSplitFifteenNonAcceptancesBetweenDeclinedAndMaybe()
     {
-        Assert.Equal(15, DemoRsvpJob.DeclinedCount(300));
+        Assert.Equal((8, 7), DemoRsvpJob.NonAttendingCounts(300));
+        Assert.Equal(8, DemoRsvpJob.DeclinedCount(300));
         Assert.Equal(0.02, new StartDemoRsvp().DelaySeconds);
     }
 
     [Fact]
-    public void DemoRequiresExplicitEnableAndWeddingAllowlist()
+    public void DemoProgressIsAvailableForAnyWeddingWithoutConfiguration()
     {
-        var wedding = Guid.NewGuid();
-        var config = new DemoRsvpOptions();
-        using var job = new DemoRsvpJob(null!, Options.Create(config), NullLogger<DemoRsvpJob>.Instance);
-        Assert.Throws<ApplicationProblemException>(() => job.RequireEnabled(wedding));
-        config.Enabled = true;
-        Assert.Throws<ApplicationProblemException>(() => job.RequireEnabled(wedding));
-        config.AllowedWeddingIds = [wedding];
-        job.RequireEnabled(wedding);
-        Assert.Throws<ApplicationProblemException>(() => job.RequireEnabled(Guid.NewGuid()));
+        using var job = new DemoRsvpJob(null!, NullLogger<DemoRsvpJob>.Instance);
+        Assert.Equal("NOT_STARTED", job.Get(Guid.NewGuid(), Guid.NewGuid()).Status);
+        Assert.Equal("NOT_STARTED", job.Get(Guid.NewGuid(), Guid.NewGuid()).Status);
     }
 
     [Fact]
     public async Task InvalidInputIsRejectedBeforeQueueOrDatabaseAccess()
     {
         var wedding = Guid.NewGuid();
-        using var job = new DemoRsvpJob(null!, Options.Create(new DemoRsvpOptions { Enabled = true, AllowedWeddingIds = [wedding] }),
-            NullLogger<DemoRsvpJob>.Instance);
+        using var job = new DemoRsvpJob(null!, NullLogger<DemoRsvpJob>.Instance);
         foreach (var input in new[] { new StartDemoRsvp(-.01), new StartDemoRsvp(double.NaN), new StartDemoRsvp(61), new StartDemoRsvp(DefaultGiftAmount: 1) })
         {
             var error = await Assert.ThrowsAsync<ApplicationProblemException>(() =>

@@ -19,16 +19,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace InviteMe.Infrastructure.Rsvps;
-
-public sealed class DemoRsvpOptions
-{
-    public bool Enabled { get; set; }
-    public Guid[] AllowedWeddingIds { get; set; } = [];
-}
 
 public sealed record StartDemoRsvp(double DelaySeconds = 0.02, bool RecordGifts = true,
     Dictionary<PlanningGroupKind, long>? GiftAmounts = null, long DefaultGiftAmount = 500_000,
@@ -42,8 +35,8 @@ internal sealed record DemoGuest(Guid Id, string Token, string Decision, int Par
     bool SendGift, long Amount, bool AlreadyResponded, bool AlreadyGifted);
 internal sealed record DemoRun(Guid WeddingId, Guid ReceptionId, Guid Actor, StartDemoRsvp Input, DemoGuest[] Guests);
 
-/// <summary>Explicitly enabled demo runner. Queue/progress are process-local; persisted RSVP markers and gift keys allow safe reruns.</summary>
-public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOptions> options,
+/// <summary>Owner-operated demo runner. Queue/progress are process-local; persisted RSVP markers and gift keys allow safe reruns.</summary>
+public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
     ILogger<DemoRsvpJob> logger) : BackgroundService
 {
     public const string Marker = "[DEMO_RSVP_V1]";
@@ -79,19 +72,12 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
 
     public static string GiftKey(Guid receptionId, Guid guestId) => $"demo-rsvp-v1:{receptionId:N}:{guestId:N}";
 
-    public void RequireEnabled(Guid weddingId)
-    {
-        if (!options.Value.Enabled || !options.Value.AllowedWeddingIds.Contains(weddingId))
-            throw Problem("DEMO_NOT_ENABLED", "This wedding is not enabled for demo jobs.", ProblemKind.Forbidden);
-    }
-
     public DemoRsvpProgress Get(Guid weddingId, Guid receptionId) => progress.GetValueOrDefault((weddingId, receptionId))
         ?? new(weddingId, receptionId, "NOT_STARTED", 0, 0, 0, 0);
 
     public async Task<DemoRsvpProgress> StartAsync(Guid weddingId, Guid receptionId, Guid actor, StartDemoRsvp input,
         InviteMeDbContext db, RsvpHandler rsvps, CancellationToken ct)
     {
-        RequireEnabled(weddingId);
         if (!double.IsFinite(input.DelaySeconds) || input.DelaySeconds is < 0 or > 60
             || !double.IsFinite(input.GiftRate) || input.GiftRate is < 0 or > 1
             || input.DefaultGiftAmount is < PlanningGift.MinAmount or > PlanningGift.MaxAmount
@@ -221,7 +207,6 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
                 var rsvpOk = false;
                 try
                 {
-                    RequireEnabled(run.WeddingId);
                     await using var scope = scopes.CreateAsyncScope();
                     scope.ServiceProvider.GetRequiredService<ReceptionExecutionContext>().Bind(run.WeddingId, run.ReceptionId);
                     var db = scope.ServiceProvider.GetRequiredService<InviteMeDbContext>();
