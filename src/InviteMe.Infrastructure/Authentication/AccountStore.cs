@@ -441,7 +441,7 @@ public sealed class AccountStore(
             if (!await users.CheckPasswordAsync(user, input.Password))
             {
                 EnsureSuccess(await users.AccessFailedAsync(user));
-                throw InvalidLogin();
+                throw InvalidCurrentPassword();
             }
         }
         else
