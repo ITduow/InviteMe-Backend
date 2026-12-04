@@ -441,7 +441,8 @@ public sealed class AccountStore(
             if (!await users.CheckPasswordAsync(user, input.Password))
             {
                 EnsureSuccess(await users.AccessFailedAsync(user));
-                throw InvalidLogin();
+                throw new ApplicationProblemException(ProblemKind.BusinessRule,
+                    "REAUTHENTICATION_FAILED", "The confirmation password is incorrect.");
             }
         }
         else
@@ -459,7 +460,8 @@ public sealed class AccountStore(
             var googleLogin = logins.FirstOrDefault(l => l.LoginProvider == "Google");
             if (googleLogin is null || googleLogin.ProviderKey != googlePayload.Subject)
             {
-                throw InvalidLogin();
+                throw new ApplicationProblemException(ProblemKind.BusinessRule,
+                    "REAUTHENTICATION_FAILED", "Use the Google account linked to this account.");
             }
         }
 
