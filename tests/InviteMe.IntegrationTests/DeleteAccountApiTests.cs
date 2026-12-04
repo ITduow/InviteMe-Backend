@@ -90,16 +90,27 @@ public sealed class DeleteAccountApiTests
         });
         Assert.Equal(HttpStatusCode.BadRequest, emptyBodyRes.StatusCode);
 
-        // 2. Wrong password -> 401
+        // A wrong confirmation password is not an expired bearer token.
         var wrongPassRes = await authed.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/auth/account")
         {
             Content = JsonContent.Create(new DeleteAccount(Password: "WrongPassword999!"))
         });
-        Assert.Equal(HttpStatusCode.Unauthorized, wrongPassRes.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, wrongPassRes.StatusCode);
+        using var problem = JsonDocument.Parse(await wrongPassRes.Content.ReadAsStringAsync());
+        Assert.Equal("REAUTHENTICATION_FAILED", problem.RootElement.GetProperty("code").GetString());
 
         // Account still ACTIVE
         var user = await db.Set<ApplicationUser>().SingleAsync(u => u.Email == email);
         Assert.Equal("ACTIVE", user.Status);
+        Assert.Equal(1, user.AccessFailedCount);
+        Assert.Equal(HttpStatusCode.OK, (await authed.GetAsync("/api/auth/me")).StatusCode);
+
+        var invalidGoogle = await authed.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/auth/account")
+        {
+            Content = JsonContent.Create(new DeleteAccount(GoogleIdToken: "invalid-reauth-token"))
+        });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalidGoogle.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await authed.GetAsync("/api/auth/me")).StatusCode);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
