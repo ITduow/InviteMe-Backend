@@ -56,7 +56,7 @@ public sealed class CoHostStore(InviteMeDbContext db) : ICoHostStore
             grantLookup.GetValueOrDefault(m.Member.Id, []),
             m.Member.JoinedAt,
             m.Member.CreatedAt,
-            scopes.GetValueOrDefault(m.Member.Id, [])
+            Scopes(m.Member, scopes.GetValueOrDefault(m.Member.Id, []))
         )).ToList();
     }
 
@@ -89,9 +89,13 @@ public sealed class CoHostStore(InviteMeDbContext db) : ICoHostStore
             permissions,
             item.Member.JoinedAt,
             item.Member.CreatedAt,
-            scopes.GetValueOrDefault(item.Member.Id, [])
+            Scopes(item.Member, scopes.GetValueOrDefault(item.Member.Id, []))
         );
     }
+
+    private static IReadOnlyList<CoHostPermissionScopeDto> Scopes(WeddingMember member, IReadOnlyList<CoHostPermissionScopeDto> legacy) =>
+        member.ReceptionGrantsJson is null ? legacy : CoHostReceptionGrants.Read(member.ReceptionGrantsJson)
+            .Select(g => new CoHostPermissionScopeDto(g.Permission.ToString(), g.WeddingWide, g.GroupIds, g.ReceptionId)).ToArray();
 
     private async Task<Dictionary<Guid, IReadOnlyList<CoHostPermissionScopeDto>>> GroupScopesAsync(IReadOnlyCollection<Guid> memberIds, CancellationToken ct)
     {
@@ -112,7 +116,7 @@ public sealed class CoHostStore(InviteMeDbContext db) : ICoHostStore
     }
 
     public async Task<CoHostDto> UpdateScopesAsync(Guid weddingId, Guid coHostUserId,
-        IReadOnlyList<(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds)> grants, Guid actorId, CancellationToken ct)
+        IReadOnlyList<CoHostGrant> grants, Guid actorId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var member = await FindMemberForUpdateAsync(weddingId, coHostUserId, ct)
@@ -124,13 +128,16 @@ public sealed class CoHostStore(InviteMeDbContext db) : ICoHostStore
         var codes = grants.Select(x => x.Permission.ToString()).Distinct().ToArray();
         var permissionRows = await db.Permissions.Where(x => x.Scope == "WEDDING" && codes.Contains(x.Code)).ToDictionaryAsync(x => x.Code, ct);
         if (permissionRows.Count != codes.Length) throw new ApplicationProblemException(ProblemKind.BusinessRule, "PERMISSION_UNAVAILABLE", "One or more requested permissions are unavailable.");
-        var beforePermissions = await GrantCodesAsync(member.Id, ct);
-        var wantedWeddingIds = grants.Where(x => x.WeddingWide).Select(x => permissionRows[x.Permission.ToString()].Id).ToHashSet();
+        var beforePermissions = member.ReceptionGrantsJson is null ? await GrantCodesAsync(member.Id, ct)
+            : CoHostReceptionGrants.Read(member.ReceptionGrantsJson).Select(g => g.Permission.ToString()).Distinct().Order().ToArray();
+        var receptionGrants = await CoHostReceptionGrants.ValidateAndSerializeAsync(db, weddingId, grants, ct);
+        member.ReceptionGrantsJson = grants.Count == 0 && member.ReceptionGrantsJson is not null ? "[]" : receptionGrants;
+        var wantedWeddingIds = grants.Where(x => x.ReceptionId is null && x.WeddingWide).Select(x => permissionRows[x.Permission.ToString()].Id).ToHashSet();
         var currentWeddingGrants = await db.WeddingMemberPermissions.Where(x => x.MemberId == member.Id).ToListAsync(ct);
         db.WeddingMemberPermissions.RemoveRange(currentWeddingGrants.Where(x => !wantedWeddingIds.Contains(x.PermissionId)));
         var keptWeddingIds = currentWeddingGrants.Select(x => x.PermissionId).ToHashSet();
         db.WeddingMemberGroupPermissions.RemoveRange(await db.WeddingMemberGroupPermissions.Where(x => x.MemberId == member.Id).ToListAsync(ct));
-        foreach (var grant in grants)
+        foreach (var grant in grants.Where(g => g.ReceptionId is null))
         {
             var permissionId = permissionRows[grant.Permission.ToString()].Id;
             if (grant.WeddingWide)
@@ -147,7 +154,7 @@ public sealed class CoHostStore(InviteMeDbContext db) : ICoHostStore
             targetUserId = coHostUserId,
             before = new AuditState(member.Status, beforePermissions),
             after = new AuditState(member.Status, afterPermissions),
-            grants = grants.Select(x => new { permission = x.Permission.ToString(), x.WeddingWide, groupIds = x.GroupIds })
+            grants = grants.Select(x => new { permission = x.Permission.ToString(), x.WeddingWide, groupIds = x.GroupIds, x.ReceptionId })
         }, AuditJson);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_members", member.Id, "COHOST_SCOPES_UPDATED", actorId, metadata: metadata));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
@@ -169,6 +176,7 @@ public sealed class CoHostStore(InviteMeDbContext db) : ICoHostStore
         var normalizedEmail = await db.Users.Where(x => x.Id == coHostUserId).Select(x => x.NormalizedEmail).SingleOrDefaultAsync(ct);
 
         member.Revoke();
+        member.ReceptionGrantsJson = null;
 
         var grants = await db.WeddingMemberPermissions.Where(x => x.MemberId == member.Id).ToListAsync(ct);
         db.WeddingMemberPermissions.RemoveRange(grants);

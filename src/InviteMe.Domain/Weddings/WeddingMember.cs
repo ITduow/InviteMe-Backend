@@ -2,6 +2,7 @@ namespace InviteMe.Domain.Weddings;
 
 public sealed class WeddingMember
 {
+    public string? ReceptionGrantsJson { get; set; }
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
     public Guid UserId { get; private set; }

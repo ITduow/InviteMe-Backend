@@ -18,7 +18,7 @@ public sealed record CoHostDto(
     DateTimeOffset CreatedAt,
     IReadOnlyList<CoHostPermissionScopeDto>? Scopes = null);
 
-public sealed record CoHostPermissionScopeDto(string Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds);
+public sealed record CoHostPermissionScopeDto(string Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds, Guid? ReceptionId = null);
 
 public sealed record UpdateCoHostScopesInput(IReadOnlyList<CoHostPermissionScopeInput> Grants);
 
@@ -39,6 +39,11 @@ internal static class CoHostPermissionCodes
     public static bool IsKnown(string? code) => TryParse(code, out _);
     public static bool IsAssignable(string? code) => TryParse(code, out var permission) && Assignable.Contains(permission);
 
+    public static bool ValidScopes(IReadOnlyList<CoHostPermissionScopeInput> grants) =>
+        grants.All(g => g is not null && g.ReceptionId != Guid.Empty) &&
+        grants.Select(g => g.ReceptionId.HasValue).Distinct().Count() <= 1 &&
+        grants.Select(g => (g.ReceptionId, g.Permission)).Distinct().Count() == grants.Count;
+
     public static bool HasNoDuplicates(IReadOnlyList<string>? codes) =>
         codes is null || codes.Distinct(StringComparer.OrdinalIgnoreCase).Count() == codes.Count;
 }
@@ -48,16 +53,16 @@ public sealed class UpdateCoHostScopesInputValidator : AbstractValidator<UpdateC
     public UpdateCoHostScopesInputValidator()
     {
         RuleFor(x => x.Grants).NotNull();
-        RuleForEach(x => x.Grants).ChildRules(g =>
+        RuleForEach(x => x.Grants).NotNull().ChildRules(g =>
         {
             g.RuleFor(x => x.Permission).Must(CoHostPermissionCodes.IsAssignable);
             g.RuleFor(x => x.GroupIds).NotNull().Must(x => x is not null && x.Distinct().Count() == x.Count && x.All(Enum.IsDefined));
-            g.RuleFor(x => x).Must(x => x.WeddingWide ? x.GroupIds.Count == 0 : x.GroupIds.Count > 0);
+            g.RuleFor(x => x).Must(x => x.GroupIds is not null && (x.WeddingWide ? x.GroupIds.Count == 0 : x.GroupIds.Count > 0));
             g.RuleFor(x => x).Must(x => x.Permission is not (nameof(WeddingPermission.CHECKIN_MANAGE) or nameof(WeddingPermission.GIFT_RECORD) or nameof(WeddingPermission.WALK_IN_MANAGE)) ||
-                                        (x.WeddingWide && x.GroupIds.Count == 0))
+                                        (x.WeddingWide && x.GroupIds is { Count: 0 }))
                 .WithMessage("CHECKIN_MANAGE, WALK_IN_MANAGE and GIFT_RECORD must be granted for the whole wedding, without guest-group scope.");
         });
-        RuleFor(x => x.Grants).Must(x => x is null || x.Select(g => g.Permission).Distinct(StringComparer.OrdinalIgnoreCase).Count() == x.Count);
+        RuleFor(x => x.Grants).Must(x => x is null || CoHostPermissionCodes.ValidScopes(x));
     }
 }
 
@@ -87,7 +92,7 @@ public sealed class CoHostHandler(
         await EnsureOwnerAsync(weddingId, callerId, ct);
         await scopesValidation.ValidateAsync(input, ct);
         return await store.UpdateScopesAsync(weddingId, coHostUserId, input.Grants.Select(x =>
-            (Enum.Parse<WeddingPermission>(x.Permission), x.WeddingWide, x.GroupIds)).ToArray(), callerId, ct);
+            new CoHostGrant(Enum.Parse<WeddingPermission>(x.Permission), x.WeddingWide, x.GroupIds, x.ReceptionId)).ToArray(), callerId, ct);
     }
 
     public async Task RevokeAsync(Guid weddingId, Guid coHostUserId, CancellationToken ct)

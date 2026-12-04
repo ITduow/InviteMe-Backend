@@ -9,9 +9,10 @@ using System.Text;
 
 namespace InviteMe.Application.Features.Weddings.CoHosts;
 
-public sealed record CoHostPermissionScopeInput(string Permission, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds, bool WeddingWide = false);
+public sealed record CoHostPermissionScopeInput(string Permission, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds, bool WeddingWide = false, Guid? ReceptionId = null);
+public sealed record CoHostGrant(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds, Guid? ReceptionId);
 public sealed record CreateCoHostInvitationInput(string Email, IReadOnlyList<CoHostPermissionScopeInput> Grants);
-public sealed record CoHostInvitationGrantDto(string Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds);
+public sealed record CoHostInvitationGrantDto(string Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds, Guid? ReceptionId = null, WeddingReceptionType? ReceptionType = null);
 public sealed record CoHostInvitationDto(Guid Id, Guid WeddingId, string Email, string Status, DateTimeOffset ExpiresAt,
     string WeddingTitle, IReadOnlyList<CoHostInvitationGrantDto> Grants);
 public sealed record CoHostInvitationCreated(Guid Id, string Email, string Status, DateTimeOffset ExpiresAt);
@@ -21,7 +22,7 @@ public interface ICoHostInvitationStore
     Task<Guid?> GetWeddingOwnerIdAsync(Guid weddingId, CancellationToken ct);
     Task<string?> GetWeddingTitleAsync(Guid weddingId, CancellationToken ct);
     Task<Guid> CreateAsync(Guid weddingId, string email, string tokenHash, Guid actorId, DateTimeOffset expiresAt,
-        IReadOnlyList<(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds)> grants, CancellationToken ct);
+        IReadOnlyList<CoHostGrant> grants, CancellationToken ct);
     Task MarkSentAsync(Guid invitationId, CancellationToken ct);
     Task<CoHostInvitationDto?> GetForAcceptAsync(string tokenHash, Guid userId, CancellationToken ct);
     Task AcceptAsync(string tokenHash, Guid userId, CancellationToken ct);
@@ -43,7 +44,7 @@ public sealed class CreateCoHostInvitationValidator : AbstractValidator<CreateCo
     {
         RuleFor(x => x.Email).NotEmpty().EmailAddress().MaximumLength(256);
         RuleFor(x => x.Grants).NotNull().NotEmpty();
-        RuleForEach(x => x.Grants).ChildRules(g =>
+        RuleForEach(x => x.Grants).NotNull().ChildRules(g =>
         {
             g.RuleFor(x => x.Permission).Must(CoHostPermissionCodes.IsAssignable);
             g.RuleFor(x => x.GroupIds).NotNull();
@@ -54,7 +55,7 @@ public sealed class CreateCoHostInvitationValidator : AbstractValidator<CreateCo
                                         (x.WeddingWide && x.GroupIds is { Count: 0 }))
                 .WithMessage("CHECKIN_MANAGE, WALK_IN_MANAGE and GIFT_RECORD must be granted for the whole wedding, without guest-group scope.");
         });
-        RuleFor(x => x.Grants).Must(x => x is null || x.Select(g => g.Permission).Distinct(StringComparer.OrdinalIgnoreCase).Count() == x.Count)
+        RuleFor(x => x.Grants).Must(x => x is null || CoHostPermissionCodes.ValidScopes(x))
             .WithMessage("Permission grants must not be duplicated.");
     }
 }
@@ -69,7 +70,7 @@ public sealed class CoHostInvitationHandler(ICoHostInvitationStore store, ICoHos
         var actor = RequireUser();
         await EnsureOwnerAsync(weddingId, actor, ct);
         await validation.ValidateAsync(input, ct);
-        var grants = input.Grants.Select(x => (Enum.Parse<WeddingPermission>(x.Permission), x.WeddingWide, x.GroupIds)).ToArray();
+        var grants = input.Grants.Select(x => new CoHostGrant(Enum.Parse<WeddingPermission>(x.Permission), x.WeddingWide, x.GroupIds, x.ReceptionId)).ToArray();
         var token = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
         var expires = DateTimeOffset.UtcNow.Add(Lifetime);
         var id = await store.CreateAsync(weddingId, input.Email.Trim(), Hash(token), actor, expires, grants, ct);

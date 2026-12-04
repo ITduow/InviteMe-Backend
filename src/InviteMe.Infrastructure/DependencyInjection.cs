@@ -115,6 +115,12 @@ public static class DependencyInjection
             .ValidateOnStart();
         if (configuration["WeddingMedia:Provider"] == "Local")
             services.AddScoped<InviteMe.Application.Features.Weddings.Setup.IWeddingMediaStorage, LocalWeddingMediaStorage>();
+        else if (configuration.GetValue<bool>("WeddingMedia:UseLocalFallbackOnS3Error"))
+        {
+            services.AddHttpClient<S3WeddingMediaStorage>();
+            services.AddScoped<LocalWeddingMediaStorage>();
+            services.AddScoped<InviteMe.Application.Features.Weddings.Setup.IWeddingMediaStorage, FallbackWeddingMediaStorage>();
+        }
         else
             services.AddHttpClient<InviteMe.Application.Features.Weddings.Setup.IWeddingMediaStorage, S3WeddingMediaStorage>();
         services.AddSingleton(sp => new InviteMe.Application.Features.Weddings.Setup.ImageUploadLimit(Math.Min(
