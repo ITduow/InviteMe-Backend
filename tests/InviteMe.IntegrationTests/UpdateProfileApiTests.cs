@@ -11,14 +11,13 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace InviteMe.IntegrationTests;
 
-public sealed class UpdateProfileApiTests
+public sealed class UpdateProfileApiTests(ApiFactory factory) : IClassFixture<ApiFactory>
 {
     private const string Password = "Test-only-Pass123!";
 
     [Fact]
     public async Task PutMeUpdatesDisplayNamePhoneAndAvatarUrlAndPersistsInMeEndpoint()
     {
-        await using var factory = new ApiFactory();
         using var client = CreateAuthenticatedClient(factory, Guid.NewGuid());
 
         // 1. PUT /api/auth/me trims whitespace and updates displayName, phone, avatarUrl
@@ -49,7 +48,6 @@ public sealed class UpdateProfileApiTests
     [InlineData("   ")]
     public async Task PutMeRejectsEmptyOrWhitespaceDisplayNameWith400(string invalidName)
     {
-        await using var factory = new ApiFactory();
         using var client = CreateAuthenticatedClient(factory, Guid.NewGuid());
 
         var putRes = await client.PutAsJsonAsync("/api/auth/me", new UpdateProfile(invalidName));
@@ -59,7 +57,6 @@ public sealed class UpdateProfileApiTests
     [Fact]
     public async Task PutMeRejectsInvalidLengthsOrInvalidAvatarUrlWith400()
     {
-        await using var factory = new ApiFactory();
         using var client = CreateAuthenticatedClient(factory, Guid.NewGuid());
 
         // 1. DisplayName > 50 chars
@@ -67,8 +64,8 @@ public sealed class UpdateProfileApiTests
         Assert.Equal(HttpStatusCode.BadRequest, tooLongNameRes.StatusCode);
 
         // 2. Phone does not start with 0
-        var tooLongPhoneRes = await client.PutAsJsonAsync("/api/auth/me", new UpdateProfile("Valid Name", "1234567890"));
-        Assert.Equal(HttpStatusCode.BadRequest, tooLongPhoneRes.StatusCode);
+        var phoneWithoutLeadingZeroRes = await client.PutAsJsonAsync("/api/auth/me", new UpdateProfile("Valid Name", "1234567890"));
+        Assert.Equal(HttpStatusCode.BadRequest, phoneWithoutLeadingZeroRes.StatusCode);
 
         // 3. Invalid AvatarUrl (not http/https)
         var invalidAvatarRes = await client.PutAsJsonAsync("/api/auth/me", new UpdateProfile("Valid Name", "0901234567", "not-a-valid-url"));
@@ -78,7 +75,6 @@ public sealed class UpdateProfileApiTests
     [Fact]
     public async Task AnonymousUpdateProfileReturns401()
     {
-        await using var factory = new ApiFactory();
         using var client = factory.CreateHttpsClient();
 
         var putRes = await client.PutAsJsonAsync("/api/auth/me", new UpdateProfile("New Name"));

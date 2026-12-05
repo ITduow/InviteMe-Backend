@@ -183,10 +183,6 @@ public sealed class GoogleLoginValidationTests
     private sealed class FakeCurrentUser : ICurrentUser
     {
         public Guid? UserId => Guid.NewGuid();
-        public string? Email => "user@example.test";
-        public string? Role => "USER";
-        public bool IsAdmin => false;
-        public bool IsAuthenticated => true;
     }
 
     private sealed class FakeEmailSender : IAccountEmailSender

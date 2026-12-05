@@ -24,22 +24,10 @@ public sealed class ThankYouMessageTests
     }
 
     [Fact]
-    public void Message_requires_explicit_paid_amount_and_approval_locks_editing()
-    {
-        var weddingId = Guid.NewGuid(); var guestId = Guid.NewGuid(); var actor = Guid.NewGuid(); var now = DateTimeOffset.UtcNow;
-        Assert.Throws<ArgumentException>(() => ThankYouMessage.Create(weddingId, guestId, actor, "WARM",
-            "Cảm ơn {{GuestName}} vì {{GiftAmount}}!", true, null, "model", false, now));
-        var draft = ThankYouMessage.Create(weddingId, guestId, actor, "WARM", "Cảm ơn {{GuestName}}!", false, null, "model", true, now);
-        draft.Approve(actor, now);
-        Assert.Equal("APPROVED", draft.Status);
-        Assert.Throws<InvalidOperationException>(() => draft.Edit("Cảm ơn {{GuestName}} thêm lần nữa!", false, null, now));
-    }
-
-    [Fact]
     public void Send_job_claim_is_lease_guarded_and_retries_transient_failures()
     {
-        var job = ThankYouSendJob.Create(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "EMAIL",
-            "guest@example.test", "Cảm ơn", DateTimeOffset.UtcNow);
+        var job = ThankYouSendJob.CreateForTemplate(Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), "EMAIL",
+            "guest@example.test", "Cảm ơn", "Cảm ơn bạn", DateTimeOffset.UtcNow);
         var lease = Guid.NewGuid(); var now = DateTimeOffset.UtcNow;
         Assert.True(job.Claim(lease, now, TimeSpan.FromMinutes(1)));
         Assert.False(job.MarkSent(Guid.NewGuid(), null, now));

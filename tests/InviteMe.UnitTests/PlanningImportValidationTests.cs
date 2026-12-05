@@ -74,28 +74,15 @@ public sealed class PlanningImportValidationTests
         var errors = Validate(new([
             new(2, "An", ExpectedPeople: 0, Side: "Nhà gái"),
             new(2, "Hoa", Group: (PlanningGroupKind)99),
-            new(4, "Nam", Group: PlanningGroupKind.FRIENDS), null
+            new(4, "Nam", Group: PlanningGroupKind.FRIENDS),
+            new(5, "Linh", Group: PlanningGroupKind.OTHER), null
         ]));
         Assert.Contains(errors, x => x.Field == "expectedPeople");
         Assert.Contains(errors, x => x.Field == "side");
         Assert.Contains(errors, x => x.Field == "rowNumber");
         Assert.Contains(errors, x => x.Code == "INVALID_GROUP");
         Assert.Contains(errors, x => x.Code == "INVALID_ROW");
-    }
-
-    [Fact]
-    public void NameKeyIgnoresSpacingAndCaseButKeepsAccents()
-    {
-        Assert.Equal(PlanningImportMatching.NameKey("Nguyễn Văn An"), PlanningImportMatching.NameKey("  nguyễn   văn an  "));
-        Assert.NotEqual(PlanningImportMatching.NameKey("Nguyễn Văn An"), PlanningImportMatching.NameKey("Nguyen Van An"));
-    }
-
-    [Fact]
-    public void OtherGroupIsAcceptedAndUnknownEnumIsRejected()
-    {
-        Assert.Empty(Validate(new([new(2, "An", Group: PlanningGroupKind.OTHER)])));
-        Assert.Contains(Validate(new([new(2, "An", Group: (PlanningGroupKind)99)])),
-            x => x.Code == "INVALID_GROUP");
+        Assert.DoesNotContain(errors, x => x.RowNumber == 5);
     }
 
     [Fact]

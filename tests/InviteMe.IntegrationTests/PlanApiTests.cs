@@ -204,9 +204,9 @@ public sealed class PlanApiTests
         var version = (await owner.GetFromJsonAsync<PlanningSeatingDto>($"{planning}/seating-plan"))!.Version;
 
         // FREE: each paid feature answers 403 PLAN_LIMIT_REACHED with the plan to buy.
-        HttpResponseMessage CoHost() => owner.PostAsJsonAsync($"/api/weddings/{w}/co-host-invitations",
-            new CreateCoHostInvitationInput("helper@example.test", [new("GUEST_VIEW", [], true)])).Result;
-        await AssertLimit(CoHost(), "coHosts", 0, 0, 1, Plan.Basic);
+        Task<HttpResponseMessage> CoHost() => owner.PostAsJsonAsync($"/api/weddings/{w}/co-host-invitations",
+            new CreateCoHostInvitationInput("helper@example.test", [new("GUEST_VIEW", [], true)]));
+        await AssertLimit(await CoHost(), "coHosts", 0, 0, 1, Plan.Basic);
         await AssertLimit(await owner.PostAsJsonAsync($"{planning}/check-ins", new CheckInGuests(null, Guid.NewGuid(), [Guid.NewGuid()])), "checkin", null, 0, 1, Plan.Basic);
         await AssertLimit(await owner.PostAsync($"{planning}/seating-plan/publish", null), "publicSeatLookup", null, 0, 1, Plan.Basic);
         await AssertLimit(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/reminders/settings", new SaveRsvpReminderSettings(true)), "reminderRounds", 0, 0, 1, Plan.Basic);
@@ -236,7 +236,7 @@ public sealed class PlanApiTests
 
         // BASIC opens them; quotas still count.
         await UseBasicPlan(db, w);
-        Assert.Equal(HttpStatusCode.Accepted, CoHost().StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await CoHost()).StatusCode);
         Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.CoHosts);
         Assert.Equal(HttpStatusCode.OK, (await owner.PatchAsJsonAsync($"{planning}/seating-plan",
             new ChangePlanningSeating(version, "CREATE_TABLE", Name: "Bàn 6", Capacity: 10))).StatusCode);
@@ -318,7 +318,7 @@ public sealed class PlanApiTests
     public Task FreePlanBlocksAutomaticRsvpRemindersUntilUpgrade() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
-        var sender = new RecordingReminderSender();
+        var sender = new RecordingChannelSender();
         await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         await using var factory = baseFactory.WithWebHostBuilder(builder =>
         {
@@ -517,14 +517,8 @@ public sealed class PlanApiTests
     public Task ConcurrentSeatingTablesMediaAndReminderRoundsHoldPlanLimits() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
-        // Manual reminders require a configured channel; use a recording sender so the race
-        // does not depend on SMTP settings from the developer machine or CI environment.
-        await using var baseFactory = ReceptionFactory(db);
-        await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
-        {
-            services.RemoveAll<IInvitationChannelSender>();
-            services.AddSingleton<IInvitationChannelSender>(new RecordingReminderSender());
-        }));
+        // Manual reminders need an available channel: the test host's e-mail always succeeds (DatabaseApiFactory.Messaging).
+        await using var factory = ReceptionFactory(db);
         using var owner = await SignIn(factory, "lock-race");
         var ownerId = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!.Id;
 
@@ -774,8 +768,6 @@ public sealed class PlanApiTests
     private static string NoonZone()
     {
         var offset = 12 - DateTime.UtcNow.Hour;
-        if (offset > 14) offset -= 24;
-        if (offset < -11) offset += 24;
         return offset == 0 ? "Etc/UTC" : $"Etc/GMT{(offset > 0 ? "-" : "+")}{Math.Abs(offset)}";
     }
 
@@ -800,18 +792,6 @@ public sealed class PlanApiTests
         });
         await db.SaveChangesAsync();
         return guestId;
-    }
-
-    private sealed class RecordingReminderSender : IInvitationChannelSender
-    {
-        public ConcurrentQueue<InvitationOutboundMessage> Messages { get; } = new();
-        public bool IsAvailable(string channel) => true;
-        public string ProviderNameFor(string channel) => channel == "SMS" ? "TEST_SMS" : "SMTP";
-        public Task<InvitationDeliveryReceipt> SendAsync(InvitationOutboundMessage message, CancellationToken ct)
-        {
-            Messages.Enqueue(message);
-            return Task.FromResult(new InvitationDeliveryReceipt(null));
-        }
     }
 
     private sealed class StubAiGenerator : IAiTextGenerator

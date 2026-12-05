@@ -149,10 +149,98 @@ public sealed class ThankYouMessageApiTests
         Assert.Equal(181, await db.ThankYouSendJobs.CountAsync(x => x.BatchId == queued.Id));
     });
 
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task ThankYouEnforcesReceptionEndRulesDeduplicationSmsPreviewGenerateAndRetry() => WithApi(async (db, f) =>
+    {
+        var premium = await db.Plans.SingleAsync(p => p.Code == InviteMe.Domain.Billing.Plan.Premium);
+        db.Add(InviteMe.Domain.Billing.Subscription.ForWedding(f.OwnerId, premium.Id, f.WeddingId, DateTimeOffset.UtcNow));
+        var reception = InviteMe.Domain.Weddings.WeddingReception.Create(f.WeddingId, InviteMe.Domain.Weddings.WeddingReceptionType.GROOM, DateTimeOffset.UtcNow);
+        reception.Configure(DateTimeOffset.UtcNow.AddHours(-2), DateTimeOffset.UtcNow.AddHours(3), "Asia/Ho_Chi_Minh", "Sảnh A", null, null, null, DateTimeOffset.UtcNow);
+        db.Set<InviteMe.Domain.Weddings.WeddingReception>().Add(reception);
+        var duplicateGuest = (await PlanningTestData.Guests(db, f.WeddingId, "PENDING", "Personalized Guest"))[0];
+        duplicateGuest.Email = "guest@example.test";
+        duplicateGuest.Phone = "+84912345678";
+        duplicateGuest.InvitationToken = Convert.ToHexString(global::System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+        await db.SaveChangesAsync();
+
+        var templateRoot = $"/api/weddings/{f.WeddingId}/ai/thank-you-templates";
+        var templates = await Read<IReadOnlyList<ThankYouTemplateDto>>(await f.Owner.PostAsJsonAsync(templateRoot + "/generate-options",
+            new GenerateThankYouTemplateOptions([f.GuestId], VariantCount: 1, Tone: "WARM", IncludeGiftAmount: false)));
+        var template = Assert.Single(templates);
+        await Read<ThankYouTemplateDto>(await f.Owner.PostAsJsonAsync(templateRoot + "/" + template.Id + "/approve",
+            new ApproveThankYouTemplate(template.Version)));
+        var sendRoot = $"/api/weddings/{f.WeddingId}/ai/thank-you-messages";
+
+        async Task<HttpResponseMessage> Send(QueueThankYouTemplateMessages input, string key)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, sendRoot + "/send") { Content = JsonContent.Create(input) };
+            req.Headers.Add("Idempotency-Key", key);
+            return await f.Owner.SendAsync(req);
+        }
+        static async Task AssertProblem(HttpStatusCode status, string code, HttpResponseMessage response)
+        {
+            var body = await response.Content.ReadAsStringAsync();
+            Assert.True(response.StatusCode == status, $"Expected {(int)status} got {(int)response.StatusCode}: {body}");
+            Assert.Equal(code, JsonDocument.Parse(body).RootElement.GetProperty("code").GetString());
+        }
+
+        // Wedding-wide only, active reception not ended, and explicit end confirmation are enforced.
+        await AssertProblem(HttpStatusCode.UnprocessableEntity, "THANK_YOU_WEDDING_WIDE_ONLY",
+            await Send(new(template.Id, [f.GuestId], ["EMAIL"], ReceptionId: reception.Id, ConfirmReceptionsEnded: true), "ty-scope"));
+        await AssertProblem(HttpStatusCode.UnprocessableEntity, "WEDDING_RECEPTIONS_NOT_ENDED",
+            await Send(new(template.Id, [f.GuestId], ["EMAIL"], ConfirmReceptionsEnded: true), "ty-not-ended"));
+
+        reception.Configure(DateTimeOffset.UtcNow.AddHours(-5), DateTimeOffset.UtcNow.AddHours(-1), "Asia/Ho_Chi_Minh", "Sảnh A", null, null, null, DateTimeOffset.UtcNow);
+        await db.SaveChangesAsync();
+        await AssertProblem(HttpStatusCode.UnprocessableEntity, "WEDDING_RECEPTIONS_END_CONFIRMATION_REQUIRED",
+            await Send(new(template.Id, [f.GuestId], ["EMAIL"], ConfirmReceptionsEnded: false), "ty-confirm"));
+
+        // Duplicate recipient detection & profile linking.
+        await AssertProblem(HttpStatusCode.UnprocessableEntity, "THANK_YOU_DUPLICATE_RECIPIENT",
+            await Send(new(template.Id, [f.GuestId, duplicateGuest.Id], ["EMAIL"], ConfirmReceptionsEnded: true), "ty-dup"));
+        await AssertProblem(HttpStatusCode.UnprocessableEntity, "THANK_YOU_RECIPIENT_PROFILES_NOT_DUPLICATES",
+            await f.Owner.PostAsJsonAsync(sendRoot + "/recipients/link-duplicates", new LinkThankYouRecipientGuests([f.GuestId, f.OtherGuestId])));
+        var linked = await Read<JsonElement>(await f.Owner.PostAsJsonAsync(sendRoot + "/recipients/link-duplicates",
+            new LinkThankYouRecipientGuests([f.GuestId, duplicateGuest.Id])));
+        Assert.NotEqual(Guid.Empty, linked.GetProperty("thankYouIdentityId").GetGuid());
+
+        // Sending to one profile blocks queueing the linked duplicate profile; failed jobs can be retried.
+        var queued = await Read<ThankYouBatchQueued>(await Send(
+            new(template.Id, [f.GuestId], ["EMAIL"], ConfirmReceptionsEnded: true), "ty-first-send"));
+        await AssertProblem(HttpStatusCode.UnprocessableEntity, "THANK_YOU_ALREADY_QUEUED",
+            await Send(new(template.Id, [duplicateGuest.Id], ["EMAIL"], ConfirmReceptionsEnded: true), "ty-linked-dup"));
+
+        await using (var scope = f.Factory.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IThankYouMessageStore>();
+            var lease = Guid.NewGuid();
+            var claimed = Assert.Single(await store.ClaimDueAsync(lease, 10, "http://localhost:3000", default));
+            await store.MarkFailedAsync(claimed.JobId, lease, "TEST_TEMP_FAILURE", retry: false, default);
+        }
+        var retried = await Read<JsonElement>(await f.Owner.PostAsync(sendRoot + $"/batches/{queued.Id}/retry", null));
+        Assert.Equal(1, retried.GetProperty("retried").GetInt32());
+        var afterRetry = await Read<ThankYouSendBatchDto>(await f.Owner.GetAsync(sendRoot + "/batches/" + queued.Id));
+        Assert.Equal(1, afterRetry.PendingCount);
+
+        // SMS preview & SMS AI generation.
+        var smsPreview = await Read<IReadOnlyList<ThankYouSmsPreviewItem>>(await f.Owner.PostAsJsonAsync(
+            sendRoot + "/sms/preview", new ThankYouSmsPreviewRequest([f.GuestId, f.OtherGuestId], "Cảm ơn bạn đã chung vui!")));
+        Assert.Equal(2, smsPreview.Count);
+        Assert.All(smsPreview, item =>
+        {
+            Assert.True(item.HasPhone);
+            Assert.InRange(item.Segments, 1, 3);
+            Assert.Contains(item.GuestName, item.Content);
+        });
+        var smsGenerated = await Read<ThankYouSmsGenerated>(await f.Owner.PostAsJsonAsync(
+            sendRoot + "/sms/generate", new GenerateThankYouSmsRequest([f.GuestId])));
+        Assert.False(string.IsNullOrWhiteSpace(smsGenerated.Content));
+    });
+
     private static Task WithApi(Func<InviteMeDbContext, Fixture, Task> test) => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
-        var ai = new TestAi(); var sender = new TestSender();
+        var ai = new TestAi(); var sender = new RecordingChannelSender();
         await using var source = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         await using var factory = source.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
@@ -209,18 +297,12 @@ public sealed class ThankYouMessageApiTests
         {
             Calls++; LastRequest = request;
             if (Fail) throw new InviteMe.Application.Common.Errors.ApplicationProblemException(InviteMe.Application.Common.Errors.ProblemKind.Unavailable, "AI_PROVIDER_UNAVAILABLE", "unavailable");
+            if (request.Purpose == "THANK_YOU_SMS")
+                return Task.FromResult(new AiTextResult("Cảm ơn bạn rất nhiều vì đã đến chung vui cùng chúng mình!", "test-model", 60, 30));
             var includeGift = request.Context?.Contains("includeGiftThanks=true", StringComparison.Ordinal) == true;
             var count = int.Parse(global::System.Text.RegularExpressions.Regex.Match(request.Context ?? "", @"variantCount=(\d+)").Groups[1].Value);
             var options = Enumerable.Range(0, count).Select(i => ThankYouGenerationPolicy.Fallback(request.Tone, includeGift, i));
             return Task.FromResult(new AiTextResult(JsonSerializer.Serialize(new { templates = options }), "test-model", 100, 60));
         }
-    }
-
-    private sealed class TestSender : IInvitationChannelSender
-    {
-        public bool IsAvailable(string channel) => channel is "EMAIL" or "SMS";
-        public string ProviderNameFor(string channel) => channel == "SMS" ? "TEST_SMS" : "SMTP";
-        public Task<InvitationDeliveryReceipt> SendAsync(InvitationOutboundMessage message, CancellationToken ct) =>
-            Task.FromResult(new InvitationDeliveryReceipt("test-delivery"));
     }
 }

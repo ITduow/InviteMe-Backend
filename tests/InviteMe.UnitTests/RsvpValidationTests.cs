@@ -1,5 +1,4 @@
 using InviteMe.Application.Features.Rsvps;
-using InviteMe.Domain.Guests;
 
 namespace InviteMe.UnitTests;
 
@@ -110,17 +109,6 @@ public sealed class RsvpValidationTests
         request.Resolve(InviteMe.Domain.Rsvps.PlanningRsvpRequest.Approved, Guid.NewGuid(), DateTimeOffset.UtcNow);
         Assert.Equal("APPROVED", request.Status);
         Assert.Throws<InvalidOperationException>(() => request.Resolve(InviteMe.Domain.Rsvps.PlanningRsvpRequest.Rejected, null, DateTimeOffset.UtcNow));
-    }
-
-    [Fact]
-    public void RsvpNotesAreTrimmedAndBlankDietaryNoteClears()
-    {
-        var note = GuestNote.ForRsvp(Guid.NewGuid(), "  hi  ");
-        Assert.Equal((GuestNote.RsvpNoteType, "hi", (Guid?)null), (note.NoteType, note.Content, note.ParticipantId));
-        note.Rewrite(" changed "); Assert.Equal("changed", note.Content);
-        var p = GuestParticipant.Create(Guid.NewGuid(), "P", "PRIMARY");
-        p.SetDietaryNote("  Vegan "); Assert.Equal("Vegan", p.DietaryNote);
-        p.SetDietaryNote("   "); Assert.Null(p.DietaryNote);
     }
 
     [Fact]
