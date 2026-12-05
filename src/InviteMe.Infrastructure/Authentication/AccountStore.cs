@@ -559,9 +559,12 @@ public sealed class AccountStore(
         await transaction.CommitAsync(ct);
     }
 
-    private static ValidationException InvalidCurrentPassword()
+    private static ApplicationProblemException InvalidCurrentPassword()
     {
-        return new ValidationException([new ValidationFailure("CurrentPassword", "Current password is incorrect.")]);
+        return new ApplicationProblemException(
+            ProblemKind.BusinessRule,
+            "REAUTHENTICATION_FAILED",
+            "Current password is incorrect.");
     }
 
     private async Task<AccountIdentity> DescribeAsync(ApplicationUser user)
