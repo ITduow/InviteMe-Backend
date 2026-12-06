@@ -313,7 +313,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (input.Attendees is { } detail)
         {
             var ids = detail.Where(p => p.ParticipantId is not null).Select(p => p.ParticipantId!.Value).ToArray();
-            var owned = await db.Set<InvitationSlot>().Where(p => p.GuestId == guest.Id && (ids.Contains(p.Id) || p.LegacyParticipantId != null && ids.Contains(p.LegacyParticipantId.Value))).CountAsync(ct);
+            var owned = await db.Set<InvitationSlot>().Where(p => p.InvitationId == guest.Id && (ids.Contains(p.Id) || p.LegacyParticipantId != null && ids.Contains(p.LegacyParticipantId.Value))).CountAsync(ct);
             if (owned != ids.Length) throw Rule("RSVP_INVALID_PARTICIPANT", "Người tham dự không thuộc lời mời này. Vui lòng tải lại biểu mẫu.");
 
         }
@@ -777,7 +777,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         if (addedPlaces.Count == 0) return false;
         var seated = await (from seat in db.Set<SeatAssignment>() join place in db.Set<InvitationSlot>() on seat.PlaceId equals place.Id
-                            where place.GuestId == guestId select seat.TableId).Distinct().ToListAsync(ct);
+                            where place.InvitationId == guestId select seat.TableId).Distinct().ToListAsync(ct);
         if (seated.Count == 0) return false;
         foreach (var place in addedPlaces)
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "invitation_slots", place.Id, "SEAT_NEEDS_ATTENTION", actor, null,
