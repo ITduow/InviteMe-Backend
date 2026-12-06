@@ -139,8 +139,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
 
     public async Task<InvitationRecipient?> FindRecipientAsync(Guid weddingId, Guid guestId, CancellationToken ct)
     {
-        var guest = await db.Set<PlanningGuest>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null)
-            .Select(x => new InvitationRecipient(x.Id, x.WeddingGuest!.RecipientName, x.WeddingGuest.Email, x.WeddingGuest.Phone, x.InvitationToken)).SingleOrDefaultAsync(ct);
+        var guest = await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null)
+            .Select(x => new InvitationRecipient(x.Id, x.Party!.RecipientName, x.Party.Email, x.Party.Phone, x.InvitationToken)).SingleOrDefaultAsync(ct);
         return guest;
     }
 
@@ -148,10 +148,10 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         IReadOnlyList<Guid> guestIds, CancellationToken ct)
     {
         var ids = guestIds.Distinct().ToArray();
-        return await db.Set<PlanningGuest>().AsNoTracking()
+        return await db.Set<ReceptionInvitation>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && ids.Contains(x.Id))
-            .Select(x => new InvitationRecipient(x.Id, x.WeddingGuest!.RecipientName, x.WeddingGuest.Email, x.WeddingGuest.Phone, x.InvitationToken,
-                "", x.WeddingGuest.Group))
+            .Select(x => new InvitationRecipient(x.Id, x.Party!.RecipientName, x.Party.Email, x.Party.Phone, x.InvitationToken,
+                "", x.Party.Group))
             .ToListAsync(ct);
     }
 
@@ -191,10 +191,10 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             return new(prior.Id, true);
         }
 
-        var guestsQuery = db.Set<PlanningGuest>().Include(x => x.WeddingGuest).AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null);
+        var guestsQuery = db.Set<ReceptionInvitation>().Include(x => x.Party).AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null);
         if (input.Group is { } group)
         {
-            guestsQuery = guestsQuery.Where(x => x.WeddingGuest!.Group == group);
+            guestsQuery = guestsQuery.Where(x => x.Party!.Group == group);
         }
         else
         {
@@ -215,7 +215,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         var weddingContext = await WeddingContextAsync(weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding setup is unavailable.");
 
-        var missing = guests.SelectMany(g => channels.Where(c => c == "EMAIL" ? string.IsNullOrWhiteSpace(g.WeddingGuest!.Email) : string.IsNullOrWhiteSpace(g.WeddingGuest!.Phone))
+        var missing = guests.SelectMany(g => channels.Where(c => c == "EMAIL" ? string.IsNullOrWhiteSpace(g.Party!.Email) : string.IsNullOrWhiteSpace(g.Party!.Phone))
             .Select(c => new { GuestId = g.Id, Channel = c })).ToArray();
         if (missing.Length > 0)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "INVITATION_CONTACT_REQUIRED", "Every selected guest must have contact details for each requested channel.");
@@ -239,7 +239,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             {
                 var channelContent = channel == "EMAIL" ? emailContent : smsContent;
                 var email = channel == "EMAIL"
-                    ? InvitationEmailRenderer.Render(weddingId, weddingContext.CoupleNames, guest.WeddingGuest!.RecipientName, emailContent,
+                    ? InvitationEmailRenderer.Render(weddingId, weddingContext.CoupleNames, guest.Party!.RecipientName, emailContent,
                         weddingContext.EventDateTime, weddingContext.VenueName, weddingContext.VenueAddress, weddingContext.TimeZoneId,
                         weddingContext.CoverImageUrl, publicApiUrl, rsvp, qr, weddingContext.ReceptionName)
                     : null;
@@ -248,7 +248,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                     if (!InvitationMessageTemplate.HasSmsTemplateTokens(channelContent))
                     {
                         var availableCopyUnits = InvitationMessageTemplate.MaxSmsCopyUnitsForRecipient(
-                            guest.WeddingGuest!.RecipientName, weddingContext.CoupleNames, weddingContext.EventDateTime,
+                            guest.Party!.RecipientName, weddingContext.CoupleNames, weddingContext.EventDateTime,
                             weddingContext.TimeZoneId, rsvp, weddingContext.WeddingTitle, weddingContext.ReceptionName,
                             weddingContext.VenueName, weddingContext.VenueAddress);
                         if (availableCopyUnits < 0)
@@ -263,7 +263,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                 }
                 var rendered = channel == "EMAIL"
                     ? emailContent
-                    : InvitationMessageTemplate.RenderSms(channelContent, guest.WeddingGuest!.RecipientName, weddingContext.CoupleNames,
+                    : InvitationMessageTemplate.RenderSms(channelContent, guest.Party!.RecipientName, weddingContext.CoupleNames,
                         weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp, weddingContext.WeddingTitle,
                         weddingContext.ReceptionName, weddingContext.VenueName, weddingContext.VenueAddress);
                 if (channel == "SMS" && SmsSegmentCounter.CountSegments(rendered) > InvitationMessageTemplate.MaxSmsSegments)
@@ -272,8 +272,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                 db.InvitationSendJobs.Add(new InvitationSendJob
                 {
                     Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId, PlanningGuestId = guest.Id,
-                    Channel = channel, Recipient = channel == "EMAIL" ? guest.WeddingGuest!.Email!.Trim() : NormalizeSmsPhone(guest.WeddingGuest!.Phone),
-                    Subject = InvitationMessageTemplate.PersonalizeSubject(subject, guest.WeddingGuest!.RecipientName, weddingContext.CoupleNames),
+                    Channel = channel, Recipient = channel == "EMAIL" ? guest.Party!.Email!.Trim() : NormalizeSmsPhone(guest.Party!.Phone),
+                    Subject = InvitationMessageTemplate.PersonalizeSubject(subject, guest.Party!.RecipientName, weddingContext.CoupleNames),
                     Content = rendered, RsvpLink = rsvp, QrLink = channel == "EMAIL" ? qr : "",
                     EmailHtmlContent = email?.Html, EmailPlainTextContent = email?.PlainText,
                     Status = "PENDING", NextAttemptAt = clock.GetUtcNow(), CreatedAt = clock.GetUtcNow()
@@ -319,7 +319,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         var batch = await db.InvitationSendBatches.AsNoTracking().SingleOrDefaultAsync(x => x.Id == batchId && x.WeddingId == weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_BATCH_NOT_FOUND", "Invitation batch not found.");
         var rows = await (from job in db.InvitationSendJobs
-                          join guest in db.Set<PlanningGuest>() on job.PlanningGuestId equals guest.Id
+                          join guest in db.Set<ReceptionInvitation>() on job.PlanningGuestId equals guest.Id
                           where job.BatchId == batch.Id && job.Status == "FAILED" && guest.ArchivedAt == null
                           select job).ToListAsync(ct);
         foreach (var row in rows)

@@ -12,8 +12,8 @@ public sealed class PlanningImportTaskModel : IEntityTypeConfiguration<PlanningI
         b.HasIndex(x => new { x.WeddingId, x.ResolvedAt });
         b.HasIndex(x => new { x.ImportId, x.GuestId, x.Kind }).IsUnique().HasFilter("\"GuestId\" IS NOT NULL");
         b.HasIndex(x => new { x.ImportId, x.WeddingGuestId, x.Kind }).IsUnique().HasFilter("\"WeddingGuestId\" IS NOT NULL");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade);
-        b.HasOne<WeddingGuest>().WithMany().HasForeignKey(x => x.WeddingGuestId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<Party>().WithMany().HasForeignKey(x => x.WeddingGuestId).OnDelete(DeleteBehavior.Cascade);
         b.HasOne<PlanningRequestReceipt>().WithMany().HasForeignKey(x => x.ImportId).OnDelete(DeleteBehavior.Cascade);
     }
 }

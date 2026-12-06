@@ -91,8 +91,8 @@ public sealed partial class InvitationDesignStore
     private async Task<PublicInvitationDto?> FindReceptionPublicAsync(string token, CancellationToken ct)
     {
         if (db.ReceptionContext is not { Enabled: true }) return null;
-        var row = await (from guest in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
-            join wg in db.Set<WeddingGuest>().AsNoTracking() on guest.WeddingGuestId equals wg.Id
+        var row = await (from guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            join wg in db.Set<Party>().AsNoTracking() on guest.WeddingGuestId equals wg.Id
             join reception in db.Set<WeddingReception>() on EF.Property<Guid?>(guest, "ReceptionId") equals reception.Id
             join invitation in db.Set<WeddingReceptionInvitation>() on reception.Id equals invitation.ReceptionId
             join wedding in db.Weddings on guest.WeddingId equals wedding.Id

@@ -17,7 +17,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
     private IQueryable<ReceptionArrivalRecord> Active(Guid weddingId) => db.Set<ReceptionArrivalRecord>()
         .Where(x => x.WeddingId == weddingId && x.DeletedAt == null);
     private IQueryable<PlanningCheckIn> Official(Guid weddingId) =>
-        from c in db.Set<PlanningCheckIn>() join g in db.Set<PlanningGuest>() on c.GuestId equals g.Id
+        from c in db.Set<PlanningCheckIn>() join g in db.Set<ReceptionInvitation>() on c.GuestId equals g.Id
         where c.WeddingId == weddingId && g.WeddingId == weddingId && g.ArchivedAt == null select c;
 
     public async Task<ArrivalPage> ListAsync(Guid weddingId, int page, CancellationToken ct)
@@ -99,7 +99,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         if (input.UseExistingPlaces)
         {
             if (guestId is null) throw Rule("ARRIVAL_GUEST_REQUIRED", "Chọn lời mời hiện có trước khi check-in.");
-            places = await db.Set<PlanningPlace>().Where(p => p.GuestId == guestId && !db.Set<PlanningCheckIn>().Any(c => c.PlaceId == p.Id))
+            places = await db.Set<InvitationSlot>().Where(p => p.GuestId == guestId && !db.Set<PlanningCheckIn>().Any(c => c.PlaceId == p.Id))
                 .OrderBy(p => p.Position).Select(p => p.Id).Take(row.PeopleCount).ToArrayAsync(ct);
             if (places.Length != row.PeopleCount) throw Rule("ARRIVAL_NOT_ENOUGH_PLACES", "Lời mời không còn đủ suất chưa check-in. Chỉ chọn số người thực sự đến hoặc dùng tiếp nhận người đi kèm phát sinh.");
             await reception.CheckInAsync(weddingId, guestId.Value, places, actor, ct);
@@ -140,7 +140,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         ?? throw new ApplicationProblemException(ProblemKind.NotFound, "ARRIVAL_NOT_FOUND", "Bản ghi không tồn tại trong tiệc này.");
     private async Task Guest(Guid weddingId, Guid? id, CancellationToken ct)
     {
-        if (id is not null && !await db.Set<PlanningGuest>().AnyAsync(g => g.WeddingId == weddingId && g.Id == id && g.ArchivedAt == null, ct))
+        if (id is not null && !await db.Set<ReceptionInvitation>().AnyAsync(g => g.WeddingId == weddingId && g.Id == id && g.ArchivedAt == null, ct))
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest not found in this reception.");
     }
     private static void Version(ReceptionArrivalRecord row, int version)

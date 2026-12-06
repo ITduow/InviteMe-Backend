@@ -16,18 +16,18 @@ namespace InviteMe.Infrastructure.Persistence.Adapters;
 public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestReader
 {
     public Task<string?> NameAsync(Guid weddingId, Guid weddingGuestId, CancellationToken ct) =>
-        db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == weddingGuestId && x.WeddingId == weddingId)
-            .Select(x => x.WeddingGuest!.RecipientName).SingleOrDefaultAsync(ct);
+        db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == weddingGuestId && x.WeddingId == weddingId)
+            .Select(x => x.Party!.RecipientName).SingleOrDefaultAsync(ct);
 
     public async Task<ThankYouGuestPreview?> PreviewAsync(Guid weddingId, Guid weddingGuestId, Guid? receptionId, CancellationToken ct)
     {
         if (receptionId.HasValue && !await db.Set<WeddingReception>().AnyAsync(x => x.WeddingId == weddingId &&
                 x.Id == receptionId && x.Status == WeddingReceptionStatus.ACTIVE, ct)) return null;
-        var query = db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
+        var query = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.Id == weddingGuestId && x.WeddingId == weddingId && x.ArchivedAt == null);
         if (receptionId.HasValue) query = query.Where(x => EF.Property<Guid?>(x, "ReceptionId") == receptionId);
         var guest = await query
-            .Select(x => new { x.WeddingGuest!.RecipientName }).SingleOrDefaultAsync(ct);
+            .Select(x => new { x.Party!.RecipientName }).SingleOrDefaultAsync(ct);
         if (guest is null) return null;
         var paid = await db.Set<PlanningGift>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.GuestId == weddingGuestId && x.Status == PlanningGift.Paid)
@@ -39,11 +39,11 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
     {
         if (receptionId.HasValue && !await db.Set<WeddingReception>().AnyAsync(x => x.WeddingId == weddingId &&
                 x.Id == receptionId && x.Status == WeddingReceptionStatus.ACTIVE, ct)) return null;
-        var query = db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
+        var query = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && guestIds.Contains(x.Id));
         if (receptionId.HasValue) query = query.Where(x => EF.Property<Guid?>(x, "ReceptionId") == receptionId);
         var guests = await query
-            .Select(x => new { x.Id, Group = (PlanningGroupKind?)x.WeddingGuest!.Group, x.WeddingGuest.Side }).ToListAsync(ct);
+            .Select(x => new { x.Id, Group = (PlanningGroupKind?)x.Party!.Group, x.Party.Side }).ToListAsync(ct);
         if (guests.Count != guestIds.Count) return null;
         var rsvps = await db.Set<PlanningRsvp>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && guestIds.Contains(x.GuestId))
             .ToDictionaryAsync(x => x.GuestId, x => x.Status, ct);

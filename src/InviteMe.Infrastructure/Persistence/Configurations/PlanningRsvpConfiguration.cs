@@ -38,7 +38,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<Plannin
         b.HasIndex(x => x.GuestId).IsUnique().HasDatabaseName("uq_planning_rsvps_guest");
         b.HasIndex(x => x.WeddingId).HasDatabaseName("ix_planning_rsvps_wedding");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvps_wedding");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvps_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvps_guest");
     }
 
     public void Configure(EntityTypeBuilder<PlanningRsvpHistory> b)
@@ -68,7 +68,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<Plannin
         // History is never deleted (append-only trigger), so its parents may not cascade it away.
         b.HasOne<PlanningRsvp>().WithMany().HasForeignKey(x => x.RsvpId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_rsvp");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.ChangedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_user");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.ActorGuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ActorGuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_guest");
     }
 
     public void Configure(EntityTypeBuilder<PlanningDietaryNote> b)
@@ -77,7 +77,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<Plannin
         b.HasKey(x => x.ParticipantId);
         b.Property(x => x.ParticipantId).HasColumnName("participant_id");
         b.Property(x => x.Note).HasColumnName("note").HasMaxLength(200);
-        b.HasOne<PlanningParticipant>().WithMany().HasForeignKey(x => x.ParticipantId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_dietary_notes_participant");
+        b.HasOne<InvitationSlot>().WithMany().HasForeignKey(x => x.ParticipantId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_dietary_notes_participant");
     }
 }
 
@@ -104,7 +104,7 @@ public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<Pla
         b.HasIndex(x => x.GuestId).IsUnique().HasFilter("status = 'PENDING'").HasDatabaseName("uq_planning_rsvp_requests_pending_guest");
         b.HasIndex(x => new { x.WeddingId, x.Status, x.RequestedAt }).HasDatabaseName("ix_planning_rsvp_requests_queue");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_requests_wedding");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_requests_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_requests_guest");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.ResolvedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_requests_user");
     }
 
@@ -118,7 +118,7 @@ public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<Pla
         b.Property(x => x.LockedAt).HasColumnName("locked_at");
         b.HasIndex(x => x.WeddingId).HasDatabaseName("ix_planning_rsvp_locks_wedding");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_locks_wedding");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_locks_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_locks_guest");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.LockedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_locks_user");
     }
 

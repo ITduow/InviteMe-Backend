@@ -9,7 +9,7 @@ internal static class ReceptionGuestPersistence
 {
     private const string Attending = "ATTENDING";
 
-    public static IQueryable<PlanningGuest> Active(InviteMeDbContext db) => db.Set<PlanningGuest>().IgnoreQueryFilters()
+    public static IQueryable<ReceptionInvitation> Active(InviteMeDbContext db) => db.Set<ReceptionInvitation>().IgnoreQueryFilters()
         .Where(g => g.ArchivedAt == null && (EF.Property<Guid?>(g, "ReceptionId") == null ||
             db.Set<WeddingReception>().Any(r => r.Id == EF.Property<Guid?>(g, "ReceptionId") &&
                 r.WeddingId == g.WeddingId && r.Status == WeddingReceptionStatus.ACTIVE)));
@@ -28,16 +28,16 @@ internal static class ReceptionGuestPersistence
     // Venue places committed by ATTENDING people plus un-RSVPed/MAYBE places already checked in under OPTIONAL.
     public static async Task<long> CommittedCountAsync(InviteMeDbContext db, Guid weddingId, CancellationToken ct, PlanningGroupKind[]? groups = null)
     {
-        var attending = await (from p in db.Set<PlanningParticipant>()
-                               join g in db.Set<PlanningGuest>() on p.GuestId equals g.Id
+        var attending = await (from p in db.Set<InvitationSlot>()
+                               join g in db.Set<ReceptionInvitation>() on p.GuestId equals g.Id
                                where g.WeddingId == weddingId && g.ArchivedAt == null && p.AttendanceStatus == Attending
-                                     && (groups == null || groups.Contains(g.WeddingGuest!.Group))
+                                     && (groups == null || groups.Contains(g.Party!.Group))
                                select p).LongCountAsync(ct);
         var counterVerifiedExtra = await (from c in db.Set<PlanningCheckIn>()
-                                          join g in db.Set<PlanningGuest>() on c.GuestId equals g.Id
+                                          join g in db.Set<ReceptionInvitation>() on c.GuestId equals g.Id
                                           where c.WeddingId == weddingId && g.WeddingId == weddingId && g.ArchivedAt == null
-                                                && (groups == null || groups.Contains(g.WeddingGuest!.Group))
-                                          join p in db.Set<PlanningParticipant>() on c.ParticipantId equals (Guid?)p.Id into people
+                                                && (groups == null || groups.Contains(g.Party!.Group))
+                                          join p in db.Set<InvitationSlot>() on c.ParticipantId equals (Guid?)p.Id into people
                                           from p in people.DefaultIfEmpty()
                                           where p == null || p.AttendanceStatus != Attending
                                           select c).LongCountAsync(ct);
@@ -47,7 +47,7 @@ internal static class ReceptionGuestPersistence
     // Physical arrivals currently checked in for active guests of the current wedding / reception scope.
     public static Task<int> ArrivedCountAsync(InviteMeDbContext db, Guid weddingId, CancellationToken ct) =>
         (from c in db.Set<PlanningCheckIn>()
-         join g in db.Set<PlanningGuest>() on c.GuestId equals g.Id
+         join g in db.Set<ReceptionInvitation>() on c.GuestId equals g.Id
          where c.WeddingId == weddingId && g.WeddingId == weddingId && g.ArchivedAt == null
          select c).CountAsync(ct);
 }

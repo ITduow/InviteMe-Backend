@@ -11,6 +11,7 @@ public interface IRsvpStore
 {
     Task<RsvpDto> PublicGetAsync(string token, CancellationToken ct);
     Task<RsvpWriteResult> PublicSubmitAsync(string token, SubmitRsvp input, RsvpWriteMode mode, CancellationToken ct);
+    Task<RsvpMemberDto> PublicCreateMemberAsync(string token, CreateRsvpMember input, CancellationToken ct);
     Task<RsvpHubDto> PublicHubGetAsync(string token, CancellationToken ct);
     Task<RsvpWriteResult> PublicHubSubmitAsync(string token, Guid planningGuestId, SubmitRsvp input, RsvpWriteMode mode, CancellationToken ct);
     Task<RsvpDto> GetAsync(Guid weddingId, Guid guestId, CancellationToken ct);

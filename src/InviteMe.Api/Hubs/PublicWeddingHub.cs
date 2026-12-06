@@ -25,7 +25,7 @@ public sealed class PublicWeddingHub(InviteMeDbContext db, ReceptionRealtimeRegi
             throw new HubException("INVITATION_UNAVAILABLE");
         if (await db.Set<RevokedInvitationToken>().AnyAsync(t => t.TokenDigest == RevokedInvitationToken.Digest(token), Context.ConnectionAborted)) throw new HubException("INVITATION_UNAVAILABLE");
         // Subscribe even before first publication, so an already-open guest page can receive it.
-        var id = await (from guest in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
+        var id = await (from guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             join wedding in db.Weddings on guest.WeddingId equals wedding.Id
             join owner in db.Users on wedding.OwnerUserId equals owner.Id
             where guest.InvitationToken == token && owner.Status == "ACTIVE" && (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED")

@@ -19,6 +19,12 @@ public sealed class RsvpHandler(IRsvpStore store, IWeddingPermissionService perm
     RequestValidation<SaveRsvpSettings> settingsValidation, RequestValidation<LockRsvps> lockValidation,
     IPlanningChangePublisher changes)
 {
+    public Task<RsvpMemberDto> PublicCreateMemberAsync(string token, CreateRsvpMember input, CancellationToken ct)
+    {
+        if (input.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(input.FullName) || input.FullName.Trim().Length > 150)
+            throw new FluentValidation.ValidationException("Provide a request ID and a name of 1-150 characters.");
+        return store.PublicCreateMemberAsync(token, input with { FullName = input.FullName.Trim() }, ct);
+    }
     public const string RsvpChanged = "RsvpChanged", RsvpRequested = "RsvpChangeRequested", RsvpLocksChanged = "RsvpLocksChanged",
         RsvpSettingsChanged = "RsvpSettingsChanged", SeatingNeedsAttention = "PlanningSeatingNeedsAttention",
         RsvpOverLimit = "RsvpOverLimit";

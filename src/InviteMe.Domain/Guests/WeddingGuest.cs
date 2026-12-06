@@ -2,12 +2,13 @@ namespace InviteMe.Domain.Guests;
 
 /// <summary>
 /// Wedding-level guest / household profile (Single Source of Truth for identity and contact info).
-/// Imported once at the wedding level and allocated to one or more receptions via <see cref="PlanningGuest"/>.
+/// Imported once at the wedding level and allocated to one or more receptions via <see cref="ReceptionInvitation"/>.
 /// </summary>
-public sealed class WeddingGuest
+public sealed class Party
 {
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }
+    public Guid? LeaderGuestId { get; set; }
     public string RecipientName { get; set; } = "";
     public string? Honorific { get; set; }
     public string Side { get; set; } = "UNSPECIFIED";

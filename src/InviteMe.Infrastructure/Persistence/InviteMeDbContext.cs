@@ -62,7 +62,7 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         builder.ApplyConfigurationsFromAssembly(typeof(InviteMeDbContext).Assembly);
         Configurations.ReceptionExpansion.Configure(builder);
         FilterReception<InviteMe.Domain.CheckIn.ReceptionArrivalRecord>(builder);
-        FilterReception<PlanningGuest>(builder); FilterReception<PlanningRequestReceipt>(builder);
+        FilterReception<ReceptionInvitation>(builder); FilterReception<PlanningRequestReceipt>(builder);
         FilterReception<PlanningImportTask>(builder); FilterReception<InviteMe.Domain.Seating.PlanningTable>(builder);
         FilterReception<InviteMe.Domain.Seating.PlanningSeatingPlan>(builder); FilterReception<PlanningRsvp>(builder);
         FilterReception<PlanningRsvpSettings>(builder); FilterReception<PlanningRsvpRequest>(builder);
@@ -78,6 +78,7 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         ApplyReceptionOwnership();
+        NormalizeSlots();
         var retired = CandidateTokenDigests();
         if (retired.Length > 0 && Set<RevokedInvitationToken>().Any(t => retired.Contains(t.TokenDigest))) throw RetiredTokenError();
         return base.SaveChanges(acceptAllChangesOnSuccess);
@@ -85,13 +86,54 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         ApplyReceptionOwnership();
+        NormalizeSlots();
         var retired = CandidateTokenDigests();
         if (retired.Length > 0 && await Set<RevokedInvitationToken>().AnyAsync(t => retired.Contains(t.TokenDigest), cancellationToken)) throw RetiredTokenError();
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
-    private string[] CandidateTokenDigests() => ChangeTracker.Entries<PlanningGuest>()
+    private void NormalizeSlots()
+    {
+        foreach (var entry in ChangeTracker.Entries<ReceptionInvitation>().Where(e => e.State == EntityState.Added).ToArray())
+        {
+            var invitation = entry.Entity;
+            if (invitation.Party is { } party)
+            {
+                party.WeddingId = invitation.WeddingId;
+                invitation.WeddingGuestId = party.Id;
+                if (Entry(party).State == EntityState.Detached) Add(party);
+            }
+        }
+        foreach (var entry in ChangeTracker.Entries<Party>().Where(e => e.State == EntityState.Added).ToArray())
+        {
+            var party = entry.Entity;
+            if (party.LeaderGuestId is null)
+            {
+                var leader = new Guest { Id = Guid.NewGuid(), WeddingId = party.WeddingId, PartyId = party.Id,
+                    FullName = party.RecipientName, Phone = party.Phone, Email = party.Email };
+                Add(leader); party.LeaderGuestId = leader.Id;
+            }
+        }
+        ChangeTracker.DetectChanges();
+        foreach (var entry in ChangeTracker.Entries<InvitationSlot>().Where(e => e.State is EntityState.Added or EntityState.Modified).ToArray())
+        {
+            var slot = entry.Entity;
+            var invitation = Set<ReceptionInvitation>().Local.FirstOrDefault(g => g.Id == slot.GuestId)
+                ?? Set<ReceptionInvitation>().IgnoreQueryFilters().IgnoreAutoIncludes().Single(g => g.Id == slot.GuestId);
+            if (slot.WeddingId != Guid.Empty && slot.WeddingId != invitation.WeddingId ||
+                slot.PartyId != Guid.Empty && slot.PartyId != invitation.WeddingGuestId)
+                throw new InvalidOperationException("Slot ownership cannot change across wedding or party.");
+            slot.WeddingId = invitation.WeddingId; slot.PartyId = invitation.WeddingGuestId;
+            slot.ReceptionId = Entry(invitation).Property<Guid?>("ReceptionId").CurrentValue;
+            if (slot.ParticipantId.HasValue) slot.ParticipantId = slot.Id;
+        }
+    }
+
+    private string[] CandidateTokenDigests() => ChangeTracker.Entries<ReceptionInvitation>()
         .Where(e => e.Entity.InvitationToken != null && (e.State == EntityState.Added || e.Property(x => x.InvitationToken).IsModified))
-        .Select(e => RevokedInvitationToken.Digest(e.Entity.InvitationToken!)).Distinct().ToArray();
+        .Select(e => RevokedInvitationToken.Digest(e.Entity.InvitationToken!))
+        .Concat(ChangeTracker.Entries<Party>().Where(e => e.Entity.InvitationToken != null
+            && (e.State == EntityState.Added || e.Property(x => x.InvitationToken).IsModified))
+            .Select(e => RevokedInvitationToken.Digest(e.Entity.InvitationToken!))).Distinct().ToArray();
     private static InviteMe.Application.Common.Errors.ApplicationProblemException RetiredTokenError() => new(
         InviteMe.Application.Common.Errors.ProblemKind.Conflict, "INVITATION_TOKEN_RETIRED", "A permanently retired invitation token cannot be reused.");
     private void ApplyReceptionOwnership()
@@ -107,13 +149,13 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
             // owner-only operation. Permit only its identity marker and concurrency version to
             // change across reception scope; all other guest edits remain scoped below.
             var modifiedProperties = entry.Properties.Where(x => x.IsModified).Select(x => x.Metadata.Name).ToArray();
-            if (entry.Entity is PlanningGuest && entry.State == EntityState.Modified &&
+            if (entry.Entity is ReceptionInvitation && entry.State == EntityState.Modified &&
                 (!receptionContext.WeddingId.HasValue || Equals(entry.Property("WeddingId").CurrentValue, receptionContext.WeddingId.Value)) &&
-                modifiedProperties.Contains(nameof(PlanningGuest.ThankYouIdentityId)) &&
-                modifiedProperties.All(x => x is nameof(PlanningGuest.ThankYouIdentityId) or nameof(PlanningGuest.Version))) continue;
+                modifiedProperties.Contains(nameof(ReceptionInvitation.ThankYouIdentityId)) &&
+                modifiedProperties.All(x => x is nameof(ReceptionInvitation.ThankYouIdentityId) or nameof(ReceptionInvitation.Version))) continue;
 
             var ownership = entry.Property("ReceptionId");
-            if (entry.Entity is PlanningGuest && !CurrentReceptionId.HasValue &&
+            if (entry.Entity is ReceptionInvitation && !CurrentReceptionId.HasValue &&
                 (!receptionContext.WeddingId.HasValue || Equals(entry.Property("WeddingId").CurrentValue, receptionContext.WeddingId.Value)))
                 continue;
             if (entry.State == EntityState.Added && CurrentReceptionId.HasValue)

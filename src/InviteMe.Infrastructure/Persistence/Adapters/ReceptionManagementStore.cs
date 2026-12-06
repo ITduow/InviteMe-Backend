@@ -46,7 +46,7 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
         if (row.Version != input.ExpectedVersion)
             throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_CONCURRENCY_CONFLICT", "Reception changed. Reload before saving.");
         var guests = await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true);
-        var receptionGuestIds = await db.Set<InviteMe.Domain.Guests.PlanningGuest>().IgnoreQueryFilters()
+        var receptionGuestIds = await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().IgnoreQueryFilters()
             .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == receptionId)
             .Select(g => g.Id).ToListAsync(ct);
         var allocated = receptionGuestIds.Sum(id => guests[id]);

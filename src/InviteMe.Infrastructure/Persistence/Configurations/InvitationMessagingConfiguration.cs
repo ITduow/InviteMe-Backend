@@ -92,6 +92,6 @@ public sealed class InvitationMessagingConfiguration : IEntityTypeConfiguration<
             .HasDatabaseName("uq_invitation_send_jobs_textbee_batch");
         builder.HasOne<InvitationSendBatch>().WithMany().HasForeignKey(x => x.BatchId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);
-        builder.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.PlanningGuestId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.PlanningGuestId).OnDelete(DeleteBehavior.Cascade);
     }
 }

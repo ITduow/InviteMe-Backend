@@ -47,8 +47,8 @@ public sealed class InvitationWordingStore(InviteMeDbContext db) : IInvitationWo
         return Dto(settings);
     }
     public Task<WordingRecipient?> FindGuestAsync(Guid weddingId, Guid guestId, CancellationToken ct) =>
-        db.Set<PlanningGuest>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == guestId)
-            .Select(x => new WordingRecipient(x.Id, x.WeddingGuest!.RecipientName, x.WeddingGuest.Honorific)).SingleOrDefaultAsync(ct);
+        db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == guestId)
+            .Select(x => new WordingRecipient(x.Id, x.Party!.RecipientName, x.Party.Honorific)).SingleOrDefaultAsync(ct);
 
     private static WordingSettingsDto Dto(InvitationWordingSettings settings) =>
         new(settings.WeddingId, settings.Version, JsonSerializer.Deserialize<WordingPreset[]>(settings.PresetsJson)!);

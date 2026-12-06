@@ -15,4 +15,16 @@ public sealed class ReceptionExecutionContext(bool enabled)
         WeddingId = weddingId;
         ReceptionId = receptionId;
     }
+    public IDisposable EnterReadScope(Guid weddingId, Guid receptionId)
+    {
+        if (!Enabled || weddingId == Guid.Empty || receptionId == Guid.Empty || WeddingId.HasValue && WeddingId != weddingId)
+            throw new InvalidOperationException("A valid same-wedding scope is required.");
+        var previousWedding = WeddingId; var previousReception = ReceptionId;
+        WeddingId = weddingId; ReceptionId = receptionId;
+        return new RestoreScope(() => { WeddingId = previousWedding; ReceptionId = previousReception; });
+    }
+    private sealed class RestoreScope(Action restore) : IDisposable
+    {
+        public void Dispose() => restore();
+    }
 }

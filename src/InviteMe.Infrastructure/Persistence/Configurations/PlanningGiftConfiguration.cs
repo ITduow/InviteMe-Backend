@@ -89,7 +89,7 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<Plannin
         b.Property(x => x.ParticipantId).HasColumnName("participant_id");
         b.Property(x => x.DeclaredByGuest).HasColumnName("declared_by_guest");
         b.Property(x => x.Note).HasColumnName("note").HasMaxLength(PlanningGift.NoteMaxLength);
-        b.HasOne<PlanningParticipant>().WithMany().HasForeignKey(x => x.ParticipantId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_participant");
+        b.HasOne<InvitationSlot>().WithMany().HasForeignKey(x => x.ParticipantId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_participant");
         b.HasOne<PlanningGiftProof>().WithMany().HasForeignKey(x => x.ProofId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_proof");
         b.Ignore(x => x.AmountMismatch);
         b.HasIndex(x => x.Code).IsUnique().HasFilter("code IS NOT NULL AND code NOT LIKE 'MG%'").HasDatabaseName("uq_planning_gifts_code");
@@ -99,7 +99,7 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<Plannin
         b.HasIndex(x => x.GuestId).HasDatabaseName("ix_planning_gifts_guest");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_gifts_wedding");
         // A guest or account removed later must not delete the money record: the gift keeps its giver name and amount.
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_guest");
         b.HasOne<PlanningGiftAccount>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_account");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.RecordedBy).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_user");
     }
@@ -122,7 +122,7 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<Plannin
         b.HasIndex(x => x.WeddingId).HasDatabaseName("ix_planning_gift_proofs_wedding");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_gift_proofs_wedding");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UploadedBy).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gift_proofs_user");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gift_proofs_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gift_proofs_guest");
     }
 
     public void Configure(EntityTypeBuilder<PlanningGiftTransaction> b)

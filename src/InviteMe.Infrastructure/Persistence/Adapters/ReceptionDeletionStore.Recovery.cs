@@ -31,7 +31,7 @@ public sealed partial class ReceptionDeletionStore
         }
         else if (input.Kind == "THANK_YOU")
         {
-            var ids = await Owned<InviteMe.Domain.Guests.PlanningGuest>(w, op.ReceptionId).Select(g => g.Id).ToListAsync(ct);
+            var ids = await Owned<InviteMe.Domain.Guests.ReceptionInvitation>(w, op.ReceptionId).Select(g => g.Id).ToListAsync(ct);
             var row = await db.ThankYouSendJobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == input.JobId && j.WeddingId == w && j.GuestId.HasValue && ids.Contains(j.GuestId.Value), ct) ?? throw Missing();
             (status, leaseUntil, lease) = (row.Status, row.LeaseExpiresAt, row.LeaseId);
         }

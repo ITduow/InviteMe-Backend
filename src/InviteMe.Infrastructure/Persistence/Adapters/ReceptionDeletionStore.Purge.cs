@@ -17,11 +17,11 @@ public sealed partial class ReceptionDeletionStore
     {
         var w = op.WeddingId; var r = op.ReceptionId;
         await Owned<ReceptionArrivalRecord>(w, r).ExecuteDeleteAsync(ct);
-        var guests = await Owned<PlanningGuest>(w, r).Include(g => g.WeddingGuest).AsNoTracking().ToListAsync(ct);
-        var ids = guests.Select(g => g.Id).ToArray(); var names = guests.ToDictionary(g => g.Id, g => g.WeddingGuest!.RecipientName);
-        var participants = await db.Set<PlanningParticipant>().AsNoTracking().Where(p => ids.Contains(p.GuestId)).ToListAsync(ct);
+        var guests = await Owned<ReceptionInvitation>(w, r).Include(g => g.Party).AsNoTracking().ToListAsync(ct);
+        var ids = guests.Select(g => g.Id).ToArray(); var names = guests.ToDictionary(g => g.Id, g => g.Party!.RecipientName);
+        var participants = await db.Set<InvitationSlot>().AsNoTracking().Where(p => ids.Contains(p.GuestId)).ToListAsync(ct);
         var participantIds = participants.Select(p => p.Id).ToArray();
-        var placeIds = await db.Set<PlanningPlace>().Where(p => ids.Contains(p.GuestId)).Select(p => p.Id).ToListAsync(ct);
+        var placeIds = await db.Set<InvitationSlot>().Where(p => ids.Contains(p.GuestId)).Select(p => p.Id).ToListAsync(ct);
         var tableIds = await Owned<PlanningTable>(w, r).Select(t => t.Id).ToListAsync(ct);
         var rsvpIds = await Owned<PlanningRsvp>(w, r).Select(x => x.Id).ToListAsync(ct);
         var assignments = await db.Set<PlanningSeatAssignment>().AsNoTracking().Where(a => placeIds.Contains(a.PlaceId) || tableIds.Contains(a.TableId)).ToListAsync(ct);
@@ -50,7 +50,7 @@ public sealed partial class ReceptionDeletionStore
                 var retired = await db.Set<RetiredGiftReference>().FindAsync([code], ct);
                 if (retired is not null && (retired.WeddingId != w || retired.SourceGuestId != guest.Id)) throw PlanningPersistence.Conflict("GIFT_REFERENCE_CONFLICT");
                 if (retired is null) db.Add(new RetiredGiftReference { Code = code, WeddingId = w, SourceGuestId = guest.Id,
-                    GiverNameSnapshot = guest.WeddingGuest!.RecipientName, RetiredAt = clock.GetUtcNow() });
+                    GiverNameSnapshot = guest.Party!.RecipientName, RetiredAt = clock.GetUtcNow() });
             }
         }
         var gifts = await db.Set<PlanningGift>().Where(g => g.WeddingId == w &&
@@ -78,14 +78,13 @@ public sealed partial class ReceptionDeletionStore
         await Owned<PlanningRsvp>(w, r).ExecuteDeleteAsync(ct);
         await Owned<PlanningRsvpSettings>(w, r).ExecuteDeleteAsync(ct);
         await db.Set<PlanningDietaryNote>().Where(n => participantIds.Contains(n.ParticipantId)).ExecuteDeleteAsync(ct);
-        await db.Set<PlanningPlace>().Where(p => ids.Contains(p.GuestId)).ExecuteDeleteAsync(ct);
-        await db.Set<PlanningParticipant>().Where(p => ids.Contains(p.GuestId)).ExecuteDeleteAsync(ct);
+        await db.Set<InvitationSlot>().Where(p => ids.Contains(p.GuestId)).ExecuteDeleteAsync(ct);
         await Owned<InvitationSendJob>(w, r).ExecuteDeleteAsync(ct);
         await Owned<InvitationSendBatch>(w, r).ExecuteDeleteAsync(ct);
         await Owned<InvitationDraft>(w, r).ExecuteDeleteAsync(ct);
         await Owned<InvitationWordingSettings>(w, r).ExecuteDeleteAsync(ct);
         await Owned<PlanningImportTask>(w, r).ExecuteDeleteAsync(ct);
-        await Owned<PlanningGuest>(w, r).ExecuteDeleteAsync(ct);
+        await Owned<ReceptionInvitation>(w, r).ExecuteDeleteAsync(ct);
         await Owned<PlanningRequestReceipt>(w, r).ExecuteDeleteAsync(ct);
         await Owned<PlanningTable>(w, r).ExecuteDeleteAsync(ct);
         await Owned<PlanningSeatingPlan>(w, r).ExecuteDeleteAsync(ct);

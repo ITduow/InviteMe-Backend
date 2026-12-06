@@ -37,7 +37,7 @@ public sealed record RsvpHubCompanionDto(Guid MemberIdentityId, string FullName,
 public sealed record RsvpHubReceptionDto(Guid PlanningGuestId, Guid ReceptionId, string ReceptionType,
     string? VenueName, DateTimeOffset? StartsAt, RsvpDto Rsvp);
 public sealed record RsvpHubDto(Guid WeddingGuestId, string WeddingTitle, string RecipientName, string? Honorific,
-    IReadOnlyList<RsvpHubReceptionDto> Receptions, IReadOnlyList<RsvpHubCompanionDto> KnownCompanions);
+    IReadOnlyList<RsvpHubReceptionDto> Receptions, IReadOnlyList<RsvpHubCompanionDto> KnownCompanions, Guid? LeaderGuestId = null);
 
 /// <summary>One reserved place of the invitation. Status: PENDING (no firm answer), USED, UNUSED (answered, left empty or declined).</summary>
 public sealed record RsvpPlaceDto(Guid Id, int Position, string Status, Guid? ParticipantId);
@@ -170,3 +170,6 @@ public sealed class LockRsvpsValidator : AbstractValidator<LockRsvps>
         RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value));
     }
 }
+
+public sealed record CreateRsvpMember(Guid RequestId, string FullName);
+public sealed record RsvpMemberDto(Guid Id, string FullName);

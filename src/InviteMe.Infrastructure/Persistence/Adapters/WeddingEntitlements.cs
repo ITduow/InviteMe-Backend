@@ -65,7 +65,7 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
         && (await LimitsAsync(id, ct)).BrandingBadge;
 
     public async Task<bool> BrandingBadgeForGuestAsync(string invitationToken, CancellationToken ct) =>
-        await db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking().Where(x => x.InvitationToken == invitationToken).Select(x => (Guid?)x.WeddingId)
+        await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(x => x.InvitationToken == invitationToken).Select(x => (Guid?)x.WeddingId)
             .SingleOrDefaultAsync(ct) is { } id && (await LimitsAsync(id, ct)).BrandingBadge;
 
     public async Task<bool?> PublicLinkOpenAsync(string slug, CancellationToken ct)

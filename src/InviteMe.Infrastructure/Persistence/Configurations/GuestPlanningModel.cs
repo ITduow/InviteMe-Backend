@@ -6,13 +6,13 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace InviteMe.Infrastructure.Persistence.Configurations;
 
 public sealed class GuestPlanningModel :
-    IEntityTypeConfiguration<WeddingGuest>,
+    IEntityTypeConfiguration<Party>,
     IEntityTypeConfiguration<PlanningRequestReceipt>,
-    IEntityTypeConfiguration<PlanningGuest>, IEntityTypeConfiguration<PlanningParticipant>, IEntityTypeConfiguration<PlanningPlace>
+    IEntityTypeConfiguration<ReceptionInvitation>, IEntityTypeConfiguration<Guest>, IEntityTypeConfiguration<InvitationSlot>
 {
-    public void Configure(EntityTypeBuilder<WeddingGuest> weddingGuests)
+    public void Configure(EntityTypeBuilder<Party> weddingGuests)
     {
-        weddingGuests.ToTable("wedding_guests", t =>
+        weddingGuests.ToTable("parties", t =>
             t.HasCheckConstraint("ck_wedding_guest_side", "\"Side\" IN ('BRIDE','GROOM','MUTUAL','UNSPECIFIED')"));
         weddingGuests.HasKey(x => x.Id);
         weddingGuests.Property(x => x.RecipientName).HasMaxLength(150).IsRequired();
@@ -39,38 +39,58 @@ public sealed class GuestPlanningModel :
         imports.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);
     }
 
-    public void Configure(EntityTypeBuilder<PlanningGuest> guests)
+    public void Configure(EntityTypeBuilder<ReceptionInvitation> guests)
     {
-        guests.ToTable("planning_guests", t =>
-            t.HasCheckConstraint("ck_planning_expected", "\"ExpectedPeople\" BETWEEN 1 AND 500"));
+        guests.ToTable("reception_invitations");
         guests.HasKey(x => x.Id);
         guests.Property(x => x.InvitationToken).HasMaxLength(64);
         guests.Property(x => x.GiftTransferCode).HasMaxLength(10);
         guests.Property(x => x.ThankYouIdentityId).HasColumnName("thank_you_identity_id");
         guests.HasIndex(x => new { x.WeddingId, x.ThankYouIdentityId })
-            .HasDatabaseName("ix_planning_guests_thank_you_identity");
+            .HasDatabaseName("ix_reception_invitations_thank_you_identity");
         guests.HasIndex(x => x.GiftTransferCode).IsUnique().HasFilter("\"GiftTransferCode\" IS NOT NULL")
-            .HasDatabaseName("uq_planning_guests_gift_transfer_code");
+            .HasDatabaseName("uq_reception_invitations_gift_transfer_code");
         guests.HasIndex(x => x.InvitationToken).IsUnique().HasFilter("\"InvitationToken\" IS NOT NULL");
         guests.Property(x => x.Version).IsConcurrencyToken();
         guests.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);
-        guests.HasOne(x => x.WeddingGuest).WithMany().HasForeignKey(x => x.WeddingGuestId).OnDelete(DeleteBehavior.Cascade);
+        guests.HasOne(x => x.Party).WithMany().HasForeignKey(x => x.WeddingGuestId).OnDelete(DeleteBehavior.Restrict);
+        guests.HasMany(x => x.Slots).WithOne().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Restrict);
+        guests.Navigation(x => x.Slots).AutoInclude();
+        guests.Navigation(x => x.Party).AutoInclude();
     }
 
-    public void Configure(EntityTypeBuilder<PlanningParticipant> people)
+    public void Configure(EntityTypeBuilder<Guest> people)
     {
-        people.ToTable("planning_participants"); people.HasKey(x => x.Id);
-        people.Property(x => x.FullName).HasMaxLength(150);
-        people.HasIndex(x => x.MemberIdentityId).HasFilter("\"MemberIdentityId\" IS NOT NULL");
-        people.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade);
+        people.ToTable("guests", t => t.HasCheckConstraint("ck_person_name", "length(trim(\"FullName\")) > 0"));
+        people.HasKey(x => x.Id);
+        people.HasAlternateKey(x => new { x.WeddingId, x.PartyId, x.Id });
+        people.Property(x => x.FullName).HasMaxLength(150).IsRequired();
+        people.Property(x => x.Phone).HasMaxLength(30);
+        people.Property(x => x.Email).HasMaxLength(254);
+        people.Property(x => x.Version).IsConcurrencyToken();
+        people.HasOne<Party>().WithMany().HasForeignKey(x => x.PartyId).OnDelete(DeleteBehavior.Restrict);
+        people.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
+        people.HasIndex(x => new { x.WeddingId, x.PartyId });
     }
 
-    public void Configure(EntityTypeBuilder<PlanningPlace> places)
+    public void Configure(EntityTypeBuilder<InvitationSlot> slots)
     {
-        places.ToTable("planning_places"); places.HasKey(x => x.Id);
-        places.HasIndex(x => new { x.GuestId, x.Position }).IsUnique();
-        places.HasIndex(x => x.ParticipantId).IsUnique();
-        places.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade);
-        places.HasOne<PlanningParticipant>().WithMany().HasForeignKey(x => x.ParticipantId).OnDelete(DeleteBehavior.Restrict);
+        slots.ToTable("invitation_slots", t =>
+        {
+            t.HasCheckConstraint("ck_slot_position", "\"Position\" > 0");
+            t.HasCheckConstraint("ck_slot_registration", "\"ParticipantId\" IS NULL OR \"ParticipantId\" = \"Id\"");
+            t.HasCheckConstraint("ck_slot_attendance", "\"AttendanceStatus\" IN ('PENDING','ATTENDING','DECLINED','MAYBE')");
+        });
+        slots.HasKey(x => x.Id);
+        slots.Property(x => x.GuestId).HasColumnName("InvitationId");
+        slots.Property(x => x.DisplayLabel).HasMaxLength(150);
+        slots.HasIndex(x => new { x.GuestId, x.Position }).IsUnique();
+        slots.HasIndex(x => x.LegacyParticipantId).IsUnique().HasFilter("\"LegacyParticipantId\" IS NOT NULL");
+        slots.HasIndex(x => new { x.WeddingId, x.ReceptionId, x.PersonGuestId }).IsUnique()
+            .HasFilter("\"ArchivedAt\" IS NULL AND \"PersonGuestId\" IS NOT NULL");
+        slots.HasOne(x => x.PersonGuest).WithMany().HasForeignKey(x => new { x.WeddingId, x.PartyId, x.PersonGuestId })
+            .HasPrincipalKey(x => new { x.WeddingId, x.PartyId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        slots.Navigation(x => x.PersonGuest).AutoInclude();
+        slots.HasQueryFilter(x => x.ArchivedAt == null);
     }
 }

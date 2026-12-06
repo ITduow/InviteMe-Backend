@@ -120,8 +120,8 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
     {
         if (await PublicTokenPersistence.Retired(db, token, ct)) return null;
         if (await FindReceptionPublicAsync(token, ct) is { } scoped) return scoped;
-        // Support unified wedding-level WeddingGuest.InvitationToken:
-        var wgRow = await (from wg in db.Set<WeddingGuest>().AsNoTracking()
+        // Support unified wedding-level Party.InvitationToken:
+        var wgRow = await (from wg in db.Set<Party>().AsNoTracking()
             join wedding in db.Weddings on wg.WeddingId equals wedding.Id
             join owner in db.Users on wedding.OwnerUserId equals owner.Id
             join settings in db.WeddingSettings on wedding.Id equals settings.WeddingId
@@ -135,7 +135,7 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
                 : null;
             if (snapshotJson is null)
             {
-                snapshotJson = await (from pg in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
+                snapshotJson = await (from pg in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
                     join r in db.Set<WeddingReception>() on EF.Property<Guid?>(pg, "ReceptionId") equals r.Id
                     join inv in db.Set<WeddingReceptionInvitation>() on r.Id equals inv.ReceptionId
                     where pg.WeddingGuestId == wgRow.Id && pg.ArchivedAt == null &&
@@ -153,8 +153,8 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
             }
         }
         // Keep the legacy NULL-reception token path unchanged.
-        var row = await (from guest in db.Set<PlanningGuest>().AsNoTracking()
-            join wg in db.Set<WeddingGuest>().AsNoTracking() on guest.WeddingGuestId equals wg.Id
+        var row = await (from guest in db.Set<ReceptionInvitation>().AsNoTracking()
+            join wg in db.Set<Party>().AsNoTracking() on guest.WeddingGuestId equals wg.Id
             join wedding in db.Weddings on guest.WeddingId equals wedding.Id
             join owner in db.Users on wedding.OwnerUserId equals owner.Id
             join settings in db.WeddingSettings on wedding.Id equals settings.WeddingId

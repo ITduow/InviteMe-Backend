@@ -35,7 +35,7 @@ public sealed class PlanningSeatingConfiguration : IEntityTypeConfiguration<Plan
         b.ToTable("planning_seat_assignments", t => t.HasCheckConstraint("ck_planning_seat_number", "\"SeatNumber\" BETWEEN 1 AND 20"));
         b.HasKey(x => x.PlaceId);
         b.HasIndex(x => new { x.TableId, x.SeatNumber }).IsUnique();
-        b.HasOne<PlanningPlace>().WithMany().HasForeignKey(x => x.PlaceId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<InvitationSlot>().WithMany().HasForeignKey(x => x.PlaceId).OnDelete(DeleteBehavior.Cascade);
         b.HasOne<PlanningTable>().WithMany().HasForeignKey(x => x.TableId).OnDelete(DeleteBehavior.Restrict);
     }
 }

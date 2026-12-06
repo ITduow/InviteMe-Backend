@@ -62,7 +62,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         var guestIds = recipients.Select(x => x.GuestId).ToArray();
         var identityIds = recipients.Where(x => x.IdentityId.HasValue).Select(x => x.IdentityId!.Value).Distinct().ToArray();
         var previouslyQueued = await (from job in db.ThankYouSendJobs.AsNoTracking()
-                                      join guest in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
+                                      join guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
                                           on (job.GuestId ?? job.SourceGuestId) equals guest.Id
                                       where job.WeddingId == weddingId && job.Status != "SIMULATED" &&
                                           (guestIds.Contains(guest.Id) ||
@@ -116,14 +116,14 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         var query = ReceptionGuestPersistence.Active(db).AsNoTracking().Where(g => g.WeddingId == weddingId);
         if (receptionId.HasValue) query = query.Where(g => EF.Property<Guid?>(g, "ReceptionId") == receptionId);
         var count = await query.CountAsync(ct);
-        var rows = await query.OrderBy(g => g.WeddingGuest!.RecipientName).ThenBy(g => g.Id).Skip((page.Page - 1) * page.PageSize).Take(page.PageSize)
-            .Select(g => new InviteMe.Application.Features.Guests.Planning.PlanningGuestDto(g.Id, g.Version, g.WeddingGuest!.RecipientName, g.WeddingGuest.Honorific,
-                g.ExpectedPeople, g.WeddingGuest.Side, g.WeddingGuest.Group, g.WeddingGuest.Phone, g.WeddingGuest.Note, g.WeddingGuest.Email, null, g.ArchivedAt, false, null,
+        var rows = await query.OrderBy(g => g.Party!.RecipientName).ThenBy(g => g.Id).Skip((page.Page - 1) * page.PageSize).Take(page.PageSize)
+            .Select(g => new InviteMe.Application.Features.Guests.Planning.PlanningGuestDto(g.Id, g.Version, g.Party!.RecipientName, g.Party.Honorific,
+                g.Slots.Count(s => s.ArchivedAt == null), g.Party.Side, g.Party.Group, g.Party.Phone, g.Party.Note, g.Party.Email, null, g.ArchivedAt, false, null,
                 EF.Property<Guid?>(g, "ReceptionId"), g.ThankYouIdentityId)).ToListAsync(ct);
         var guestIds = rows.Select(x => x.Id).ToArray();
         var identityIds = rows.Where(x => x.ThankYouIdentityId.HasValue).Select(x => x.ThankYouIdentityId!.Value).Distinct().ToArray();
         var statuses = await (from job in db.ThankYouSendJobs.AsNoTracking()
-                              join guest in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
+                              join guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
                                   on (job.GuestId ?? job.SourceGuestId) equals guest.Id
                               where job.WeddingId == weddingId && job.Status != "SIMULATED" &&
                                   (guestIds.Contains(guest.Id) ||
@@ -152,17 +152,17 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(weddingId, actor, ct);
-        var guests = await db.Set<PlanningGuest>().Include(x => x.WeddingGuest).IgnoreQueryFilters()
+        var guests = await db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters()
             .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && guestIds.Contains(x.Id)).ToListAsync(ct);
         if (guests.Count != guestIds.Count)
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more guest profiles are unavailable.");
 
-        var normalizedNames = guests.Select(x => NormalizePersonName(x.WeddingGuest!.RecipientName)).Distinct(StringComparer.Ordinal).ToArray();
+        var normalizedNames = guests.Select(x => NormalizePersonName(x.Party!.RecipientName)).Distinct(StringComparer.Ordinal).ToArray();
         var repeatedContact = guests
             .SelectMany(guest => new[]
             {
-                string.IsNullOrWhiteSpace(guest.WeddingGuest!.Email) ? null : $"EMAIL|{guest.WeddingGuest.Email.Trim().ToLowerInvariant()}",
-                guest.WeddingGuest.Phone is { } phone && phone.Count(char.IsDigit) >= 7
+                string.IsNullOrWhiteSpace(guest.Party!.Email) ? null : $"EMAIL|{guest.Party.Email.Trim().ToLowerInvariant()}",
+                guest.Party.Phone is { } phone && phone.Count(char.IsDigit) >= 7
                     ? $"PHONE|{new string(phone.Where(char.IsDigit).ToArray())}"
                     : null
             })
@@ -179,7 +179,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         if (identityId == Guid.Empty) identityId = Guid.NewGuid();
         if (oldIdentityIds.Length > 1)
         {
-            var linked = await db.Set<PlanningGuest>().IgnoreQueryFilters()
+            var linked = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
                 .Where(x => x.WeddingId == weddingId && x.ThankYouIdentityId.HasValue && oldIdentityIds.Contains(x.ThankYouIdentityId.Value))
                 .ToListAsync(ct);
             foreach (var guest in linked) { guest.ThankYouIdentityId = identityId; guest.Version++; }
@@ -199,11 +199,11 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
     {
         var guests = await ReceptionGuestPersistence.Active(db).AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && guestIds.Contains(x.Id))
-            .Select(x => new { x.Id, x.WeddingGuest!.RecipientName, x.WeddingGuest.Email, x.WeddingGuest.Phone, Group = (PlanningGroupKind?)x.WeddingGuest.Group, x.WeddingGuest.Side }).ToListAsync(ct);
+            .Select(x => new { x.Id, x.Party!.RecipientName, x.Party.Email, x.Party.Phone, Group = (PlanningGroupKind?)x.Party.Group, x.Party.Side }).ToListAsync(ct);
         var ids = guests.Select(x => x.Id).ToArray();
         var rsvps = await db.Set<PlanningRsvp>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId))
             .ToDictionaryAsync(x => x.GuestId, ct);
-        var participantCounts = await db.Set<PlanningParticipant>().AsNoTracking().Where(x => ids.Contains(x.GuestId) && x.AttendanceStatus == "ATTENDING")
+        var participantCounts = await db.Set<InvitationSlot>().AsNoTracking().Where(x => ids.Contains(x.GuestId) && x.AttendanceStatus == "ATTENDING")
             .GroupBy(x => x.GuestId).Select(x => new { Id = x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Id, x => x.Count, ct);
         var gifts = await db.Set<PlanningGift>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.GuestId != null && ids.Contains(x.GuestId.Value))
             .Select(x => new { GuestId = x.GuestId!.Value, x.Message, x.MessagePublic, x.Status, x.AmountReceived }).ToListAsync(ct);
@@ -225,7 +225,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(message.WeddingId, message.CreatedBy, ct);
         await ReceptionGuestPersistence.RequireActive(db, message.WeddingId, message.GuestId, ct);
-        var name = await db.Set<PlanningGuest>().IgnoreQueryFilters().Where(g => g.Id == message.GuestId).Select(g => g.WeddingGuest!.RecipientName).SingleAsync(ct);
+        var name = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == message.GuestId).Select(g => g.Party!.RecipientName).SingleAsync(ct);
         message.SnapshotRecipient(message.GuestId!.Value, name);
         db.ThankYouMessages.Add(message);
         db.AuditLogs.Add(AuditLog.ForEntity(message.WeddingId, "thank_you_messages", message.Id, "THANK_YOU_MESSAGE_GENERATED", message.CreatedBy,
@@ -238,9 +238,9 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
     public async Task<IReadOnlyList<ThankYouMessageDto>> ListAsync(Guid weddingId, CancellationToken ct)
     {
         var rows = await (from message in db.ThankYouMessages.AsNoTracking()
-                          join liveGuest in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking() on message.GuestId equals liveGuest.Id into recipients
+                          join liveGuest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking() on message.GuestId equals liveGuest.Id into recipients
                           from guest in recipients.DefaultIfEmpty()
-                          join wg in db.Set<WeddingGuest>().AsNoTracking() on guest.WeddingGuestId equals wg.Id into wgs
+                          join wg in db.Set<Party>().AsNoTracking() on guest.WeddingGuestId equals wg.Id into wgs
                           from wg in wgs.DefaultIfEmpty()
                           where message.WeddingId == weddingId
                           orderby message.CreatedAt descending
@@ -251,9 +251,9 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
     public async Task<ThankYouMessageDto> GetAsync(Guid weddingId, Guid messageId, CancellationToken ct)
     {
         var row = await (from message in db.ThankYouMessages.AsNoTracking()
-                         join liveGuest in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking() on message.GuestId equals liveGuest.Id into recipients
+                         join liveGuest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking() on message.GuestId equals liveGuest.Id into recipients
                          from guest in recipients.DefaultIfEmpty()
-                         join wg in db.Set<WeddingGuest>().AsNoTracking() on guest.WeddingGuestId equals wg.Id into wgs
+                         join wg in db.Set<Party>().AsNoTracking() on guest.WeddingGuestId equals wg.Id into wgs
                          from wg in wgs.DefaultIfEmpty()
                          where message.WeddingId == weddingId && message.Id == messageId
                          select new { message, RecipientName = wg == null ? message.RecipientNameSnapshot ?? "Guest" : wg.RecipientName }).SingleOrDefaultAsync(ct) ?? throw Missing();
@@ -311,17 +311,17 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
             await tx.CommitAsync(ct); return new(prior.Id, true);
         }
         var rows = await (from message in db.ThankYouMessages
-                          join guest in ReceptionGuestPersistence.Active(db).Include(x => x.WeddingGuest) on message.GuestId equals guest.Id
+                          join guest in ReceptionGuestPersistence.Active(db).Include(x => x.Party) on message.GuestId equals guest.Id
                           where message.WeddingId == weddingId && ids.Contains(message.Id) && message.Status == "APPROVED" && guest.ArchivedAt == null
                           select new { Message = message, Guest = guest }).ToListAsync(ct);
         if (rows.Count != ids.Length) throw new ApplicationProblemException(ProblemKind.BusinessRule, "THANK_YOU_APPROVAL_REQUIRED", "Every selected message must be approved and belong to this wedding.");
         await EnsureReceptionsEndedAsync(weddingId, confirmReceptionsEnded, ct);
         await EnsureNotAlreadyThankedAsync(weddingId, rows.Select(x => new ThankYouRecipientIdentity(
-            x.Guest.Id, x.Guest.ThankYouIdentityId, x.Guest.WeddingGuest!.RecipientName, x.Guest.WeddingGuest.Email, x.Guest.WeddingGuest.Phone)).ToArray(), ct);
+            x.Guest.Id, x.Guest.ThankYouIdentityId, x.Guest.Party!.RecipientName, x.Guest.Party.Email, x.Guest.Party.Phone)).ToArray(), ct);
         if (rows.Any(x => x.Guest.InvitationToken is not { Length: 64 }))
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "GUEST_INVITATION_TOKEN_REQUIRED", "Every guest must have an active personal link before sending.");
-        if (channels.Contains("EMAIL") && rows.Any(x => string.IsNullOrWhiteSpace(x.Guest.WeddingGuest!.Email)) ||
-            channels.Contains("SMS") && rows.Any(x => string.IsNullOrWhiteSpace(x.Guest.WeddingGuest!.Phone)))
+        if (channels.Contains("EMAIL") && rows.Any(x => string.IsNullOrWhiteSpace(x.Guest.Party!.Email)) ||
+            channels.Contains("SMS") && rows.Any(x => string.IsNullOrWhiteSpace(x.Guest.Party!.Phone)))
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "THANK_YOU_CONTACT_REQUIRED", "Every selected guest needs contact details for the chosen channels.");
 
         var weddingTitle = await db.Weddings.Where(x => x.Id == weddingId).Select(x => x.Title).SingleAsync(ct);
@@ -329,16 +329,16 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         db.ThankYouSendBatches.Add(batch);
         foreach (var row in rows)
         {
-            var rendered = ThankYouMessageContent.Render(row.Message.Content, row.Guest.WeddingGuest!.RecipientName, row.Message.GiftAmount);
+            var rendered = ThankYouMessageContent.Render(row.Message.Content, row.Guest.Party!.RecipientName, row.Message.GiftAmount);
             var link = $"{frontendUrl.TrimEnd('/')}/thank-you/{row.Guest.InvitationToken}";
             foreach (var channel in channels)
             {
-                var content = channel == "EMAIL" ? rendered : $"Xin cảm ơn {Short(row.Guest.WeddingGuest.RecipientName, 32)} vì lời chúc và tình cảm của bạn! Xem thư: {link}";
+                var content = channel == "EMAIL" ? rendered : $"Xin cảm ơn {Short(row.Guest.Party.RecipientName, 32)} vì lời chúc và tình cảm của bạn! Xem thư: {link}";
                 if (channel == "SMS" && SmsSegmentCounter.CountSegments(content) > 3)
                     throw new ApplicationProblemException(ProblemKind.BusinessRule, "THANK_YOU_SMS_TOO_LONG", "The thank-you SMS and personal link exceed three SMS segments.");
                 var job = ThankYouSendJob.Create(batch.Id, weddingId, row.Message.Id, row.Guest.Id, channel,
-                    channel == "EMAIL" ? row.Guest.WeddingGuest.Email!.Trim() : NormalizeSmsPhone(row.Guest.WeddingGuest.Phone), content, clock.GetUtcNow());
-                job.SnapshotRecipient(row.Guest.Id, row.Guest.WeddingGuest.RecipientName); db.ThankYouSendJobs.Add(job);
+                    channel == "EMAIL" ? row.Guest.Party.Email!.Trim() : NormalizeSmsPhone(row.Guest.Party.Phone), content, clock.GetUtcNow());
+                job.SnapshotRecipient(row.Guest.Id, row.Guest.Party.RecipientName); db.ThankYouSendJobs.Add(job);
             }
         }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "thank_you_send_batches", batch.Id, "THANK_YOU_MESSAGES_QUEUED", actor,
@@ -374,7 +374,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         if (template.Status != "APPROVED")
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "THANK_YOU_APPROVAL_REQUIRED", "Approve the shared template before sending.");
         var guests = await ReceptionGuestPersistence.Active(db).Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && ids.Contains(x.Id))
-            .Select(x => new { x.Id, x.WeddingGuest!.RecipientName, x.WeddingGuest.Email, x.WeddingGuest.Phone, x.InvitationToken, x.ThankYouIdentityId }).ToListAsync(ct);
+            .Select(x => new { x.Id, x.Party!.RecipientName, x.Party.Email, x.Party.Phone, x.InvitationToken, x.ThankYouIdentityId }).ToListAsync(ct);
         if (guests.Count != ids.Length)
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this wedding.");
         await EnsureReceptionsEndedAsync(weddingId, confirmReceptionsEnded, ct);
@@ -421,8 +421,8 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
     {
         var text = ThankYouSmsText.Validate(smsContent);
         await EnsureReceptionScopeAsync(weddingId, receptionId, guestIds, ct);
-        var guests = await db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && guestIds.Contains(x.Id))
-            .Select(x => new { x.Id, x.WeddingGuest!.RecipientName, x.WeddingGuest.Phone }).ToListAsync(ct);
+        var guests = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && guestIds.Contains(x.Id))
+            .Select(x => new { x.Id, x.Party!.RecipientName, x.Party.Phone }).ToListAsync(ct);
         if (guests.Count != guestIds.Count) throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more guests are unavailable.");
         var weddingTitle = await db.Weddings.Where(x => x.Id == weddingId).Select(x => x.Title).SingleAsync(ct);
         return guests.Select(guest =>
@@ -479,7 +479,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
                             where guest.InvitationToken == token && guest.ArchivedAt == null && owner.Status == "ACTIVE" &&
                                   template.Status == "APPROVED" && (job.Status == ThankYouSendJob.Sent || job.Status == "DELIVERED") && job.LetterSnapshot != null
                             orderby job.SentAt descending, job.Channel
-                            select new ThankYouPublicLetterDto(guest.WeddingGuest!.RecipientName, wedding.Title, job.LetterSnapshot!, job.SentAt!.Value))
+                            select new ThankYouPublicLetterDto(guest.Party!.RecipientName, wedding.Title, job.LetterSnapshot!, job.SentAt!.Value))
             .FirstOrDefaultAsync(ct);
         if (shared is not null) return shared;
         return await (from guest in ReceptionGuestPersistence.Active(db).AsNoTracking()
@@ -490,8 +490,8 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
                       where guest.InvitationToken == token && guest.ArchivedAt == null && owner.Status == "ACTIVE" &&
                             message.Status == "APPROVED" && (job.Status == ThankYouSendJob.Sent || job.Status == "DELIVERED")
                       orderby job.SentAt descending, job.Channel
-                      select new ThankYouPublicLetterDto(guest.WeddingGuest!.RecipientName, wedding.Title,
-                          ThankYouMessageContent.Render(message.Content, guest.WeddingGuest!.RecipientName, message.GiftAmount), job.SentAt!.Value))
+                      select new ThankYouPublicLetterDto(guest.Party!.RecipientName, wedding.Title,
+                          ThankYouMessageContent.Render(message.Content, guest.Party!.RecipientName, message.GiftAmount), job.SentAt!.Value))
             .FirstOrDefaultAsync(ct);
     }
 
@@ -511,10 +511,10 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
             SELECT job.* FROM inviteme.thank_you_send_jobs AS job
             JOIN inviteme.weddings AS wedding ON wedding.id = job.wedding_id
             WHERE wedding.status <> 'ARCHIVED'
-              AND EXISTS (SELECT 1 FROM inviteme.planning_guests g WHERE g."Id" = job.guest_id AND g."ArchivedAt" IS NULL
+              AND EXISTS (SELECT 1 FROM inviteme.reception_invitations g WHERE g."Id" = job.guest_id AND g."ArchivedAt" IS NULL
                   AND (g.reception_id IS NULL OR EXISTS (SELECT 1 FROM inviteme.wedding_receptions r WHERE r."Id" = g.reception_id AND r."Status" = 'ACTIVE')))
               AND NOT EXISTS (SELECT 1 FROM inviteme.reception_dispatches d WHERE d."JobId"=job.id AND d."Kind"='THANK_YOU' AND d."Resolution"='UNCERTAIN' AND d."ResolvedAt" IS NULL)
-              AND (job.status <> 'SENDING' OR NOT EXISTS (SELECT 1 FROM inviteme.planning_guests g WHERE g."Id"=job.guest_id AND g.reception_id IS NOT NULL)
+              AND (job.status <> 'SENDING' OR NOT EXISTS (SELECT 1 FROM inviteme.reception_invitations g WHERE g."Id"=job.guest_id AND g.reception_id IS NOT NULL)
                   OR EXISTS (SELECT 1 FROM inviteme.reception_dispatches d WHERE d."JobId"=job.id AND d."Kind"='THANK_YOU' AND d."LeaseId"=job.lease_id AND d."AdmittedAt" IS NULL))
               AND ((job.status = 'PENDING' AND job.next_attempt_at <= {now}) OR
                    (job.status = 'SENDING' AND job.lease_expires_at <= {now} AND (job.channel = 'EMAIL' OR job.provider_name = 'MOCK')))
@@ -525,7 +525,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         {
             job.Claim(leaseId, now, TimeSpan.FromMinutes(2));
             job.SetProviderNameForClaim(job.Channel == "SMS" ? (smsProviderName ?? "UNKNOWN") : "SMTP");
-            var receptionId = await db.Set<PlanningGuest>().IgnoreQueryFilters().Where(g => g.Id == job.GuestId).Select(g => EF.Property<Guid?>(g, "ReceptionId")).SingleOrDefaultAsync(ct);
+            var receptionId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == job.GuestId).Select(g => EF.Property<Guid?>(g, "ReceptionId")).SingleOrDefaultAsync(ct);
             await ReceptionDispatchPersistence.Start(db, job.WeddingId, receptionId, job.Id, "THANK_YOU", leaseId, now, ct, job.Recipient, job.ProviderName);
         }
         if (jobs.Count > 0) await db.SaveChangesAsync(ct);
@@ -543,7 +543,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
     public async Task<bool> CanDispatchAsync(Guid jobId, Guid leaseId, CancellationToken ct)
     {
         var row = await (from job in db.ThankYouSendJobs.AsNoTracking()
-            join guest in db.Set<PlanningGuest>().IgnoreQueryFilters() on job.GuestId equals guest.Id
+            join guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters() on job.GuestId equals guest.Id
             where job.Id == jobId select new { job.WeddingId, ReceptionId = EF.Property<Guid?>(guest, "ReceptionId") }).SingleOrDefaultAsync(ct);
         return row is not null && await ReceptionDispatchPersistence.Admit(db, row.WeddingId, row.ReceptionId, jobId, "THANK_YOU", leaseId,
             clock.GetUtcNow(), () => db.ThankYouSendJobs.AsNoTracking().AnyAsync(j => j.Id == jobId && j.LeaseId == leaseId && j.Status == "SENDING" && j.LeaseExpiresAt > clock.GetUtcNow(), ct), ct);
@@ -617,8 +617,8 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
 
     private async Task<ThankYouMessageDto> DtoAsync(ThankYouMessage message, CancellationToken ct)
     {
-        var name = await db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == message.GuestId && x.WeddingId == message.WeddingId)
-            .Select(x => x.WeddingGuest!.RecipientName).SingleOrDefaultAsync(ct) ?? message.RecipientNameSnapshot ?? "Guest";
+        var name = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == message.GuestId && x.WeddingId == message.WeddingId)
+            .Select(x => x.Party!.RecipientName).SingleOrDefaultAsync(ct) ?? message.RecipientNameSnapshot ?? "Guest";
         return Dto(message, name);
     }
     private static ThankYouMessageDto Dto(ThankYouMessage x, string name) => new(x.Id, x.WeddingId, x.GuestId ?? x.SourceGuestId ?? Guid.Empty, name, x.Tone,

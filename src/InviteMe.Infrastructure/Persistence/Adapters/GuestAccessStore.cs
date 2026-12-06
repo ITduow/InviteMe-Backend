@@ -19,8 +19,8 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
     public async Task<GuestAccessTarget?> FindAsync(string token, Guid? weddingId, CancellationToken ct)
     {
         if (await PublicTokenPersistence.Retired(db, token, ct)) return null;
-        var row = await (from g in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
-            join wg in db.Set<WeddingGuest>().AsNoTracking() on g.WeddingGuestId equals wg.Id
+        var row = await (from g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            join wg in db.Set<Party>().AsNoTracking() on g.WeddingGuestId equals wg.Id
             join w in db.Weddings on g.WeddingId equals w.Id
             join owner in db.Users on w.OwnerUserId equals owner.Id
             where g.InvitationToken == token && owner.Status == "ACTIVE" &&
@@ -70,9 +70,9 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
     {
         var rsvp = await db.Set<PlanningRsvp>().AsNoTracking().SingleOrDefaultAsync(x => x.GuestId == guestId, ct);
         var answered = rsvp is not null && rsvp.Status != PlanningRsvp.Maybe;
-        var rows = await (from place in db.Set<PlanningPlace>().AsNoTracking()
+        var rows = await (from place in db.Set<InvitationSlot>().AsNoTracking()
                           where place.GuestId == guestId
-                          join person in db.Set<PlanningParticipant>() on place.ParticipantId equals (Guid?)person.Id into people
+                          join person in db.Set<InvitationSlot>() on place.ParticipantId equals (Guid?)person.Id into people
                           from person in people.DefaultIfEmpty()
                           join assignment in db.Set<PlanningSeatAssignment>() on place.Id equals assignment.PlaceId into assignments
                           from assignment in assignments.DefaultIfEmpty()
@@ -83,10 +83,10 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                           orderby place.Position
                           select new
                           {
-                              place.Id, place.Position, place.ParticipantId, PersonName = person == null ? null : person.FullName,
+                              place.Id, place.Position, place.ParticipantId, PersonName = person == null ? null : (person.PersonGuest == null ? person.DisplayLabel : person.PersonGuest!.FullName),
                               Attending = person != null && person.AttendanceStatus == "ATTENDING",
                               Declined = person != null && person.AttendanceStatus == "DECLINED",
-                              Undecided = person != null && person.AttendanceStatus == "PENDING",
+                              Undecided = person != null && (person.AttendanceStatus == "PENDING" || person.AttendanceStatus == "MAYBE"),
                               Table = table == null ? null : table.Name, SeatNumber = assignment == null ? null : (int?)assignment.SeatNumber,
                               CheckedInAt = checkIn == null ? null : (DateTimeOffset?)checkIn.CheckedInAt,
                               CheckInKind = checkIn == null ? null : checkIn.Kind,

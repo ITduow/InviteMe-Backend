@@ -26,6 +26,6 @@ public sealed class ReceptionArrivalConfiguration : IEntityTypeConfiguration<Rec
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<WeddingReception>().WithMany().HasForeignKey(x => new { x.WeddingId, x.ReceptionId })
             .HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.LinkedGuestId).OnDelete(DeleteBehavior.SetNull);
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.LinkedGuestId).OnDelete(DeleteBehavior.SetNull);
     }
 }

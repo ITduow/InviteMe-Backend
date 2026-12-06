@@ -27,9 +27,9 @@ public sealed class PlanningCheckInConfiguration : IEntityTypeConfiguration<Plan
         b.HasIndex(x => x.GuestId).HasDatabaseName("ix_planning_check_ins_guest");
         b.Property(x => x.ExceptionReason).HasMaxLength(500);
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_check_ins_wedding");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_check_ins_guest");
-        b.HasOne<PlanningPlace>().WithMany().HasForeignKey(x => x.PlaceId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_check_ins_place");
-        b.HasOne<PlanningParticipant>().WithMany().HasForeignKey(x => x.ParticipantId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_check_ins_participant");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_check_ins_guest");
+        b.HasOne<InvitationSlot>().WithMany().HasForeignKey(x => x.PlaceId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_check_ins_place");
+        b.HasOne<InvitationSlot>().WithMany().HasForeignKey(x => x.ParticipantId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_check_ins_participant");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.CheckedInBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_check_ins_user");
     }
 }
