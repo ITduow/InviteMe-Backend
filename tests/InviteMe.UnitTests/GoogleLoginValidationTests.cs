@@ -154,6 +154,10 @@ public sealed class GoogleLoginValidationTests
         public Task<AccountIdentity?> GetAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
         public Task<AccountIdentity> UpdateProfileAsync(Guid userId, UpdateProfile input, CancellationToken ct) =>
             Task.FromResult(new AccountIdentity(userId, input.DisplayName.Trim(), "user@example.test", "USER", "stamp"));
+        public Task<AvatarUpdateResult> UpdateAvatarUrlAsync(Guid userId, string? avatarUrl, CancellationToken ct) =>
+            Task.FromResult(new AvatarUpdateResult(
+                new AccountIdentity(userId, "User", "user@example.test", "USER", "stamp", AvatarUrl: avatarUrl),
+                null));
         public Task RevokeSessionsAsync(Guid id, CancellationToken ct) => throw new NotImplementedException();
         public Task<PasswordResetRequest?> CreatePasswordResetAsync(string email, CancellationToken ct) => throw new NotImplementedException();
         public Task<Guid> ResetPasswordAsync(ResetPassword input, CancellationToken ct) => throw new NotImplementedException();
