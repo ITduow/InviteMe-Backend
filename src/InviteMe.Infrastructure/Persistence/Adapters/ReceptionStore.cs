@@ -440,8 +440,8 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
 
         var position = guest is null ? 0 : await db.Set<InvitationSlot>().Where(x => x.GuestId == guest.Id).Select(x => (int?)x.Position).MaxAsync(ct) ?? 0;
         var previousExpected = guest?.ExpectedPeople ?? 0;
-        // Charge only the people added at the counter (not places that earlier RSVP responses grew beyond ExpectedPeople).
-        var nextExpected = Math.Min(500, previousExpected + input.People);
+        if (previousExpected + input.People > 500)
+            throw Rule("PARTY_SIZE_LIMIT", "An invitation can reserve at most 500 slots.");
         await GuestCapacity.Require(db, weddingId, input.People, ct);
         await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, input.People, ct);
         var batch = new PlanningRequestReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };

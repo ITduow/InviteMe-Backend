@@ -889,6 +889,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             slot ??= slots.FirstOrDefault(x => x.ParticipantId == null);
             if (slot is null)
             {
+                if (slots.Count >= 500) throw Rule("PARTY_SIZE_LIMIT", "An invitation can reserve at most 500 slots.");
                 await GuestCapacity.RequireForReceptionsAsync(db, weddingId, new Dictionary<Guid, int> { [input.ReceptionId] = 1 }, ct);
                 await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, 1, ct);
                 slot = new InvitationSlot { Id = Guid.NewGuid(), GuestId = invitation.Id, WeddingId = weddingId, PartyId = party.Id,
