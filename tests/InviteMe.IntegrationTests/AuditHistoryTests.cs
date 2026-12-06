@@ -44,7 +44,6 @@ public sealed class AuditHistoryTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "audit-life-owner");
         using var cohost = await CoHostPermissionTests.SignIn(factory, "audit-life-cohost");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "audit-life");
-        var ownerAccount = await Me(owner);
         var cohostAccount = await Me(cohost);
         var root = CoHostRoot(wedding.Id);
 

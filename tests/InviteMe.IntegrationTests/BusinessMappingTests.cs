@@ -34,7 +34,7 @@ public sealed class BusinessMappingTests
 
         var legacyTables = new[]
         {
-            "ai_generations", "check_ins", "gift_messages", "guest_groups", "guest_notes", "guest_participants",
+            "ai_generations", "check_ins", "gift_messages", "gifts", "guest_groups", "guest_notes", "guest_participants",
             "guests", "invitation_deliveries", "invitations", "love_stories", "rsvp_history", "rsvps",
             "seating_assignments", "seating_change_logs", "seats", "table_status_history", "tables",
             "template_sections", "waitlist_entries", "walk_ins", "wedding_media", "wedding_slug_history", "venues"

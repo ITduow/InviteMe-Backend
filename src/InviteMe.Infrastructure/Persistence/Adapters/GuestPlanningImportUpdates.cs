@@ -128,10 +128,13 @@ public sealed partial class GuestPlanningStore
                     {
                         var assigned = await (from s in db.Set<InviteMe.Domain.Seating.PlanningSeatAssignment>()
                             join p in db.Set<PlanningPlace>() on s.PlaceId equals p.Id where p.GuestId == guest.Id select p.Id).ToArrayAsync(ct);
+                        var checkedIn = (await db.Set<InviteMe.Domain.CheckIn.PlanningCheckIn>().AsNoTracking()
+                            .Where(x => x.GuestId == guest.Id).Select(x => x.PlaceId).ToListAsync(ct)).ToHashSet();
                         // RSVP can legitimately grow places above the invitation threshold. Never remove protected places.
                         var removeCount = Math.Max(0, places.Count - after.ExpectedPeople);
-                        var removable = places.Where(x => x.ParticipantId is null && !assigned.Contains(x.Id)).OrderByDescending(x => x.Position).Take(removeCount).ToArray();
-                        if (removable.Length != removeCount) throw Rule("PEOPLE_CONFLICT", "Không thể giảm suất đã gắn người hoặc xếp chỗ.");
+                        var removable = places.Where(x => x.ParticipantId is null && !assigned.Contains(x.Id) && !checkedIn.Contains(x.Id))
+                            .OrderByDescending(x => x.Position).Take(removeCount).ToArray();
+                        if (removable.Length != removeCount) throw Rule("PEOPLE_CONFLICT", "Không thể giảm suất đã gắn người, xếp chỗ hoặc check-in.");
                         db.RemoveRange(removable);
                     }
                     else

@@ -35,6 +35,8 @@ public sealed class CoHostInvitationValidationTests
     [InlineData("GIFT_RECORD")]
     public void ReceptionPermissionsAreNeverLimitedToAGuestGroup(string permission)
     {
+        Assert.False(validator.Validate(new CreateCoHostInvitationInput("cohost@example.com", [new(permission, [PlanningGroupKind.RELATIVES])])).IsValid);
+        Assert.True(validator.Validate(new CreateCoHostInvitationInput("cohost@example.com", [new(permission, [], WeddingWide: true)])).IsValid);
         Assert.False(updateValidator.Validate(new UpdateCoHostScopesInput([new(permission, [PlanningGroupKind.RELATIVES])])).IsValid);
         Assert.True(updateValidator.Validate(new UpdateCoHostScopesInput([new(permission, [], WeddingWide: true)])).IsValid);
     }
@@ -48,28 +50,5 @@ public sealed class CoHostInvitationValidationTests
         ]);
 
         Assert.False(validator.Validate(input).IsValid);
-    }
-
-    [Fact]
-    public void CheckInPermissionMustBeWeddingWideOnInvitationAndScopeUpdate()
-    {
-        var groupId = PlanningGroupKind.RELATIVES;
-        var invitation = new CreateCoHostInvitationInput("cohost@example.com", [
-            new("CHECKIN_MANAGE", [groupId])
-        ]);
-        var update = new UpdateCoHostScopesInput([
-            new("CHECKIN_MANAGE", [groupId])
-        ]);
-
-        Assert.False(validator.Validate(invitation).IsValid);
-        Assert.False(updateValidator.Validate(update).IsValid);
-        var validInvitation = new CreateCoHostInvitationInput("cohost@example.com", [
-            new("CHECKIN_MANAGE", [], WeddingWide: true)
-        ]);
-        var validUpdate = new UpdateCoHostScopesInput([
-            new("CHECKIN_MANAGE", [], WeddingWide: true)
-        ]);
-        Assert.True(validator.Validate(validInvitation).IsValid);
-        Assert.True(updateValidator.Validate(validUpdate).IsValid);
     }
 }

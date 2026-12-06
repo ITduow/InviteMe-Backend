@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 using InviteMe.Application.Ports.Authorization;
+using InviteMe.Domain.Guests;
 using InviteMe.Domain.Weddings;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,6 +19,7 @@ public sealed class WeddingAccessApiTests(ApiFactory factory) : IClassFixture<Ap
     [Theory]
     [InlineData("owner", HttpStatusCode.OK)]
     [InlineData("cohost", HttpStatusCode.OK)]
+    [InlineData("scoped", HttpStatusCode.OK)]
     [InlineData("revoked", HttpStatusCode.Forbidden)]
     [InlineData("outsider", HttpStatusCode.Forbidden)]
     [InlineData("missing", HttpStatusCode.Forbidden)]
@@ -26,10 +28,21 @@ public sealed class WeddingAccessApiTests(ApiFactory factory) : IClassFixture<Ap
     {
         var userId = Guid.NewGuid();
         var weddingId = Guid.NewGuid();
-        var reader = new Reader(scenario == "missing" ? null : new WeddingAccess(
-            scenario == "owner" ? userId : Guid.NewGuid(),
-            scenario == "cohost",
-            new HashSet<WeddingPermission> { WeddingPermission.GUEST_VIEW }));
+        var reader = new Reader(scenario switch
+        {
+            "missing" => null,
+            // Guest-group co-host: GUEST_VIEW only for the FRIENDS group, nothing wedding-wide.
+            "scoped" => new WeddingAccess(Guid.NewGuid(), true, new HashSet<WeddingPermission> { WeddingPermission.GUEST_VIEW },
+                new HashSet<WeddingPermission>(),
+                new Dictionary<WeddingPermission, IReadOnlySet<PlanningGroupKind>>
+                {
+                    [WeddingPermission.GUEST_VIEW] = new HashSet<PlanningGroupKind> { PlanningGroupKind.FRIENDS }
+                }),
+            _ => new WeddingAccess(
+                scenario == "owner" ? userId : Guid.NewGuid(),
+                scenario == "cohost",
+                new HashSet<WeddingPermission> { WeddingPermission.GUEST_VIEW })
+        });
         using var app = factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<IWeddingAccessReader>();
@@ -59,6 +72,25 @@ public sealed class WeddingAccessApiTests(ApiFactory factory) : IClassFixture<Ap
         if (scenario == "owner")
             Assert.Equal(Enum.GetValues<WeddingPermission>().Select(x => x.ToString()), permissions);
         else Assert.Equal(["WEDDING_VIEW", "GUEST_VIEW"], permissions); // WEDDING_VIEW comes with an active membership
+        Assert.Equal(scenario == "owner", body.GetProperty("isOwner").GetBoolean());
+
+        // One scope per permission: the whole wedding, or the named guest groups the co-host was given.
+        var scopes = body.GetProperty("scopes").EnumerateArray().ToDictionary(x => x.GetProperty("permission").GetString()!);
+        Assert.Equal(permissions, scopes.Keys);
+        Assert.True(scopes["WEDDING_VIEW"].GetProperty("weddingWide").GetBoolean());
+        var guestScope = scopes["GUEST_VIEW"];
+        if (scenario == "scoped")
+        {
+            Assert.False(guestScope.GetProperty("weddingWide").GetBoolean());
+            Assert.Equal("Bạn bè", Assert.Single(guestScope.GetProperty("groups").EnumerateArray()).GetProperty("name").GetString());
+        }
+        else
+        {
+            Assert.True(guestScope.GetProperty("weddingWide").GetBoolean());
+            Assert.Empty(guestScope.GetProperty("groups").EnumerateArray());
+        }
+        Assert.All(scopes.Values.Where(x => x.GetProperty("weddingWide").GetBoolean()),
+            x => Assert.Empty(x.GetProperty("groups").EnumerateArray()));
     }
 
     private sealed class Reader(WeddingAccess? access) : IWeddingAccessReader
@@ -69,5 +101,10 @@ public sealed class WeddingAccessApiTests(ApiFactory factory) : IClassFixture<Ap
             LastRequest = (weddingId, userId);
             return Task.FromResult(access);
         }
+
+        public Task<IReadOnlyDictionary<PlanningGroupKind, string>> FindGroupNamesAsync(Guid weddingId,
+            IReadOnlyCollection<PlanningGroupKind> groupIds, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<PlanningGroupKind, string>>(
+                groupIds.ToDictionary(x => x, x => x == PlanningGroupKind.FRIENDS ? "Bạn bè" : x.ToString()));
     }
 }

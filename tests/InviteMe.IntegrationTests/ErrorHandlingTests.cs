@@ -18,7 +18,6 @@ public sealed class ErrorHandlingTests(ApiFactory factory) : IClassFixture<ApiFa
     [InlineData("unexpected", 500, "INTERNAL_ERROR")]
     public async Task HandlerProducesSafeProblemDetails(string scenario, int status, string code)
     {
-        using var client = factory.CreateHttpsClient();
         using var scope = factory.Services.CreateScope();
         var context = new DefaultHttpContext { RequestServices = scope.ServiceProvider, TraceIdentifier = "test-correlation" };
         await using var body = new MemoryStream();

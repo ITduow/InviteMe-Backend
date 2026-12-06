@@ -174,14 +174,9 @@ public sealed class EmailConfirmationApiTests
 
     private sealed class CapturingEmailSender : IAccountEmailSender
     {
-        public List<PasswordResetRequest> ResetSent { get; } = [];
         public ConcurrentQueue<EmailConfirmationRequest> ConfirmationsSent { get; } = new();
 
-        public Task SendPasswordResetAsync(PasswordResetRequest request, CancellationToken ct)
-        {
-            ResetSent.Add(request);
-            return Task.CompletedTask;
-        }
+        public Task SendPasswordResetAsync(PasswordResetRequest request, CancellationToken ct) => Task.CompletedTask;
 
         public Task SendEmailConfirmationAsync(EmailConfirmationRequest request, CancellationToken ct)
         {

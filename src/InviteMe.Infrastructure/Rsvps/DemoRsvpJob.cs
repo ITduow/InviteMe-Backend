@@ -23,21 +23,13 @@ using Npgsql;
 
 namespace InviteMe.Infrastructure.Rsvps;
 
-public sealed record StartDemoRsvp(double DelaySeconds = 0.02, bool RecordGifts = true,
-    Dictionary<PlanningGroupKind, long>? GiftAmounts = null, long DefaultGiftAmount = 500_000,
-    double GiftRate = 0.6);
-
-public sealed record DemoRsvpProgress(Guid WeddingId, Guid ReceptionId, string Status, int Total,
-    int DeclinedTarget, int Processed, int Failed, string? ErrorCode = null, long? ElapsedMilliseconds = null,
-    int MaybeTarget = 0, int RsvpSucceeded = 0, int GiftTarget = 0, int GiftSucceeded = 0, int PartialFailures = 0);
-
 internal sealed record DemoGuest(Guid Id, string Token, string Decision, int PartySize, string? DietaryNote,
     bool SendGift, long Amount, bool AlreadyResponded, bool AlreadyGifted);
 internal sealed record DemoRun(Guid WeddingId, Guid ReceptionId, Guid Actor, StartDemoRsvp Input, DemoGuest[] Guests);
 
 /// <summary>Owner-operated demo runner. Queue/progress are process-local; persisted RSVP markers and gift keys allow safe reruns.</summary>
 public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
-    ILogger<DemoRsvpJob> logger) : BackgroundService
+    ILogger<DemoRsvpJob> logger) : BackgroundService, IDemoRsvpRunner
 {
     public const string Marker = "[DEMO_RSVP_V1]";
     private readonly Channel<DemoRun> queue = Channel.CreateBounded<DemoRun>(new BoundedChannelOptions(20)
@@ -74,6 +66,30 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
 
     public DemoRsvpProgress Get(Guid weddingId, Guid receptionId) => progress.GetValueOrDefault((weddingId, receptionId))
         ?? new(weddingId, receptionId, "NOT_STARTED", 0, 0, 0, 0);
+
+    public async Task<DemoRsvpProgress> StartAsOwnerAsync(Guid weddingId, Guid receptionId, Guid? userId, StartDemoRsvp input, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ReceptionExecutionContext>().Bind(weddingId, receptionId);
+        var db = scope.ServiceProvider.GetRequiredService<InviteMeDbContext>();
+        await RequireOwnerAsync(db, userId, weddingId, ct);
+        var rsvps = scope.ServiceProvider.GetRequiredService<RsvpHandler>();
+        return await StartAsync(weddingId, receptionId, userId!.Value, input, db, rsvps, ct);
+    }
+
+    public async Task<DemoRsvpProgress> GetAsOwnerAsync(Guid weddingId, Guid receptionId, Guid? userId, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<InviteMeDbContext>();
+        await RequireOwnerAsync(db, userId, weddingId, ct);
+        return Get(weddingId, receptionId);
+    }
+
+    private static async Task RequireOwnerAsync(InviteMeDbContext db, Guid? userId, Guid weddingId, CancellationToken ct)
+    {
+        if (userId is null || !await db.Weddings.AnyAsync(x => x.Id == weddingId && x.OwnerUserId == userId && x.Status != "DELETING", ct))
+            throw new ApplicationProblemException(ProblemKind.Forbidden, "DEMO_OWNER_REQUIRED", "Only the wedding owner can run or inspect this demo.");
+    }
 
     public async Task<DemoRsvpProgress> StartAsync(Guid weddingId, Guid receptionId, Guid actor, StartDemoRsvp input,
         InviteMeDbContext db, RsvpHandler rsvps, CancellationToken ct)

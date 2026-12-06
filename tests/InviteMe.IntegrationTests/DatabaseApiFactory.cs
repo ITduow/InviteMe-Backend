@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using InviteMe.Application.Features.Identity.Accounts;
+using InviteMe.Application.Features.Invitations.Messaging;
 using InviteMe.Application.Features.Weddings.CoHosts;
 using InviteMe.Application.Ports.Authentication;
 using Microsoft.AspNetCore.Hosting;
@@ -20,8 +21,14 @@ internal sealed class DatabaseApiFactory(
     bool testAsyncConfirmation = false) : WebApplicationFactory<Program>
 {
     private static readonly ConcurrentDictionary<string, string> InvitationTokens = new(StringComparer.OrdinalIgnoreCase);
+    private readonly string? _ownedMediaDirectory = mediaDirectory is null
+        ? Path.Combine(Path.GetTempPath(), "InviteMe-Test-Media", Guid.NewGuid().ToString("N"))
+        : null;
 
     public static string GetInvitationToken(string email) => InvitationTokens[email.Trim()];
+
+    /// <summary>Invitation, reminder and thank-you e-mails and SMS of this host: they always succeed and are recorded here.</summary>
+    public RecordingChannelSender Messaging { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -35,8 +42,14 @@ internal sealed class DatabaseApiFactory(
                 ["Jwt:Audience"] = "InviteMe.Tests.Web",
                 ["Jwt:SigningKey"] = Convert.ToBase64String(ApiFactory.SigningKey),
                 ["Frontend:Url"] = "http://localhost:3000",
+                // Pinned so the result never depends on the machine: production-like cookies, no real AI or mail server.
+                ["Authentication:RefreshCookie:Secure"] = "true",
+                ["Authentication:RefreshCookie:SameSite"] = "Lax",
+                ["OPENAI_API_KEY"] = "",
+                ["Smtp:Host"] = "",
+                ["AdminBootstrap:Enabled"] = "false",
                 ["AccountConfirmationEmail:WorkerEnabled"] = testAsyncConfirmation ? "true" : "false",
-                ["WeddingMedia:LocalDirectory"] = mediaDirectory ?? Path.Combine(Path.GetTempPath(), "InviteMe-Test-Media", Guid.NewGuid().ToString("N"))
+                ["WeddingMedia:LocalDirectory"] = mediaDirectory ?? _ownedMediaDirectory!
             };
             if (additionalConfiguration is not null)
                 foreach (var item in additionalConfiguration) values[item.Key] = item.Value;
@@ -45,11 +58,18 @@ internal sealed class DatabaseApiFactory(
         builder.ConfigureServices(services =>
         {
             if (!testAsyncConfirmation)
-                services.AddTransient<IStartupFilter, InlineTestConfirmationStartupFilter>();
+            {
+                foreach (var worker in services.Where(x => x.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService) &&
+                    x.ImplementationType == typeof(InviteMe.Infrastructure.Notifications.AccountConfirmationEmailWorker)).ToArray())
+                    services.Remove(worker);
+                services.TryAddEnumerable(ServiceDescriptor.Transient<IStartupFilter, InlineTestConfirmationStartupFilter>());
+            }
             services.RemoveAll<IAccountEmailSender>();
             services.AddScoped<IAccountEmailSender, AutoConfirmTestEmailSender>();
             services.RemoveAll<ICoHostInvitationEmailSender>();
             services.AddScoped<ICoHostInvitationEmailSender, CapturingCoHostInvitationEmailSender>();
+            services.RemoveAll<IInvitationChannelSender>();
+            services.AddSingleton<IInvitationChannelSender>(Messaging);
             services.RemoveAll<InviteMe.Application.Features.Weddings.Setup.IWeddingMediaStorage>();
             services.AddSingleton<InviteMe.Application.Features.Weddings.Setup.IWeddingMediaStorage, InviteMe.Infrastructure.Media.LocalWeddingMediaStorage>();
             services.RemoveAll<IAvatarStorage>();
@@ -99,6 +119,17 @@ internal sealed class DatabaseApiFactory(
     }
 
     public HttpClient CreateHttpsClient() => CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        if (disposing && _ownedMediaDirectory is not null && Directory.Exists(_ownedMediaDirectory))
+        {
+            try { Directory.Delete(_ownedMediaDirectory, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
 
     private sealed class AutoConfirmTestEmailSender(IAccountStore store) : IAccountEmailSender
     {

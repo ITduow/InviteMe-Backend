@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using InviteMe.Application.Features.Invitations.Messaging;
 using InviteMe.Application.Ports.Authentication;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -28,6 +29,10 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             ["Frontend:Url"] = "http://localhost:5173",
             ["Database:ApplyMigrationsOnStartup"] = "false",
             ["AdminBootstrap:Enabled"] = "false",
+            ["Authentication:RefreshCookie:Secure"] = "true",
+            ["Authentication:RefreshCookie:SameSite"] = "Lax",
+            ["OPENAI_API_KEY"] = "",
+            ["Smtp:Host"] = "",
             ["WeddingMedia:Provider"] = "Local",
             ["WeddingMedia:LocalDirectory"] = MediaDirectory
         }));
@@ -35,6 +40,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
         {
             services.RemoveAll<IAccountStore>();
             services.AddScoped<IAccountStore>(_ => new TestAccountStore(_profiles));
+            // E-mail and SMS always succeed and never leave the test process.
+            services.RemoveAll<IInvitationChannelSender>();
+            services.AddSingleton<IInvitationChannelSender>(new RecordingChannelSender());
             services.RemoveAll<IAvatarStorage>();
             services.AddSingleton<IAvatarStorage, InviteMe.Infrastructure.Media.LocalAvatarStorage>();
         });

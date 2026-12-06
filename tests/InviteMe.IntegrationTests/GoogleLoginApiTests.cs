@@ -64,10 +64,6 @@ public sealed class GoogleLoginApiTests
         var reg = await client.PostAsJsonAsync("/api/auth/register", new RegisterAccount(email, Password, "Existing User"));
         Assert.Equal(HttpStatusCode.Created, reg.StatusCode);
 
-        var existingUser = await db.Set<ApplicationUser>().SingleAsync(u => u.Email == email);
-        existingUser.EmailConfirmed = true;
-        await db.SaveChangesAsync();
-
         // Next, log in with Google using same email
         validator.RegisterToken("token-existing-user", new GoogleUserPayload(
             Subject: "google-sub-002",

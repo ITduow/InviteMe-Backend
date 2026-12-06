@@ -90,13 +90,15 @@ public sealed class ForgotPasswordApiTests
     {
         await db.Database.MigrateAsync();
         var sender = new CapturingEmailSender();
+        // The default lifespan is read from a host without a database, so only one host ever runs on this test database.
+        await using (var defaults = new ApiFactory())
+        {
+            var defaultLifespan = defaults.Services
+                .GetRequiredService<Microsoft.Extensions.Options.IOptions<InviteMe.Infrastructure.PasswordResetTokenProviderOptions>>()
+                .Value.TokenLifespan;
+            Assert.Equal(TimeSpan.FromMinutes(15), defaultLifespan);
+        }
         await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
-
-        // Verify default configured lifespan for PasswordReset is 15 minutes
-        var defaultLifespan = baseFactory.Services
-            .GetRequiredService<Microsoft.Extensions.Options.IOptions<InviteMe.Infrastructure.PasswordResetTokenProviderOptions>>()
-            .Value.TokenLifespan;
-        Assert.Equal(TimeSpan.FromMinutes(15), defaultLifespan);
 
         await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {

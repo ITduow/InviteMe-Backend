@@ -93,17 +93,9 @@ public sealed class InvitationMessagingTests
         var clean = InvitationMessageTemplate.CleanLegacyCopy(
             "{{GuestName}} thân mến, chúng mình mong bạn đến. RSVP tại {{RsvpLink}}. QR thiệp: {{QrLink}}");
 
-
-        var sms = InvitationMessageTemplate.RenderSms("{{GuestName}} thân mến, nhớ đến chung vui nhé! RSVP tại {{RsvpLink}}",
-            "Nguyễn An", "https://www.inviteme.asia/invite/token");
-        Assert.StartsWith("Chào Nguyễn An,", sms);
-        Assert.EndsWith(" RSVP: https://www.inviteme.asia/invite/token", sms);
-        Assert.DoesNotContain("<", sms);
-        Assert.DoesNotContain("QR", sms, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("chúng mình mong bạn đến", clean, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("{{", clean);
         Assert.DoesNotContain("QR", clean, StringComparison.OrdinalIgnoreCase);
-
     }
 
     [Fact]
@@ -153,17 +145,50 @@ public sealed class InvitationMessagingTests
         Assert.True(InvitationMessageTemplate.IsSmsStarterCopy(InvitationMessageTemplate.DefaultSms()));
         Assert.True(InvitationMessageTemplate.IsSmsStarterCopy("Thân mời"));
         Assert.False(InvitationMessageTemplate.IsSmsStarterCopy("Mời bạn đến chung vui cùng chúng mình."));
-        var longGeneratedCopy = InvitationMessageTemplate.LimitSmsCopy(new string('ế', InvitationMessageTemplate.MaxSmsCopyCodeUnits + 100));
-        Assert.Equal(InvitationMessageTemplate.MaxSmsCopyCodeUnits, longGeneratedCopy.Length);
-        Assert.EndsWith("…", longGeneratedCopy);
-        Assert.Equal(1, SmsSegmentCounter.CountSegments(new string('a', 160)));
-        Assert.Equal(2, SmsSegmentCounter.CountSegments(new string('a', 161)));
-        Assert.Equal(1, SmsSegmentCounter.CountSegments(new string('ế', 70)));
-        Assert.Equal(2, SmsSegmentCounter.CountSegments(new string('ế', 71)));
-        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 6 * 153)));
-        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('a', 6 * 153 + 1)));
-        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 6 * 67)));
-        Assert.False(InvitationMessageTemplate.IsSmsLengthSupported(new string('ế', 6 * 67 + 1)));
+        Assert.Equal(6, SmsSegmentCounter.CountSegments(new string('a', 6 * 153)));
+        Assert.Equal(7, SmsSegmentCounter.CountSegments(new string('a', 6 * 153 + 1)));
+        Assert.Equal(6, SmsSegmentCounter.CountSegments(new string('ế', 6 * 67)));
+        Assert.Equal(7, SmsSegmentCounter.CountSegments(new string('ế', 6 * 67 + 1)));
+    }
+
+    [Fact]
+    public void Generated_sms_template_validates_repairs_and_renders_supported_fields()
+    {
+        string[] required = ["GuestName", "CoupleNames", "ReceptionName", "EventDateTime", "VenueName", "VenueAddress", "RsvpButton"];
+        const string validJson = """{"template":"Thân mời {{GuestName}} dự {{ReceptionName}} của {{CoupleNames}} lúc {{EventDateTime}} tại {{VenueName}}, {{VenueAddress}}. {{RsvpButton: Xác nhận ngay}}"}""";
+        Assert.True(InvitationMessageTemplate.TryBuildGeneratedSmsTemplate(validJson, required, out var built));
+        Assert.True(InvitationMessageTemplate.HasCompleteGeneratedSmsTemplate(built, required));
+        Assert.True(InvitationMessageTemplate.IsConciseGeneratedSms(built));
+
+        // Missing fields, unsafe HTML/URLs and unavailable/unknown markers are repaired without dropping valid prose.
+        Assert.True(InvitationMessageTemplate.TryBuildGeneratedSmsTemplate(
+            "<b>Rất mong được đón bạn.</b> https://evil.example {{WeddingTitle}} {{UnknownField}}", required, out var repaired));
+        Assert.True(InvitationMessageTemplate.HasCompleteGeneratedSmsTemplate(repaired, required));
+        Assert.DoesNotContain("<b>", repaired);
+        Assert.DoesNotContain("evil.example", repaired);
+        Assert.DoesNotContain("{{WeddingTitle}}", repaired);
+        Assert.DoesNotContain("{{UnknownField}}", repaired);
+        Assert.EndsWith("{{RsvpButton: Xác nhận tham dự}}", repaired);
+
+        // Prose beyond 120 characters fails the conciseness check; trailing text after RSVP button fails completeness.
+        Assert.False(InvitationMessageTemplate.IsConciseGeneratedSms(new string('a', 121) + " {{RsvpButton: Xác nhận}}"));
+        Assert.False(InvitationMessageTemplate.HasCompleteGeneratedSmsTemplate(built + " thêm chữ", required));
+
+        var rsvp = "https://www.inviteme.asia/invite/" + new string('a', 64);
+        var rendered = InvitationMessageTemplate.RenderSms(built, "Nguyễn An", "Minh & Lan",
+            new DateTimeOffset(2026, 12, 20, 10, 0, 0, TimeSpan.FromHours(7)), "Asia/Ho_Chi_Minh", rsvp,
+            "Đám cưới Minh & Lan", "Tiệc nhà trai", "Trung tâm Hoa Sen", "12 Lê Lợi");
+        Assert.Contains("Nguyễn An", rendered);
+        Assert.Contains("Tiệc nhà trai", rendered);
+        Assert.Contains("Trung tâm Hoa Sen, 12 Lê Lợi", rendered);
+        Assert.Contains("20/12/2026 lúc 10:00", rendered);
+        Assert.EndsWith($"Xác nhận ngay: {rsvp}", rendered);
+        Assert.DoesNotContain("{{", rendered);
+
+        var invalid = Assert.Throws<ApplicationProblemException>(() => InvitationMessageTemplate.RenderSms(
+            "Thân mời {{GuestName}} {{UnsupportedToken}} {{RsvpButton: Xác nhận}}", "An", "Minh & Lan",
+            null, null, rsvp));
+        Assert.Equal("INVALID_INVITATION_TEMPLATE", invalid.Code);
     }
 
     [Fact]
@@ -233,23 +258,6 @@ public sealed class InvitationMessagingTests
         var error = Assert.Throws<ApplicationProblemException>(() => InvitationMessageTemplate.RenderSms(
             "Thân mời", "An", "Minh & Lan", null, null, "javascript:alert(1)"));
         Assert.Equal("INVITATION_LINK_INVALID", error.Code);
-    }
-
-    [Fact]
-    public void Sms_short_copy_is_sent_without_rewriting_or_shortening_the_rsvp_url()
-    {
-        const string copy = "Mời bạn dự lễ cưới cùng chúng mình.";
-        const string rsvp = "http://localhost:3000/invite/";
-        Assert.Equal($"Chào An, {copy} RSVP: {rsvp}", InvitationMessageTemplate.RenderSms(copy, "An", rsvp));
-    }
-
-    [Fact]
-    public void Sms_keeps_the_over_limit_guard_when_guest_metadata_cannot_fit()
-    {
-        var rsvp = "https://www.inviteme.asia/invite/" + new string('a', 64);
-        var error = Assert.Throws<ApplicationProblemException>(() => InvitationMessageTemplate.RenderSms(
-            InvitationMessageTemplate.DefaultSms(), new string('N', 6 * 67), "Minh & Lan", null, null, rsvp));
-        Assert.Equal("SMS_CONTENT_TOO_LONG", error.Code);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using InviteMe.Application.Common.Errors;
+using InviteMe.Application.Features.Rsvps;
 using InviteMe.Infrastructure.Rsvps;
 using Microsoft.Extensions.Logging.Abstractions;
 
