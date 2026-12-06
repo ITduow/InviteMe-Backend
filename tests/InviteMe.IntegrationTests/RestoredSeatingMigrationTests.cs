@@ -43,13 +43,13 @@ public sealed class RestoredSeatingMigrationTests
         db.ChangeTracker.Clear();
 
         await migrator.MigrateAsync();
-        Assert.Equal(2, await db.Set<PlanningTable>().CountAsync(x => x.WeddingId == wedding && x.Group == PlanningGroupKind.OTHER));
+        Assert.Equal(2, await db.Set<SeatingTable>().CountAsync(x => x.WeddingId == wedding && x.Group == PlanningGroupKind.OTHER));
         Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding && x.Group == PlanningGroupKind.OTHER));
-        Assert.Equal(2, await db.Set<PlanningSeatAssignment>().CountAsync());
-        Assert.Equal(6, (await db.Set<PlanningTable>().SingleAsync(x => x.Id == tableA)).Capacity);
-        Assert.Equal(4, (await db.Set<PlanningSeatingPlan>().SingleAsync()).Version);
-        Assert.All(await db.Set<PlanningTable>().ToListAsync(), t => { Assert.Null(t.Side); Assert.Null(t.Row); Assert.Null(t.Column); });
-        Assert.Equal(2, (await db.Set<PlanningSeatingPlan>().SingleAsync()).BrideTablesPerRow);
+        Assert.Equal(2, await db.Set<SeatAssignment>().CountAsync());
+        Assert.Equal(6, (await db.Set<SeatingTable>().SingleAsync(x => x.Id == tableA)).Capacity);
+        Assert.Equal(4, (await db.Set<SeatingPlan>().SingleAsync()).Version);
+        Assert.All(await db.Set<SeatingTable>().ToListAsync(), t => { Assert.Null(t.Side); Assert.Null(t.Row); Assert.Null(t.Column); });
+        Assert.Equal(2, (await db.Set<SeatingPlan>().SingleAsync()).BrideTablesPerRow);
         await using (var command = db.Database.GetDbConnection().CreateCommand())
         {
             await db.Database.OpenConnectionAsync();

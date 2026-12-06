@@ -81,7 +81,7 @@ public sealed class RsvpValidationTests
     [Fact]
     public void OverThresholdWarnsUntilTheCoupleHasSeenTheNumber()
     {
-        var rsvp = InviteMe.Domain.Rsvps.PlanningRsvp.Create(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
+        var rsvp = InviteMe.Domain.Rsvps.RsvpResponse.Create(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
         rsvp.Submit("ATTENDING", 2, 0, DateTimeOffset.UtcNow);
         Assert.False(rsvp.OverThreshold(2));
         rsvp.Submit("ATTENDING", 3, 0, DateTimeOffset.UtcNow);
@@ -116,10 +116,10 @@ public sealed class RsvpValidationTests
     [Fact]
     public void ChangeRequestIsResolvedOnlyOnce()
     {
-        var request = InviteMe.Domain.Rsvps.PlanningRsvpRequest.Create(Guid.NewGuid(), Guid.NewGuid(), "{}", "LOCKED", DateTimeOffset.UtcNow);
-        request.Resolve(InviteMe.Domain.Rsvps.PlanningRsvpRequest.Approved, Guid.NewGuid(), DateTimeOffset.UtcNow);
+        var request = InviteMe.Domain.Rsvps.RsvpChangeRequest.Create(Guid.NewGuid(), Guid.NewGuid(), "{}", "LOCKED", DateTimeOffset.UtcNow);
+        request.Resolve(InviteMe.Domain.Rsvps.RsvpChangeRequest.Approved, Guid.NewGuid(), DateTimeOffset.UtcNow);
         Assert.Equal("APPROVED", request.Status);
-        Assert.Throws<InvalidOperationException>(() => request.Resolve(InviteMe.Domain.Rsvps.PlanningRsvpRequest.Rejected, null, DateTimeOffset.UtcNow));
+        Assert.Throws<InvalidOperationException>(() => request.Resolve(InviteMe.Domain.Rsvps.RsvpChangeRequest.Rejected, null, DateTimeOffset.UtcNow));
     }
 
     [Fact]
@@ -136,7 +136,7 @@ public sealed class RsvpValidationTests
     [Fact]
     public void PlanningRsvpKeepsStatusAndHeadcountConsistentAndAdvancesVersion()
     {
-        var rsvp = InviteMe.Domain.Rsvps.PlanningRsvp.Create(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
+        var rsvp = InviteMe.Domain.Rsvps.RsvpResponse.Create(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow);
         Assert.Equal(0, rsvp.Version);
         rsvp.Submit("ATTENDING", 2, 0, DateTimeOffset.UtcNow); rsvp.SetNote("  hi  ", DateTimeOffset.UtcNow); rsvp.Advance();
         Assert.Equal((1, "ATTENDING", 2, "hi"), (rsvp.Version, rsvp.Status, rsvp.ConfirmedPartySize, rsvp.Note));

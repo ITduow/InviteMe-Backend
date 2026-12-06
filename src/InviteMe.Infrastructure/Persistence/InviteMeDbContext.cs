@@ -62,12 +62,12 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         builder.ApplyConfigurationsFromAssembly(typeof(InviteMeDbContext).Assembly);
         Configurations.ReceptionExpansion.Configure(builder);
         FilterReception<InviteMe.Domain.CheckIn.ReceptionArrivalRecord>(builder);
-        FilterReception<ReceptionInvitation>(builder); FilterReception<PlanningRequestReceipt>(builder);
-        FilterReception<PlanningImportTask>(builder); FilterReception<InviteMe.Domain.Seating.PlanningTable>(builder);
-        FilterReception<InviteMe.Domain.Seating.PlanningSeatingPlan>(builder); FilterReception<PlanningRsvp>(builder);
-        FilterReception<PlanningRsvpSettings>(builder); FilterReception<PlanningRsvpRequest>(builder);
-        FilterReception<PlanningRsvpLock>(builder); FilterReception<PlanningRsvpReminder>(builder);
-        FilterReception<InviteMe.Domain.CheckIn.PlanningCheckIn>(builder); FilterReception<InvitationDraft>(builder);
+        FilterReception<ReceptionInvitation>(builder); FilterReception<IdempotencyReceipt>(builder);
+        FilterReception<GuestImportTask>(builder); FilterReception<InviteMe.Domain.Seating.SeatingTable>(builder);
+        FilterReception<InviteMe.Domain.Seating.SeatingPlan>(builder); FilterReception<RsvpResponse>(builder);
+        FilterReception<PlanningRsvpSettings>(builder); FilterReception<RsvpChangeRequest>(builder);
+        FilterReception<InvitationRsvpLock>(builder); FilterReception<RsvpReminder>(builder);
+        FilterReception<InviteMe.Domain.CheckIn.GuestCheckIn>(builder); FilterReception<InvitationDraft>(builder);
         FilterReception<InvitationSendBatch>(builder); FilterReception<InvitationSendJob>(builder);
         FilterReception<InvitationWordingSettings>(builder);
     }
@@ -99,7 +99,7 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
             if (invitation.Party is { } party)
             {
                 party.WeddingId = invitation.WeddingId;
-                invitation.WeddingGuestId = party.Id;
+                invitation.PartyId = party.Id;
                 if (Entry(party).State == EntityState.Detached) Add(party);
             }
         }
@@ -117,16 +117,16 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         foreach (var entry in ChangeTracker.Entries<InvitationSlot>().Where(e => e.State is EntityState.Added or EntityState.Modified).ToArray())
         {
             var slot = entry.Entity;
-            var invitation = Set<ReceptionInvitation>().Local.FirstOrDefault(g => g.Id == slot.GuestId)
-                ?? Set<ReceptionInvitation>().IgnoreQueryFilters().IgnoreAutoIncludes().Single(g => g.Id == slot.GuestId);
+            var invitation = Set<ReceptionInvitation>().Local.FirstOrDefault(g => g.Id == slot.InvitationId)
+                ?? Set<ReceptionInvitation>().IgnoreQueryFilters().IgnoreAutoIncludes().Single(g => g.Id == slot.InvitationId);
             if (slot.WeddingId != Guid.Empty && slot.WeddingId != invitation.WeddingId ||
-                slot.PartyId != Guid.Empty && slot.PartyId != invitation.WeddingGuestId)
+                slot.PartyId != Guid.Empty && slot.PartyId != invitation.PartyId)
                 throw new InvalidOperationException("Slot ownership cannot change across wedding or party.");
-            slot.WeddingId = invitation.WeddingId; slot.PartyId = invitation.WeddingGuestId;
+            slot.WeddingId = invitation.WeddingId; slot.PartyId = invitation.PartyId;
             if (entry.State == EntityState.Added && invitation.ArchivedAt != null) slot.ArchivedAt = invitation.ArchivedAt;
             slot.ReceptionId = Entry(invitation).Property<Guid?>("ReceptionId").CurrentValue;
-            if (slot.Role == "PRIMARY" && slot.PersonGuestId is null && invitation.Party?.LeaderGuestId is { } leaderId)
-                slot.PersonGuestId = leaderId;
+            if (slot.Role == "PRIMARY" && slot.GuestId is null && invitation.Party?.LeaderGuestId is { } leaderId)
+                slot.GuestId = leaderId;
             if (slot.ParticipantId.HasValue) slot.ParticipantId = slot.Id;
         }
     }

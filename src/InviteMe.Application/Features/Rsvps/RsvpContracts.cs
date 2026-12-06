@@ -89,9 +89,9 @@ public static class RsvpMessages
     /// <summary>Polite text after a saved answer (meeting 26/10: "lời cảm ơn lịch sự, tinh tế"). Times are shown in Vietnam time.</summary>
     public static string? ThankYou(string status, DateTimeOffset? deadline) => status switch
     {
-        PlanningRsvp.Attending => "Cảm ơn bạn đã xác nhận! Cô dâu chú rể rất mong được gặp bạn trong ngày vui.",
-        PlanningRsvp.Declined => "Cảm ơn bạn đã báo cho cô dâu chú rể. Rất tiếc vì lần này không gặp được bạn, mong bạn vẫn gửi lời chúc tới đôi uyên ương.",
-        PlanningRsvp.Maybe => deadline is { } d
+        RsvpResponse.Attending => "Cảm ơn bạn đã xác nhận! Cô dâu chú rể rất mong được gặp bạn trong ngày vui.",
+        RsvpResponse.Declined => "Cảm ơn bạn đã báo cho cô dâu chú rể. Rất tiếc vì lần này không gặp được bạn, mong bạn vẫn gửi lời chúc tới đôi uyên ương.",
+        RsvpResponse.Maybe => deadline is { } d
             ? $"Cảm ơn bạn! Bạn có thể đổi câu trả lời trước {d.ToOffset(TimeSpan.FromHours(7)):HH:mm 'ngày' dd/MM/yyyy}. Chúng tôi sẽ nhắc bạn trước hạn."
             : "Cảm ơn bạn! Bạn có thể đổi câu trả lời bất cứ lúc nào bằng đường link này.",
         _ => null
@@ -121,17 +121,17 @@ public sealed class SubmitRsvpValidator : AbstractValidator<SubmitRsvp>
     public SubmitRsvpValidator()
     {
         RuleFor(x => x.ExpectedVersion).GreaterThanOrEqualTo(0);
-        RuleFor(x => x.Decision).Must(x => x is PlanningRsvp.Attending or PlanningRsvp.Maybe or PlanningRsvp.Declined)
+        RuleFor(x => x.Decision).Must(x => x is RsvpResponse.Attending or RsvpResponse.Maybe or RsvpResponse.Declined)
             .WithMessage("Decision must be ATTENDING, MAYBE or DECLINED.");
         RuleFor(x => x.PartySize).NotNull().InclusiveBetween(1, PlanningRsvpSettings.MaxPartySize)
-            .When(x => x.Attendees is null && x.Decision is PlanningRsvp.Attending or PlanningRsvp.Maybe)
+            .When(x => x.Attendees is null && x.Decision is RsvpResponse.Attending or RsvpResponse.Maybe)
             .WithMessage($"Party size must be between 1 and {PlanningRsvpSettings.MaxPartySize}.");
-        RuleFor(x => x.PartySize).Must(x => x is null or 0).When(x => x.Attendees is null && x.Decision == PlanningRsvp.Declined)
+        RuleFor(x => x.PartySize).Must(x => x is null or 0).When(x => x.Attendees is null && x.Decision == RsvpResponse.Declined)
             .WithMessage("Declined RSVP must not bring people.");
         RuleFor(x => x.Attendees).Must(items => items is null ||
             (items.Count is >= 0 and <= PlanningRsvpSettings.MaxPartySize
              && items.All(p => p is not null && (p.FullName?.Trim().Length ?? 0) <= 150
-                 && p.Decision is PlanningRsvp.Attending or PlanningRsvp.Maybe or PlanningRsvp.Declined)
+                 && p.Decision is RsvpResponse.Attending or RsvpResponse.Maybe or RsvpResponse.Declined)
              && items.Where(p => p.ParticipantId is not null).Select(p => p.ParticipantId).Distinct().Count()
                  == items.Count(p => p.ParticipantId is not null)))
             .WithMessage("Provide 0–50 people with valid decisions, names up to 150 characters and unique participant IDs.");
@@ -143,7 +143,7 @@ public sealed class SubmitRsvpValidator : AbstractValidator<SubmitRsvp>
         RuleFor(x => x.Note).MaximumLength(NoteMaxLength);
         RuleFor(x => x.DietaryNote).MaximumLength(DietaryNoteMaxLength);
         RuleFor(x => x.People).Must((input, people) => people is null ||
-            (input.Decision != PlanningRsvp.Declined && people.Count == input.PartySize
+            (input.Decision != RsvpResponse.Declined && people.Count == input.PartySize
              && people.Count <= PlanningRsvpSettings.MaxPartySize
              && people.All(p => p is not null && !string.IsNullOrWhiteSpace(p.FullName) && p.FullName.Trim().Length <= 150)
              && people.Where(p => p.ParticipantId is not null).Select(p => p.ParticipantId).Distinct().Count()

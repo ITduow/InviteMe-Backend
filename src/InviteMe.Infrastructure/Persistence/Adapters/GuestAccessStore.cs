@@ -20,7 +20,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
     {
         if (await PublicTokenPersistence.Retired(db, token, ct)) return null;
         var row = await (from g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-            join wg in db.Set<Party>().AsNoTracking() on g.WeddingGuestId equals wg.Id
+            join wg in db.Set<Party>().AsNoTracking() on g.PartyId equals wg.Id
             join w in db.Weddings on g.WeddingId equals w.Id
             join owner in db.Users on w.OwnerUserId equals owner.Id
             where g.InvitationToken == token && owner.Status == "ACTIVE" &&
@@ -40,8 +40,8 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             {
                 var hasAnyPublishedRec = await (from g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
                     join r in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(g, "ReceptionId") equals r.Id
-                    join inv in db.Set<WeddingReceptionInvitation>().AsNoTracking() on r.Id equals inv.ReceptionId
-                    where g.WeddingGuestId == party.Id && g.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE &&
+                    join inv in db.Set<ReceptionInvitationDesign>().AsNoTracking() on r.Id equals inv.ReceptionId
+                    where g.PartyId == party.Id && g.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE &&
                         inv.Status == InvitationPublicationStatus.PUBLISHED && inv.PublishedSnapshotJson != null
                     select inv.ReceptionId).AnyAsync(ct);
                 if (!hasAnyPublishedRec) return null;
@@ -77,7 +77,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         {
             if (db.ReceptionContext is not { Enabled: true } scope || !await db.Set<WeddingReception>().AnyAsync(r =>
                 r.WeddingId == row.WeddingId && r.Id == receptionId && r.Status == WeddingReceptionStatus.ACTIVE, ct)) return null;
-            if (weddingId is null && !await db.Set<WeddingReceptionInvitation>().AnyAsync(i => i.WeddingId == row.WeddingId &&
+            if (weddingId is null && !await db.Set<ReceptionInvitationDesign>().AnyAsync(i => i.WeddingId == row.WeddingId &&
                 i.ReceptionId == receptionId && i.Status == InvitationPublicationStatus.PUBLISHED && i.PublishedSnapshotJson != null, ct)) return null;
             scope.Bind(row.WeddingId, receptionId);
         }
@@ -90,29 +90,29 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
     public async Task<IReadOnlyList<ReceptionSeatDto>> SeatsAsync(Guid guestId, CancellationToken ct)
     {
         var guestIds = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-            .Where(g => g.WeddingGuestId == guestId && g.ArchivedAt == null)
+            .Where(g => g.PartyId == guestId && g.ArchivedAt == null)
             .Select(g => g.Id)
             .ToArrayAsync(ct);
         var effectiveGuestIds = guestIds.Length > 0 ? guestIds : [guestId];
-        var rsvp = await db.Set<PlanningRsvp>().IgnoreQueryFilters().AsNoTracking()
+        var rsvp = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => effectiveGuestIds.Contains(x.GuestId))
             .OrderByDescending(x => x.UpdatedAt)
             .FirstOrDefaultAsync(ct);
-        var answered = rsvp is not null && rsvp.Status is PlanningRsvp.Attending or PlanningRsvp.Declined;
+        var answered = rsvp is not null && rsvp.Status is RsvpResponse.Attending or RsvpResponse.Declined;
         var rows = await (from place in db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                          where effectiveGuestIds.Contains(place.GuestId)
+                          where effectiveGuestIds.Contains(place.InvitationId)
                           join person in db.Set<InvitationSlot>() on place.ParticipantId equals (Guid?)person.Id into people
                           from person in people.DefaultIfEmpty()
-                          join assignment in db.Set<PlanningSeatAssignment>() on place.Id equals assignment.PlaceId into assignments
+                          join assignment in db.Set<SeatAssignment>() on place.Id equals assignment.PlaceId into assignments
                           from assignment in assignments.DefaultIfEmpty()
-                          join table in db.Set<PlanningTable>() on assignment.TableId equals table.Id into tables
+                          join table in db.Set<SeatingTable>() on assignment.TableId equals table.Id into tables
                           from table in tables.DefaultIfEmpty()
-                          join checkIn in db.Set<PlanningCheckIn>() on place.Id equals checkIn.PlaceId into checkIns
+                          join checkIn in db.Set<GuestCheckIn>() on place.Id equals checkIn.PlaceId into checkIns
                           from checkIn in checkIns.DefaultIfEmpty()
                           orderby place.Position
                           select new
                           {
-                              place.Id, place.Position, place.ParticipantId, PersonName = person == null ? null : (person.PersonGuest == null ? (person.DisplayLabel == "" ? "Khách đi cùng" : person.DisplayLabel) : person.PersonGuest!.FullName),
+                              place.Id, place.Position, place.ParticipantId, PersonName = person == null ? null : (person.Guest == null ? (person.DisplayLabel == "" ? "Khách đi cùng" : person.DisplayLabel) : person.Guest!.FullName),
                               Attending = person != null && person.AttendanceStatus == "ATTENDING",
                               Declined = person != null && person.AttendanceStatus == "DECLINED",
                               Undecided = person != null && (person.AttendanceStatus == "PENDING" || person.AttendanceStatus == "MAYBE"),
@@ -136,14 +136,14 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
     }
 
     public async Task<SeatingPublicationDto> PublicationAsync(Guid weddingId, CancellationToken ct) =>
-        Dto(await db.Set<PlanningSeatingPlan>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct));
+        Dto(await db.Set<SeatingPlan>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct));
 
     // Publishing does not bump the plan version, so open drag/drop sessions keep their expectedVersion.
     public async Task<SeatingPublicationDto> SetPublishedAsync(Guid weddingId, Guid? actor, bool published, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
-        var plan = await db.Set<PlanningSeatingPlan>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+        var plan = await db.Set<SeatingPlan>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         if (plan is null) { plan = new() { WeddingId = weddingId }; db.Add(plan); }
         if (published && plan.PublishedAt is null) { plan.PublishedAt = clock.GetUtcNow(); plan.PublishedBy = actor; }
         if (!published) { plan.PublishedAt = null; plan.PublishedBy = null; }
@@ -152,5 +152,5 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         return Dto(plan);
     }
 
-    private static SeatingPublicationDto Dto(PlanningSeatingPlan? plan) => new(plan?.PublishedAt is not null, plan?.PublishedAt, plan?.PublishedBy);
+    private static SeatingPublicationDto Dto(SeatingPlan? plan) => new(plan?.PublishedAt is not null, plan?.PublishedAt, plan?.PublishedBy);
 }

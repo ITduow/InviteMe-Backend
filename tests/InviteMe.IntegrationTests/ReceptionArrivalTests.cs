@@ -30,7 +30,7 @@ public sealed class ReceptionArrivalTests
         var row = await Read<ArrivalDto>(await owner.PostAsJsonAsync(path, input));
         Assert.Equal(row.Id, (await Read<ArrivalDto>(await owner.PostAsJsonAsync(path, input))).Id);
         Assert.Equal(0, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id));
-        Assert.Equal(0, await db.Set<PlanningCheckIn>().IgnoreQueryFilters().CountAsync(c => c.WeddingId == wedding.Id));
+        Assert.Equal(0, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.WeddingId == wedding.Id));
         var blocked = await owner.PostAsJsonAsync(path + $"/{row.Id}/admit", new AdmitArrival(row.Version));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, blocked.StatusCode);
         rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(root, new UpdateReception(rec.Version, null, null, "Asia/Ho_Chi_Minh", null, null, null, 3)));
@@ -46,7 +46,7 @@ public sealed class ReceptionArrivalTests
         Assert.Equal(1, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id));
         var report = (await owner.GetFromJsonAsync<ArrivalPage>(path))!;
         Assert.Equal((3, 3, 3, 0), (report.Summary.RecordedPeople, report.Summary.OfficialCheckedIn, report.Summary.ActualEntered, report.Summary.WaitingPeople));
-        var place = await db.Set<PlanningCheckIn>().IgnoreQueryFilters().FirstAsync(c => c.WeddingId == wedding.Id);
+        var place = await db.Set<GuestCheckIn>().IgnoreQueryFilters().FirstAsync(c => c.WeddingId == wedding.Id);
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(root + $"/guest-planning/check-ins/{place.PlaceId}/void", new VoidCheckIn("Ghi nham mot nguoi")));
         report = (await owner.GetFromJsonAsync<ArrivalPage>(path))!;
         Assert.Equal((3, 2, 2), (report.Summary.RecordedPeople, report.Summary.OfficialCheckedIn, Assert.Single(report.Items).OfficialCheckedIn));

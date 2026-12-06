@@ -8,9 +8,9 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace InviteMe.Infrastructure.Persistence.Configurations;
 
 /// <summary>Guest05 reminder log. The unique (guest_id, kind) index is what keeps a guest at three reminders at most.</summary>
-public sealed class PlanningRsvpReminderConfiguration : IEntityTypeConfiguration<PlanningRsvpReminder>
+public sealed class PlanningRsvpReminderConfiguration : IEntityTypeConfiguration<RsvpReminder>
 {
-    public void Configure(EntityTypeBuilder<PlanningRsvpReminder> b)
+    public void Configure(EntityTypeBuilder<RsvpReminder> b)
     {
         b.ToTable("planning_rsvp_reminders", t =>
         {

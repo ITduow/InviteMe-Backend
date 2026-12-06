@@ -7,7 +7,7 @@ namespace InviteMe.Infrastructure.Persistence.Configurations;
 
 public sealed class GuestPlanningModel :
     IEntityTypeConfiguration<Party>,
-    IEntityTypeConfiguration<PlanningRequestReceipt>,
+    IEntityTypeConfiguration<IdempotencyReceipt>,
     IEntityTypeConfiguration<ReceptionInvitation>, IEntityTypeConfiguration<Guest>, IEntityTypeConfiguration<InvitationSlot>
 {
     public void Configure(EntityTypeBuilder<Party> weddingGuests)
@@ -32,7 +32,7 @@ public sealed class GuestPlanningModel :
         weddingGuests.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);
     }
 
-    public void Configure(EntityTypeBuilder<PlanningRequestReceipt> imports)
+    public void Configure(EntityTypeBuilder<IdempotencyReceipt> imports)
     {
         imports.ToTable("planning_request_receipts"); imports.HasKey(x => x.Id);
         imports.HasIndex(x => new { x.WeddingId, x.Key }).IsUnique();
@@ -54,8 +54,9 @@ public sealed class GuestPlanningModel :
         guests.HasIndex(x => x.InvitationToken).IsUnique().HasFilter("\"InvitationToken\" IS NOT NULL");
         guests.Property(x => x.Version).IsConcurrencyToken();
         guests.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);
-        guests.HasOne(x => x.Party).WithMany().HasForeignKey(x => new { x.WeddingId, x.WeddingGuestId }).HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
-        guests.HasMany(x => x.Slots).WithOne().HasForeignKey(x => new { x.WeddingId, x.PartyId, x.GuestId }).HasPrincipalKey(x => new { x.WeddingId, x.WeddingGuestId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        guests.Property(x => x.PartyId).HasColumnName("WeddingGuestId");
+        guests.HasOne(x => x.Party).WithMany().HasForeignKey(x => new { x.WeddingId, x.PartyId }).HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        guests.HasMany(x => x.Slots).WithOne().HasForeignKey(x => new { x.WeddingId, x.PartyId, x.InvitationId }).HasPrincipalKey(x => new { x.WeddingId, x.PartyId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         guests.Navigation(x => x.Slots).AutoInclude();
         guests.Navigation(x => x.Party).AutoInclude();
     }
@@ -83,16 +84,20 @@ public sealed class GuestPlanningModel :
             t.HasCheckConstraint("ck_slot_attendance", "\"AttendanceStatus\" IN ('PENDING','ATTENDING','DECLINED','MAYBE')");
         });
         slots.HasKey(x => x.Id);
-        slots.Property(x => x.GuestId).HasColumnName("InvitationId");
+        slots.Property(x => x.InvitationId).HasColumnName("InvitationId");
+        slots.Property(x => x.GuestId).HasColumnName("PersonGuestId");
         slots.Property(x => x.DisplayLabel).HasMaxLength(150);
-        slots.HasIndex(x => new { x.GuestId, x.Position }).IsUnique().HasFilter("\"ArchivedAt\" IS NULL");
-        slots.HasIndex(x => new { x.GuestId, x.PersonGuestId }).IsUnique().HasFilter("\"ArchivedAt\" IS NULL AND \"PersonGuestId\" IS NOT NULL");
+        slots.HasIndex(x => new { x.InvitationId, x.Position }).IsUnique().HasFilter("\"ArchivedAt\" IS NULL");
+        slots.HasIndex(x => new { x.InvitationId, x.GuestId }).IsUnique().HasFilter("\"ArchivedAt\" IS NULL AND \"PersonGuestId\" IS NOT NULL")
+            .HasDatabaseName("IX_invitation_slots_InvitationId_PersonGuestId");
         slots.HasIndex(x => x.LegacyParticipantId).IsUnique().HasFilter("\"LegacyParticipantId\" IS NOT NULL");
-        slots.HasIndex(x => new { x.WeddingId, x.ReceptionId, x.PersonGuestId }).IsUnique()
-            .HasFilter("\"ArchivedAt\" IS NULL AND \"PersonGuestId\" IS NOT NULL");
-        slots.HasOne(x => x.PersonGuest).WithMany().HasForeignKey(x => new { x.WeddingId, x.PartyId, x.PersonGuestId })
-            .HasPrincipalKey(x => new { x.WeddingId, x.PartyId, x.Id }).OnDelete(DeleteBehavior.Restrict);
-        slots.Navigation(x => x.PersonGuest).AutoInclude();
+        slots.HasIndex(x => new { x.WeddingId, x.ReceptionId, x.GuestId }).IsUnique()
+            .HasFilter("\"ArchivedAt\" IS NULL AND \"PersonGuestId\" IS NOT NULL")
+            .HasDatabaseName("IX_invitation_slots_WeddingId_ReceptionId_PersonGuestId");
+        slots.HasOne(x => x.Guest).WithMany().HasForeignKey(x => new { x.WeddingId, x.PartyId, x.GuestId })
+            .HasPrincipalKey(x => new { x.WeddingId, x.PartyId, x.Id }).OnDelete(DeleteBehavior.Restrict)
+            .HasConstraintName("FK_invitation_slots_guests_WeddingId_PartyId_PersonGuestId");
+        slots.Navigation(x => x.Guest).AutoInclude();
         slots.HasQueryFilter(x => x.ArchivedAt == null);
     }
 }

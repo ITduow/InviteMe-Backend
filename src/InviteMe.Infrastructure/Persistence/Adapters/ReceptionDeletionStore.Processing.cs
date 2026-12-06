@@ -82,7 +82,7 @@ public sealed partial class ReceptionDeletionStore
             SELECT job.* FROM inviteme.thank_you_send_jobs job JOIN inviteme.reception_invitations g ON g."Id"=job.guest_id
             WHERE job.wedding_id={w} AND g.reception_id={r} ORDER BY job.id FOR UPDATE OF job
             """).ToListAsync(ct);
-        var reminders = await db.Set<PlanningRsvpReminder>().FromSqlInterpolated($"""
+        var reminders = await db.Set<RsvpReminder>().FromSqlInterpolated($"""
             SELECT * FROM inviteme.planning_rsvp_reminders WHERE wedding_id={w} AND reception_id={r} ORDER BY id FOR UPDATE
             """).IgnoreQueryFilters().AsNoTracking().ToListAsync(ct);
         var dispatches = await db.Set<ReceptionDispatch>().Where(d => d.WeddingId == w && d.ReceptionId == r).ToListAsync(ct);
@@ -136,7 +136,7 @@ public sealed partial class ReceptionDeletionStore
         }
         foreach (var reminder in reminders)
         {
-            if (reminder.Kind == PlanningRsvpReminder.Manual && !await db.Set<RetainedReminderRound>().AnyAsync(x => x.WeddingId == w && x.CreatedAt == reminder.CreatedAt, ct) &&
+            if (reminder.Kind == RsvpReminder.Manual && !await db.Set<RetainedReminderRound>().AnyAsync(x => x.WeddingId == w && x.CreatedAt == reminder.CreatedAt, ct) &&
                 !db.Set<RetainedReminderRound>().Local.Any(x => x.WeddingId == w && x.CreatedAt == reminder.CreatedAt))
                 db.Add(new RetainedReminderRound { WeddingId = w, CreatedAt = reminder.CreatedAt });
             RetainUntrackedAttempt(reminder.Id, "REMINDER", reminder.Status, reminder.LeaseId, reminder.Recipient, "SMTP", null);

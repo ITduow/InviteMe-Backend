@@ -63,7 +63,7 @@ public sealed class InvitationMessagingConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.Id).HasColumnName("id").HasDefaultValueSql("gen_random_uuid()");
         builder.Property(x => x.BatchId).HasColumnName("batch_id");
         builder.Property(x => x.WeddingId).HasColumnName("wedding_id");
-        builder.Property(x => x.PlanningGuestId).HasColumnName("planning_guest_id");
+        builder.Property(x => x.ReceptionInvitationId).HasColumnName("planning_guest_id");
         builder.Property(x => x.PartyId).HasColumnName("party_id");
         builder.Property(x => x.Channel).HasColumnName("channel").HasMaxLength(10);
         builder.Property(x => x.Recipient).HasColumnName("recipient").HasMaxLength(320);
@@ -86,7 +86,7 @@ public sealed class InvitationMessagingConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.DeliveredAt).HasColumnName("delivered_at");
         builder.Property(x => x.LastErrorCode).HasColumnName("last_error_code").HasMaxLength(80);
         builder.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("NOW()");
-        builder.HasIndex(x => new { x.BatchId, x.PlanningGuestId, x.Channel }).IsUnique()
+        builder.HasIndex(x => new { x.BatchId, x.ReceptionInvitationId, x.Channel }).IsUnique()
             .HasFilter("planning_guest_id IS NOT NULL").HasDatabaseName("uq_invitation_send_jobs_guest_channel");
         builder.HasIndex(x => new { x.BatchId, x.PartyId, x.Channel }).IsUnique()
             .HasFilter("party_id IS NOT NULL").HasDatabaseName("uq_invitation_send_jobs_party_channel");
@@ -95,7 +95,7 @@ public sealed class InvitationMessagingConfiguration : IEntityTypeConfiguration<
             .HasDatabaseName("uq_invitation_send_jobs_textbee_batch");
         builder.HasOne<InvitationSendBatch>().WithMany().HasForeignKey(x => x.BatchId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);
-        builder.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.PlanningGuestId).OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ReceptionInvitationId).OnDelete(DeleteBehavior.Cascade);
         builder.HasOne<Party>().WithMany().HasForeignKey(x => x.PartyId).OnDelete(DeleteBehavior.Cascade);
     }
 }

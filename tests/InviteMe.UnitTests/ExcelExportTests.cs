@@ -72,13 +72,13 @@ public sealed class ExcelExportTests
             "Nhà trai — Riverside",
             "Asia/Ho_Chi_Minh",
             [
-                new(Guid.NewGuid(), "Nguyễn Văn A", "Anh", "GROOM", PlanningGroupKind.FAMILY, 3, PlanningRsvp.Attending, 3, 2, ["Bàn 1"], false),
-                new(Guid.NewGuid(), "Trần Thị B", "Chị", "BRIDE", PlanningGroupKind.FRIENDS, 2, PlanningRsvp.Attending, 2, 0, ["Bàn 2"], false),
+                new(Guid.NewGuid(), "Nguyễn Văn A", "Anh", "GROOM", PlanningGroupKind.FAMILY, 3, RsvpResponse.Attending, 3, 2, ["Bàn 1"], false),
+                new(Guid.NewGuid(), "Trần Thị B", "Chị", "BRIDE", PlanningGroupKind.FRIENDS, 2, RsvpResponse.Attending, 2, 0, ["Bàn 2"], false),
                 new(Guid.NewGuid(), "Khách vãng lai C", null, "GROOM", PlanningGroupKind.OTHER, 1, null, 0, 1, [], true),
             ],
             [
-                new("Anh Nguyễn Văn A", "Nguyễn Văn A", PlanningCheckInKind.Invited, PlanningCheckInMethod.Normal, now, "Staff 1", "Bàn 1", 1, PlanningRsvp.Attending, null),
-                new("Anh Nguyễn Văn A", "Đi cùng 1", PlanningCheckInKind.Invited, PlanningCheckInMethod.Normal, now, "Staff 1", "Bàn 1", 2, PlanningRsvp.Attending, null),
+                new("Anh Nguyễn Văn A", "Nguyễn Văn A", PlanningCheckInKind.Invited, PlanningCheckInMethod.Normal, now, "Staff 1", "Bàn 1", 1, RsvpResponse.Attending, null),
+                new("Anh Nguyễn Văn A", "Đi cùng 1", PlanningCheckInKind.Invited, PlanningCheckInMethod.Normal, now, "Staff 1", "Bàn 1", 2, RsvpResponse.Attending, null),
                 new("Khách vãng lai C", "Khách vãng lai C", PlanningCheckInKind.WalkIn, PlanningCheckInMethod.Normal, now, "Staff 1", null, null, null, null),
             ],
             [

@@ -54,8 +54,8 @@ public sealed class ReceptionFoundationTests
     {
         var wedding = Guid.NewGuid(); var now = DateTimeOffset.UtcNow;
         var reception = WeddingReception.Create(wedding, WeddingReceptionType.GROOM, now);
-        var first = new WeddingReceptionInvitation { WeddingId = wedding, ReceptionId = reception.Id };
-        var second = new WeddingReceptionInvitation { WeddingId = wedding, ReceptionId = Guid.NewGuid() };
+        var first = new ReceptionInvitationDesign { WeddingId = wedding, ReceptionId = reception.Id };
+        var second = new ReceptionInvitationDesign { WeddingId = wedding, ReceptionId = Guid.NewGuid() };
         Assert.Throws<InvalidOperationException>(() => first.Publish("{}", Guid.NewGuid(), now));
         first.SaveDraft("{\"nodes\":{}}"); first.Publish("{\"document\":{}}", Guid.NewGuid(), now);
         var snapshot = first.PublishedSnapshotJson; var version = first.Version;
@@ -71,7 +71,7 @@ public sealed class ReceptionFoundationTests
     public void ExpansionKeepsLegacySingletonKeysAndOptionalTenantOwnership()
     {
         using var db = Context();
-        var seatingEntity = db.Model.FindEntityType(typeof(PlanningSeatingPlan))!;
+        var seatingEntity = db.Model.FindEntityType(typeof(SeatingPlan))!;
         Assert.Equal("Id", Assert.Single(seatingEntity.FindPrimaryKey()!.Properties).Name);
         Assert.True(seatingEntity.FindProperty("ReceptionId")!.IsNullable);
         var seatingReceptionFk = Assert.Single(seatingEntity.GetForeignKeys(), f => f.PrincipalEntityType.ClrType == typeof(WeddingReception));

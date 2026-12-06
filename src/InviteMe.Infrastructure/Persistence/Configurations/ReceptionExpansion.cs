@@ -44,7 +44,7 @@ internal static class ReceptionExpansion
         policy.HasOne<WeddingReception>().WithMany().HasForeignKey(x => new { x.WeddingId, x.ReceptionId })
             .HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
 
-        var invitation = model.Entity<WeddingReceptionInvitation>();
+        var invitation = model.Entity<ReceptionInvitationDesign>();
         invitation.ToTable("wedding_reception_invitations", t => t.HasCheckConstraint("ck_reception_invitation_publication",
             "(\"Status\" = 'DRAFT' AND \"PublishedSnapshotJson\" IS NULL) OR (\"Status\" = 'PUBLISHED' AND \"PublishedSnapshotJson\" IS NOT NULL)"));
         invitation.HasKey(x => x.ReceptionId);
@@ -59,27 +59,27 @@ internal static class ReceptionExpansion
 
         // Nullable shadow fields leave legacy entities, keys, public contracts and writers unchanged.
         // Legacy NULL ownership and keys remain; the approved workflow skips old-data migration.
-        Scope<ReceptionInvitation>(model); Scope<PlanningRequestReceipt>(model); Scope<PlanningImportTask>(model);
+        Scope<ReceptionInvitation>(model); Scope<IdempotencyReceipt>(model); Scope<GuestImportTask>(model);
         model.Entity<ReceptionInvitation>(b =>
         {
-            b.HasIndex("WeddingGuestId", "ReceptionId").IsUnique()
+            b.HasIndex("PartyId", "ReceptionId").IsUnique()
                 .HasFilter("\"ArchivedAt\" IS NULL AND reception_id IS NOT NULL")
                 .HasDatabaseName("uq_planning_guests_wedding_guest_reception");
         });
-        Scope<PlanningTable>(model); Scope<PlanningSeatingPlan>(model);
-        model.Entity<PlanningSeatingPlan>(b =>
+        Scope<SeatingTable>(model); Scope<SeatingPlan>(model);
+        model.Entity<SeatingPlan>(b =>
         {
             b.HasIndex(x => x.WeddingId).IsUnique().HasFilter("reception_id IS NULL");
             b.HasIndex("WeddingId", "ReceptionId").IsUnique().HasFilter("reception_id IS NOT NULL");
         });
-        model.Entity<PlanningTable>(b =>
+        model.Entity<SeatingTable>(b =>
         {
             b.HasIndex(x => new { x.WeddingId, x.Side, x.Row, x.Column }).IsUnique().HasFilter("reception_id IS NULL");
-            b.HasIndex("WeddingId", "ReceptionId", nameof(PlanningTable.Side), nameof(PlanningTable.Row), nameof(PlanningTable.Column))
+            b.HasIndex("WeddingId", "ReceptionId", nameof(SeatingTable.Side), nameof(SeatingTable.Row), nameof(SeatingTable.Column))
                 .IsUnique().HasFilter("reception_id IS NOT NULL");
         });
-        Scope<PlanningRsvp>(model); Scope<PlanningRsvpSettings>(model); Scope<PlanningRsvpRequest>(model);
-        Scope<PlanningRsvpLock>(model); Scope<PlanningRsvpReminder>(model); Scope<PlanningCheckIn>(model);
+        Scope<RsvpResponse>(model); Scope<PlanningRsvpSettings>(model); Scope<RsvpChangeRequest>(model);
+        Scope<InvitationRsvpLock>(model); Scope<RsvpReminder>(model); Scope<GuestCheckIn>(model);
         Scope<InvitationDraft>(model); Scope<InvitationSendBatch>(model); Scope<InvitationSendJob>(model);
         Scope<InvitationWordingSettings>(model);
 

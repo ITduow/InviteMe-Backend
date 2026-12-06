@@ -6,10 +6,9 @@ public sealed class ReceptionInvitation
 {
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }
-    // Legacy API calls this WeddingGuestId; it identifies the party, never a person.
-    public Guid WeddingGuestId { get; set; }
+    public Guid PartyId { get; set; }
     public Party? Party { get; set; }
-    private Party Profile => Party ??= new Party { Id = WeddingGuestId == Guid.Empty ? Guid.NewGuid() : WeddingGuestId, WeddingId = WeddingId };
+    private Party Profile => Party ??= new Party { Id = PartyId == Guid.Empty ? Guid.NewGuid() : PartyId, WeddingId = WeddingId };
     [NotMapped] public string RecipientName { get => Profile.RecipientName; set => Profile.RecipientName = value; }
     [NotMapped] public string? Honorific { get => Profile.Honorific; set => Profile.Honorific = value; }
     [NotMapped] public string Side { get => Profile.Side; set => Profile.Side = value; }
@@ -37,7 +36,7 @@ public sealed class ReceptionInvitation
         }
         var position = Slots.Select(x => x.Position).DefaultIfEmpty(0).Max();
         for (var i = active.Count; i < count; i++)
-            Slots.Add(new InvitationSlot { Id = Guid.NewGuid(), GuestId = Id, WeddingId = WeddingId, PartyId = WeddingGuestId, Position = ++position });
+            Slots.Add(new InvitationSlot { Id = Guid.NewGuid(), InvitationId = Id, WeddingId = WeddingId, PartyId = PartyId, Position = ++position });
     }
     public string? InvitationToken { get; set; }
     public string? GiftTransferCode { get; set; }

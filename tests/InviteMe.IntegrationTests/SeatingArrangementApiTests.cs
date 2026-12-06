@@ -35,7 +35,7 @@ public sealed class SeatingArrangementApiTests
             return (await response.Content.ReadFromJsonAsync<SeatingArrangementPreview>())!;
         }
         var preview=await Preview();Assert.Equal(4,preview.NewlyAssignedCount);Assert.Equal(1,preview.PreservedCount);Assert.Contains(pinned,preview.Assignments);
-        Assert.Equal(1,await db.Set<PlanningSeatAssignment>().CountAsync());
+        Assert.Equal(1,await db.Set<SeatAssignment>().CountAsync());
         var input=new ArrangeSeating(preview.SourceVersion,preview.SourceFingerprint,preview.AlgorithmVersion);
         Assert.Equal(HttpStatusCode.Conflict,(await owner.PostAsJsonAsync(url+"/arrange-apply",input with{SourceFingerprint="wrong"})).StatusCode);
         guests[0].Note="Changed without seating version increment";await db.SaveChangesAsync();
@@ -46,9 +46,9 @@ public sealed class SeatingArrangementApiTests
             CREATE TRIGGER fail_arrangement BEFORE INSERT ON inviteme.planning_seat_assignments FOR EACH ROW EXECUTE FUNCTION inviteme.fail_arrangement();
             """);
         Assert.Equal(HttpStatusCode.InternalServerError,(await owner.PostAsJsonAsync(url+"/arrange-apply",input)).StatusCode);
-        Assert.Equal(1,await db.Set<PlanningSeatAssignment>().CountAsync());
+        Assert.Equal(1,await db.Set<SeatAssignment>().CountAsync());
         Assert.Equal(plan.Version,(await owner.GetFromJsonAsync<PlanningSeatingDto>(url))!.Version);
-        Assert.Equal(PlanningGroupKind.OTHER,(await db.Set<PlanningTable>().AsNoTracking().SingleAsync()).Group);
+        Assert.Equal(PlanningGroupKind.OTHER,(await db.Set<SeatingTable>().AsNoTracking().SingleAsync()).Group);
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_arrangement ON inviteme.planning_seat_assignments; DROP FUNCTION inviteme.fail_arrangement();");
         var race=await Task.WhenAll(owner.PostAsJsonAsync(url+"/arrange-apply",input),owner.PostAsJsonAsync(url+"/arrange-apply",input));
         Assert.Single(race,r=>r.StatusCode==HttpStatusCode.OK);Assert.Single(race,r=>r.StatusCode==HttpStatusCode.Conflict);

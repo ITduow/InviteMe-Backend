@@ -96,7 +96,7 @@ public sealed class ReceptionGuestRsvpApiTests
         var groomPath = GuestPath(wedding.Id, groom.Id);
         var bridePath = GuestPath(wedding.Id, bride.Id);
         var a = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, groom.Id, new("Groom guest", ExpectedPeople: 2, Phone: "0901234567")), HttpStatusCode.Created);
-        var partyId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.Id == a.Id).Select(x => x.WeddingGuestId).SingleAsync();
+        var partyId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.Id == a.Id).Select(x => x.PartyId).SingleAsync();
         await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyId}/receptions",
             new SetWeddingGuestReceptions([new(groom.Id, 2), new(bride.Id, 2)])), HttpStatusCode.OK);
         var b = Assert.Single((await owner.GetFromJsonAsync<PlanningGuestPage>(bridePath + "/guests"))!.Items);

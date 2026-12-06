@@ -69,7 +69,7 @@ public sealed class ReceptionExpansionTests
         {
             db.Add(WeddingReception.Create(firstWedding, WeddingReceptionType.BRIDE, DateTimeOffset.UtcNow));
             await db.SaveChangesAsync();
-            db.Add(new WeddingReceptionInvitation { WeddingId = firstWedding, ReceptionId = other.Id });
+            db.Add(new ReceptionInvitationDesign { WeddingId = firstWedding, ReceptionId = other.Id });
             var error = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
             Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, Assert.IsType<PostgresException>(error.InnerException).SqlState);
             await tx.RollbackAsync();

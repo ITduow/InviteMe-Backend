@@ -2,7 +2,7 @@ namespace InviteMe.Domain.CheckIn;
 
 // Cohost04: arrival of one reserved place of a Guest Planning v2 invitation. PlaceId is unique, so a place is
 // counted once even when two reception counters confirm it at the same time. No invitation token is stored here.
-public sealed class PlanningCheckIn
+public sealed class GuestCheckIn
 {
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }

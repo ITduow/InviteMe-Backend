@@ -65,7 +65,7 @@ public sealed class ReceptionWalkInApiTests
         var added = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), extra));
         var cuongExtra = Assert.Single(added.Places);
         Assert.Equal((false, false, 3, "Người đi cùng 3"), (added.NewGuest, added.OverCapacity, cuongExtra.Position, cuongExtra.PersonName));
-        Assert.Null((await db.Set<PlanningCheckIn>().SingleAsync(x => x.PlaceId == cuongExtra.PlaceId)).ExceptionReason);
+        Assert.Null((await db.Set<GuestCheckIn>().SingleAsync(x => x.PlaceId == cuongExtra.PlaceId)).ExceptionReason);
         var lookup = await Read<SeatLookupDto>(await owner.GetAsync(path + $"/seat-lookup?code={cuong.InvitationToken}"));
         Assert.Equal(new[] { null, null, PlanningCheckInKind.InvitedCompanion }, lookup.Seats.Select(x => x.CheckInKind));
         await Problem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path, Guid.NewGuid().ToString(), extra with { GuestId = Guid.NewGuid() }));
@@ -79,7 +79,7 @@ public sealed class ReceptionWalkInApiTests
         var voided = await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{na}/void", new VoidCheckIn("Bấm nhầm")));
         Assert.Equal((dung.GuestId, na), (voided.GuestId, voided.PlaceId));
         Assert.DoesNotContain(voided.Seats, x => x.PlaceId == na);
-        Assert.Equal("DECLINED", (await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(p => p.ParticipantId != null).AsNoTracking().SingleAsync(x => x.PersonGuest!.FullName == "Bé Na")).AttendanceStatus);
+        Assert.Equal("DECLINED", (await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(p => p.ParticipantId != null).AsNoTracking().SingleAsync(x => x.Guest!.FullName == "Bé Na")).AttendanceStatus);
         await Problem(HttpStatusCode.NotFound, "CHECK_IN_NOT_FOUND", await owner.PostAsJsonAsync(path + $"/check-ins/{na}/void", new VoidCheckIn("Lần hai")));
 
         // Voiding an invited check-in keeps the RSVP answer, so the guest can be checked in again.
@@ -195,7 +195,7 @@ public sealed class ReceptionWalkInApiTests
             new CheckInGuests(null, g2.Id, [g2Places[1]], CapacityOverrideReason: "Khách RSVP chưa tới, còn bàn trống")));
         var overrideAudit = await db.AuditLogs.AsNoTracking().SingleAsync(x => x.EntityType == "planning_check_ins" && x.EntityId == g2Places[1] && x.Action == "GUEST_CHECKED_IN");
         Assert.Contains("còn bàn trống", overrideAudit.Metadata ?? "");
-        Assert.Null((await db.Set<PlanningCheckIn>().AsNoTracking().SingleAsync(x => x.PlaceId == g2Places[1])).ExceptionReason);
+        Assert.Null((await db.Set<GuestCheckIn>().AsNoTracking().SingleAsync(x => x.PlaceId == g2Places[1])).ExceptionReason);
 
         // Hard-cap zone (arrived 2/2 == MaxCapacity): Guest 3 (un-RSVPed) is blocked even WITH CapacityOverrideReason,
         // while Guest 1 (already ATTENDING) can still check in!

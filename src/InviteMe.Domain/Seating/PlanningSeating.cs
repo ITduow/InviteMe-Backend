@@ -2,7 +2,7 @@ using InviteMe.Domain.Guests;
 
 namespace InviteMe.Domain.Seating;
 
-public sealed class PlanningSeatingPlan
+public sealed class SeatingPlan
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid WeddingId { get; set; }
@@ -15,7 +15,7 @@ public sealed class PlanningSeatingPlan
     public DateTimeOffset? PublishedAt { get; set; }
     public Guid? PublishedBy { get; set; }
 }
-public sealed class PlanningTable
+public sealed class SeatingTable
 {
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }
@@ -26,7 +26,7 @@ public sealed class PlanningTable
     public int? Column { get; set; }
     public InviteMe.Domain.Guests.PlanningGroupKind? Group { get; set; } = InviteMe.Domain.Guests.PlanningGroupKind.OTHER;
 }
-public sealed class PlanningSeatAssignment
+public sealed class SeatAssignment
 {
     public Guid PlaceId { get; set; }
     public Guid TableId { get; set; }

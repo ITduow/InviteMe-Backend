@@ -72,8 +72,8 @@ public sealed class RsvpReminderApiTests
         run = await RunNow(owner, path, now.AddHours(26));
         Assert.Equal((0, 0), (run.Scheduled, run.Sent));
         Assert.Equal(2, sender.Messages.Count);
-        var kinds = await db.Set<PlanningRsvpReminder>().AsNoTracking().Where(x => x.WeddingId == w).Select(x => x.Kind).OrderBy(x => x).ToListAsync();
-        Assert.Equal([PlanningRsvpReminder.Auto1Day, PlanningRsvpReminder.Manual], kinds);
+        var kinds = await db.Set<RsvpReminder>().AsNoTracking().Where(x => x.WeddingId == w).Select(x => x.Kind).OrderBy(x => x).ToListAsync();
+        Assert.Equal([RsvpReminder.Auto1Day, RsvpReminder.Manual], kinds);
 
         var history = await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>(path + "?status=SENT");
         Assert.Equal(2, history!.TotalCount);
@@ -139,9 +139,9 @@ public sealed class RsvpReminderApiTests
         var run = await RunNow(owner, path, null);
         Assert.Equal((2, 2, 1, 1), (run.Scheduled, run.Sent, run.Cancelled, run.Failed)); // AUTO_3D for Em + Phúc are sent
         var giang = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>($"{path}?guestId={guests["Giang"]}"))!.Items);
-        Assert.Equal((PlanningRsvpReminder.Cancelled, RsvpReminderRules.Responded), (giang.Status, giang.LastErrorCode));
+        Assert.Equal((RsvpReminder.Cancelled, RsvpReminderRules.Responded), (giang.Status, giang.LastErrorCode));
         var ha = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>($"{path}?guestId={guests["Hà"]}"))!.Items);
-        Assert.Equal((PlanningRsvpReminder.Pending, 1, "DELIVERY_UNEXPECTED_ERROR"), (ha.Status, ha.AttemptCount, ha.LastErrorCode));
+        Assert.Equal((RsvpReminder.Pending, 1, "DELIVERY_UNEXPECTED_ERROR"), (ha.Status, ha.AttemptCount, ha.LastErrorCode));
 
         // The retry 5 minutes later succeeds.
         run = await RunNow(owner, path, now.AddMinutes(10));
@@ -256,7 +256,7 @@ public sealed class RsvpReminderApiTests
         foreach (var guestId in guestIds)
             db.InvitationSendJobs.Add(new InvitationSendJob
             {
-                Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId, PlanningGuestId = guestId, Channel = "EMAIL", Recipient = "x@example.test",
+                Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId, ReceptionInvitationId = guestId, Channel = "EMAIL", Recipient = "x@example.test",
                 Subject = "Thiệp mời", Content = "c", RsvpLink = "r", QrLink = "q", Status = "SENT", AttemptCount = 1, NextAttemptAt = now, SentAt = now, CreatedAt = now
             });
         await db.SaveChangesAsync();

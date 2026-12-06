@@ -69,7 +69,7 @@ public sealed class PlanningImportPreviewApiTests
         // Preview becomes stale when another writer changes active guest data.
         var stale = await Check(input);
         var changedInvitation = first.Items[0].GuestId;
-        await db.Set<Party>().Where(p => db.Set<ReceptionInvitation>().Any(g => g.Id == changedInvitation && g.WeddingGuestId == p.Id))
+        await db.Set<Party>().Where(p => db.Set<ReceptionInvitation>().Any(g => g.Id == changedInvitation && g.PartyId == p.Id))
             .ExecuteUpdateAsync(x => x.SetProperty(g => g.Note, "Đã đổi"));
         var staleResponse = await Send(Commit(input, stale), Guid.NewGuid()); Assert.Equal(HttpStatusCode.Conflict, staleResponse.StatusCode);
         Assert.Contains("PREVIEW_STALE", await staleResponse.Content.ReadAsStringAsync());
@@ -164,7 +164,7 @@ public sealed class PlanningImportPreviewApiTests
         var key = Guid.NewGuid(); var body = Commit(input, preview);
         await Assert.ThrowsAsync<DbUpdateException>(() => store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default));
         db.ChangeTracker.Clear();
-        Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync()); Assert.Equal(0, await db.Set<PlanningRequestReceipt>().CountAsync());
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync()); Assert.Equal(0, await db.Set<IdempotencyReceipt>().CountAsync());
         Assert.Equal(existingSlots, await db.Set<InvitationSlot>().IgnoreQueryFilters().Select(s => s.Id).OrderBy(id => id).ToArrayAsync());
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER test_fail_import ON inviteme.invitation_slots; DROP FUNCTION inviteme.test_fail_import();");
         var successful = await store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default);

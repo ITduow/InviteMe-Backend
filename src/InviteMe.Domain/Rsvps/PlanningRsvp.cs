@@ -9,7 +9,7 @@ namespace InviteMe.Domain.Rsvps;
 /// AcceptedPartySize = the number of people the couple has already seen and accepted for this invitation
 /// (a host entering the answer, or "Đã xem" on an over-threshold invitation). Null = never accepted.
 /// </summary>
-public sealed class PlanningRsvp
+public sealed class RsvpResponse
 {
     public const string Attending = "ATTENDING", Maybe = "MAYBE", Declined = "DECLINED";
     public Guid Id { get; private set; }
@@ -26,7 +26,7 @@ public sealed class PlanningRsvp
     public DateTimeOffset SubmittedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
 
-    public static PlanningRsvp Create(Guid weddingId, Guid guestId, DateTimeOffset now) => new()
+    public static RsvpResponse Create(Guid weddingId, Guid guestId, DateTimeOffset now) => new()
     { Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, SubmittedAt = now, UpdatedAt = now };
 
     public void Submit(string status, int confirmed, int maybe, DateTimeOffset now)
@@ -100,7 +100,7 @@ public sealed class PlanningDietaryNote
 /// A guest's RSVP change received while the RSVP is locked (deadline passed or the hosts locked the guest/group).
 /// It does not change any number until a host approves it (committee Q4, Couple06 lock rule).
 /// </summary>
-public sealed class PlanningRsvpRequest
+public sealed class RsvpChangeRequest
 {
     public const string Pending = "PENDING", Approved = "APPROVED", Rejected = "REJECTED", Superseded = "SUPERSEDED";
     public const string LateReason = "DEADLINE_PASSED", LockedReason = "LOCKED", ExtraPeopleReason = "EXTRA_PEOPLE";
@@ -115,7 +115,7 @@ public sealed class PlanningRsvpRequest
     public DateTimeOffset? ResolvedAt { get; private set; }
     public Guid? ResolvedBy { get; private set; }
 
-    public static PlanningRsvpRequest Create(Guid weddingId, Guid guestId, string payload, string reason, DateTimeOffset now) => new()
+    public static RsvpChangeRequest Create(Guid weddingId, Guid guestId, string payload, string reason, DateTimeOffset now) => new()
     { Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, Payload = payload, Reason = reason, RequestedAt = now };
 
     public void Resolve(string status, Guid? actor, DateTimeOffset now)
@@ -127,13 +127,13 @@ public sealed class PlanningRsvpRequest
 }
 
 /// <summary>Hosts lock one guest (or every guest of a group): afterwards the guest can only send a change request.</summary>
-public sealed class PlanningRsvpLock
+public sealed class InvitationRsvpLock
 {
     public Guid GuestId { get; private set; }
     public Guid WeddingId { get; private set; }
     public Guid LockedBy { get; private set; }
     public DateTimeOffset LockedAt { get; private set; }
-    public static PlanningRsvpLock Create(Guid weddingId, Guid guestId, Guid actor, DateTimeOffset now) => new()
+    public static InvitationRsvpLock Create(Guid weddingId, Guid guestId, Guid actor, DateTimeOffset now) => new()
     { WeddingId = weddingId, GuestId = guestId, LockedBy = actor, LockedAt = now };
 }
 

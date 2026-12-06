@@ -168,7 +168,7 @@ public sealed class ReceptionDeletionTests
         var now = DateTimeOffset.UtcNow; var lease = Guid.NewGuid();
         var batch = new InvitationSendBatch { Id = Guid.NewGuid(), WeddingId = w.Id, RequestedBy = w.OwnerUserId, IdempotencyKey = "old-worker", RequestHash = new string('a', 64), Channels = "EMAIL", CreatedAt = now };
         db.Add(batch); db.Entry(batch).Property("ReceptionId").CurrentValue = r.Id;
-        var job = new InvitationSendJob { Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = w.Id, PlanningGuestId = guest.Id, Channel = "EMAIL", Recipient = "old-worker@example.test", Content = "Immutable", Status = "SENDING", ProviderName = "SMTP", LeaseId = lease, LeaseUntil = now.AddMinutes(-10), CreatedAt = now, NextAttemptAt = now };
+        var job = new InvitationSendJob { Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = w.Id, ReceptionInvitationId = guest.Id, Channel = "EMAIL", Recipient = "old-worker@example.test", Content = "Immutable", Status = "SENDING", ProviderName = "SMTP", LeaseId = lease, LeaseUntil = now.AddMinutes(-10), CreatedAt = now, NextAttemptAt = now };
         db.Add(job); db.Entry(job).Property("ReceptionId").CurrentValue = r.Id; await db.SaveChangesAsync();
         var op = await Delete(owner, w.Id, r.Id, "old-worker-delete"); await Pump(factory, op.Id);
         var status = await Read<ReceptionDeletionStatus>(await owner.GetAsync(Root(w.Id, r.Id) + "/deletion-operation"));
@@ -216,7 +216,7 @@ public sealed class ReceptionDeletionTests
             else if (mode == "RSVP") change = new(HttpMethod.Put, root + $"/rsvps/{guest.Id}") { Content = JsonContent.Create(new SubmitRsvp(1, "DECLINED", 0)) };
             else if (mode == "APPROVE")
             {
-                var request = PlanningRsvpRequest.Create(w.Id, guest.Id, JsonSerializer.Serialize(new SubmitRsvp(1, "DECLINED", 0), new JsonSerializerOptions(JsonSerializerDefaults.Web)), PlanningRsvpRequest.LockedReason, DateTimeOffset.UtcNow);
+                var request = RsvpChangeRequest.Create(w.Id, guest.Id, JsonSerializer.Serialize(new SubmitRsvp(1, "DECLINED", 0), new JsonSerializerOptions(JsonSerializerDefaults.Web)), RsvpChangeRequest.LockedReason, DateTimeOffset.UtcNow);
                 db.Add(request); db.Entry(request).Property("ReceptionId").CurrentValue = r.Id; await db.SaveChangesAsync();
                 change = new(HttpMethod.Post, root + $"/rsvps/requests/{request.Id}/approve");
             }
@@ -268,7 +268,7 @@ public sealed class ReceptionDeletionTests
         var a = await Reception(owner, w.Id, "GROOM"); var b = await Reception(owner, w.Id, "BRIDE");
         var ga = await Guest(owner, w.Id, a.Id, "Target anomaly"); var gb = await Guest(owner, w.Id, b.Id, "Other anomaly");
         await Read<RsvpDto>(await owner.PutAsJsonAsync(Root(w.Id, a.Id) + $"/rsvps/{ga.Id}", new SubmitRsvp(0, "ATTENDING", 1)));
-        var answer = await db.Set<PlanningRsvp>().IgnoreQueryFilters().SingleAsync(x => x.GuestId == ga.Id);
+        var answer = await db.Set<RsvpResponse>().IgnoreQueryFilters().SingleAsync(x => x.GuestId == ga.Id);
         var anomaly = PlanningRsvpHistory.Record(answer.Id, "ATTENDING", 1, "ATTENDING", 1, "{}", "{}", null, gb.Id, "Synthetic cross-reference", DateTimeOffset.UtcNow);
         db.Add(anomaly); await db.SaveChangesAsync();
         var op = await Delete(owner, w.Id, a.Id, "anomaly-delete"); await Pump(factory, op.Id);
@@ -372,7 +372,7 @@ public sealed class ReceptionDeletionTests
         var guest = await Guest(owner, wedding.Id, r.Id, "Dispatch recipient"); var now = DateTimeOffset.UtcNow;
         var batch = new InvitationSendBatch { Id = Guid.NewGuid(), WeddingId = wedding.Id, RequestedBy = wedding.OwnerUserId, IdempotencyKey = "dispatch", RequestHash = new string('a', 64), Channels = "SMS", CreatedAt = now };
         db.Add(batch); db.Entry(batch).Property("ReceptionId").CurrentValue = r.Id;
-        var job = new InvitationSendJob { Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = wedding.Id, PlanningGuestId = guest.Id,
+        var job = new InvitationSendJob { Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = wedding.Id, ReceptionInvitationId = guest.Id,
             Channel = "SMS", Recipient = "+84901234567", Content = "Stored immutable SMS", CreatedAt = now, NextAttemptAt = now };
         db.Add(job); db.Entry(job).Property("ReceptionId").CurrentValue = r.Id; await db.SaveChangesAsync();
         var lease = Guid.NewGuid();
@@ -508,7 +508,7 @@ public sealed class ReceptionDeletionTests
         var otherJob = ThankYouSendJob.CreateForTemplate(batch.Id, w, template.Id, keep.Id, "EMAIL", "groom@example.test", "Other content", "Other letter", now); db.Add(otherJob);
         var sendBatch = new InvitationSendBatch { Id = Guid.NewGuid(), WeddingId = w, RequestedBy = wedding.OwnerUserId, IdempotencyKey = "synthetic", RequestHash = new string('e', 64), Channels = "EMAIL", Subject = "Snapshot", ContentTemplate = "Snapshot", CreatedAt = now };
         db.Add(sendBatch); db.Entry(sendBatch).Property("ReceptionId").CurrentValue = bride.Id;
-        var inviteJob = new InvitationSendJob { Id = Guid.NewGuid(), BatchId = sendBatch.Id, WeddingId = w, PlanningGuestId = target.Id, Channel = "EMAIL", Recipient = "bride@example.test", Subject = "Snapshot", Content = "Snapshot", Status = "PENDING", CreatedAt = now, NextAttemptAt = now };
+        var inviteJob = new InvitationSendJob { Id = Guid.NewGuid(), BatchId = sendBatch.Id, WeddingId = w, ReceptionInvitationId = target.Id, Channel = "EMAIL", Recipient = "bride@example.test", Subject = "Snapshot", Content = "Snapshot", Status = "PENDING", CreatedAt = now, NextAttemptAt = now };
         db.Add(inviteJob); db.Entry(inviteJob).Property("ReceptionId").CurrentValue = bride.Id; await db.SaveChangesAsync();
         var before = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!;
         Assert.Equal(450, before.Usage.GuestPlaces);

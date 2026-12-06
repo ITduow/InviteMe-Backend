@@ -41,7 +41,7 @@ public sealed class DemoRsvpJobTests
         Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(path, new StartDemoRsvp(0.02))).StatusCode);
         var first = await Wait(owner, path);
         Assert.Equal((20, 1, 20, 0), (first.Total, first.DeclinedTarget, first.Processed, first.Failed));
-        var responses = await db.Set<PlanningRsvp>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
+        var responses = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
         Assert.Equal(19, responses.Count(x => x.Status == "ATTENDING"));
         Assert.Single(responses, x => x.Status == "DECLINED");
         var gifts = await db.Set<PlanningGift>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();

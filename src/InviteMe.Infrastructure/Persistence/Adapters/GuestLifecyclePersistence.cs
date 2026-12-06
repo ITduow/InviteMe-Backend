@@ -10,10 +10,10 @@ internal static class GuestLifecyclePersistence
 {
     // Global identity protection survives closing a window; email delivery is independent.
     public static Task<bool> Published(InviteMeDbContext db, Guid weddingId, Guid partyId, CancellationToken ct) =>
-        db.Set<ReceptionInvitation>().IgnoreQueryFilters().AnyAsync(g => g.WeddingId == weddingId && g.WeddingGuestId == partyId &&
+        db.Set<ReceptionInvitation>().IgnoreQueryFilters().AnyAsync(g => g.WeddingId == weddingId && g.PartyId == partyId &&
             (db.Set<WeddingReception>().Any(r => r.Id == EF.Property<Guid?>(g, "ReceptionId") && r.RsvpOpensAt <= DateTimeOffset.UtcNow)
-             || db.Set<PlanningRsvp>().IgnoreQueryFilters().Any(r => r.GuestId == g.Id)
-             || db.Set<InviteMe.Domain.CheckIn.PlanningCheckIn>().IgnoreQueryFilters().Any(c => c.GuestId == g.Id)), ct);
+             || db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.GuestId == g.Id)
+             || db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters().Any(c => c.GuestId == g.Id)), ct);
 
     public static async Task<string> Phase(InviteMeDbContext db, ReceptionInvitation invitation, CancellationToken ct)
     {
@@ -24,7 +24,7 @@ internal static class GuestLifecyclePersistence
         var now = DateTimeOffset.UtcNow;
         var common = await db.WeddingSettings.Where(w => w.WeddingId == invitation.WeddingId).Select(w => w.RsvpDeadline).SingleOrDefaultAsync(ct);
         var phase = rec?.RsvpPhase(now, common) ?? (common <= now ? "EXPIRED" : "OPEN");
-        return phase == "OPEN" && await db.Set<PlanningRsvpLock>().IgnoreQueryFilters().AnyAsync(l => l.GuestId == invitation.Id, ct) ? "LOCKED" : phase;
+        return phase == "OPEN" && await db.Set<InvitationRsvpLock>().IgnoreQueryFilters().AnyAsync(l => l.GuestId == invitation.Id, ct) ? "LOCKED" : phase;
     }
 
     public static async Task RequireMemberEdit(InviteMeDbContext db, ReceptionInvitation invitation, CancellationToken ct, bool response = false)

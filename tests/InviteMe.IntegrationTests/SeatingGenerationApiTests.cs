@@ -70,7 +70,7 @@ public sealed class SeatingGenerationApiTests
     public Task ScopedCohostCannotGenerateAndQuotaIsCheckedBeforeWrites() => CoHostPermissionTests.WithApi(async (db,factory) =>
     {
         using var owner=await CoHostPermissionTests.SignIn(factory,"generation-owner");
-        using var editor=await CoHostPermissionTests.SignIn(factory,"generation-scoped");
+        using var editor=await CoHostPermissionTests.SignIn(factory,"generation-sco.ed");
         var wedding=await CoHostPermissionTests.CreateWedding(db,owner,"generation-quota");
         var member=await CoHostPermissionTests.AddCoHostAsync(owner,editor,wedding.Id,"SEATING_VIEW","SEATING_EDIT");
         var grants=new UpdateCoHostScopesInput([new("SEATING_VIEW",[PlanningGroupKind.RELATIVES],false),new("SEATING_EDIT",[PlanningGroupKind.RELATIVES],false)]);
@@ -87,8 +87,8 @@ public sealed class SeatingGenerationApiTests
         Assert.Equal(HttpStatusCode.Forbidden,(await editor.PostAsJsonAsync(url+"/arrange-apply",new ArrangeSeating(0))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,(await editor.PostAsJsonAsync(url+"/generate-apply",new GenerateSeating(0))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,(await owner.PostAsJsonAsync(url+"/generate-preview",new GenerateSeating(0))).StatusCode);
-        Assert.Empty(await db.Set<PlanningTable>().ToListAsync());
-        Assert.Empty(await db.Set<PlanningSeatAssignment>().ToListAsync());
+        Assert.Empty(await db.Set<SeatingTable>().ToListAsync());
+        Assert.Empty(await db.Set<SeatAssignment>().ToListAsync());
     });
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task PreviewApplyRaceAndSlotSwapPreserveAssignments() => SchemaV2MigrationTests.InDatabase(async db =>
@@ -111,19 +111,19 @@ public sealed class SeatingGenerationApiTests
         Assert.Equal(HttpStatusCode.OK,response.StatusCode);
         var preview=(await response.Content.ReadFromJsonAsync<SeatingGenerationPreview>())!;
         Assert.Equal(priority, preview.PositionPriority);
-        Assert.Empty(await db.Set<PlanningSeatingPlan>().ToListAsync());
+        Assert.Empty(await db.Set<SeatingPlan>().ToListAsync());
         Assert.Equal(2,preview.Tables.Count); Assert.Equal(14,preview.Assignments.Count);
-        Assert.Empty(await db.Set<PlanningTable>().ToListAsync());
+        Assert.Empty(await db.Set<SeatingTable>().ToListAsync());
         var stale= new GenerateSeating(0,SourceFingerprint:new string('0',64),AlgorithmVersion:preview.AlgorithmVersion,PositionPriority:priority);
         Assert.Equal(HttpStatusCode.Conflict,(await client.PostAsJsonAsync(url+"/generate-apply",stale)).StatusCode);
-        Assert.Empty(await db.Set<PlanningTable>().ToListAsync());
+        Assert.Empty(await db.Set<SeatingTable>().ToListAsync());
         var draftTables = preview.Tables.Select(t => new SeatingDraftTable(t.Code,
             "Bản nháp " + t.Code, t.Side, t.Row, t.Column, 8)).ToArray();
         var draftAssignments = preview.Assignments.SkipLast(1).ToArray();
         var apply=stale with {SourceFingerprint=preview.SourceFingerprint, Draft = new(draftTables, draftAssignments)};
         var invalidDraft = apply with { Draft = new(draftTables, [draftAssignments[0], draftAssignments[0]]) };
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PostAsJsonAsync(url+"/generate-apply", invalidDraft)).StatusCode);
-        Assert.Empty(await db.Set<PlanningTable>().AsNoTracking().ToListAsync());
+        Assert.Empty(await db.Set<SeatingTable>().AsNoTracking().ToListAsync());
         await db.Database.ExecuteSqlRawAsync("""
             CREATE FUNCTION inviteme.fail_generation_assignment() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN RAISE EXCEPTION 'injected generation failure'; END $$;
@@ -131,8 +131,8 @@ public sealed class SeatingGenerationApiTests
             FOR EACH ROW EXECUTE FUNCTION inviteme.fail_generation_assignment();
             """);
         Assert.Equal(HttpStatusCode.InternalServerError,(await client.PostAsJsonAsync(url+"/generate-apply",apply)).StatusCode);
-        Assert.Empty(await db.Set<PlanningTable>().AsNoTracking().ToListAsync());
-        Assert.Empty(await db.Set<PlanningSeatingPlan>().AsNoTracking().ToListAsync());
+        Assert.Empty(await db.Set<SeatingTable>().AsNoTracking().ToListAsync());
+        Assert.Empty(await db.Set<SeatingPlan>().AsNoTracking().ToListAsync());
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_generation_assignment ON inviteme.planning_seat_assignments; DROP FUNCTION inviteme.fail_generation_assignment();");
         var race=await Task.WhenAll(client.PostAsJsonAsync(url+"/generate-apply",apply),client.PostAsJsonAsync(url+"/generate-apply",apply));
         Assert.Single(race,r=>r.StatusCode==HttpStatusCode.OK); Assert.Single(race,r=>r.StatusCode==HttpStatusCode.Conflict);

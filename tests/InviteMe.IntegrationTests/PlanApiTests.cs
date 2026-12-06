@@ -359,13 +359,13 @@ public sealed class PlanApiTests
         Assert.Empty(sender.Messages);
 
         // Even a pre-existing pending AUTO_3D row (e.g. after downgrade to FREE) is cancelled during delivery.
-        db.Add(PlanningRsvpReminder.Create(w, guest, PlanningRsvpReminder.Auto3Days, "an-free@example.test", now.AddMinutes(-5), null, now.AddMinutes(-5)));
+        db.Add(RsvpReminder.Create(w, guest, RsvpReminder.Auto3Days, "an-free@example.test", now.AddMinutes(-5), null, now.AddMinutes(-5)));
         await db.SaveChangesAsync();
         var afterDowngradeRun = await Read<RsvpReminderRunResult>(await owner.PostAsync(path + "/run-now", null), HttpStatusCode.OK);
         Assert.Equal((0, 0, 1), (afterDowngradeRun.Scheduled, afterDowngradeRun.Sent, afterDowngradeRun.Cancelled));
         Assert.Empty(sender.Messages);
-        var cancelled = await db.Set<PlanningRsvpReminder>().AsNoTracking().SingleAsync(x => x.WeddingId == w && x.GuestId == guest);
-        Assert.Equal((PlanningRsvpReminder.Cancelled, RsvpReminderRules.AutoDisabled), (cancelled.Status, cancelled.LastErrorCode));
+        var cancelled = await db.Set<RsvpReminder>().AsNoTracking().SingleAsync(x => x.WeddingId == w && x.GuestId == guest);
+        Assert.Equal((RsvpReminder.Cancelled, RsvpReminderRules.AutoDisabled), (cancelled.Status, cancelled.LastErrorCode));
 
         // After upgrading to BASIC, auto reminders are enabled and AUTO_1D delivers normally.
         await UseBasicPlan(db, w);
@@ -551,7 +551,7 @@ public sealed class PlanApiTests
             owner.PatchAsJsonAsync(gPath, new ChangePlanningSeating(gVer, "CREATE_TABLE", Name: "Bàn Nhà Trai", Capacity: 10)),
             owner.PatchAsJsonAsync(bPath, new ChangePlanningSeating(bVer, "CREATE_TABLE", Name: "Bàn Nhà Gái", Capacity: 10)));
         Assert.Equal(new[] { HttpStatusCode.OK, HttpStatusCode.Forbidden }, seatRace.Select(x => x.StatusCode).OrderBy(x => x).ToArray());
-        Assert.Equal(5, await db.Set<PlanningTable>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wSeat));
+        Assert.Equal(5, await db.Set<SeatingTable>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wSeat));
 
         // 2. MediaImages race (limit 2): upload 1 image (1/2), then 2 concurrent uploads -> only 1 succeeds.
         Task<HttpResponseMessage> UploadMedia(byte tag)
@@ -795,7 +795,7 @@ public sealed class PlanApiTests
         db.InvitationSendBatches.Add(batch);
         db.InvitationSendJobs.Add(new InvitationSendJob
         {
-            Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId, PlanningGuestId = guestId, Channel = "EMAIL", Recipient = email,
+            Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId, ReceptionInvitationId = guestId, Channel = "EMAIL", Recipient = email,
             Subject = "Thiệp mời", Content = "c", RsvpLink = "r", QrLink = "q", Status = "SENT", AttemptCount = 1, NextAttemptAt = now, SentAt = now, CreatedAt = now
         });
         await db.SaveChangesAsync();

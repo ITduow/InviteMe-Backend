@@ -102,7 +102,7 @@ public sealed partial class GuestPlanningStore
 
     private async Task SyncPrimaryName(ReceptionInvitation guest, string oldName, CancellationToken ct)
     {
-        var primary = await db.Set<InvitationSlot>().SingleOrDefaultAsync(x => x.GuestId == guest.Id && x.Role == "PRIMARY", ct);
+        var primary = await db.Set<InvitationSlot>().SingleOrDefaultAsync(x => x.InvitationId == guest.Id && x.Role == "PRIMARY", ct);
         if (primary is not null && primary.FullName == oldName) primary.FullName = guest.Party!.RecipientName;
     }
 
@@ -128,11 +128,11 @@ public sealed partial class GuestPlanningStore
                 case "group": wg.Group = after.Group; break;
                 case "side": wg.Side = after.Side; break;
                 case "expectedPeople":
-                    var places = await db.Set<InvitationSlot>().Where(x => x.GuestId == guest.Id).OrderBy(x => x.Position).ToListAsync(ct);
+                    var places = await db.Set<InvitationSlot>().Where(x => x.InvitationId == guest.Id).OrderBy(x => x.Position).ToListAsync(ct);
                     if (after.ExpectedPeople < plan.Before.ExpectedPeople)
                     {
-                        var assigned = await (from s in db.Set<InviteMe.Domain.Seating.PlanningSeatAssignment>()
-                            join p in db.Set<InvitationSlot>() on s.PlaceId equals p.Id where p.GuestId == guest.Id select p.Id).ToArrayAsync(ct);
+                        var assigned = await (from s in db.Set<InviteMe.Domain.Seating.SeatAssignment>()
+                            join p in db.Set<InvitationSlot>() on s.PlaceId equals p.Id where p.InvitationId == guest.Id select p.Id).ToArrayAsync(ct);
                         // RSVP can legitimately grow places above the invitation threshold. Never remove protected places.
                         var removeCount = Math.Max(0, places.Count - after.ExpectedPeople);
                         var removable = places.Where(x => x.ParticipantId is null && !assigned.Contains(x.Id)).OrderByDescending(x => x.Position).Take(removeCount).ToArray();
@@ -145,7 +145,7 @@ public sealed partial class GuestPlanningStore
                         for (var count = places.Count; count < after.ExpectedPeople; count++)
                             {
                                 var added = new InvitationSlot { Id = Guid.NewGuid(), GuestId = guest.Id, WeddingId = guest.WeddingId,
-                                    PartyId = guest.WeddingGuestId, Position = next++ };
+                                    PartyId = guest.PartyId, Position = next++ };
                                 guest.Slots.Add(added); db.Add(added);
                             }
                     }
@@ -157,23 +157,23 @@ public sealed partial class GuestPlanningStore
             metadata: JsonSerializer.Serialize(new { previousVersion = plan.Before.Version, version = guest.Version, fields = plan.Fields })));
     }
 
-    private static PlanningImportTaskDto TaskDto(PlanningImportTask task, string name) => new(task.Id, task.GuestId ?? task.WeddingGuestId ?? Guid.Empty, name,
+    private static PlanningImportTaskDto TaskDto(GuestImportTask task, string name) => new(task.Id, task.ReceptionInvitationId ?? task.PartyId ?? Guid.Empty, name,
         task.Kind, task.Reason, task.Kind == "SEATING" ? $"/weddings/{task.WeddingId}/seating" :
             task.Kind == "RSVP" ? $"/weddings/{task.WeddingId}/rsvp" : $"/weddings/{task.WeddingId}/invitations", task.ResolvedAt);
 
     public async Task<IReadOnlyList<PlanningImportTaskDto>> ImportTasksAsync(Guid weddingId, CancellationToken ct)
     {
-        var rows = await (from t in db.Set<PlanningImportTask>().IgnoreQueryFilters().AsNoTracking()
-            join g in db.Set<ReceptionInvitation>().IgnoreQueryFilters() on t.GuestId equals g.Id into gs
+        var rows = await (from t in db.Set<GuestImportTask>().IgnoreQueryFilters().AsNoTracking()
+            join g in db.Set<ReceptionInvitation>().IgnoreQueryFilters() on t.ReceptionInvitationId equals g.Id into gs
             from g in gs.DefaultIfEmpty()
-            join wg in db.Set<Party>() on (t.WeddingGuestId ?? (g != null ? g.WeddingGuestId : (Guid?)null)) equals wg.Id
+            join wg in db.Set<Party>() on (t.PartyId ?? (g != null ? g.PartyId : (Guid?)null)) equals wg.Id
             where t.WeddingId == weddingId orderby t.CreatedAt descending select new { Task = t, wg.RecipientName }).ToListAsync(ct);
         return rows.Select(x => TaskDto(x.Task, x.RecipientName)).ToArray();
     }
     public async Task ResolveImportTaskAsync(Guid weddingId, Guid taskId, bool resolved, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct); await LockWedding(db, weddingId, ct);
-        var task = await db.Set<PlanningImportTask>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == taskId, ct) ?? throw Missing("IMPORT_TASK_NOT_FOUND");
+        var task = await db.Set<GuestImportTask>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == taskId, ct) ?? throw Missing("IMPORT_TASK_NOT_FOUND");
         task.ResolvedAt = resolved ? DateTimeOffset.UtcNow : null;
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }

@@ -24,7 +24,7 @@ public sealed partial class GuestPlanningStore
             if (decision.TargetGuestId is not { } target || !checks.Single(c => c.RowNumber == row.RowNumber).Matches.Any(m => m.GuestId == target))
                 throw Rule("INVALID_UPDATE_TARGET", "Select an existing party from the matching candidates.");
             var partyId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == target && g.WeddingId == weddingId)
-                .Select(g => (Guid?)g.WeddingGuestId).SingleOrDefaultAsync(ct) ?? target;
+                .Select(g => (Guid?)g.PartyId).SingleOrDefaultAsync(ct) ?? target;
             var party = await db.Set<Party>().SingleOrDefaultAsync(p => p.Id == partyId && p.WeddingId == weddingId && p.ArchivedAt == null, ct)
                 ?? throw Missing("GUEST_NOT_FOUND");
             var allocations = ResolveAllocations(row, input.DefaultReceptionIds);
@@ -36,7 +36,7 @@ public sealed partial class GuestPlanningStore
                     && r.WeddingId == weddingId && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE, ct)) throw Missing("RECEPTION_NOT_FOUND");
                 Guid? receptionId = allocation.ReceptionId == Guid.Empty ? null : allocation.ReceptionId;
                 var existing = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleOrDefaultAsync(g => g.WeddingId == weddingId
-                    && g.WeddingGuestId == party.Id && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == receptionId, ct);
+                    && g.PartyId == party.Id && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == receptionId, ct);
                 if (existing is not null && input.Decisions!.Any(d => d.Action == "UPDATE" && d.TargetGuestId == existing.Id))
                     throw Rule("DUPLICATE_UPDATE_TARGET", "One party/reception allocation may be changed once per import.");
                 result.Add(new(row.RowNumber, party, allocation.ReceptionId, allocation.ExpectedPeople, existing));
@@ -61,7 +61,7 @@ public sealed partial class GuestPlanningStore
             if (plan.Delta < 0)
             {
                 var slotIds = invitation.Slots.Select(s => s.Id).ToArray();
-                var seated = await db.Set<PlanningSeatAssignment>().Where(a => slotIds.Contains(a.PlaceId)).Select(a => a.PlaceId).ToArrayAsync(ct);
+                var seated = await db.Set<SeatAssignment>().Where(a => slotIds.Contains(a.PlaceId)).Select(a => a.PlaceId).ToArrayAsync(ct);
                 var removable = invitation.Slots.Where(s => s.ArchivedAt == null && s.ParticipantId == null && !seated.Contains(s.Id))
                     .OrderByDescending(s => s.Position).Take(-plan.Delta).ToArray();
                 if (removable.Length != -plan.Delta) throw Rule("PEOPLE_CONFLICT", "Unregister or unseat protected reservations before reducing the allocation.");

@@ -201,10 +201,10 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
             .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && guestIds.Contains(x.Id))
             .Select(x => new { x.Id, x.Party!.RecipientName, x.Party.Email, x.Party.Phone, Group = (PlanningGroupKind?)x.Party.Group, x.Party.Side }).ToListAsync(ct);
         var ids = guests.Select(x => x.Id).ToArray();
-        var rsvps = await db.Set<PlanningRsvp>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId))
+        var rsvps = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId))
             .ToDictionaryAsync(x => x.GuestId, ct);
-        var participantCounts = await db.Set<InvitationSlot>().AsNoTracking().Where(x => ids.Contains(x.GuestId) && x.AttendanceStatus == "ATTENDING")
-            .GroupBy(x => x.GuestId).Select(x => new { Id = x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Id, x => x.Count, ct);
+        var participantCounts = await db.Set<InvitationSlot>().AsNoTracking().Where(x => ids.Contains(x.InvitationId) && x.AttendanceStatus == "ATTENDING")
+            .GroupBy(x => x.InvitationId).Select(x => new { Id = x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Id, x => x.Count, ct);
         var gifts = await db.Set<PlanningGift>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.GuestId != null && ids.Contains(x.GuestId.Value))
             .Select(x => new { GuestId = x.GuestId!.Value, x.Message, x.MessagePublic, x.Status, x.AmountReceived }).ToListAsync(ct);
         return guests.Select(g =>
@@ -240,7 +240,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         var rows = await (from message in db.ThankYouMessages.AsNoTracking()
                           join liveGuest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking() on message.GuestId equals liveGuest.Id into recipients
                           from guest in recipients.DefaultIfEmpty()
-                          join wg in db.Set<Party>().AsNoTracking() on guest.WeddingGuestId equals wg.Id into wgs
+                          join wg in db.Set<Party>().AsNoTracking() on guest.PartyId equals wg.Id into wgs
                           from wg in wgs.DefaultIfEmpty()
                           where message.WeddingId == weddingId
                           orderby message.CreatedAt descending
@@ -253,7 +253,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         var row = await (from message in db.ThankYouMessages.AsNoTracking()
                          join liveGuest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking() on message.GuestId equals liveGuest.Id into recipients
                          from guest in recipients.DefaultIfEmpty()
-                         join wg in db.Set<Party>().AsNoTracking() on guest.WeddingGuestId equals wg.Id into wgs
+                         join wg in db.Set<Party>().AsNoTracking() on guest.PartyId equals wg.Id into wgs
                          from wg in wgs.DefaultIfEmpty()
                          where message.WeddingId == weddingId && message.Id == messageId
                          select new { message, RecipientName = wg == null ? message.RecipientNameSnapshot ?? "Guest" : wg.RecipientName }).SingleOrDefaultAsync(ct) ?? throw Missing();

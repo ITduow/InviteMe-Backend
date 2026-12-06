@@ -28,7 +28,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         var scopeIds = groupScope?.ToArray();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
-        var plan = await db.Set<PlanningSeatingPlan>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+        var plan = await db.Set<SeatingPlan>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         Version(plan?.Version ?? 0, input.ExpectedVersion);
         if (plan is null) { plan = new() { WeddingId = weddingId }; db.Add(plan); }
         var receptionMode = ReadCanvas(plan)?.ReceptionMode ?? "JOINT";
@@ -38,7 +38,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         if (scopeIds is { Length: 0 }) throw Missing("SEATING_GROUP_SCOPE_EMPTY");
         if (scopeIds is not null && (input.Action is "CREATE_TABLES" or "CREATE_TABLE") && (input.Group is null || !scopeIds.Contains(input.Group.Value)))
             throw Rule("SEATING_GROUP_REQUIRED", "Chỉ được tạo bàn trong nhóm khách được giao.");
-        var allTablesQuery = db.Set<PlanningTable>().Where(x => x.WeddingId == weddingId);
+        var allTablesQuery = db.Set<SeatingTable>().Where(x => x.WeddingId == weddingId);
         var allTables = await allTablesQuery.ToListAsync(ct);
         var tables = scopeIds is null ? allTables : allTables.Where(x => x.Group != null && scopeIds.Contains(x.Group.Value)).ToList();
         var table = input.TableId is { } id ? tables.SingleOrDefault(x => x.Id == id) ?? throw Missing("TABLE_NOT_FOUND") : null;
@@ -70,15 +70,15 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             throw Rule("TABLE_GROUP_IMMUTABLE", "Co-host không thể chuyển bàn sang nhóm khác.");
         if (scopeIds is not null && table is not null)
         {
-            var assignmentsOutsideGroup = await (from assignment in db.Set<PlanningSeatAssignment>()
+            var assignmentsOutsideGroup = await (from assignment in db.Set<SeatAssignment>()
                 join place in db.Set<InvitationSlot>() on assignment.PlaceId equals place.Id
-                join guest in db.Set<ReceptionInvitation>() on place.GuestId equals guest.Id
+                join guest in db.Set<ReceptionInvitation>() on place.InvitationId equals guest.Id
                 where assignment.TableId == table.Id && guest.Party!.Group != table.Group
                 select assignment.PlaceId).AnyAsync(ct);
             if (assignmentsOutsideGroup)
                 throw Rule("SEATING_TABLE_HAS_OUT_OF_SCOPE_GUESTS", "Bàn đang có khách ngoài nhóm được giao; chủ đám cưới cần xử lý trước.");
         }
-        void PositionNewTable(PlanningTable created, bool first)
+        void PositionNewTable(SeatingTable created, bool first)
         {
             if (input.Side is null) return; // Keep old API clients compatible; current FE always supplies a side.
             var width = ColumnsFor(input.Side);
@@ -101,7 +101,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         IReadOnlyList<Guid>? affected = input.Action switch
         {
             "MOVE_PLACES" => input.PlaceIds,
-            "UPDATE_TABLE" or "DELETE_TABLE" => await db.Set<PlanningSeatAssignment>().Where(x => x.TableId == input.TableId)
+            "UPDATE_TABLE" or "DELETE_TABLE" => await db.Set<SeatAssignment>().Where(x => x.TableId == input.TableId)
                 .Select(x => x.PlaceId).ToArrayAsync(ct),
             _ => []
         };
@@ -154,7 +154,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                 while (names.Contains($"Bàn {number}")) number++;
                 var name = $"Bàn {number++}";
                 names.Add(name);
-                var created = new PlanningTable { Id = Guid.NewGuid(), WeddingId = weddingId, Name = name, Capacity = input.Capacity!.Value, Group = input.Group ?? PlanningGroupKind.OTHER };
+                var created = new SeatingTable { Id = Guid.NewGuid(), WeddingId = weddingId, Name = name, Capacity = input.Capacity!.Value, Group = input.Group ?? PlanningGroupKind.OTHER };
                 PositionNewTable(created, i == 0);
                 db.Add(created);
             }
@@ -163,19 +163,19 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         {
             await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.SeatingTables, 1, ct);
             if (allTables.Count >= 100) throw Rule("TABLE_LIMIT", "Tối đa 100 bàn.");
-            var created = new PlanningTable { Id = Guid.NewGuid(), WeddingId = weddingId, Name = input.Name!.Trim(), Capacity = input.Capacity!.Value, Group = input.Group ?? PlanningGroupKind.OTHER };
+            var created = new SeatingTable { Id = Guid.NewGuid(), WeddingId = weddingId, Name = input.Name!.Trim(), Capacity = input.Capacity!.Value, Group = input.Group ?? PlanningGroupKind.OTHER };
             PositionNewTable(created, true);
             db.Add(created);
         }
         else if (input.Action is "UPDATE_TABLE" or "DELETE_TABLE")
         {
-            var assigned = db.Set<PlanningSeatAssignment>().Where(x => x.TableId == table!.Id);
+            var assigned = db.Set<SeatAssignment>().Where(x => x.TableId == table!.Id);
             if (input.Action == "UPDATE_TABLE" && await assigned.AnyAsync(x => x.SeatNumber > input.Capacity, ct))
                 throw Rule("TABLE_HAS_ASSIGNED_PLACES", "Chuyển các chỗ đang xếp trước khi giảm số ghế.");
             if (input.Action == "DELETE_TABLE")
             {
-                var hasCheckedIn = await (from a in db.Set<PlanningSeatAssignment>()
-                                          join c in db.Set<InviteMe.Domain.CheckIn.PlanningCheckIn>() on a.PlaceId equals c.PlaceId
+                var hasCheckedIn = await (from a in db.Set<SeatAssignment>()
+                                          join c in db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>() on a.PlaceId equals c.PlaceId
                                           where a.TableId == table!.Id
                                           select a.PlaceId).AnyAsync(ct);
                 if (hasCheckedIn)
@@ -191,24 +191,24 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         else
         {
             var ids = input.PlaceIds!;
-            var places = await (from p in db.Set<InvitationSlot>() join g in db.Set<ReceptionInvitation>() on p.GuestId equals g.Id
+            var places = await (from p in db.Set<InvitationSlot>() join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id
                 where g.WeddingId == weddingId && g.ArchivedAt == null && ids.Contains(p.Id) && (scopeIds == null || scopeIds.Contains(g.Party!.Group)) orderby g.Id, p.Position select p.Id).ToListAsync(ct);
             if (places.Count != ids.Count) throw Missing("PLACE_NOT_FOUND");
             if (table is not null && scopeIds is not null)
             {
                 var destinationGroup = table.Group;
-                var sourceGroups = await (from p in db.Set<InvitationSlot>() join g in db.Set<ReceptionInvitation>() on p.GuestId equals g.Id
+                var sourceGroups = await (from p in db.Set<InvitationSlot>() join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id
                     where ids.Contains(p.Id) select (PlanningGroupKind?)g.Party!.Group).Distinct().ToListAsync(ct);
                 if (destinationGroup is null || sourceGroups.Any(x => x != destinationGroup))
                     throw Rule("SEATING_CROSS_GROUP_MOVE_DENIED", "Không thể xếp khách của nhóm khác vào khu vực này.");
             }
-            var old = await db.Set<PlanningSeatAssignment>().Where(x => ids.Contains(x.PlaceId)).ToListAsync(ct);
-            if (table is null && await db.Set<InviteMe.Domain.CheckIn.PlanningCheckIn>().AnyAsync(x => places.Contains(x.PlaceId), ct))
+            var old = await db.Set<SeatAssignment>().Where(x => ids.Contains(x.PlaceId)).ToListAsync(ct);
+            if (table is null && await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().AnyAsync(x => places.Contains(x.PlaceId), ct))
                 throw Rule("SEAT_CHECKED_IN_UNASSIGN_DENIED", "Không thể gỡ khách đã check-in ra khỏi sơ đồ bàn. Hãy chuyển sang bàn khác hoặc hủy check-in trước.");
             var free = new List<int>();
             if (table is not null)
             {
-                var occupied = await db.Set<PlanningSeatAssignment>().Where(x => x.TableId == table.Id && !ids.Contains(x.PlaceId)).Select(x => x.SeatNumber).ToListAsync(ct);
+                var occupied = await db.Set<SeatAssignment>().Where(x => x.TableId == table.Id && !ids.Contains(x.PlaceId)).Select(x => x.SeatNumber).ToListAsync(ct);
                 var start = input.SeatNumber ?? 1;
                 if (start < 1 || start > table.Capacity || input.SeatNumber.HasValue && occupied.Contains(start))
                     throw Rule("SEAT_UNAVAILABLE", "Ghế đã có chỗ hoặc nằm ngoài sức chứa.");
@@ -221,7 +221,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             db.RemoveRange(old);
             await db.SaveChangesAsync(ct);
             if (table is not null)
-                db.AddRange(places.Select((place, i) => new PlanningSeatAssignment { PlaceId = place, TableId = table.Id, SeatNumber = free[i] }));
+                db.AddRange(places.Select((place, i) => new SeatAssignment { PlaceId = place, TableId = table.Id, SeatNumber = free[i] }));
         }
         plan.Version++;
         await db.SaveChangesAsync(ct);
@@ -242,17 +242,17 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         if (proposal.NewlyAssignedCount == 0) throw Rule("NO_SEATING_CHANGES", "No unassigned places fit the existing tables.");
         var fixedIds = source.Assignments.Select(a => a.PlaceId).ToHashSet();
         var additions = proposal.Assignments.Where(a => !fixedIds.Contains(a.PlaceId)).ToArray();
-        db.AddRange(additions.Select(a => new PlanningSeatAssignment {PlaceId = a.PlaceId, TableId = a.TableId, SeatNumber = a.SeatNumber}));
+        db.AddRange(additions.Select(a => new SeatAssignment {PlaceId = a.PlaceId, TableId = a.TableId, SeatNumber = a.SeatNumber}));
         var affectedIds = additions.Select(a => a.TableId).Distinct().ToArray();
         var guests = source.Guests.ToDictionary(g => g.Id);
         var places = source.Places.ToDictionary(p => p.Id);
-        foreach (var table in await db.Set<PlanningTable>().Where(t => t.WeddingId == weddingId && affectedIds.Contains(t.Id)).ToListAsync(ct))
+        foreach (var table in await db.Set<SeatingTable>().Where(t => t.WeddingId == weddingId && affectedIds.Contains(t.Id)).ToListAsync(ct))
         {
             var groups = proposal.Assignments.Where(a => a.TableId == table.Id).Select(a =>
                 places.TryGetValue(a.PlaceId, out var place) && guests.TryGetValue(place.GuestId, out var guest) ? (PlanningGroupKind?)guest.Group : null).Distinct().ToArray();
             table.Group = groups.Length == 1 ? groups[0] : null;
         }
-        var plan = await db.Set<PlanningSeatingPlan>().SingleOrDefaultAsync(p => p.WeddingId == weddingId, ct);
+        var plan = await db.Set<SeatingPlan>().SingleOrDefaultAsync(p => p.WeddingId == weddingId, ct);
         if (plan is null) { plan = new() {WeddingId = weddingId}; db.Add(plan); }
         plan.Version++;
         await db.SaveChangesAsync(ct);
@@ -272,7 +272,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         var proposal = SeatingPlanner.Generate(source, input);
         if (input.Draft is not null) proposal = SeatingPlanner.ValidateDraft(source, input);
         await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.SeatingTables, proposal.Tables.Count, ct);
-        var plan = await db.Set<PlanningSeatingPlan>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+        var plan = await db.Set<SeatingPlan>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         if (plan is null) { plan = new() { WeddingId = weddingId }; db.Add(plan); }
         var rows = input.TablesPerRow ?? new();
         plan.PositionPriority = proposal.PositionPriority.ToArray();
@@ -288,11 +288,11 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             });
         }
         else plan.CanvasLayout = JsonSerializer.SerializeToDocument(new CanvasLayout(false, new(), new(), null, [], input.ReceptionMode));
-        var generatedTables = proposal.Tables.Select(t => new PlanningTable { Id = ids[t.Code], WeddingId = weddingId,
+        var generatedTables = proposal.Tables.Select(t => new SeatingTable { Id = ids[t.Code], WeddingId = weddingId,
             Name = input.Draft?.Tables?.Single(d => d.Code == t.Code).Name.Trim() ?? t.Code,
             Capacity = t.Capacity, Group = t.Group, Side = t.Side, Row = t.Row, Column = t.Column }).ToArray();
         db.AddRange(generatedTables);
-        db.AddRange(proposal.Assignments.Select(a => new PlanningSeatAssignment { PlaceId = a.PlaceId, TableId = ids[a.TableCode], SeatNumber = a.SeatNumber }));
+        db.AddRange(proposal.Assignments.Select(a => new SeatAssignment { PlaceId = a.PlaceId, TableId = ids[a.TableCode], SeatNumber = a.SeatNumber }));
         await db.SaveChangesAsync(ct);
         var result = await Snapshot(weddingId, ct);
         await tx.CommitAsync(ct);
@@ -305,7 +305,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         Tables = canvas.Tables.ToDictionary(pair => pair.Key, pair => pair.Value with { Side = null, OutsideZone = false })
     };
 
-    private static CanvasLayout? ReadCanvas(PlanningSeatingPlan? plan) =>
+    private static CanvasLayout? ReadCanvas(SeatingPlan? plan) =>
         plan?.CanvasLayout?.Deserialize<CanvasLayout>();
 
     private static CanvasLayout ValidateCanvas(CanvasLayout canvas, HashSet<string> tableIds)
@@ -338,8 +338,8 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
     private async Task<PlanningSeatingDto> Snapshot(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope = null)
     {
         var scopeIds = groupScope?.ToArray();
-        var version = await db.Set<PlanningSeatingPlan>().Where(x => x.WeddingId == weddingId).Select(x => x.Version).SingleOrDefaultAsync(ct);
-        var tablesQuery = db.Set<PlanningTable>().AsNoTracking().Where(x => x.WeddingId == weddingId);
+        var version = await db.Set<SeatingPlan>().Where(x => x.WeddingId == weddingId).Select(x => x.Version).SingleOrDefaultAsync(ct);
+        var tablesQuery = db.Set<SeatingTable>().AsNoTracking().Where(x => x.WeddingId == weddingId);
         if (scopeIds is not null) tablesQuery = tablesQuery.Where(x => x.Group != null && scopeIds.Contains(x.Group.Value));
         var tables = await tablesQuery.OrderBy(x => x.Name).ThenBy(x => x.Id)
             .Select(x => new PlanningTableDto(x.Id, x.Name, x.Capacity, x.Group, x.Side, x.Row, x.Column)).ToListAsync(ct);
@@ -349,17 +349,17 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             .Select(g => new PlanningGuestDto(g.Id, g.Version, g.Party!.RecipientName, g.Party.Honorific, g.Slots.Count(s => s.ArchivedAt == null), g.Party.Side,
                 g.Party.Group, g.Party.Phone, g.Party.Note, g.Party.Email)).ToListAsync(ct);
         var places = await (from p in db.Set<InvitationSlot>().AsNoTracking()
-            join g in db.Set<ReceptionInvitation>() on p.GuestId equals g.Id where g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || scopeIds.Contains(g.Party!.Group))
+            join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id where g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || scopeIds.Contains(g.Party!.Group))
             join person in db.Set<InvitationSlot>() on p.ParticipantId equals (Guid?)person.Id into people
             from person in people.DefaultIfEmpty()
-            join answer in db.Set<InviteMe.Domain.Rsvps.PlanningRsvp>() on g.Id equals answer.GuestId into answers
-            from answer in answers.DefaultIfEmpty() orderby p.GuestId, p.Position
-            select new PlanningSeatingPlace(p.Id, p.GuestId, p.Position, person == null ? null : new PlanningPersonDto(person.Id, (person.PersonGuest == null ? (person.DisplayLabel == "" ? "Khách đi cùng" : person.DisplayLabel) : person.PersonGuest.FullName), person.Role,
+            join answer in db.Set<InviteMe.Domain.Rsvps.RsvpResponse>() on g.Id equals answer.GuestId into answers
+            from answer in answers.DefaultIfEmpty() orderby p.InvitationId, p.Position
+            select new PlanningSeatingPlace(p.Id, p.InvitationId, p.Position, person == null ? null : new PlanningPersonDto(person.Id, (person.Guest == null ? (person.DisplayLabel == "" ? "Khách đi cùng" : person.DisplayLabel) : person.Guest.FullName), person.Role,
                 person.AttendanceStatus))).ToListAsync(ct);
-        var assignments = await (from a in db.Set<PlanningSeatAssignment>().AsNoTracking()
-            join t in db.Set<PlanningTable>() on a.TableId equals t.Id where t.WeddingId == weddingId && (scopeIds == null || t.Group != null && scopeIds.Contains(t.Group.Value))
+        var assignments = await (from a in db.Set<SeatAssignment>().AsNoTracking()
+            join t in db.Set<SeatingTable>() on a.TableId equals t.Id where t.WeddingId == weddingId && (scopeIds == null || t.Group != null && scopeIds.Contains(t.Group.Value))
             select new PlanningAssignmentDto(a.PlaceId, a.TableId, a.SeatNumber)).ToListAsync(ct);
-        var layout = await db.Set<PlanningSeatingPlan>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+        var layout = await db.Set<SeatingPlan>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         return new(weddingId, version, tables, guests, places, assignments, layout?.BrideTablesPerRow ?? 2, layout?.GroomTablesPerRow ?? 2, layout?.PositionPriority ?? SeatingPlanner.DefaultPositionPriority, groupScope is null ? ReadCanvas(layout) : null);
     }
 }

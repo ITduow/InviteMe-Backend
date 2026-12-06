@@ -25,7 +25,7 @@ public sealed partial class ReceptionDeletionStore
         }
         else if (input.Kind == "REMINDER")
         {
-            var row = await Owned<PlanningRsvpReminder>(w, op.ReceptionId).AsNoTracking().SingleOrDefaultAsync(j => j.Id == input.JobId, ct) ?? throw Missing();
+            var row = await Owned<RsvpReminder>(w, op.ReceptionId).AsNoTracking().SingleOrDefaultAsync(j => j.Id == input.JobId, ct) ?? throw Missing();
             (status, leaseUntil, lease) = (row.Status, row.LeaseUntil, row.LeaseId);
             if (input.Outcome == "ACCEPTED") throw PlanningPersistence.Conflict("REMINDER_FINAL_OUTCOME_REQUIRED");
         }

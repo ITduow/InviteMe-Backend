@@ -28,9 +28,9 @@ public sealed class PublicRsvpRosterTests
         create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(create));
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == created.Id);
-        await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.WeddingGuestId}/receptions",
+        await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}/receptions",
             new SetWeddingGuestReceptions([new(groom.Id, 3), new(bride.Id, 3)])));
-        var party = await db.Set<Party>().AsNoTracking().SingleAsync(x => x.Id == invitation.WeddingGuestId);
+        var party = await db.Set<Party>().AsNoTracking().SingleAsync(x => x.Id == invitation.PartyId);
         using var guest = factory.CreateHttpsClient();
         var path = $"/api/rsvp/{party.InvitationToken}";
         var members = new CreateRsvpMembers([new(Guid.NewGuid(), "Nhi"), new(Guid.NewGuid(), "Nhi")]);
@@ -59,9 +59,9 @@ public sealed class PublicRsvpRosterTests
         Assert.All(first.Participants.Where(x => x.MemberIdentityId != party.LeaderGuestId), x => Assert.Equal("Nhi", x.FullName));
         Assert.DoesNotContain(first.Response!.Attendees!, x => x.FullName?.StartsWith("Changed") == true);
         var seatedSlot = first.Participants.Single(x => x.MemberIdentityId == people[0].Id).Id;
-        var table = new PlanningTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Roster table", Capacity = 3 };
+        var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Roster table", Capacity = 3 };
         db.Add(table); db.Entry(table).Property("ReceptionId").CurrentValue = groom.Id;
-        db.Add(new PlanningSeatAssignment { PlaceId = seatedSlot, TableId = table.Id, SeatNumber = 1 });
+        db.Add(new SeatAssignment { PlaceId = seatedSlot, TableId = table.Id, SeatNumber = 1 });
         await db.SaveChangesAsync();
         var empty = await Read<RsvpDto>(await guest.PutAsJsonAsync(groomPath, new SubmitRsvp(first.Version, "DECLINED", Attendees: [])));
         Assert.Equal("PENDING", empty.Status);
@@ -73,7 +73,7 @@ public sealed class PublicRsvpRosterTests
         Assert.Equal(empty.Version, noChange.Version);
         Assert.Equal(3, await db.Set<Guest>().CountAsync(x => x.PartyId == party.Id));
         Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(x => x.PartyId == party.Id));
-        Assert.True(await db.Set<PlanningSeatAssignment>().AnyAsync(x => x.PlaceId == seatedSlot && x.TableId == table.Id));
+        Assert.True(await db.Set<SeatAssignment>().AnyAsync(x => x.PlaceId == seatedSlot && x.TableId == table.Id));
         var afterEmptyHub = await Read<RsvpHubDto>(await guest.GetAsync(path + "/hub"));
         var unchanged = afterEmptyHub.Receptions.Single(x => x.PlanningGuestId == brideReply.GuestId).Rsvp;
         Assert.Equal(brideReply.Version, unchanged.Version);
@@ -85,7 +85,7 @@ public sealed class PublicRsvpRosterTests
         var again = await Read<RsvpDto>(await guest.PutAsJsonAsync(groomPath,
             new SubmitRsvp(empty.Version, "ATTENDING", Attendees: [new(null, null, "ATTENDING", people[0].Id)])));
         var arrived = Assert.Single(again.Participants);
-        var checkIn = new PlanningCheckIn { Id = Guid.NewGuid(), WeddingId = wedding.Id, GuestId = created.Id,
+        var checkIn = new GuestCheckIn { Id = Guid.NewGuid(), WeddingId = wedding.Id, GuestId = created.Id,
             PlaceId = arrived.Id, ParticipantId = arrived.Id, CheckedInAt = DateTimeOffset.UtcNow,
             CheckedInBy = wedding.OwnerUserId, Kind = "INVITED" };
         db.Add(checkIn); db.Entry(checkIn).Property("ReceptionId").CurrentValue = groom.Id;

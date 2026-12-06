@@ -175,15 +175,15 @@ public static class CheckInExcelExport
 
     private static string RsvpLabel(string? status) => status switch
     {
-        PlanningRsvp.Attending => "Tham dự",
-        PlanningRsvp.Declined => "Từ chối",
-        PlanningRsvp.Maybe => "Phân vân",
+        RsvpResponse.Attending => "Tham dự",
+        RsvpResponse.Declined => "Từ chối",
+        RsvpResponse.Maybe => "Phân vân",
         _ => "Chưa phản hồi"
     };
 
     private static string ArrivalStateLabel(CheckInExportGuestRow g)
     {
-        if (g.RsvpStatus == PlanningRsvp.Declined && g.CheckedInCount == 0) return "Đã từ chối";
+        if (g.RsvpStatus == RsvpResponse.Declined && g.CheckedInCount == 0) return "Đã từ chối";
         if (g.CheckedInCount == 0) return "Chưa đến";
         var target = g.ConfirmedPartySize > 0 ? g.ConfirmedPartySize : g.ExpectedPeople;
         return g.CheckedInCount >= target ? "Đã đến đủ" : "Đến một phần";

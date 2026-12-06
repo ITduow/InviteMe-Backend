@@ -8,9 +8,9 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace InviteMe.Infrastructure.Persistence.Configurations;
 
 // Rows follow their wedding, guest and place, so editing the guest list never fails on a check-in; the audit log keeps the history.
-public sealed class PlanningCheckInConfiguration : IEntityTypeConfiguration<PlanningCheckIn>
+public sealed class PlanningCheckInConfiguration : IEntityTypeConfiguration<GuestCheckIn>
 {
-    public void Configure(EntityTypeBuilder<PlanningCheckIn> b)
+    public void Configure(EntityTypeBuilder<GuestCheckIn> b)
     {
         b.ToTable("planning_check_ins", t =>
         {

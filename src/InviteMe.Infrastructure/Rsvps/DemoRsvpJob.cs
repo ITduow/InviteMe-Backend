@@ -114,10 +114,10 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
             var ids = guests.Select(x => x.Id).ToArray();
             var settings = await rsvps.SettingsAsync(weddingId, ct);
             if (settings.RsvpDeadline <= DateTimeOffset.UtcNow || guests.Any(x => x.ExpectedPeople < 1)
-                || await db.Set<PlanningRsvpLock>().AnyAsync(x => x.WeddingId == weddingId && ids.Contains(x.GuestId), ct)
-                || await db.Set<PlanningRsvpRequest>().AnyAsync(x => x.WeddingId == weddingId && ids.Contains(x.GuestId) && x.Status == PlanningRsvpRequest.Pending, ct))
+                || await db.Set<InvitationRsvpLock>().AnyAsync(x => x.WeddingId == weddingId && ids.Contains(x.GuestId), ct)
+                || await db.Set<RsvpChangeRequest>().AnyAsync(x => x.WeddingId == weddingId && ids.Contains(x.GuestId) && x.Status == RsvpChangeRequest.Pending, ct))
                 throw Problem("DEMO_RSVP_NOT_OPEN", "All guests must have allocated places and open RSVP without pending requests.");
-            var responses = await db.Set<PlanningRsvp>().AsNoTracking()
+            var responses = await db.Set<RsvpResponse>().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId)).ToDictionaryAsync(x => x.GuestId, ct);
             if (responses.Values.Any(x => x.Note != Marker))
                 throw Problem("DEMO_REAL_RESPONSE_EXISTS", "A guest already has a non-demo response; it will not be overwritten.");
@@ -131,7 +131,7 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
                 : [];
             var (declined, maybe) = NonAttendingCounts(guests.Count);
             var nonAcceptedSlots = SpreadIndices(guests.Count, declined + maybe).OrderBy(x => x)
-                .Select((slot, idx) => (slot, decision: idx % 2 == 0 ? PlanningRsvp.Declined : PlanningRsvp.Maybe))
+                .Select((slot, idx) => (slot, decision: idx % 2 == 0 ? RsvpResponse.Declined : RsvpResponse.Maybe))
                 .ToDictionary(x => x.slot, x => x.decision);
             var giftTarget = input.RecordGifts ? (int)Math.Round(guests.Count * input.GiftRate, MidpointRounding.AwayFromZero) : 0;
             var giftSlots = SpreadIndices(guests.Count, giftTarget, offset: 3);
@@ -139,17 +139,17 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
             for (var i = 0; i < guests.Count; i++)
             {
                 var guest = guests[i];
-                var decision = nonAcceptedSlots.GetValueOrDefault(i, PlanningRsvp.Attending);
+                var decision = nonAcceptedSlots.GetValueOrDefault(i, RsvpResponse.Attending);
                 if (responses.TryGetValue(guest.Id, out var state) && state.Status != decision)
                     throw Problem("DEMO_MANIFEST_CHANGED", "The guest list or demo response changed; use a fresh demo reception.");
                 var partySize = decision switch
                 {
-                    PlanningRsvp.Declined => 0,
-                    PlanningRsvp.Maybe => 1,
+                    RsvpResponse.Declined => 0,
+                    RsvpResponse.Maybe => 1,
                     _ => i % 3 == 0 ? Math.Min(2, guest.ExpectedPeople) : 1
                 };
                 manifest.Add(new(guest.Id, guest.InvitationToken!, decision, partySize,
-                    decision == PlanningRsvp.Attending && i % 10 == 0 ? "Ăn chay (dữ liệu demo)" : null,
+                    decision == RsvpResponse.Attending && i % 10 == 0 ? "Ăn chay (dữ liệu demo)" : null,
                     giftSlots.Contains(i),
                     input.GiftAmounts?.GetValueOrDefault(guest.Party?.Group ?? PlanningGroupKind.OTHER, input.DefaultGiftAmount) ?? input.DefaultGiftAmount,
                     responses.ContainsKey(guest.Id),

@@ -26,7 +26,7 @@ public sealed class GuestManagementLifecycleTests
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         Assert.Equal(2, created.ExpectedPeople);
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == created.Id);
-        var root = $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.WeddingGuestId}";
+        var root = $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}";
         async Task<WeddingGuestRowDto> Get() => await Read<WeddingGuestRowDto>(await owner.GetAsync(root));
         var row = await Get();
         Assert.False(row.Published);
@@ -39,15 +39,15 @@ public sealed class GuestManagementLifecycleTests
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(nhi.Id.ToString(), groom.Id, true, "PENDING")));
         Assert.Equal("PENDING", row.Members.Single(m => m.Key == nhi.Id.ToString()).StatusByReception[groom.Id]);
         Assert.False(row.Members.Single(m => m.Key == nhi.Id.ToString()).StatusByReception.ContainsKey(bride.Id));
-        var slot = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking().SingleAsync(s => s.ReceptionId == groom.Id && s.PersonGuestId == nhi.Id);
-        var table = new PlanningTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Family table", Capacity = 5 };
+        var slot = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking().SingleAsync(s => s.ReceptionId == groom.Id && s.GuestId == nhi.Id);
+        var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Family table", Capacity = 5 };
         db.Add(table); db.Entry(table).Property("ReceptionId").CurrentValue = groom.Id;
-        var seat = new PlanningSeatAssignment { PlaceId = slot.Id, TableId = table.Id, SeatNumber = 1 };
+        var seat = new SeatAssignment { PlaceId = slot.Id, TableId = table.Id, SeatNumber = 1 };
         db.Add(seat);
         await db.SaveChangesAsync();
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(nhi.Id.ToString(), groom.Id, false)));
         Assert.Equal(5, row.TotalSlots);
-        Assert.True(await db.Set<PlanningSeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.PlaceId == slot.Id));
+        Assert.True(await db.Set<SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.PlaceId == slot.Id));
         groom = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}/rsvp-window", new SetReceptionRsvp(groom.Version, DateTimeOffset.UtcNow.AddDays(-2), null, false)));
         row = await Get();
         Assert.True(row.Published);
@@ -79,7 +79,7 @@ public sealed class GuestManagementLifecycleTests
         Assert.Equal(2, page.Summary.NamedGuests);
         Assert.DoesNotContain(page.Items.SelectMany(p => p.Members), m => m.Key.StartsWith("SLOT:"));
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(row.LeaderGuestId!.Value.ToString(), groom.Id, false)));
-        await db.Set<PlanningSeatAssignment>().IgnoreQueryFilters().Where(s => s.PlaceId == slot.Id).ExecuteDeleteAsync();
+        await db.Set<SeatAssignment>().IgnoreQueryFilters().Where(s => s.PlaceId == slot.Id).ExecuteDeleteAsync();
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/receptions", new SetWeddingGuestReceptions([new(groom.Id, 0), new(bride.Id, 3)], row.Version)));
         var zero = row.Receptions.Single(r => r.ReceptionId == groom.Id);
         Assert.NotNull(zero.PlanningGuestId);
@@ -157,7 +157,7 @@ public sealed class GuestManagementLifecycleTests
         Assert.Equal("LOCKED", (await Read<RsvpDto>(await guest.GetAsync(publicPath))).Phase);
         var queued = await guest.PostAsJsonAsync(publicPath, new SubmitRsvp(0, "ATTENDING", 1));
         Assert.Equal(HttpStatusCode.Accepted, queued.StatusCode);
-        Assert.False(await db.Set<InviteMe.Domain.Rsvps.PlanningRsvp>().IgnoreQueryFilters().AnyAsync(r => r.GuestId == an.Id));
+        Assert.False(await db.Set<InviteMe.Domain.Rsvps.RsvpResponse>().IgnoreQueryFilters().AnyAsync(r => r.GuestId == an.Id));
         Assert.True((await owner.PutAsJsonAsync(locks, new LockRsvps(true, [nhi.Id]))).IsSuccessStatusCode);
         rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(recPath + "/rsvp-window", new SetReceptionRsvp(rec.Version, opens, DateTimeOffset.UtcNow.AddHours(-1), true)));
         Assert.Equal("EXPIRED", rec.RsvpPhase);

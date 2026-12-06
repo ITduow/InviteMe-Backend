@@ -8,10 +8,10 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace InviteMe.Infrastructure.Persistence.Configurations;
 
 /// <summary>RSVP module tables for reception invitations and invitation slots.</summary>
-public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<PlanningRsvp>, IEntityTypeConfiguration<PlanningRsvpHistory>,
+public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpResponse>, IEntityTypeConfiguration<PlanningRsvpHistory>,
     IEntityTypeConfiguration<PlanningDietaryNote>
 {
-    public void Configure(EntityTypeBuilder<PlanningRsvp> b)
+    public void Configure(EntityTypeBuilder<RsvpResponse> b)
     {
         b.ToTable("planning_rsvps", t =>
         {
@@ -66,7 +66,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<Plannin
         b.Property(x => x.ChangedAt).HasColumnName("changed_at");
         b.HasIndex(x => new { x.RsvpId, x.ChangedAt }).HasDatabaseName("ix_planning_rsvp_history_rsvp");
         // History is never deleted (append-only trigger), so its parents may not cascade it away.
-        b.HasOne<PlanningRsvp>().WithMany().HasForeignKey(x => x.RsvpId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_rsvp");
+        b.HasOne<RsvpResponse>().WithMany().HasForeignKey(x => x.RsvpId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_rsvp");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.ChangedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_user");
         b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ActorGuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_guest");
     }
@@ -81,10 +81,10 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<Plannin
     }
 }
 
-public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<PlanningRsvpRequest>, IEntityTypeConfiguration<PlanningRsvpLock>,
+public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<RsvpChangeRequest>, IEntityTypeConfiguration<InvitationRsvpLock>,
     IEntityTypeConfiguration<PlanningRsvpSettings>
 {
-    public void Configure(EntityTypeBuilder<PlanningRsvpRequest> b)
+    public void Configure(EntityTypeBuilder<RsvpChangeRequest> b)
     {
         b.ToTable("planning_rsvp_requests", t =>
         {
@@ -108,7 +108,7 @@ public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<Pla
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.ResolvedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_requests_user");
     }
 
-    public void Configure(EntityTypeBuilder<PlanningRsvpLock> b)
+    public void Configure(EntityTypeBuilder<InvitationRsvpLock> b)
     {
         b.ToTable("planning_rsvp_locks");
         b.HasKey(x => x.GuestId);

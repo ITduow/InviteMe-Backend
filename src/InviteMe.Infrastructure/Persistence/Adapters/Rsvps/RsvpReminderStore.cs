@@ -35,19 +35,19 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
         }
         var guests = await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
             .Select(x => new { x.Id, x.Party!.RecipientName, x.Party.Email, x.InvitationToken, ReceptionId = EF.Property<Guid?>(x, "ReceptionId") }).ToListAsync(ct);
-        var answers = await db.Set<PlanningRsvp>().AsNoTracking().Where(x => x.WeddingId == weddingId).ToDictionaryAsync(x => x.GuestId, x => x.MaybePartySize > 0 ? PlanningRsvp.Maybe : x.Status, ct);
+        var answers = await db.Set<RsvpResponse>().AsNoTracking().Where(x => x.WeddingId == weddingId).ToDictionaryAsync(x => x.GuestId, x => x.MaybePartySize > 0 ? RsvpResponse.Maybe : x.Status, ct);
         var windows = await db.Set<WeddingReception>().AsNoTracking().Where(r => r.WeddingId == weddingId).ToDictionaryAsync(r => r.Id, ct);
-        var locked = (await db.Set<PlanningRsvpLock>().AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
+        var locked = (await db.Set<InvitationRsvpLock>().AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         var invited = (await db.InvitationSendJobs.AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.PlanningGuestId != null && x.Channel == PlanningRsvpReminder.Email && x.Status == "SENT")
-            .Select(x => x.PlanningGuestId!.Value).Distinct().ToListAsync(ct)).ToHashSet();
-        var reminders = (await db.Set<PlanningRsvpReminder>().AsNoTracking().Where(x => x.WeddingId == weddingId)
+            .Where(x => x.WeddingId == weddingId && x.ReceptionInvitationId != null && x.Channel == RsvpReminder.Email && x.Status == "SENT")
+            .Select(x => x.ReceptionInvitationId!.Value).Distinct().ToListAsync(ct)).ToHashSet();
+        var reminders = (await db.Set<RsvpReminder>().AsNoTracking().Where(x => x.WeddingId == weddingId)
             .Select(x => new { x.GuestId, x.Kind, x.Status, x.SentAt, x.NextAttemptAt, x.CreatedAt }).ToListAsync(ct)).ToLookup(x => x.GuestId);
         return new(weddingId, wedding.Title, wedding.CanEdit, settings?.RsvpDeadline, settings?.Timezone ?? DefaultTimezone, auto,
             guests.Select(g => new RsvpReminderGuest(g.Id, g.RecipientName, g.Email, g.InvitationToken, Firm(answers.GetValueOrDefault(g.Id)),
                 locked.Contains(g.Id) || g.ReceptionId is { } rid && windows.TryGetValue(rid, out var window) && window.RsvpPhase(DateTimeOffset.UtcNow, commonDeadline) != "OPEN", invited.Contains(g.Id), reminders[g.Id].OrderBy(r => r.CreatedAt)
                     .Select(r => new RsvpReminderMark(r.Kind, r.Status, r.SentAt ?? r.NextAttemptAt)).ToList(),
-                answers.GetValueOrDefault(g.Id) == PlanningRsvp.Maybe)).ToList());
+                answers.GetValueOrDefault(g.Id) == RsvpResponse.Maybe)).ToList());
     }
 
     public async Task SetAutoAsync(Guid weddingId, bool enabled, CancellationToken ct)
@@ -90,11 +90,11 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
         }
         await db.RequireActiveReceptionAsync(weddingId, ct);
         // Re-check under the wedding lock so two concurrent manual reminder rounds cannot both pass the plan quota.
-        var manualGuests = items.Where(x => x.Kind == PlanningRsvpReminder.Manual).Select(x => x.GuestId).Distinct().ToArray();
+        var manualGuests = items.Where(x => x.Kind == RsvpReminder.Manual).Select(x => x.GuestId).Distinct().ToArray();
         if (manualGuests.Length > 0)
         {
-            var alreadyManual = await db.Set<PlanningRsvpReminder>().IgnoreQueryFilters()
-                .Where(x => x.WeddingId == weddingId && x.Kind == PlanningRsvpReminder.Manual && manualGuests.Contains(x.GuestId))
+            var alreadyManual = await db.Set<RsvpReminder>().IgnoreQueryFilters()
+                .Where(x => x.WeddingId == weddingId && x.Kind == RsvpReminder.Manual && manualGuests.Contains(x.GuestId))
                 .Select(x => x.GuestId).ToListAsync(ct);
             if (manualGuests.Length > alreadyManual.Count)
                 await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.ReminderRounds, 1, ct);
@@ -102,7 +102,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
         var queued = new List<Guid>();
         foreach (var item in items)
         {
-            var r = PlanningRsvpReminder.Create(weddingId, item.GuestId, item.Kind, item.Recipient, item.SendAt, item.RequestedBy, now);
+            var r = RsvpReminder.Create(weddingId, item.GuestId, item.Kind, item.Recipient, item.SendAt, item.RequestedBy, now);
             // The unique (guest_id, kind) index decides: a second click or a second worker inserts nothing.
             var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO inviteme.planning_rsvp_reminders
@@ -121,7 +121,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var rows = weddingId is { } w
-            ? await db.Set<PlanningRsvpReminder>().FromSqlInterpolated($"""
+            ? await db.Set<RsvpReminder>().FromSqlInterpolated($"""
                 SELECT reminder.* FROM inviteme.planning_rsvp_reminders reminder
                 JOIN inviteme.weddings wedding ON wedding.id = reminder.wedding_id
                 WHERE wedding.status <> 'ARCHIVED'
@@ -132,7 +132,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
                   AND ((reminder.status = 'PENDING' AND reminder.next_attempt_at <= {now}) OR (reminder.status = 'SENDING' AND reminder.lease_until < {now}))
                 ORDER BY reminder.next_attempt_at, reminder.id LIMIT {limit} FOR UPDATE OF reminder SKIP LOCKED
                 """).ToListAsync(ct)
-            : await db.Set<PlanningRsvpReminder>().FromSqlInterpolated($"""
+            : await db.Set<RsvpReminder>().FromSqlInterpolated($"""
                 SELECT reminder.* FROM inviteme.planning_rsvp_reminders reminder
                 JOIN inviteme.weddings wedding ON wedding.id = reminder.wedding_id
                 WHERE wedding.status <> 'ARCHIVED'
@@ -143,11 +143,11 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
                   AND ((reminder.status = 'PENDING' AND reminder.next_attempt_at <= {now}) OR (reminder.status = 'SENDING' AND reminder.lease_until < {now}))
                 ORDER BY reminder.next_attempt_at, reminder.id LIMIT {limit} FOR UPDATE OF reminder SKIP LOCKED
                 """).ToListAsync(ct);
-        var claimed = new List<PlanningRsvpReminder>();
+        var claimed = new List<RsvpReminder>();
         foreach (var row in rows)
         {
             // A worker stopped while sending: never try more than MaxAttempts times.
-            if (row.AttemptCount >= PlanningRsvpReminder.MaxAttempts) { row.MarkFailed("DELIVERY_INTERRUPTED", transient: false, now); continue; }
+            if (row.AttemptCount >= RsvpReminder.MaxAttempts) { row.MarkFailed("DELIVERY_INTERRUPTED", transient: false, now); continue; }
             row.Claim(leaseId, now + Lease); claimed.Add(row);
             await ReceptionDispatchPersistence.Start(db, row.WeddingId, db.CurrentReceptionId, row.Id, "REMINDER", leaseId, now, ct, row.Recipient, "SMTP");
         }
@@ -164,9 +164,9 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
         var commonDeadlines = settings.ToDictionary(pair => pair.Key, pair => pair.Value.RsvpDeadline);
         var autoOff = (await db.Set<PlanningRsvpSettings>().AsNoTracking().Where(x => weddingIds.Contains(x.WeddingId) && !x.AutoRemindersEnabled)
             .Select(x => x.WeddingId).ToListAsync(ct)).ToHashSet();
-        var answers = await db.Set<PlanningRsvp>().AsNoTracking().Where(x => guestIds.Contains(x.GuestId)).ToDictionaryAsync(x => x.GuestId, x => x.MaybePartySize > 0 ? PlanningRsvp.Maybe : x.Status, ct);
+        var answers = await db.Set<RsvpResponse>().AsNoTracking().Where(x => guestIds.Contains(x.GuestId)).ToDictionaryAsync(x => x.GuestId, x => x.MaybePartySize > 0 ? RsvpResponse.Maybe : x.Status, ct);
         var windows = await db.Set<WeddingReception>().AsNoTracking().Where(r => weddingIds.Contains(r.WeddingId)).ToDictionaryAsync(r => r.Id, ct);
-        var locked = (await db.Set<PlanningRsvpLock>().AsNoTracking().Where(x => guestIds.Contains(x.GuestId)).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
+        var locked = (await db.Set<InvitationRsvpLock>().AsNoTracking().Where(x => guestIds.Contains(x.GuestId)).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         if (db.CurrentReceptionId is { } scopedReception)
         {
             var reception = await db.Set<WeddingReception>().AsNoTracking().SingleAsync(r => r.Id == scopedReception, ct);
@@ -182,19 +182,19 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
             var s = settings.GetValueOrDefault(r.WeddingId);
             return new RsvpReminderJob(r.Id, r.WeddingId, r.GuestId, r.Kind, wedding.Title, wedding.CanEdit, s?.RsvpDeadline, s?.Timezone ?? DefaultTimezone,
                 !autoOff.Contains(r.WeddingId), g.RecipientName, g.Email, g.InvitationToken, Firm(answers.GetValueOrDefault(r.GuestId)), locked.Contains(r.GuestId) || g.ReceptionId is { } rid && windows.TryGetValue(rid, out var window) && window.RsvpPhase(DateTimeOffset.UtcNow, commonDeadlines.GetValueOrDefault(window.WeddingId)) != "OPEN",
-                answers.GetValueOrDefault(r.GuestId) == PlanningRsvp.Maybe);
+                answers.GetValueOrDefault(r.GuestId) == RsvpResponse.Maybe);
         }).ToList();
     }
 
     public async Task<bool> CanDispatchAsync(Guid reminderId, Guid leaseId, DateTimeOffset now, CancellationToken ct)
     {
-        var row = await db.Set<PlanningRsvpReminder>().AsNoTracking().Where(r => r.Id == reminderId)
+        var row = await db.Set<RsvpReminder>().AsNoTracking().Where(r => r.Id == reminderId)
             .Select(r => new { r.WeddingId, ReceptionId = EF.Property<Guid?>(r, "ReceptionId") }).SingleOrDefaultAsync(ct);
         return row is not null && await ReceptionDispatchPersistence.Admit(db, row.WeddingId, row.ReceptionId, reminderId, "REMINDER", leaseId,
-            now, () => db.Set<PlanningRsvpReminder>().AsNoTracking().AnyAsync(r => r.Id == reminderId && r.LeaseId == leaseId && r.Status == "SENDING" && r.LeaseUntil > now &&
+            now, () => db.Set<RsvpReminder>().AsNoTracking().AnyAsync(r => r.Id == reminderId && r.LeaseId == leaseId && r.Status == "SENDING" && r.LeaseUntil > now &&
                 db.Set<ReceptionInvitation>().Any(g => g.Id == r.GuestId && g.ArchivedAt == null) &&
-                !db.Set<PlanningRsvp>().Any(answer => answer.GuestId == r.GuestId && answer.Status != PlanningRsvp.Maybe && answer.MaybePartySize == 0) &&
-                !db.Set<PlanningRsvpLock>().Any(locked => locked.GuestId == r.GuestId) &&
+                !db.Set<RsvpResponse>().Any(answer => answer.GuestId == r.GuestId && answer.Status != RsvpResponse.Maybe && answer.MaybePartySize == 0) &&
+                !db.Set<InvitationRsvpLock>().Any(locked => locked.GuestId == r.GuestId) &&
                 (row.ReceptionId == null || db.Set<WeddingReception>().Any(window => window.Id == row.ReceptionId && window.Status == WeddingReceptionStatus.ACTIVE && !window.RsvpLocked && window.RsvpOpensAt <= now && ((window.RsvpDeadline ?? db.WeddingSettings.Where(s => s.WeddingId == window.WeddingId).Select(s => s.RsvpDeadline).SingleOrDefault()) == null || (window.RsvpDeadline ?? db.WeddingSettings.Where(s => s.WeddingId == window.WeddingId).Select(s => s.RsvpDeadline).SingleOrDefault()) > now) && (window.EndsAt == null || window.EndsAt > now))), ct), ct);
     }
 
@@ -214,7 +214,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
         CancellationToken ct)
     {
         if (!await db.Weddings.AnyAsync(x => x.Id == weddingId, ct)) throw Missing("WEDDING_NOT_FOUND");
-        var query = from r in db.Set<PlanningRsvpReminder>().AsNoTracking()
+        var query = from r in db.Set<RsvpReminder>().AsNoTracking()
                     join g in db.Set<ReceptionInvitation>() on r.GuestId equals g.Id
                     where r.WeddingId == weddingId
                     select new { Reminder = r, g.Party!.RecipientName };
@@ -230,10 +230,10 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
     }
 
     // Only the worker holding the lease may finish a reminder (a stale worker's late answer is ignored).
-    private async Task Leased(Guid reminderId, Guid leaseId, Action<PlanningRsvpReminder> change, CancellationToken ct)
+    private async Task Leased(Guid reminderId, Guid leaseId, Action<RsvpReminder> change, CancellationToken ct)
     {
-        var reminder = await db.Set<PlanningRsvpReminder>()
-            .SingleOrDefaultAsync(x => x.Id == reminderId && x.LeaseId == leaseId && x.Status == PlanningRsvpReminder.Sending, ct);
+        var reminder = await db.Set<RsvpReminder>()
+            .SingleOrDefaultAsync(x => x.Id == reminderId && x.LeaseId == leaseId && x.Status == RsvpReminder.Sending, ct);
         if (reminder is null) return;
         change(reminder);
         await ReceptionDispatchPersistence.Result(db, reminder.Id, "REMINDER", leaseId, reminder.Status, "SMTP", null, reminder.SentAt, reminder.LastErrorCode, ct);
@@ -243,5 +243,5 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
     private static ApplicationProblemException Missing(string code) => new(ProblemKind.NotFound, code, "Record is unavailable in this wedding.");
 
     // A firm answer stops the reminders; MAYBE (Phân vân) keeps getting them (meeting 26/10).
-    private static bool Firm(string? status) => status is PlanningRsvp.Attending or PlanningRsvp.Declined;
+    private static bool Firm(string? status) => status is RsvpResponse.Attending or RsvpResponse.Declined;
 }

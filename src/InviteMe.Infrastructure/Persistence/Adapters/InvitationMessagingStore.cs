@@ -167,8 +167,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         {
             return await db.Set<Party>().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null
-                    && (!db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.WeddingGuestId == x.Id)
-                        || db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.WeddingGuestId == x.Id && ri.ArchivedAt == null)))
+                    && (!db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.PartyId == x.Id)
+                        || db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.PartyId == x.Id && ri.ArchivedAt == null)))
                 .Select(x => new InvitationRecipient(x.Id, x.RecipientName, x.Email, x.Phone, x.InvitationToken))
                 .SingleOrDefaultAsync(ct);
         }
@@ -193,8 +193,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             {
                 var parties = await db.Set<Party>().AsNoTracking()
                     .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && missingIds.Contains(x.Id)
-                        && (!db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.WeddingGuestId == x.Id)
-                            || db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.WeddingGuestId == x.Id && ri.ArchivedAt == null)))
+                        && (!db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.PartyId == x.Id)
+                            || db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.PartyId == x.Id && ri.ArchivedAt == null)))
                     .Select(x => new InvitationRecipient(x.Id, x.RecipientName, x.Email, x.Phone, x.InvitationToken,
                         "", x.Group))
                     .ToListAsync(ct);
@@ -257,8 +257,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         if (targets.Count == 0 && !db.CurrentReceptionId.HasValue)
         {
             var partyQuery = db.Set<Party>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null
-                && (!db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.WeddingGuestId == x.Id)
-                    || db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.WeddingGuestId == x.Id && ri.ArchivedAt == null)));
+                && (!db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.PartyId == x.Id)
+                    || db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.PartyId == x.Id && ri.ArchivedAt == null)));
             if (input.Group is { } pGroup)
             {
                 partyQuery = partyQuery.Where(x => x.Group == pGroup);
@@ -341,7 +341,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                 db.InvitationSendJobs.Add(new InvitationSendJob
                 {
                     Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId,
-                    PlanningGuestId = guest.PlanningGuestId, PartyId = guest.PartyId,
+                    ReceptionInvitationId = guest.PlanningGuestId, PartyId = guest.PartyId,
                     Channel = channel, Recipient = channel == "EMAIL" ? guest.Email!.Trim() : NormalizeSmsPhone(guest.Phone),
                     Subject = InvitationMessageTemplate.PersonalizeSubject(subject, guest.RecipientName, weddingContext.CoupleNames),
                     Content = rendered, RsvpLink = rsvp, QrLink = channel == "EMAIL" ? qr : "",
@@ -363,7 +363,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             .SingleOrDefaultAsync(x => x.Id == batchId && x.WeddingId == weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_BATCH_NOT_FOUND", "Invitation batch not found.");
         var jobs = await db.InvitationSendJobs.AsNoTracking().Where(x => x.BatchId == batchId).OrderBy(x => x.CreatedAt).ThenBy(x => x.Id)
-            .Select(x => new InvitationSendJobDto(x.Id, (x.PlanningGuestId ?? x.PartyId)!.Value, x.Channel, x.Recipient, x.Status,
+            .Select(x => new InvitationSendJobDto(x.Id, (x.ReceptionInvitationId ?? x.PartyId)!.Value, x.Channel, x.Recipient, x.Status,
                 x.AttemptCount, x.SentAt, x.LastErrorCode, x.ProviderAcceptedAt, x.DeliveredAt)).ToListAsync(ct);
         var sent = jobs.Count(x => x.Status is "SENT" or "DELIVERED");
         var accepted = jobs.Count(x => x.Status == "ACCEPTED");
@@ -390,7 +390,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_BATCH_NOT_FOUND", "Invitation batch not found.");
         var rows = await (from job in db.InvitationSendJobs
                           where job.BatchId == batch.Id && job.Status == "FAILED" && (
-                              (job.PlanningGuestId != null && db.Set<ReceptionInvitation>().Any(g => g.Id == job.PlanningGuestId && g.ArchivedAt == null)) ||
+                              (job.ReceptionInvitationId != null && db.Set<ReceptionInvitation>().Any(g => g.Id == job.ReceptionInvitationId && g.ArchivedAt == null)) ||
                               (job.PartyId != null && db.Set<Party>().Any(p => p.Id == job.PartyId && p.ArchivedAt == null)))
                           select job).ToListAsync(ct);
         foreach (var row in rows)

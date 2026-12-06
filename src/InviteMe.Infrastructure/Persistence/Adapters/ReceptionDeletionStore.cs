@@ -54,22 +54,22 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
         var guests = await Owned<ReceptionInvitation>(weddingId, receptionId).AsNoTracking().OrderBy(g => g.Id)
             .Select(g => new { g.Id, g.Version, ExpectedPeople = g.Slots.Count(s => s.ArchivedAt == null), g.ArchivedAt, g.Party!.RecipientName }).ToListAsync(ct);
         var ids = guests.Select(g => g.Id).ToArray();
-        var tables = await Owned<PlanningTable>(weddingId, receptionId).AsNoTracking().OrderBy(t => t.Id).ToListAsync(ct);
-        var rsvps = await Owned<PlanningRsvp>(weddingId, receptionId).AsNoTracking().OrderBy(r => r.Id).ToListAsync(ct);
+        var tables = await Owned<SeatingTable>(weddingId, receptionId).AsNoTracking().OrderBy(t => t.Id).ToListAsync(ct);
+        var rsvps = await Owned<RsvpResponse>(weddingId, receptionId).AsNoTracking().OrderBy(r => r.Id).ToListAsync(ct);
         var jobs = await Owned<InvitationSendJob>(weddingId, receptionId).AsNoTracking().OrderBy(j => j.Id).ToListAsync(ct);
         var thanks = await db.ThankYouSendJobs.AsNoTracking().Where(j => j.WeddingId == weddingId && j.GuestId.HasValue && ids.Contains(j.GuestId.Value)).OrderBy(j => j.Id).ToListAsync(ct);
         var gifts = await db.Set<InviteMe.Domain.Gifts.PlanningGift>().AsNoTracking().Where(g => g.WeddingId == weddingId && g.GuestId.HasValue && ids.Contains(g.GuestId.Value)).OrderBy(g => g.Id).ToListAsync(ct);
-        var invitation = await db.Set<WeddingReceptionInvitation>().AsNoTracking().SingleOrDefaultAsync(i => i.WeddingId == weddingId && i.ReceptionId == receptionId, ct);
-        var places = await db.Set<InvitationSlot>().AsNoTracking().Where(p => ids.Contains(p.GuestId)).OrderBy(p => p.Id).ToListAsync(ct);
-        var checkIns = await Owned<InviteMe.Domain.CheckIn.PlanningCheckIn>(weddingId, receptionId).AsNoTracking().OrderBy(c => c.Id).ToListAsync(ct);
-        var reminders = await Owned<PlanningRsvpReminder>(weddingId, receptionId).AsNoTracking().OrderBy(r => r.Id).ToListAsync(ct);
+        var invitation = await db.Set<ReceptionInvitationDesign>().AsNoTracking().SingleOrDefaultAsync(i => i.WeddingId == weddingId && i.ReceptionId == receptionId, ct);
+        var places = await db.Set<InvitationSlot>().AsNoTracking().Where(p => ids.Contains(p.InvitationId)).OrderBy(p => p.Id).ToListAsync(ct);
+        var checkIns = await Owned<InviteMe.Domain.CheckIn.GuestCheckIn>(weddingId, receptionId).AsNoTracking().OrderBy(c => c.Id).ToListAsync(ct);
+        var reminders = await Owned<RsvpReminder>(weddingId, receptionId).AsNoTracking().OrderBy(r => r.Id).ToListAsync(ct);
         var policy = await db.Set<ReceptionRsvpPolicy>().AsNoTracking().SingleOrDefaultAsync(p => p.WeddingId == weddingId && p.ReceptionId == receptionId, ct);
-        var requests = await Owned<PlanningRsvpRequest>(weddingId, receptionId).AsNoTracking().OrderBy(r => r.Id).ToListAsync(ct);
-        var seating = await Owned<PlanningSeatingPlan>(weddingId, receptionId).AsNoTracking().ToListAsync(ct);
-        var receipts = await Owned<PlanningRequestReceipt>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
-        var tasks = await Owned<PlanningImportTask>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
-        var participants = await db.Set<InvitationSlot>().AsNoTracking().Where(p => ids.Contains(p.GuestId)).OrderBy(p => p.Id).ToListAsync(ct);
-        var assignments = await db.Set<PlanningSeatAssignment>().AsNoTracking().Where(a => places.Select(p => p.Id).Contains(a.PlaceId)).OrderBy(a => a.PlaceId).ToListAsync(ct);
+        var requests = await Owned<RsvpChangeRequest>(weddingId, receptionId).AsNoTracking().OrderBy(r => r.Id).ToListAsync(ct);
+        var seating = await Owned<SeatingPlan>(weddingId, receptionId).AsNoTracking().ToListAsync(ct);
+        var receipts = await Owned<IdempotencyReceipt>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var tasks = await Owned<GuestImportTask>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
+        var participants = await db.Set<InvitationSlot>().AsNoTracking().Where(p => ids.Contains(p.InvitationId)).OrderBy(p => p.Id).ToListAsync(ct);
+        var assignments = await db.Set<SeatAssignment>().AsNoTracking().Where(a => places.Select(p => p.Id).Contains(a.PlaceId)).OrderBy(a => a.PlaceId).ToListAsync(ct);
         var plan = await entitlements.GetAsync(weddingId, ct);
         var arrivals = await Owned<InviteMe.Domain.CheckIn.ReceptionArrivalRecord>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var hash = Hash(JsonSerializer.Serialize(new { reception, arrivals, guests, tables, rsvps, jobs, thanks, gifts, invitation, places, checkIns, reminders, policy, requests, seating, receipts, tasks, participants, assignments,

@@ -59,7 +59,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     private async Task<InvitationGiftSettings?> PublishedGift(Guid weddingId, CancellationToken ct)
     {
         var snapshot = db.CurrentReceptionId is { } receptionId
-            ? await db.Set<InviteMe.Domain.Invitations.WeddingReceptionInvitation>().AsNoTracking().Where(s => s.WeddingId == weddingId && s.ReceptionId == receptionId).Select(s => s.PublishedSnapshotJson).SingleOrDefaultAsync(ct)
+            ? await db.Set<InviteMe.Domain.Invitations.ReceptionInvitationDesign>().AsNoTracking().Where(s => s.WeddingId == weddingId && s.ReceptionId == receptionId).Select(s => s.PublishedSnapshotJson).SingleOrDefaultAsync(ct)
             : await db.WeddingSettings.AsNoTracking().Where(s => s.WeddingId == weddingId).Select(s => s.InvitationPublishedSnapshotJson).SingleOrDefaultAsync(ct);
         if (snapshot is null) return null;
         using var json = JsonDocument.Parse(snapshot);
@@ -627,7 +627,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             var person = await (from p in db.Set<InvitationSlot>().AsNoTracking()
                                 join g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking() on p.GuestId equals g.Id
                                 where p.Id == personId && p.GuestId == guestId && g.WeddingId == weddingId
-                                select (p.PersonGuest == null ? p.DisplayLabel : p.PersonGuest.FullName)).SingleOrDefaultAsync(ct) ?? throw Missing("PARTICIPANT_NOT_FOUND");
+                                select (p.Guest == null ? p.DisplayLabel : p.Guest.FullName)).SingleOrDefaultAsync(ct) ?? throw Missing("PARTICIPANT_NOT_FOUND");
             return !string.IsNullOrWhiteSpace(giverName) ? GiftRules.Clean(giverName)! : person;
         }
         // A guest id must belong to this wedding even when a giver name is typed as well.
@@ -712,7 +712,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             {
                 guest = await (from g in db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters().AsNoTracking()
                     join r in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(g, "ReceptionId") equals r.Id
-                    where g.WeddingGuestId == pid && g.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE
+                    where g.PartyId == pid && g.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE
                     orderby r.Type, r.CreatedAt, g.Id
                     select g).FirstOrDefaultAsync(ct);
             }

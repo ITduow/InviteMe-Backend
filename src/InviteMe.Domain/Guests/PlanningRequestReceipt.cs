@@ -1,6 +1,6 @@
 namespace InviteMe.Domain.Guests;
 
-public sealed class PlanningRequestReceipt
+public sealed class IdempotencyReceipt
 {
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }

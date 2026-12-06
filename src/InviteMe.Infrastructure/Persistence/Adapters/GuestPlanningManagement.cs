@@ -23,7 +23,7 @@ public sealed partial class GuestPlanningStore
         var identityChanged = party.LeaderGuestId != input.LeaderGuestId || party.RecipientName != input.RecipientName.Trim() || party.Honorific != Optional(input.Honorific);
         if (identityChanged && await GuestLifecyclePersistence.Published(db, weddingId, partyId, ct)) throw GuestLifecyclePersistence.IdentityLocked();
         if (input.LeaderGuestId is null || !await db.Set<Guest>().AnyAsync(g => g.Id == input.LeaderGuestId && g.PartyId == partyId && g.WeddingId == weddingId && g.ArchivedAt == null, ct)) throw Missing("PARTICIPANT_NOT_FOUND");
-        if (party.Side != input.Side && await (from seat in db.Set<InviteMe.Domain.Seating.PlanningSeatAssignment>().IgnoreQueryFilters()
+        if (party.Side != input.Side && await (from seat in db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters()
             join slot in db.Set<InvitationSlot>().IgnoreQueryFilters() on seat.PlaceId equals slot.Id where slot.PartyId == partyId && slot.WeddingId == weddingId select seat).AnyAsync(ct))
             throw Rule("SEATED_SIDE_LOCKED", "Nhóm đã được xếp bàn. Hãy kiểm tra và gỡ các chỗ đã xếp trước khi đổi phía khách mời.");
         await RequireUniqueContacts(weddingId, PlanningImportMatching.PhoneKey(input.Phone) != PlanningImportMatching.PhoneKey(party.Phone) ? input.Phone : null,
@@ -32,8 +32,8 @@ public sealed partial class GuestPlanningStore
         party.Phone = Optional(input.Phone); party.Email = Optional(input.Email); party.Note = Optional(input.Note); party.LeaderGuestId = input.LeaderGuestId;
         party.Version++; party.UpdatedAt = DateTimeOffset.UtcNow;
         if (identityChanged)
-            foreach (var slot in await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(s => s.PartyId == partyId && s.WeddingId == weddingId && s.ArchivedAt == null && s.PersonGuestId != null).ToListAsync(ct))
-                slot.Role = slot.PersonGuestId == party.LeaderGuestId ? "PRIMARY" : "COMPANION";
+            foreach (var slot in await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(s => s.PartyId == partyId && s.WeddingId == weddingId && s.ArchivedAt == null && s.GuestId != null).ToListAsync(ct))
+                slot.Role = slot.GuestId == party.LeaderGuestId ? "PRIMARY" : "COMPANION";
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "parties", partyId, "PARTY_UPDATED", actorId));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return await PartyRow(weddingId, partyId, ct);
@@ -47,7 +47,7 @@ public sealed partial class GuestPlanningStore
         if (party.Version != expectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
         if (await GuestLifecyclePersistence.Published(db, weddingId, partyId, ct)) throw GuestLifecyclePersistence.IdentityLocked();
         if (party.LeaderGuestId == memberId) throw Rule("PARTY_LEADER_REQUIRED", "Hãy chọn người đại diện khác trước khi xóa thành viên này.");
-        if (await db.Set<InvitationSlot>().IgnoreQueryFilters().AnyAsync(s => s.WeddingId == weddingId && s.PartyId == partyId && s.PersonGuestId == memberId && s.ArchivedAt == null, ct))
+        if (await db.Set<InvitationSlot>().IgnoreQueryFilters().AnyAsync(s => s.WeddingId == weddingId && s.PartyId == partyId && s.GuestId == memberId && s.ArchivedAt == null, ct))
             throw Rule("MEMBER_HAS_SLOTS", "Thành viên đang được gắn suất. Hãy bỏ chọn người này ở các tiệc trước khi xóa khỏi nhóm.");
         var person = await db.Set<Guest>().SingleOrDefaultAsync(g => g.Id == memberId && g.PartyId == partyId && g.WeddingId == weddingId && g.ArchivedAt == null, ct) ?? throw Missing("PARTICIPANT_NOT_FOUND");
         person.ArchivedAt = DateTimeOffset.UtcNow; person.Version++; party.Version++;

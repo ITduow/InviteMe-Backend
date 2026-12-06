@@ -45,7 +45,7 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
         var guests = await query
             .Select(x => new { x.Id, Group = (PlanningGroupKind?)x.Party!.Group, x.Party.Side }).ToListAsync(ct);
         if (guests.Count != guestIds.Count) return null;
-        var rsvps = await db.Set<PlanningRsvp>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && guestIds.Contains(x.GuestId))
+        var rsvps = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && guestIds.Contains(x.GuestId))
             .ToDictionaryAsync(x => x.GuestId, x => x.Status, ct);
         var wishes = await db.Set<PlanningGift>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.GuestId != null && guestIds.Contains(x.GuestId.Value) && x.MessagePublic && x.Message != null && x.Message != "")

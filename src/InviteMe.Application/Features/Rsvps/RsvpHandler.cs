@@ -82,9 +82,9 @@ public sealed class RsvpHandler(IRsvpStore store, IWeddingPermissionService perm
     {
         await permissions.RequireWeddingWideAsync(weddingId, WeddingPermission.RSVP_VIEW, ct);
         await pageValidation.ValidateAsync(page, ct);
-        var wanted = string.IsNullOrWhiteSpace(status) ? Domain.Rsvps.PlanningRsvpRequest.Pending : status.Trim().ToUpperInvariant();
-        if (wanted is not (Domain.Rsvps.PlanningRsvpRequest.Pending or Domain.Rsvps.PlanningRsvpRequest.Approved
-            or Domain.Rsvps.PlanningRsvpRequest.Rejected or Domain.Rsvps.PlanningRsvpRequest.Superseded))
+        var wanted = string.IsNullOrWhiteSpace(status) ? Domain.Rsvps.RsvpChangeRequest.Pending : status.Trim().ToUpperInvariant();
+        if (wanted is not (Domain.Rsvps.RsvpChangeRequest.Pending or Domain.Rsvps.RsvpChangeRequest.Approved
+            or Domain.Rsvps.RsvpChangeRequest.Rejected or Domain.Rsvps.RsvpChangeRequest.Superseded))
             throw new ValidationException([new FluentValidation.Results.ValidationFailure("status", "Status must be PENDING, APPROVED, REJECTED or SUPERSEDED.")]);
         return await store.RequestsAsync(weddingId, wanted, page, ct);
     }

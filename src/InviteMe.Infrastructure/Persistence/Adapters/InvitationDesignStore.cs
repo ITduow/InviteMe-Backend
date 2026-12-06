@@ -113,7 +113,7 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
     }
 
     public Task<bool> IsPublishedAsync(Guid id, CancellationToken ct) => db.CurrentReceptionId.HasValue
-        ? db.Set<WeddingReceptionInvitation>().AnyAsync(x => x.WeddingId == id && x.ReceptionId == db.CurrentReceptionId && x.Status == InvitationPublicationStatus.PUBLISHED && x.PublishedSnapshotJson != null, ct)
+        ? db.Set<ReceptionInvitationDesign>().AnyAsync(x => x.WeddingId == id && x.ReceptionId == db.CurrentReceptionId && x.Status == InvitationPublicationStatus.PUBLISHED && x.PublishedSnapshotJson != null, ct)
         : db.WeddingSettings.AsNoTracking()
         .AnyAsync(x => x.WeddingId == id && x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED && x.InvitationPublishedSnapshotJson != null, ct);
     public async Task<PublicInvitationDto?> FindPublicAsync(string token, CancellationToken ct)
@@ -137,8 +137,8 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
             {
                 snapshotJson = await (from pg in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
                     join r in db.Set<WeddingReception>() on EF.Property<Guid?>(pg, "ReceptionId") equals r.Id
-                    join inv in db.Set<WeddingReceptionInvitation>() on r.Id equals inv.ReceptionId
-                    where pg.WeddingGuestId == wgRow.Id && pg.ArchivedAt == null &&
+                    join inv in db.Set<ReceptionInvitationDesign>() on r.Id equals inv.ReceptionId
+                    where pg.PartyId == wgRow.Id && pg.ArchivedAt == null &&
                         r.Status == WeddingReceptionStatus.ACTIVE && inv.Status == InvitationPublicationStatus.PUBLISHED
                     orderby r.Type
                     select inv.PublishedSnapshotJson).FirstOrDefaultAsync(ct);
@@ -154,7 +154,7 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
         }
         // Keep the legacy NULL-reception token path unchanged.
         var row = await (from guest in db.Set<ReceptionInvitation>().AsNoTracking()
-            join wg in db.Set<Party>().AsNoTracking() on guest.WeddingGuestId equals wg.Id
+            join wg in db.Set<Party>().AsNoTracking() on guest.PartyId equals wg.Id
             join wedding in db.Weddings on guest.WeddingId equals wedding.Id
             join owner in db.Users on wedding.OwnerUserId equals owner.Id
             join settings in db.WeddingSettings on wedding.Id equals settings.WeddingId
