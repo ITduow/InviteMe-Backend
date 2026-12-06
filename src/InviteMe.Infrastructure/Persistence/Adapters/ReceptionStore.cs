@@ -173,7 +173,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 : CheckInMethod.Normal;
             var rawRsvpStatus = rsvp?.Status ?? "NOT_RESPONDED";
             var rows = await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO inviteme.planning_check_ins
+                INSERT INTO inviteme.guest_check_ins
                     ("Id", "WeddingId", "GuestId", "PlaceId", "ParticipantId", "CheckedInAt", "CheckedInBy", "ExceptionReason", "Kind", "CheckInMethod", "OriginalRsvpStatus", reception_id)
                 VALUES
                     ({Guid.NewGuid()}, {weddingId}, {guestId}, {place.Id}, {place.ParticipantId}, {now}, {actor}, NULL,
@@ -182,7 +182,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 """, ct);
             if (rows == 0) continue;
             inserted.Add(place.Id);
-            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_check_ins", place.Id, "GUEST_CHECKED_IN", actor, null,
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guest_check_ins", place.Id, "GUEST_CHECKED_IN", actor, null,
                 JsonSerializer.Serialize(new
                 {
                     guestId, placeId = place.Id, participantId = place.ParticipantId, placeStatus = place.Status,
@@ -500,7 +500,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             });
         }
         await ReceptionPolicyPersistence.Lock(db, weddingId, ct);
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_guests", guest.Id, newGuest ? "GUEST_WALK_IN" : "INVITED_COMPANIONS_ADDED", actor, null, JsonSerializer.Serialize(new
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guest.Id, newGuest ? "GUEST_WALK_IN" : "INVITED_COMPANIONS_ADDED", actor, null, JsonSerializer.Serialize(new
         {
             guestId = guest.Id, newGuest, people = input.People, placeIds, capacity, occupiedBefore = occupied, overCapacity,
             checkInMethod, originalRsvpStatus
@@ -525,7 +525,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             .FromSqlInterpolated($"SELECT * FROM inviteme.reception_invitations WHERE \"Id\"={guestId.Value} AND \"WeddingId\"={weddingId} FOR UPDATE")
             .SingleOrDefaultAsync(ct) ?? throw Missing("GUEST_NOT_FOUND");
         var row = await db.Set<GuestCheckIn>()
-            .FromSqlInterpolated($"SELECT * FROM inviteme.planning_check_ins WHERE \"PlaceId\"={placeId} AND \"WeddingId\"={weddingId} FOR UPDATE")
+            .FromSqlInterpolated($"SELECT * FROM inviteme.guest_check_ins WHERE \"PlaceId\"={placeId} AND \"WeddingId\"={weddingId} FOR UPDATE")
             .SingleOrDefaultAsync(ct);
         if (row is null) return null;
         db.Remove(row);
@@ -562,7 +562,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 }
             }
         }
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_check_ins", placeId, "GUEST_CHECK_IN_VOIDED", actor, null, JsonSerializer.Serialize(new
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guest_check_ins", placeId, "GUEST_CHECK_IN_VOIDED", actor, null, JsonSerializer.Serialize(new
         {
             guestId = row.GuestId, placeId, participantId = row.ParticipantId, kind = row.Kind, row.CheckInMethod,
             row.OriginalRsvpStatus, row.CheckedInAt, row.CheckedInBy, row.ExceptionReason, reason

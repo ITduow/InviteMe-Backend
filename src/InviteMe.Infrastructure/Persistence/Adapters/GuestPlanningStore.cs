@@ -231,7 +231,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var batch = new IdempotencyReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
         var guest = AddGuest(weddingId, input);
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_guests", guest.Id, "GUEST_CREATED", actorId,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guest.Id, "GUEST_CREATED", actorId,
             metadata: JsonSerializer.Serialize(new { guest.ExpectedPeople, guest.Party!.Side, guest.Party.Group })));
         await db.SaveChangesAsync(ct);
         var result = await Guests(db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == guest.Id)).SingleAsync(ct);
@@ -284,7 +284,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var reminders = await db.Set<RsvpReminder>().Where(x => x.GuestId == guestId &&
             (x.Status == RsvpReminder.Pending || x.Status == RsvpReminder.Sending)).ToListAsync(ct);
         foreach (var reminder in reminders) reminder.Cancel("GUEST_ARCHIVED");
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_guests", guestId, "GUEST_ARCHIVED", actorId,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guestId, "GUEST_ARCHIVED", actorId,
             metadata: JsonSerializer.Serialize(new { previousVersion = expectedVersion, version = guest.Version })));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -320,7 +320,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         wg.UpdatedAt = DateTimeOffset.UtcNow;
         guest.Version++;
         await SyncPrimaryName(guest, oldName, ct);
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_guests", guestId, "GUEST_UPDATED", actorId, metadata:
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guestId, "GUEST_UPDATED", actorId, metadata:
             JsonSerializer.Serialize(new { previousVersion = input.ExpectedVersion, version = guest.Version, fields = new[] { "recipientName", "honorific", "side", "group", "phone", "email", "note" } })));
         await db.SaveChangesAsync(ct);
         var result = await Guests(db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == guestId)).SingleAsync(ct);
@@ -361,7 +361,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         // Archival revokes the old public link. Restoring creates a fresh token; callers must share the returned link.
         guest.InvitationToken = InvitationToken.Generate();
         guest.Version++;
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_guests", guestId, "GUEST_RESTORED", actorId,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guestId, "GUEST_RESTORED", actorId,
             metadata: JsonSerializer.Serialize(new { previousVersion = expectedVersion, version = guest.Version })));
         await db.SaveChangesAsync(ct);
         var result = await Guests(db.Set<ReceptionInvitation>().AsNoTracking()
@@ -474,7 +474,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         }
         var result = new PlanningImportResult(batch.Id, items.Count, items.Sum(x => x.ExpectedPeople), items, warnings, skipped.Length, skipped, updated.Count, unchanged.Count, updated, unchanged, tasks);
         batch.ResultJson = JsonSerializer.Serialize(result);
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_request_receipts", batch.Id, "GUESTS_IMPORTED", actorId,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "idempotency_receipts", batch.Id, "GUESTS_IMPORTED", actorId,
             metadata: JsonSerializer.Serialize(new { guestCount = items.Count, expectedPeople = result.CreatedPlaceCount,
                 warningCount = warnings.Count, skippedCount = skipped.Length,
                 rows = input.Decisions!.Select(x => new { x.RowNumber, x.Action }) })));

@@ -179,7 +179,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             note, key, clock.GetUtcNow());
         db.Add(gift);
         // audit_logs.actor_guest_id points to the legacy guests table: the planning guest goes in the metadata.
-        db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "planning_gifts", gift.Id, "GIFT_ITEM_DECLARED", null, null,
+        db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_ITEM_DECLARED", null, null,
             JsonSerializer.Serialize(new { guestId = guest.Id, gift.ItemName, gift.ItemQuantity }, Json)));
         await notifier.GiftAsync(wedding.Id, NotificationTypes.GiftItemDeclared,
             new(gift.Id, gift.GiverName, gift.Method, null, gift.ItemName), null, ct);
@@ -197,7 +197,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             throw Rule("GIFT_CLOSED", "Quà mừng này đã được ghi nhận hoặc đã huỷ.");
         var changed = gift.CancelByGuest();
         if (changed)
-            db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "planning_gifts", gift.Id, "GIFT_ITEM_WITHDRAWN", null, null,
+            db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_ITEM_WITHDRAWN", null, null,
                 JsonSerializer.Serialize(new { guestId = guest.Id, gift.ItemName, gift.ItemQuantity }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(GuestDto(gift, null), changed, wedding.Id);
@@ -226,7 +226,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var account = GiftBankAccount.Create(weddingId, input.BankBin, bank.Name, number,
             GiftRules.Ascii(input.AccountName), GiftRules.Clean(input.Label), clock.GetUtcNow());
         db.Add(account);
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_gift_accounts", account.Id, "GIFT_ACCOUNT_ADDED", actor, null,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_bank_accounts", account.Id, "GIFT_ACCOUNT_ADDED", actor, null,
             JsonSerializer.Serialize(new { account.BankName, last4 = number[^Math.Min(4, number.Length)..] }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Dto(account);
@@ -238,7 +238,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var account = await db.Set<GiftBankAccount>().SingleOrDefaultAsync(account => account.Id == accountId && account.WeddingId == weddingId, ct)
             ?? throw Missing("GIFT_ACCOUNT_NOT_FOUND");
         account.SetInvitationDisplay(input.ShowInInvitation!.Value, GiftRules.Clean(input.Label));
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_gift_accounts", accountId, "GIFT_ACCOUNT_DISPLAY_CHANGED", actor));
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_bank_accounts", accountId, "GIFT_ACCOUNT_DISPLAY_CHANGED", actor));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Dto(account);
     }
@@ -266,7 +266,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         foreach (var account in accounts.Where(a => a.BankHubAccountXid is not null && active.All(x => x.Xid != a.BankHubAccountXid)))
         {
             account.LinkBankHub(null);
-            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_gift_accounts", account.Id, "GIFT_ACCOUNT_BANK_HUB_UNLINKED", actor));
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_bank_accounts", account.Id, "GIFT_ACCOUNT_BANK_HUB_UNLINKED", actor));
         }
         foreach (var hub in active)
         {
@@ -280,12 +280,12 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                 account = GiftBankAccount.Create(weddingId, bank.Bin, bank.Name, Cut(number, 30),
                     Cut(GiftRules.Ascii(hub.HolderName ?? "") is { Length: > 0 } name ? name : bank.Name, 100), null, clock.GetUtcNow());
                 db.Add(account); accounts.Add(account);
-                db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_gift_accounts", account.Id, "GIFT_ACCOUNT_ADDED", actor, null,
+                db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_bank_accounts", account.Id, "GIFT_ACCOUNT_ADDED", actor, null,
                     JsonSerializer.Serialize(new { account.BankName, last4 = number[^Math.Min(4, number.Length)..], bankHub = true }, Json)));
             }
             if (account.BankHubAccountXid == hub.Xid) continue;
             account.LinkBankHub(Cut(hub.Xid, 64));
-            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_gift_accounts", account.Id, "GIFT_ACCOUNT_BANK_HUB_LINKED", actor));
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_bank_accounts", account.Id, "GIFT_ACCOUNT_BANK_HUB_LINKED", actor));
         }
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(accounts.Select(Dto).ToList(), notAdded);
@@ -302,7 +302,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var account = await db.Set<GiftBankAccount>().SingleOrDefaultAsync(x => x.Id == accountId && x.WeddingId == weddingId, ct)
             ?? throw Missing("GIFT_ACCOUNT_NOT_FOUND");
         db.Remove(account);
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_gift_accounts", account.Id, "GIFT_ACCOUNT_REMOVED", actor));
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_bank_accounts", account.Id, "GIFT_ACCOUNT_REMOVED", actor));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
 
@@ -336,7 +336,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var now = clock.GetUtcNow();
         // The photo must be one this person uploaded for this wedding and not used yet.
         var proof = input.ProofId is not { } proofId ? null : await db.Set<GiftProof>()
-            .FromSqlInterpolated($"SELECT * FROM inviteme.planning_gift_proofs WHERE id = {proofId} AND wedding_id = {weddingId} FOR UPDATE")
+            .FromSqlInterpolated($"SELECT * FROM inviteme.gift_proofs WHERE id = {proofId} AND wedding_id = {weddingId} FOR UPDATE")
             .SingleOrDefaultAsync(ct) is { GiftId: null } found && found.UploadedBy == actor ? found : throw Missing("GIFT_PROOF_NOT_FOUND");
         var message = GiftRules.Clean(input.Message);
         // A present is handed over at the wedding: it is received when recorded. A transfer shown at the desk, with or without a
@@ -389,7 +389,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         gift.AttachProof(proof.Id);
         gift.Claim(now);
         // audit_logs.actor_guest_id points to the legacy guests table: the planning guest goes in the metadata.
-        db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "planning_gifts", gift.Id, "GIFT_PROOF_SENT", null, null,
+        db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_PROOF_SENT", null, null,
             JsonSerializer.Serialize(new { guestId = guest.Id, proofId = proof.Id }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(GuestDto(gift, (await Accounts(wedding.Id, ct)).FirstOrDefault(a => a.Id == gift.AccountId)), true, wedding.Id);
@@ -480,7 +480,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var transaction = await db.Set<GiftTransaction>()
-            .FromSqlInterpolated($"SELECT * FROM inviteme.planning_gift_transactions WHERE id = {transactionId} AND wedding_id = {weddingId} FOR UPDATE")
+            .FromSqlInterpolated($"SELECT * FROM inviteme.gift_transactions WHERE id = {transactionId} AND wedding_id = {weddingId} FOR UPDATE")
             .SingleOrDefaultAsync(ct) ?? throw Missing("GIFT_TRANSACTION_NOT_FOUND");
         if (transaction.Status is not (GiftTransaction.Unmatched or GiftTransaction.Duplicate))
             throw Rule("GIFT_TRANSACTION_RESOLVED", "Giao dịch này đã được xử lý.");
@@ -512,7 +512,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (transaction.Status is not (GiftTransaction.Unmatched or GiftTransaction.Duplicate))
             throw Rule("GIFT_TRANSACTION_RESOLVED", "Giao dịch này đã được xử lý.");
         transaction.Dismiss(actor, clock.GetUtcNow());
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_gift_transactions", transaction.Id, "GIFT_TRANSFER_DISMISSED", actor));
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_transactions", transaction.Id, "GIFT_TRANSFER_DISMISSED", actor));
         await db.SaveChangesAsync(ct);
     }
 
@@ -559,7 +559,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             paid = true;
         }
         else if (code is not null && !code.StartsWith("MG", StringComparison.Ordinal) && await db.Set<Gift>()
-                     .FromSqlInterpolated($"SELECT * FROM inviteme.planning_gifts WHERE code = {code} FOR UPDATE").SingleOrDefaultAsync(ct) is { } gift
+                     .FromSqlInterpolated($"SELECT * FROM inviteme.gifts WHERE code = {code} FOR UPDATE").SingleOrDefaultAsync(ct) is { } gift
                  && await db.Set<GiftBankAccount>().AnyAsync(x => x.WeddingId == gift.WeddingId && x.AccountNumber == transaction.AccountNumber, ct))
         {
             if (gift.Status == Gift.Paid) transaction.Resolve(GiftTransaction.Duplicate, gift.WeddingId, gift.Id);
@@ -674,13 +674,13 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         t.AccountNumber, t.ReferenceCode, t.TransactionAt, t.ReceivedAt, t.GiftId);
 
     private static AuditLog Audit(Gift gift, string action, Guid? actor, Guid? transactionId = null) =>
-        AuditLog.ForEntity(gift.WeddingId, "planning_gifts", gift.Id, action, actor, null, JsonSerializer.Serialize(new
+        AuditLog.ForEntity(gift.WeddingId, "gifts", gift.Id, action, actor, null, JsonSerializer.Serialize(new
         {
             gift.Method, gift.Status, gift.AmountExpected, gift.AmountReceived, gift.Code, gift.ItemName, gift.ItemQuantity, transactionId
         }, Json));
 
     private Task<Gift?> LockGift(Guid weddingId, Guid giftId, CancellationToken ct) =>
-        db.Set<Gift>().FromSqlInterpolated($"SELECT * FROM inviteme.planning_gifts WHERE id = {giftId} AND wedding_id = {weddingId} FOR UPDATE")
+        db.Set<Gift>().FromSqlInterpolated($"SELECT * FROM inviteme.gifts WHERE id = {giftId} AND wedding_id = {weddingId} FOR UPDATE")
             .SingleOrDefaultAsync(ct);
 
     private async Task LockWedding(Guid weddingId, CancellationToken ct)

@@ -127,13 +127,13 @@ public sealed class SeatingGenerationApiTests
         await db.Database.ExecuteSqlRawAsync("""
             CREATE FUNCTION inviteme.fail_generation_assignment() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN RAISE EXCEPTION 'injected generation failure'; END $$;
-            CREATE TRIGGER fail_generation_assignment BEFORE INSERT ON inviteme.planning_seat_assignments
+            CREATE TRIGGER fail_generation_assignment BEFORE INSERT ON inviteme.seat_assignments
             FOR EACH ROW EXECUTE FUNCTION inviteme.fail_generation_assignment();
             """);
         Assert.Equal(HttpStatusCode.InternalServerError,(await client.PostAsJsonAsync(url+"/generate-apply",apply)).StatusCode);
         Assert.Empty(await db.Set<SeatingTable>().AsNoTracking().ToListAsync());
         Assert.Empty(await db.Set<SeatingPlan>().AsNoTracking().ToListAsync());
-        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_generation_assignment ON inviteme.planning_seat_assignments; DROP FUNCTION inviteme.fail_generation_assignment();");
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_generation_assignment ON inviteme.seat_assignments; DROP FUNCTION inviteme.fail_generation_assignment();");
         var race=await Task.WhenAll(client.PostAsJsonAsync(url+"/generate-apply",apply),client.PostAsJsonAsync(url+"/generate-apply",apply));
         Assert.Single(race,r=>r.StatusCode==HttpStatusCode.OK); Assert.Single(race,r=>r.StatusCode==HttpStatusCode.Conflict);
         var plan=(await client.GetFromJsonAsync<PlanningSeatingDto>(url))!;

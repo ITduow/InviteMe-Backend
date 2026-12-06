@@ -105,7 +105,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
             var r = RsvpReminder.Create(weddingId, item.GuestId, item.Kind, item.Recipient, item.SendAt, item.RequestedBy, now);
             // The unique (guest_id, kind) index decides: a second click or a second worker inserts nothing.
             var inserted = await db.Database.ExecuteSqlInterpolatedAsync($"""
-                INSERT INTO inviteme.planning_rsvp_reminders
+                INSERT INTO inviteme.rsvp_reminders
                     (id, wedding_id, guest_id, kind, channel, recipient, status, attempt_count, next_attempt_at, requested_by, created_at, reception_id)
                 SELECT {r.Id}, {r.WeddingId}, g."Id", {r.Kind}, {r.Channel}, {r.Recipient}, {r.Status}, 0, {r.NextAttemptAt}, {r.RequestedBy}, {r.CreatedAt}, {db.CurrentReceptionId}
                 FROM inviteme.reception_invitations g WHERE g."Id" = {r.GuestId} AND g."WeddingId" = {r.WeddingId} AND g."ArchivedAt" IS NULL AND g.reception_id IS NOT DISTINCT FROM {db.CurrentReceptionId}
@@ -122,7 +122,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var rows = weddingId is { } w
             ? await db.Set<RsvpReminder>().FromSqlInterpolated($"""
-                SELECT reminder.* FROM inviteme.planning_rsvp_reminders reminder
+                SELECT reminder.* FROM inviteme.rsvp_reminders reminder
                 JOIN inviteme.weddings wedding ON wedding.id = reminder.wedding_id
                 WHERE wedding.status <> 'ARCHIVED'
                   AND reminder.reception_id IS NOT DISTINCT FROM {db.CurrentReceptionId}
@@ -133,7 +133,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
                 ORDER BY reminder.next_attempt_at, reminder.id LIMIT {limit} FOR UPDATE OF reminder SKIP LOCKED
                 """).ToListAsync(ct)
             : await db.Set<RsvpReminder>().FromSqlInterpolated($"""
-                SELECT reminder.* FROM inviteme.planning_rsvp_reminders reminder
+                SELECT reminder.* FROM inviteme.rsvp_reminders reminder
                 JOIN inviteme.weddings wedding ON wedding.id = reminder.wedding_id
                 WHERE wedding.status <> 'ARCHIVED'
                   AND reminder.reception_id IS NOT DISTINCT FROM {db.CurrentReceptionId}

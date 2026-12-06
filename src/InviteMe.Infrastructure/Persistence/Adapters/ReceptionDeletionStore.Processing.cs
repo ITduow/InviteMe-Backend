@@ -83,7 +83,7 @@ public sealed partial class ReceptionDeletionStore
             WHERE job.wedding_id={w} AND g.reception_id={r} ORDER BY job.id FOR UPDATE OF job
             """).ToListAsync(ct);
         var reminders = await db.Set<RsvpReminder>().FromSqlInterpolated($"""
-            SELECT * FROM inviteme.planning_rsvp_reminders WHERE wedding_id={w} AND reception_id={r} ORDER BY id FOR UPDATE
+            SELECT * FROM inviteme.rsvp_reminders WHERE wedding_id={w} AND reception_id={r} ORDER BY id FOR UPDATE
             """).IgnoreQueryFilters().AsNoTracking().ToListAsync(ct);
         var dispatches = await db.Set<ReceptionDispatch>().Where(d => d.WeddingId == w && d.ReceptionId == r).ToListAsync(ct);
         void RetainUntrackedAttempt(Guid id, string kind, string status, Guid? lease, string recipient, string? provider, string? providerId)
@@ -143,7 +143,7 @@ public sealed partial class ReceptionDeletionStore
             var uncertain = Uncertain(reminder.Id, "REMINDER", reminder.Status, reminder.LeaseId, null); blocked |= uncertain;
             if (!uncertain && reminder.Status is "PENDING" or "SENDING")
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    UPDATE inviteme.planning_rsvp_reminders SET status='CANCELLED',last_error_code='RECEPTION_DELETION_PENDING',lease_id=NULL,lease_until=NULL WHERE id={reminder.Id}
+                    UPDATE inviteme.rsvp_reminders SET status='CANCELLED',last_error_code='RECEPTION_DELETION_PENDING',lease_id=NULL,lease_until=NULL WHERE id={reminder.Id}
                     """, ct);
         }
         return blocked;

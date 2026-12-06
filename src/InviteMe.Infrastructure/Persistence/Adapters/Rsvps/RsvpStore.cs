@@ -350,7 +350,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             guest.Resize(requestedPlaces);
             foreach (var added in guest.Slots.Where(s => !existingSlotIds.Contains(s.Id))) db.Add(added);
             guest.Version++;
-            db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "planning_guests", guest.Id, "RSVP_EXTRA_PLACES_ALLOCATED", actor,
+            db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "reception_invitations", guest.Id, "RSVP_EXTRA_PLACES_ALLOCATED", actor,
                 metadata: JsonSerializer.Serialize(new { expectedPeople = requestedPlaces, additionalPlaces = delta }, SnapshotJson)));
         }
 
@@ -619,7 +619,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             && after[x.Id] != RsvpPlaceStatus.Used && after[x.Id] != old).Select(x => x.Id).ToList();
         var seats = await db.Set<SeatAssignment>().AsNoTracking().Where(x => stopped.Contains(x.PlaceId)).ToListAsync(ct);
         foreach (var seat in seats)
-            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_seat_assignments", seat.PlaceId, "SEAT_NEEDS_ATTENTION", actor, null,
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "seat_assignments", seat.PlaceId, "SEAT_NEEDS_ATTENTION", actor, null,
                 JsonSerializer.Serialize(new { placeId = seat.PlaceId, participantId = places.Single(x => x.Id == seat.PlaceId).ParticipantId,
                     seat.TableId, seat.SeatNumber, placeStatus = after[seat.PlaceId] }, SnapshotJson)));
         return seats.Count > 0;
@@ -644,7 +644,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (pending.Count > 0) await db.SaveChangesAsync(ct); // release uq_planning_rsvp_requests_pending_guest
         var request = RsvpChangeRequest.Create(wedding.Id, guest.Id, JsonSerializer.Serialize(input, SnapshotJson), reason, now);
         db.Add(request);
-        db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "planning_rsvp_requests", request.Id, "RSVP_CHANGE_REQUESTED", null, null,
+        db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "rsvp_change_requests", request.Id, "RSVP_CHANGE_REQUESTED", null, null,
             JsonSerializer.Serialize(new { source = RsvpSource.GuestLink, guestId = guest.Id, reason }, SnapshotJson)));
         await db.SaveChangesAsync(ct);
         return new(wedding.Id, await State(guest, ct), Queued: true);
@@ -668,7 +668,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         else
         {
             request.Resolve(RsvpChangeRequest.Rejected, actor, clock.GetUtcNow());
-            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_rsvp_requests", request.Id, "RSVP_CHANGE_REJECTED", actor));
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "rsvp_change_requests", request.Id, "RSVP_CHANGE_REJECTED", actor));
             await db.SaveChangesAsync(ct);
             result = new(weddingId, await State(guest, ct));
         }
@@ -687,7 +687,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         {
             // The guest's version is kept on purpose: the guest form must not get a conflict because the couple looked at it.
             rsvp.Accept(clock.GetUtcNow());
-            db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "planning_rsvps", rsvp.Id, "RSVP_OVER_LIMIT_ACCEPTED", actor, null,
+            db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "rsvp_responses", rsvp.Id, "RSVP_OVER_LIMIT_ACCEPTED", actor, null,
                 JsonSerializer.Serialize(new { guestId, acceptedPartySize = rsvp.AcceptedPartySize }, SnapshotJson)));
             await db.SaveChangesAsync(ct);
         }
@@ -722,7 +722,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             affected = added.Count;
         }
         else { db.RemoveRange(existing); affected = existing.Count; }
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_rsvp_locks", weddingId, input.Locked ? "RSVP_LOCKED" : "RSVP_UNLOCKED", actor, null,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "invitation_rsvp_locks", weddingId, input.Locked ? "RSVP_LOCKED" : "RSVP_UNLOCKED", actor, null,
             JsonSerializer.Serialize(new { guests = ids.Count, input.Group }, SnapshotJson)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(affected, input.Locked);
@@ -758,12 +758,12 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if ((oldPolicy != nextPolicy || oldWalkIns != nextWalkIns) &&
             (await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId, ct) ||
              await db.AuditLogs.AnyAsync(x => x.WeddingId == weddingId &&
-                 ((x.EntityType == "planning_check_ins" && x.Action == "GUEST_CHECKED_IN") ||
-                  (x.EntityType == "planning_guests" && (x.Action == "GUEST_WALK_IN" || x.Action == "INVITED_COMPANIONS_ADDED"))), ct)))
+                 (((x.EntityType == "guest_check_ins" || x.EntityType == "planning_check_ins") && x.Action == "GUEST_CHECKED_IN") ||
+                  ((x.EntityType == "reception_invitations" || x.EntityType == "planning_guests") && (x.Action == "GUEST_WALK_IN" || x.Action == "INVITED_COMPANIONS_ADDED"))), ct)))
             throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
         settings.Update(input.PlusOneLimit, nextPolicy, nextWalkIns);
         if (oldPolicy != nextPolicy || oldWalkIns != nextWalkIns)
-            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_rsvp_settings", weddingId, "CHECKIN_POLICY_CHANGED", actor, null,
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_rsvp_settings", weddingId, "CHECKIN_POLICY_CHANGED", actor, null,
                 JsonSerializer.Serialize(new { oldPolicy, newPolicy = nextPolicy, oldWalkIns, newWalkIns = nextWalkIns }, SnapshotJson)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(weddingId, settings.PlusOneLimit, settings.Version, await Deadline(weddingId, ct), settings.RsvpCheckInPolicy, settings.AllowWalkIns);
@@ -780,7 +780,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                             where place.GuestId == guestId select seat.TableId).Distinct().ToListAsync(ct);
         if (seated.Count == 0) return false;
         foreach (var place in addedPlaces)
-            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_places", place.Id, "SEAT_NEEDS_ATTENTION", actor, null,
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "invitation_slots", place.Id, "SEAT_NEEDS_ATTENTION", actor, null,
                 JsonSerializer.Serialize(new { placeId = place.Id, participantId = place.ParticipantId, reason = "PARTY_GREW", partyTableIds = seated }, SnapshotJson)));
         return true;
     }
@@ -878,7 +878,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     // or a guest request approved by a host. audit_logs.actor_guest_id points at the legacy guests table, so a guest-link
     // change is logged as SYSTEM with the planning guest id.
     private static AuditLog Audit(Guid weddingId, Guid rsvpId, string action, Guid? actor, Guid guestId, SubmitRsvp input, RsvpChangeRequest? approved) =>
-        AuditLog.ForEntity(weddingId, "planning_rsvps", rsvpId, action, actor, null, JsonSerializer.Serialize(new
+        AuditLog.ForEntity(weddingId, "rsvp_responses", rsvpId, action, actor, null, JsonSerializer.Serialize(new
         {
             source = approved is not null ? "GUEST_REQUEST" : actor is null ? RsvpSource.GuestLink : input.Source ?? RsvpSource.Other,
             guestId, requestId = approved?.Id

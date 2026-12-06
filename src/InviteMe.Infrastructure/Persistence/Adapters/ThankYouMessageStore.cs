@@ -188,7 +188,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         {
             if (guest.ThankYouIdentityId != identityId) { guest.ThankYouIdentityId = identityId; guest.Version++; }
         }
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_guests", identityId, "THANK_YOU_RECIPIENT_PROFILES_LINKED", actor,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", identityId, "THANK_YOU_RECIPIENT_PROFILES_LINKED", actor,
             metadata: JsonSerializer.Serialize(new { guestCount = guests.Count, guestIds })));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);

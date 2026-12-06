@@ -92,7 +92,7 @@ public sealed class ReceptionCheckInApiTests
         var outcomes = await Task.WhenAll(racing.Select(async r => Assert.Single((await Read<CheckInResultDto>(r)).Places).Result));
         Assert.Equal(new[] { CheckInOutcome.AlreadyCheckedIn, CheckInOutcome.CheckedIn }, outcomes.Order());
         Assert.Equal(1, await db.Set<GuestCheckIn>().CountAsync(x => x.PlaceId == ducPlaces[2]));
-        var audits = await db.AuditLogs.AsNoTracking().Where(x => x.EntityType == "planning_check_ins").ToListAsync();
+        var audits = await db.AuditLogs.AsNoTracking().Where(x => x.EntityType == "guest_check_ins").ToListAsync();
         Assert.Equal(3, audits.Count);
         Assert.All(audits, x => Assert.DoesNotContain(duc.InvitationToken!, x.Metadata ?? ""));
 

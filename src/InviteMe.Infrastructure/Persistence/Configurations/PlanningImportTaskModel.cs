@@ -7,7 +7,7 @@ public sealed class PlanningImportTaskModel : IEntityTypeConfiguration<GuestImpo
 {
     public void Configure(EntityTypeBuilder<GuestImportTask> b)
     {
-        b.ToTable("planning_import_tasks", "inviteme"); b.HasKey(x => x.Id);
+        b.ToTable("guest_import_tasks", "inviteme"); b.HasKey(x => x.Id);
         b.Property(x => x.ReceptionInvitationId).HasColumnName("GuestId");
         b.Property(x => x.PartyId).HasColumnName("WeddingGuestId");
         b.Property(x => x.Kind).HasMaxLength(40); b.Property(x => x.Reason).HasMaxLength(2000);

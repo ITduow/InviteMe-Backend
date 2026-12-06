@@ -416,7 +416,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
 
     public async Task RecordTestSendAsync(Guid weddingId, Guid guestId, Guid actorId, CancellationToken ct)
     {
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_guests", guestId, "INVITATION_TEST_SENT", actorId,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guestId, "INVITATION_TEST_SENT", actorId,
             metadata: JsonSerializer.Serialize(new { channel = "EMAIL" })));
         await db.SaveChangesAsync(ct);
     }

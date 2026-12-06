@@ -43,13 +43,13 @@ public sealed class SeatingArrangementApiTests
         preview=await Preview();input=new(preview.SourceVersion,preview.SourceFingerprint,preview.AlgorithmVersion);
         await db.Database.ExecuteSqlRawAsync("""
             CREATE FUNCTION inviteme.fail_arrangement() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected arrangement failure'; END $$;
-            CREATE TRIGGER fail_arrangement BEFORE INSERT ON inviteme.planning_seat_assignments FOR EACH ROW EXECUTE FUNCTION inviteme.fail_arrangement();
+            CREATE TRIGGER fail_arrangement BEFORE INSERT ON inviteme.seat_assignments FOR EACH ROW EXECUTE FUNCTION inviteme.fail_arrangement();
             """);
         Assert.Equal(HttpStatusCode.InternalServerError,(await owner.PostAsJsonAsync(url+"/arrange-apply",input)).StatusCode);
         Assert.Equal(1,await db.Set<SeatAssignment>().CountAsync());
         Assert.Equal(plan.Version,(await owner.GetFromJsonAsync<PlanningSeatingDto>(url))!.Version);
         Assert.Equal(GuestGroupKind.OTHER,(await db.Set<SeatingTable>().AsNoTracking().SingleAsync()).Group);
-        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_arrangement ON inviteme.planning_seat_assignments; DROP FUNCTION inviteme.fail_arrangement();");
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_arrangement ON inviteme.seat_assignments; DROP FUNCTION inviteme.fail_arrangement();");
         var race=await Task.WhenAll(owner.PostAsJsonAsync(url+"/arrange-apply",input),owner.PostAsJsonAsync(url+"/arrange-apply",input));
         Assert.Single(race,r=>r.StatusCode==HttpStatusCode.OK);Assert.Single(race,r=>r.StatusCode==HttpStatusCode.Conflict);
         var after=(await owner.GetFromJsonAsync<PlanningSeatingDto>(url))!;

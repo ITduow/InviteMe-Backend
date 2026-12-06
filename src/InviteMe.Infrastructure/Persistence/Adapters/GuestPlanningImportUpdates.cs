@@ -153,7 +153,7 @@ public sealed partial class GuestPlanningStore
             }
         if (plan.Fields.Contains("recipientName")) await SyncPrimaryName(guest, plan.Before.RecipientName, ct);
         guest.Version++;
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "planning_guests", guest.Id, "GUEST_IMPORT_UPDATED", actor,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guest.Id, "GUEST_IMPORT_UPDATED", actor,
             metadata: JsonSerializer.Serialize(new { previousVersion = plan.Before.Version, version = guest.Version, fields = plan.Fields })));
     }
 

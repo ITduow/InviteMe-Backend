@@ -76,10 +76,10 @@ public sealed class PlanningImportUpdateApiTests
         for (var i = 0; i < places.Count; i++) db.Add(new SeatAssignment { PlaceId = places[i].Id, TableId = table.Id, SeatNumber = i + 1 });
         await db.SaveChangesAsync();
         var body = await Checked(store, wedding.Id, [Row()], Update(guest));
-        await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION inviteme.fail_task() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'task failed'; END $$; CREATE TRIGGER fail_task BEFORE INSERT ON inviteme.planning_import_tasks FOR EACH ROW EXECUTE FUNCTION inviteme.fail_task();");
+        await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION inviteme.fail_task() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'task failed'; END $$; CREATE TRIGGER fail_task BEFORE INSERT ON inviteme.guest_import_tasks FOR EACH ROW EXECUTE FUNCTION inviteme.fail_task();");
         await Assert.ThrowsAsync<DbUpdateException>(() => store.ImportAsync(wedding.Id, Guid.NewGuid(), body, wedding.OwnerUserId, default));
         db.ChangeTracker.Clear(); Assert.Equal(4, (await db.Set<ReceptionInvitation>().SingleAsync()).ExpectedPeople); Assert.Equal(4, await db.Set<InvitationSlot>().CountAsync());
-        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_task ON inviteme.planning_import_tasks; DROP FUNCTION inviteme.fail_task();");
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_task ON inviteme.guest_import_tasks; DROP FUNCTION inviteme.fail_task();");
         var key = Guid.NewGuid(); var result = (await store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default)).Result!;
         Assert.Single(result.Tasks!); Assert.Equal("SEATING", result.Tasks![0].Kind);
         Assert.Equal(4, await db.Set<SeatAssignment>().CountAsync()); Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync());

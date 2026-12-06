@@ -13,7 +13,7 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
 {
     public void Configure(EntityTypeBuilder<GiftBankHub> b)
     {
-        b.ToTable("planning_gift_bank_hubs");
+        b.ToTable("gift_bank_hubs");
         b.HasKey(x => x.WeddingId);
         b.Property(x => x.WeddingId).HasColumnName("wedding_id");
         b.Property(x => x.CompanyXid).HasColumnName("company_xid").HasMaxLength(64);
@@ -24,7 +24,7 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
 
     public void Configure(EntityTypeBuilder<GiftBankAccount> b)
     {
-        b.ToTable("planning_gift_accounts", t => t.HasCheckConstraint("ck_planning_gift_accounts_bin", "bank_bin ~ '^[0-9]{6}$'"));
+        b.ToTable("gift_bank_accounts", t => t.HasCheckConstraint("ck_planning_gift_accounts_bin", "bank_bin ~ '^[0-9]{6}$'"));
         b.HasKey(x => x.Id);
         b.Property(x => x.Id).HasColumnName("id");
         b.Property(x => x.WeddingId).HasColumnName("wedding_id");
@@ -43,7 +43,7 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
 
     public void Configure(EntityTypeBuilder<Gift> b)
     {
-        b.ToTable("planning_gifts", t =>
+        b.ToTable("gifts", t =>
         {
             t.HasCheckConstraint("ck_planning_gifts_status", "status IN ('PENDING','CLAIMED','PAID','CANCELLED')");
             t.HasCheckConstraint("ck_planning_gifts_method", "method IN ('QR','CASH','TRANSFER','ITEM')");
@@ -106,7 +106,7 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
 
     public void Configure(EntityTypeBuilder<GiftProof> b)
     {
-        b.ToTable("planning_gift_proofs", t => t.HasCheckConstraint("ck_planning_gift_proofs_size", $"size BETWEEN 1 AND {GiftProof.MaxBytes}"));
+        b.ToTable("gift_proofs", t => t.HasCheckConstraint("ck_planning_gift_proofs_size", $"size BETWEEN 1 AND {GiftProof.MaxBytes}"));
         b.HasKey(x => x.Id);
         b.Property(x => x.Id).HasColumnName("id");
         b.Property(x => x.WeddingId).HasColumnName("wedding_id");
@@ -127,7 +127,7 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
 
     public void Configure(EntityTypeBuilder<GiftTransaction> b)
     {
-        b.ToTable("planning_gift_transactions", t =>
+        b.ToTable("gift_transactions", t =>
             t.HasCheckConstraint("ck_planning_gift_transactions_status", "status IN ('MATCHED','UNMATCHED','DUPLICATE','IGNORED')"));
         b.HasKey(x => x.Id);
         b.Property(x => x.Id).HasColumnName("id");

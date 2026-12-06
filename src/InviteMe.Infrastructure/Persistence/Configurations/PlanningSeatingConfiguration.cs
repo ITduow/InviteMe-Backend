@@ -11,7 +11,7 @@ public sealed class PlanningSeatingConfiguration : IEntityTypeConfiguration<Seat
 {
     public void Configure(EntityTypeBuilder<SeatingPlan> b)
     {
-        b.ToTable("planning_seating_plans", t => t.HasCheckConstraint("ck_seating_layout_width", "\"BrideTablesPerRow\" BETWEEN 1 AND 4 AND \"GroomTablesPerRow\" BETWEEN 1 AND 4")); b.HasKey(x => x.Id);
+        b.ToTable("seating_plans", t => t.HasCheckConstraint("ck_seating_layout_width", "\"BrideTablesPerRow\" BETWEEN 1 AND 4 AND \"GroomTablesPerRow\" BETWEEN 1 AND 4")); b.HasKey(x => x.Id);
         b.Property(x => x.CanvasLayout).HasColumnType("jsonb");
         b.PrimitiveCollection(x => x.PositionPriority).ElementType().HasConversion<string>();
         b.Property(x => x.Version).IsConcurrencyToken();
@@ -21,8 +21,8 @@ public sealed class PlanningSeatingConfiguration : IEntityTypeConfiguration<Seat
     }
     public void Configure(EntityTypeBuilder<SeatingTable> b)
     {
-        b.ToTable("planning_tables", t => t.HasCheckConstraint("ck_planning_table_capacity", "\"Capacity\" BETWEEN 1 AND 20"));
-        b.ToTable("planning_tables", t => t.HasCheckConstraint("ck_planning_table_slot", "(\"Side\" IS NULL AND \"Row\" IS NULL AND \"Column\" IS NULL) OR (\"Side\" IS NOT NULL AND \"Side\" IN ('BRIDE','GROOM') AND \"Row\" IS NOT NULL AND \"Row\" > 0 AND \"Column\" IS NOT NULL AND \"Column\" BETWEEN 1 AND 4)"));
+        b.ToTable("seating_tables", t => t.HasCheckConstraint("ck_planning_table_capacity", "\"Capacity\" BETWEEN 1 AND 20"));
+        b.ToTable("seating_tables", t => t.HasCheckConstraint("ck_planning_table_slot", "(\"Side\" IS NULL AND \"Row\" IS NULL AND \"Column\" IS NULL) OR (\"Side\" IS NOT NULL AND \"Side\" IN ('BRIDE','GROOM') AND \"Row\" IS NOT NULL AND \"Row\" > 0 AND \"Column\" IS NOT NULL AND \"Column\" BETWEEN 1 AND 4)"));
         b.HasKey(x => x.Id); b.Property(x => x.Name).HasMaxLength(100);
         b.Property(x => x.Side).HasMaxLength(5);
         b.HasIndex(x => x.WeddingId);
@@ -32,7 +32,7 @@ public sealed class PlanningSeatingConfiguration : IEntityTypeConfiguration<Seat
     }
     public void Configure(EntityTypeBuilder<SeatAssignment> b)
     {
-        b.ToTable("planning_seat_assignments", t => t.HasCheckConstraint("ck_planning_seat_number", "\"SeatNumber\" BETWEEN 1 AND 20"));
+        b.ToTable("seat_assignments", t => t.HasCheckConstraint("ck_planning_seat_number", "\"SeatNumber\" BETWEEN 1 AND 20"));
         b.HasKey(x => x.PlaceId);
         b.HasIndex(x => new { x.TableId, x.SeatNumber }).IsUnique();
         b.HasOne<InvitationSlot>().WithMany().HasForeignKey(x => x.PlaceId).OnDelete(DeleteBehavior.Cascade);

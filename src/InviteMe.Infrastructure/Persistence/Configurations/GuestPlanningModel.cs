@@ -34,7 +34,7 @@ public sealed class GuestPlanningModel :
 
     public void Configure(EntityTypeBuilder<IdempotencyReceipt> imports)
     {
-        imports.ToTable("planning_request_receipts"); imports.HasKey(x => x.Id);
+        imports.ToTable("idempotency_receipts"); imports.HasKey(x => x.Id);
         imports.HasIndex(x => new { x.WeddingId, x.Key }).IsUnique();
         imports.Property(x => x.RequestHash).HasMaxLength(64);
         imports.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);

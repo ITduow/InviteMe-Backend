@@ -13,7 +13,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpRes
 {
     public void Configure(EntityTypeBuilder<RsvpResponse> b)
     {
-        b.ToTable("planning_rsvps", t =>
+        b.ToTable("rsvp_responses", t =>
         {
             t.HasCheckConstraint("ck_planning_rsvps_status", "status IN ('PENDING','ATTENDING','MAYBE','DECLINED')");
             t.HasCheckConstraint("ck_planning_rsvps_party_size",
@@ -43,7 +43,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpRes
 
     public void Configure(EntityTypeBuilder<RsvpResponseHistory> b)
     {
-        b.ToTable("planning_rsvp_history", t =>
+        b.ToTable("rsvp_response_history", t =>
         {
             t.HasCheckConstraint("ck_planning_rsvp_history_status",
                 "new_status IN ('PENDING','ATTENDING','MAYBE','DECLINED') AND (old_status IS NULL OR old_status IN ('PENDING','ATTENDING','MAYBE','DECLINED'))");
@@ -73,7 +73,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpRes
 
     public void Configure(EntityTypeBuilder<SlotDietaryNote> b)
     {
-        b.ToTable("planning_dietary_notes");
+        b.ToTable("slot_dietary_notes");
         b.HasKey(x => x.ParticipantId);
         b.Property(x => x.ParticipantId).HasColumnName("participant_id");
         b.Property(x => x.Note).HasColumnName("note").HasMaxLength(200);
@@ -86,7 +86,7 @@ public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<Rsv
 {
     public void Configure(EntityTypeBuilder<RsvpChangeRequest> b)
     {
-        b.ToTable("planning_rsvp_requests", t =>
+        b.ToTable("rsvp_change_requests", t =>
         {
             t.HasCheckConstraint("ck_planning_rsvp_requests_status", "status IN ('PENDING','APPROVED','REJECTED','SUPERSEDED')");
             t.HasCheckConstraint("ck_planning_rsvp_requests_reason", "reason IN ('DEADLINE_PASSED','LOCKED','EXTRA_PEOPLE')");
@@ -110,7 +110,7 @@ public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<Rsv
 
     public void Configure(EntityTypeBuilder<InvitationRsvpLock> b)
     {
-        b.ToTable("planning_rsvp_locks");
+        b.ToTable("invitation_rsvp_locks");
         b.HasKey(x => x.GuestId);
         b.Property(x => x.GuestId).HasColumnName("guest_id");
         b.Property(x => x.WeddingId).HasColumnName("wedding_id");
@@ -124,7 +124,7 @@ public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<Rsv
 
     public void Configure(EntityTypeBuilder<WeddingRsvpSettings> b)
     {
-        b.ToTable("planning_rsvp_settings", t =>
+        b.ToTable("wedding_rsvp_settings", t =>
         {
             t.HasCheckConstraint("ck_planning_rsvp_settings_plus_one", "plus_one_limit BETWEEN 0 AND 20");
             t.HasCheckConstraint("ck_planning_rsvp_settings_checkin_policy", "rsvp_check_in_policy IN ('REQUIRED','OPTIONAL')");

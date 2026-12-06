@@ -277,7 +277,7 @@ public sealed class ReceptionDeletionTests
         Assert.Equal(2, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync()); Assert.Equal(2, await db.Set<RsvpResponseHistory>().CountAsync());
         Assert.Empty(await db.Set<RevokedInvitationToken>().ToListAsync());
         await using var guard = await db.Database.BeginTransactionAsync();
-        await Assert.ThrowsAnyAsync<Exception>(() => db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.planning_rsvp_history SET reason='forged' WHERE id={anomaly.Id}"));
+        await Assert.ThrowsAnyAsync<Exception>(() => db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.rsvp_response_history SET reason='forged' WHERE id={anomaly.Id}"));
         await guard.RollbackAsync();
     });
 
@@ -425,7 +425,7 @@ public sealed class ReceptionDeletionTests
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.reception_deletion_operations SET \"Stage\"='DRAINING' WHERE \"Id\"={operation.Id}");
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('inviteme.reception_purge_operation', {operation.Id.ToString()}, true)");
-            await Assert.ThrowsAnyAsync<Exception>(() => db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM inviteme.planning_rsvp_history WHERE rsvp_id IN (SELECT id FROM inviteme.planning_rsvps WHERE guest_id={gb.Id})"));
+            await Assert.ThrowsAnyAsync<Exception>(() => db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM inviteme.rsvp_response_history WHERE rsvp_id IN (SELECT id FROM inviteme.rsvp_responses WHERE guest_id={gb.Id})"));
             await tx.RollbackAsync();
         }
         await db.Database.ExecuteSqlRawAsync("""
@@ -446,7 +446,7 @@ public sealed class ReceptionDeletionTests
         Assert.Equal("COMPLETED", (await Read<ReceptionDeletionStatus>(await owner.GetAsync($"/api/weddings/{w.Id}/receptions/deletion-operations/{operation.Id}"))).Stage);
         Assert.Equal(1, await db.Set<RsvpResponseHistory>().CountAsync()); Assert.True(await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AnyAsync(g => g.Id == gb.Id));
         await using var guard = await db.Database.BeginTransactionAsync();
-        await Assert.ThrowsAnyAsync<Exception>(() => db.Database.ExecuteSqlRawAsync("TRUNCATE inviteme.planning_rsvp_history")); await guard.RollbackAsync();
+        await Assert.ThrowsAnyAsync<Exception>(() => db.Database.ExecuteSqlRawAsync("TRUNCATE inviteme.rsvp_response_history")); await guard.RollbackAsync();
     });
 
     private static async Task<PlanningGuestDto> Guest(HttpClient owner, Guid w, Guid r, string name, int people = 1)

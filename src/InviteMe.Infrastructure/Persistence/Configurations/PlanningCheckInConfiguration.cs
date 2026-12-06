@@ -12,7 +12,7 @@ public sealed class PlanningCheckInConfiguration : IEntityTypeConfiguration<Gues
 {
     public void Configure(EntityTypeBuilder<GuestCheckIn> b)
     {
-        b.ToTable("planning_check_ins", t =>
+        b.ToTable("guest_check_ins", t =>
         {
             t.HasCheckConstraint("ck_planning_check_ins_kind", "\"Kind\" IN ('INVITED','INVITED_COMPANION','WALK_IN')");
             t.HasCheckConstraint("ck_planning_check_ins_method", "\"CheckInMethod\" IS NULL OR \"CheckInMethod\" IN ('NORMAL','COUNTER_VERIFIED')");

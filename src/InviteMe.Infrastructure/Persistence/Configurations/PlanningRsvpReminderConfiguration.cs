@@ -12,7 +12,7 @@ public sealed class PlanningRsvpReminderConfiguration : IEntityTypeConfiguration
 {
     public void Configure(EntityTypeBuilder<RsvpReminder> b)
     {
-        b.ToTable("planning_rsvp_reminders", t =>
+        b.ToTable("rsvp_reminders", t =>
         {
             t.HasCheckConstraint("ck_planning_rsvp_reminders_kind", "kind IN ('AUTO_3D','AUTO_1D','MANUAL')");
             t.HasCheckConstraint("ck_planning_rsvp_reminders_status", "status IN ('PENDING','SENDING','SENT','FAILED','CANCELLED')");

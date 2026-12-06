@@ -44,7 +44,7 @@ public sealed class WeddingDeletionStore(InviteMeDbContext db, TimeProvider cloc
             WHERE wedding_id = {weddingId} AND status IN ('PENDING','SENDING') ORDER BY id FOR UPDATE
             """).ToListAsync(ct);
         var reminders = await db.Set<RsvpReminder>().FromSqlInterpolated($"""
-            SELECT * FROM inviteme.planning_rsvp_reminders
+            SELECT * FROM inviteme.rsvp_reminders
             WHERE wedding_id = {weddingId} AND status IN ('PENDING','SENDING') ORDER BY id FOR UPDATE
             """).IgnoreQueryFilters().AsNoTracking().ToListAsync(ct);
         if (invitationJobs.Any(x => x.Status == "SENDING") || thankYouJobs.Any(x => x.Status == ThankYouSendJob.Sending) ||
@@ -73,7 +73,7 @@ public sealed class WeddingDeletionStore(InviteMeDbContext db, TimeProvider cloc
         foreach (var job in thankYouJobs.Where(x => x.Status == ThankYouSendJob.Pending))
             job.CancelForWeddingDeletion();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            UPDATE inviteme.planning_rsvp_reminders SET status='CANCELLED', last_error_code='WEDDING_DELETION_PENDING', lease_id=NULL, lease_until=NULL
+            UPDATE inviteme.rsvp_reminders SET status='CANCELLED', last_error_code='WEDDING_DELETION_PENDING', lease_id=NULL, lease_until=NULL
             WHERE wedding_id={weddingId} AND status='PENDING'
             """, ct);
         foreach (var order in openOrders.Where(x => x.Open))

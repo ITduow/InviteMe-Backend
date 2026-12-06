@@ -193,7 +193,7 @@ public sealed class ReceptionWalkInApiTests
 
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins",
             new CheckInGuests(null, g2.Id, [g2Places[1]], CapacityOverrideReason: "Khách RSVP chưa tới, còn bàn trống")));
-        var overrideAudit = await db.AuditLogs.AsNoTracking().SingleAsync(x => x.EntityType == "planning_check_ins" && x.EntityId == g2Places[1] && x.Action == "GUEST_CHECKED_IN");
+        var overrideAudit = await db.AuditLogs.AsNoTracking().SingleAsync(x => x.EntityType == "guest_check_ins" && x.EntityId == g2Places[1] && x.Action == "GUEST_CHECKED_IN");
         Assert.Contains("còn bàn trống", overrideAudit.Metadata ?? "");
         Assert.Null((await db.Set<GuestCheckIn>().AsNoTracking().SingleAsync(x => x.PlaceId == g2Places[1])).ExceptionReason);
 

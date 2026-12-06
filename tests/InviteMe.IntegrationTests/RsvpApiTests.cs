@@ -420,13 +420,13 @@ public sealed class RsvpApiTests
         using var c = factory.CreateHttpsClient();
         var first = await Created(await c.PostAsJsonAsync(a.Url, new SubmitRsvp(0, "ATTENDING", 1)));
         var frozen = await HistoryFingerprint(db); var audits = await db.AuditLogs.CountAsync();
-        foreach (var sql in new[] { "UPDATE inviteme.planning_rsvp_history SET reason = 'x'", "DELETE FROM inviteme.planning_rsvp_history", "TRUNCATE inviteme.planning_rsvp_history" })
+        foreach (var sql in new[] { "UPDATE inviteme.rsvp_response_history SET reason = 'x'", "DELETE FROM inviteme.rsvp_response_history", "TRUNCATE inviteme.rsvp_response_history" })
             Assert.Equal(PostgresErrorCodes.RestrictViolation, (await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlRawAsync(sql))).SqlState);
 
         // Failing history / place / person inserts: RSVP, people, places, notes, history and audit all roll back.
         foreach (var (table, call) in new (string, Func<Task<HttpResponseMessage>>)[]
                  {
-                     ("planning_rsvp_history", () => c.PutAsJsonAsync(a.Url, new SubmitRsvp(first.Version, "DECLINED", Note: "x"))),
+                     ("rsvp_response_history", () => c.PutAsJsonAsync(a.Url, new SubmitRsvp(first.Version, "DECLINED", Note: "x"))),
                      ("invitation_slots", () => owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/{a.GuestId}", new SubmitRsvp(first.Version, "ATTENDING", 2, Source: RsvpSource.Phone))),
                      ("invitation_slots", () => owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/{d.GuestId}", new SubmitRsvp(0, "ATTENDING", 2, Source: RsvpSource.Phone)))
                  })
@@ -470,7 +470,7 @@ public sealed class RsvpApiTests
         Assert.Contains(events.Changes, x => x.Change.Type == RsvpHandler.SeatingNeedsAttention && x.WeddingId == w);
         Assert.Equal(4, await db.Set<SeatAssignment>().CountAsync(x => x.TableId == table.Id)); // seat 4 kept
         var flag = await db.AuditLogs.AsNoTracking().SingleAsync(x => x.Action == "SEAT_NEEDS_ATTENTION");
-        Assert.Equal(("planning_seat_assignments", places[3].Id), (flag.EntityType, flag.EntityId));
+        Assert.Equal(("seat_assignments", places[3].Id), (flag.EntityType, flag.EntityId));
 
         // One fewer later: the companion with the highest number stops attending, his seat is flagged too, still not removed.
         var second = first.Participants[2].Id;
@@ -500,7 +500,7 @@ public sealed class RsvpApiTests
         var host = $"/api/weddings/{w}/rsvps/{b.GuestId}";
         await AssertProblem(HttpStatusCode.BadRequest, "VALIDATION_FAILED", await owner.PutAsJsonAsync(host, new SubmitRsvp(0, "ATTENDING", 1, Source: "FAX")));
         await Read<RsvpDto>(await owner.PutAsJsonAsync(host, new SubmitRsvp(0, "ATTENDING", 1, Source: RsvpSource.Phone)));
-        var sources = await db.AuditLogs.AsNoTracking().Where(x => x.EntityType == "planning_rsvps").OrderBy(x => x.CreatedAt)
+        var sources = await db.AuditLogs.AsNoTracking().Where(x => x.EntityType == "rsvp_responses").OrderBy(x => x.CreatedAt)
             .Select(x => new { x.ActorType, x.Metadata }).ToListAsync();
         Assert.Equal(2, sources.Count);
         var guestLink = JsonDocument.Parse(sources[0].Metadata!).RootElement;
@@ -627,7 +627,7 @@ public sealed class RsvpApiTests
         grown = await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{grown.PendingRequest!.Id}/approve", null));
         Assert.Equal((2, 2), (grown.PartySize, grown.Places.Count));
         var flag = await db.AuditLogs.AsNoTracking().SingleAsync(x => x.Action == "SEAT_NEEDS_ATTENTION");
-        Assert.Equal(("planning_places", grown.Places[1].Id), (flag.EntityType, flag.EntityId));
+        Assert.Equal(("invitation_slots", grown.Places[1].Id), (flag.EntityType, flag.EntityId));
         Assert.Equal("PARTY_GREW", JsonDocument.Parse(flag.Metadata!).RootElement.GetProperty("reason").GetString());
         Assert.Equal(0, await db.Set<SeatAssignment>().CountAsync(x => x.PlaceId == grown.Places[1].Id)); // RSVP never seats people
     });
@@ -893,7 +893,7 @@ public sealed class RsvpApiTests
     private static Task<List<RsvpResponseHistory>> History(InviteMeDbContext db) =>
         db.Set<RsvpResponseHistory>().AsNoTracking().OrderBy(x => x.ChangedAt).ThenBy(x => x.Id).ToListAsync();
     private static async Task<string> HistoryFingerprint(InviteMeDbContext db) => string.Join("\n",
-        await db.Database.SqlQueryRaw<string>("SELECT row_to_json(h)::text AS \"Value\" FROM inviteme.planning_rsvp_history h ORDER BY changed_at, id").ToListAsync());
+        await db.Database.SqlQueryRaw<string>("SELECT row_to_json(h)::text AS \"Value\" FROM inviteme.rsvp_response_history h ORDER BY changed_at, id").ToListAsync());
 
     private static Task WithApi(Func<InviteMeDbContext, DatabaseApiFactory, HttpClient, Guid, Task> test) => SchemaV2MigrationTests.InDatabase(async db =>
     {

@@ -55,7 +55,7 @@ public sealed partial class ReceptionDeletionStore
                 """, ct);
         else
             await db.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE inviteme.planning_rsvp_reminders SET status={(input.Outcome == "SENT" ? "SENT" : "CANCELLED")},lease_id=NULL,lease_until=NULL WHERE id={input.JobId} AND wedding_id={w} AND reception_id={op.ReceptionId}
+                UPDATE inviteme.rsvp_reminders SET status={(input.Outcome == "SENT" ? "SENT" : "CANCELLED")},lease_id=NULL,lease_until=NULL WHERE id={input.JobId} AND wedding_id={w} AND reception_id={op.ReceptionId}
                 """, ct);
         var receipt = await db.Set<ReceptionDispatchReceipt>().FindAsync([record.AttemptId], ct);
         if (receipt is not null) { receipt.Status = resultStatus; receipt.ProviderMessageId = input.ProviderMessageId ?? receipt.ProviderMessageId; receipt.StatusUpdatedAt = input.Outcome == "ACCEPTED" ? null : clock.GetUtcNow(); }
