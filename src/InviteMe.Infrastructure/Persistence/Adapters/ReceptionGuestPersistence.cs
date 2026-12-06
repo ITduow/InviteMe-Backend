@@ -29,7 +29,7 @@ internal static class ReceptionGuestPersistence
     public static async Task<long> CommittedCountAsync(InviteMeDbContext db, Guid weddingId, CancellationToken ct, PlanningGroupKind[]? groups = null)
     {
         var attending = await (from p in db.Set<InvitationSlot>()
-                               join g in db.Set<ReceptionInvitation>() on p.GuestId equals g.Id
+                               join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id
                                where g.WeddingId == weddingId && g.ArchivedAt == null && p.AttendanceStatus == Attending
                                      && (groups == null || groups.Contains(g.Party!.Group))
                                select p).LongCountAsync(ct);

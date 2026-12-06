@@ -99,7 +99,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         if (input.UseExistingPlaces)
         {
             if (guestId is null) throw Rule("ARRIVAL_GUEST_REQUIRED", "Chọn lời mời hiện có trước khi check-in.");
-            places = await db.Set<InvitationSlot>().Where(p => p.GuestId == guestId && !db.Set<GuestCheckIn>().Any(c => c.PlaceId == p.Id))
+            places = await db.Set<InvitationSlot>().Where(p => p.InvitationId == guestId && !db.Set<GuestCheckIn>().Any(c => c.PlaceId == p.Id))
                 .OrderBy(p => p.Position).Select(p => p.Id).Take(row.PeopleCount).ToArrayAsync(ct);
             if (places.Length != row.PeopleCount) throw Rule("ARRIVAL_NOT_ENOUGH_PLACES", "Lời mời không còn đủ suất chưa check-in. Chỉ chọn số người thực sự đến hoặc dùng tiếp nhận người đi kèm phát sinh.");
             await reception.CheckInAsync(weddingId, guestId.Value, places, actor, ct);

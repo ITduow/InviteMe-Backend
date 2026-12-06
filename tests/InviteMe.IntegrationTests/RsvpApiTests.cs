@@ -444,8 +444,8 @@ public sealed class RsvpApiTests
         var state = (await c.GetFromJsonAsync<RsvpDto>(a.Url))!;
         Assert.Equal((first.Version, "ATTENDING", 1, (string?)null, 1, 1), (state.Version, state.Status, state.PartySize, state.Note, state.Participants.Count, state.Places.Count));
         Assert.Equal(0, await db.Set<RsvpResponse>().CountAsync(x => x.GuestId == d.GuestId));
-        Assert.Equal(("PENDING", 1), ((await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).AsNoTracking().SingleAsync(x => x.GuestId == d.GuestId)).AttendanceStatus,
-            await db.Set<InvitationSlot>().CountAsync(x => x.GuestId == d.GuestId)));
+        Assert.Equal(("PENDING", 1), ((await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).AsNoTracking().SingleAsync(x => x.InvitationId == d.GuestId)).AttendanceStatus,
+            await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == d.GuestId)));
         Assert.Equal(frozen, await HistoryFingerprint(db)); Assert.Equal(audits, await db.AuditLogs.CountAsync());
     });
 
@@ -461,7 +461,7 @@ public sealed class RsvpApiTests
         }));
         using var c = app.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = w, Name = "Bàn 1", Capacity = 10 }; db.Add(table);
-        var places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.GuestId == an.GuestId).OrderBy(x => x.Position).ToListAsync();
+        var places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.InvitationId == an.GuestId).OrderBy(x => x.Position).ToListAsync();
         db.AddRange(places.Select((p, i) => new SeatAssignment { PlaceId = p.Id, TableId = table.Id, SeatNumber = i + 1 }));
         await db.SaveChangesAsync();
 
@@ -618,7 +618,7 @@ public sealed class RsvpApiTests
         using var c = factory.CreateHttpsClient();
         var first = await Created(await c.PostAsJsonAsync(a.Url, new SubmitRsvp(0, "ATTENDING", 1)));
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = w, Name = "Bàn 1", Capacity = 10 }; db.Add(table);
-        var place = await db.Set<InvitationSlot>().AsNoTracking().SingleAsync(x => x.GuestId == a.GuestId);
+        var place = await db.Set<InvitationSlot>().AsNoTracking().SingleAsync(x => x.InvitationId == a.GuestId);
         db.Add(new SeatAssignment { PlaceId = place.Id, TableId = table.Id, SeatNumber = 1 }); await db.SaveChangesAsync();
 
         var grown = await Read<RsvpDto>(await c.PutAsJsonAsync(a.Url, new SubmitRsvp(first.Version, "ATTENDING", 2)));

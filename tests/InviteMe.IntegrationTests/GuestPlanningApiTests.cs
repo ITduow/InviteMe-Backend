@@ -44,8 +44,8 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(PlanningGroupKind.FAMILY, guest.Group);
         Assert.Equal(3, guest.ExpectedPeople);
         Assert.NotNull(guest.InvitationPath);
-        Assert.Equal(3, await db.Set<InvitationSlot>().CountAsync(x => x.GuestId == guest.Id));
-        Assert.Single(await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).Where(x => x.GuestId == guest.Id).ToListAsync());
+        Assert.Equal(3, await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == guest.Id));
+        Assert.Single(await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).Where(x => x.InvitationId == guest.Id).ToListAsync());
 
         var replay = await Create(input);
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);

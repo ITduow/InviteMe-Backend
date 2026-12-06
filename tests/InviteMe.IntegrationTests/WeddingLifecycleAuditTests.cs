@@ -98,7 +98,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(root + "/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", false)));
         var g = await Read<PlanningGuestDto>(await Post(owner, root + "/guest-planning/guests", new CreatePlanningGuest("Counter verified family", ExpectedPeople: 4)));
-        var places = await db.Set<InvitationSlot>().Where(x => x.GuestId == g.Id).OrderBy(x => x.Position).Select(x => x.Id).ToArrayAsync();
+        var places = await db.Set<InvitationSlot>().Where(x => x.InvitationId == g.Id).OrderBy(x => x.Position).Select(x => x.Id).ToArrayAsync();
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(root + "/guest-planning/check-ins", new CheckInGuests(null, g.Id, [places[3]])));
         Assert.Equal(1, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id));
         var input = new PlanningImport([new(2, g.RecipientName, ExpectedPeople: 2)],
@@ -176,7 +176,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         Assert.True(answer.OverLimit);
         Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
         Assert.Equal(2, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.Id == g.Id).Select(x => x.ExpectedPeople).SingleAsync());
-        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(x => x.GuestId == g.Id));
+        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == g.Id));
         var addition = await Post(owner, root + "/guest-planning/walk-ins", new AddWalkIn(g.Id, null, 1));
         Assert.Equal(HttpStatusCode.Forbidden, addition.StatusCode);
         Assert.Equal(0, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id));

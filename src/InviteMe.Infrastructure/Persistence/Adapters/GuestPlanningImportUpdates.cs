@@ -102,7 +102,7 @@ public sealed partial class GuestPlanningStore
 
     private async Task SyncPrimaryName(ReceptionInvitation guest, string oldName, CancellationToken ct)
     {
-        var primary = await db.Set<InvitationSlot>().SingleOrDefaultAsync(x => x.InvitationId == guest.Id && x.Role == "PRIMARY", ct);
+        var primary = await db.Set<InvitationSlot>().SingleOrDefaultAsync(x => x.GuestId == guest.Id && x.Role == "PRIMARY", ct);
         if (primary is not null && primary.FullName == oldName) primary.FullName = guest.Party!.RecipientName;
     }
 
@@ -128,11 +128,11 @@ public sealed partial class GuestPlanningStore
                 case "group": wg.Group = after.Group; break;
                 case "side": wg.Side = after.Side; break;
                 case "expectedPeople":
-                    var places = await db.Set<InvitationSlot>().Where(x => x.InvitationId == guest.Id).OrderBy(x => x.Position).ToListAsync(ct);
+                    var places = await db.Set<InvitationSlot>().Where(x => x.GuestId == guest.Id).OrderBy(x => x.Position).ToListAsync(ct);
                     if (after.ExpectedPeople < plan.Before.ExpectedPeople)
                     {
                         var assigned = await (from s in db.Set<InviteMe.Domain.Seating.SeatAssignment>()
-                            join p in db.Set<InvitationSlot>() on s.PlaceId equals p.Id where p.InvitationId == guest.Id select p.Id).ToArrayAsync(ct);
+                            join p in db.Set<InvitationSlot>() on s.PlaceId equals p.Id where p.GuestId == guest.Id select p.Id).ToArrayAsync(ct);
                         // RSVP can legitimately grow places above the invitation threshold. Never remove protected places.
                         var removeCount = Math.Max(0, places.Count - after.ExpectedPeople);
                         var removable = places.Where(x => x.ParticipantId is null && !assigned.Contains(x.Id)).OrderByDescending(x => x.Position).Take(removeCount).ToArray();

@@ -166,9 +166,9 @@ public sealed class ReceptionWalkInApiTests
         var g1 = guests.Single(x => x.RecipientName == "Khách Một");
         var g2 = guests.Single(x => x.RecipientName == "Khách Hai");
         var g3 = guests.Single(x => x.RecipientName == "Khách Ba");
-        var g1Places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.GuestId == g1.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
-        var g2Places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.GuestId == g2.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
-        var g3Places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.GuestId == g3.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
+        var g1Places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.InvitationId == g1.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
+        var g2Places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.InvitationId == g2.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
+        var g3Places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.InvitationId == g3.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
 
         // Guest 1 RSVPs ATTENDING (1/2 committed, 0 arrived); Guest 2 & 3 have NOT RSVPed.
         using var anonymous = factory.CreateHttpsClient();

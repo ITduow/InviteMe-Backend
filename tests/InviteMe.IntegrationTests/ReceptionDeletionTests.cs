@@ -198,7 +198,7 @@ public sealed class ReceptionDeletionTests
             var r = await Reception(owner, w.Id, "GROOM"); var root = Root(w.Id, r.Id);
             var guest = await Guest(owner, w.Id, r.Id, "Target " + mode);
             await Read<RsvpDto>(await owner.PutAsJsonAsync(root + $"/rsvps/{guest.Id}", new SubmitRsvp(0, "ATTENDING", 1)));
-            var place = await db.Set<InvitationSlot>().Where(p => p.GuestId == guest.Id).OrderBy(p => p.Position).Select(p => p.Id).FirstAsync();
+            var place = await db.Set<InvitationSlot>().Where(p => p.InvitationId == guest.Id).OrderBy(p => p.Position).Select(p => p.Id).FirstAsync();
             HttpRequestMessage change;
             if (mode == "IMPORT")
             {

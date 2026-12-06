@@ -625,8 +625,8 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (participantId is { } personId)
         {
             var person = await (from p in db.Set<InvitationSlot>().AsNoTracking()
-                                join g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking() on p.GuestId equals g.Id
-                                where p.Id == personId && p.GuestId == guestId && g.WeddingId == weddingId
+                                join g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking() on p.InvitationId equals g.Id
+                                where p.Id == personId && p.InvitationId == guestId && g.WeddingId == weddingId
                                 select (p.Guest == null ? p.DisplayLabel : p.Guest.FullName)).SingleOrDefaultAsync(ct) ?? throw Missing("PARTICIPANT_NOT_FOUND");
             return !string.IsNullOrWhiteSpace(giverName) ? GiftRules.Clean(giverName)! : person;
         }

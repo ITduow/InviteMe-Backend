@@ -152,7 +152,7 @@ public sealed class SeatingGenerationApiTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity,invalid.StatusCode);
         var bride=await PlanningTestData.Guests(db,wedding.Id,"CONFIRMED","Bride");
         bride[0].Side="BRIDE"; await db.SaveChangesAsync();
-        var bridePlace=await db.Set<InvitationSlot>().SingleAsync(p=>p.GuestId==bride[0].Id);
+        var bridePlace=await db.Set<InvitationSlot>().SingleAsync(p=>p.InvitationId==bride[0].Id);
         var move=await client.PatchAsJsonAsync(url,new ChangePlanningSeating(plan.Version,"MOVE_PLACES",first.Id,PlaceIds:[bridePlace.Id]));
         Assert.Equal(HttpStatusCode.OK,move.StatusCode);
         plan=(await move.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;

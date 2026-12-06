@@ -49,7 +49,7 @@ public sealed class WeddingListReader(InviteMeDbContext db) : IWeddingListReader
                             select plan.Name).FirstOrDefault(),
                        // Confirmed people of active Guest Planning v2 invitations (walk-ins included), the same count RSVP uses for capacity.
                        ParticipantCount = db.Set<InvitationSlot>().LongCount(participant => participant.AttendanceStatus == "ATTENDING" &&
-                           db.Set<ReceptionInvitation>().Any(guest => guest.Id == participant.GuestId && guest.WeddingId == wedding.Id && guest.ArchivedAt == null))
+                           db.Set<ReceptionInvitation>().Any(guest => guest.Id == participant.InvitationId && guest.WeddingId == wedding.Id && guest.ArchivedAt == null))
                    };
 
         var ordered = query.Sort switch

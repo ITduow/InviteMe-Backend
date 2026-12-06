@@ -134,13 +134,13 @@ public sealed class WeddingDeletionApiTests
     private static async Task<SortedDictionary<string, int>> Counts(InviteMeDbContext db, Guid wedding) => new()
     {
         ["guests"] = await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding),
-        ["places"] = await db.Set<InvitationSlot>().CountAsync(x => db.Set<ReceptionInvitation>().Any(g => g.Id == x.GuestId && g.WeddingId == wedding)),
+        ["places"] = await db.Set<InvitationSlot>().CountAsync(x => db.Set<ReceptionInvitation>().Any(g => g.Id == x.InvitationId && g.WeddingId == wedding)),
         ["rsvps"] = await db.Set<RsvpResponse>().CountAsync(x => x.WeddingId == wedding),
         ["history"] = await db.Set<PlanningRsvpHistory>().CountAsync(x => db.Set<RsvpResponse>().Any(r => r.Id == x.RsvpId && r.WeddingId == wedding)),
         ["tables"] = await db.Set<SeatingTable>().CountAsync(x => x.WeddingId == wedding),
         ["seats"] = await db.Set<SeatAssignment>().CountAsync(x => db.Set<SeatingTable>().Any(t => t.Id == x.TableId && t.WeddingId == wedding)),
         ["check-ins"] = await db.Set<GuestCheckIn>().CountAsync(x => db.Set<InvitationSlot>().Any(p => p.Id == x.PlaceId &&
-            db.Set<ReceptionInvitation>().Any(g => g.Id == p.GuestId && g.WeddingId == wedding))),
+            db.Set<ReceptionInvitation>().Any(g => g.Id == p.InvitationId && g.WeddingId == wedding))),
         ["gift accounts"] = await db.Set<PlanningGiftAccount>().CountAsync(x => x.WeddingId == wedding),
         ["gifts"] = await db.Set<PlanningGift>().CountAsync(x => x.WeddingId == wedding),
         ["co-host invitations"] = await db.CoHostInvitations.CountAsync(x => x.WeddingId == wedding),
