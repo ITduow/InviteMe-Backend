@@ -65,7 +65,7 @@ public sealed class PlanningImportValidator : AbstractValidator<PlanningImport>
     public PlanningImportValidator()
     {
         When(x => x.Decisions is not null, () => {
-            RuleFor(x => x.Decisions).Must(x => x!.Count <= 500 && x.All(d => d is not null && d.Action is "SKIP" or "CREATE_SEPARATE" or "UPDATE"))
+            RuleFor(x => x.Decisions).Must(x => x!.Count <= 500 && x.All(d => d is not null && d.Action is "SKIP" or "CREATE_SEPARATE" or "UPDATE" or "ALLOCATE_EXISTING"))
                 .WithErrorCode("INVALID_DECISIONS");
         });
         RuleFor(x => x.Rows).Must(x => x is { Count: >= 1 and <= 500 }).WithErrorCode("INVALID_ROWS");

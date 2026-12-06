@@ -19,6 +19,14 @@ public sealed class RsvpHandler(IRsvpStore store, IWeddingPermissionService perm
     RequestValidation<SaveRsvpSettings> settingsValidation, RequestValidation<LockRsvps> lockValidation,
     IPlanningChangePublisher changes)
 {
+    public Task<IReadOnlyList<CreatedRsvpMemberDto>> PublicCreateMembersAsync(string token, CreateRsvpMembers input, CancellationToken ct)
+    {
+        if (input.Members is null || input.Members.Count is < 1 or > 50
+            || input.Members.Any(m => m is null || m.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(m.FullName) || m.FullName.Trim().Length > 150)
+            || input.Members.Select(m => m.RequestId).Distinct().Count() != input.Members.Count)
+            throw new FluentValidation.ValidationException("Provide 1-50 members with distinct request IDs and names of 1-150 characters.");
+        return store.PublicCreateMembersAsync(token, new(input.Members.Select(m => m with { FullName = m.FullName.Trim() }).ToArray()), ct);
+    }
     public Task<RsvpMemberDto> PublicCreateMemberAsync(string token, CreateRsvpMember input, CancellationToken ct)
     {
         if (input.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(input.FullName) || input.FullName.Trim().Length > 150)

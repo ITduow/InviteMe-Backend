@@ -100,7 +100,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                                        place.Id, place.ParticipantId,
                                        Attending = participant != null && participant.AttendanceStatus == Attending,
                                        Declined = participant != null && participant.AttendanceStatus == "DECLINED",
-                                       Undecided = participant != null && participant.AttendanceStatus == "PENDING",
+                                       Undecided = participant != null && (participant.AttendanceStatus == "PENDING" || participant.AttendanceStatus == "MAYBE"),
                                        AlreadyCheckedIn = db.Set<PlanningCheckIn>().Any(x => x.PlaceId == place.Id)
                                    }).ToListAsync(ct);
         if (currentPlaces.Count != placeIds.Count || requestedIds.Length != placeIds.Count)
@@ -214,7 +214,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                               RsvpStatus = db.Set<PlanningRsvp>().Where(r => r.GuestId == g.Id).Select(r => r.Status).FirstOrDefault(),
                               Attending = person != null && person.AttendanceStatus == Attending,
                               Declined = person != null && person.AttendanceStatus == "DECLINED",
-                              Undecided = person != null && person.AttendanceStatus == "PENDING",
+                              Undecided = person != null && (person.AttendanceStatus == "PENDING" || person.AttendanceStatus == "MAYBE"),
                               CheckIn = db.Set<PlanningCheckIn>().Where(c => c.PlaceId == place.Id)
                                   .Select(c => new { c.Kind, c.CheckInMethod, c.OriginalRsvpStatus, c.ExceptionReason }).FirstOrDefault(),
                               Assigned = db.Set<PlanningSeatAssignment>().Any(a => a.PlaceId == place.Id)
@@ -490,7 +490,8 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 db.Add(person); slot.PersonGuestId = person.Id; slot.PersonGuest = person;
                 if (newGuest && i == 0) guest.Party!.LeaderGuestId = person.Id;
             }
-            guest.Slots.Add(slot); placeIds.Add(slot.Id);
+            slot.WeddingId = weddingId; slot.PartyId = guest.WeddingGuestId;
+            guest.Slots.Add(slot); db.Add(slot); placeIds.Add(slot.Id);
             db.Add(new PlanningCheckIn
             {
                 Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guest.Id, PlaceId = slot.Id, ParticipantId = slot.Id, CheckedInAt = now,

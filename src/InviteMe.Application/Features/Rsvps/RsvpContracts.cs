@@ -134,6 +134,9 @@ public sealed class SubmitRsvpValidator : AbstractValidator<SubmitRsvp>
              && items.Where(p => p.ParticipantId is not null).Select(p => p.ParticipantId).Distinct().Count()
                  == items.Count(p => p.ParticipantId is not null)))
             .WithMessage("Provide 1–50 people with valid decisions, names up to 150 characters and unique participant IDs.");
+        RuleFor(x => x.Attendees).Must(items => items is null || items.Where(a => a.MemberIdentityId.HasValue)
+            .Select(a => a.MemberIdentityId).Distinct().Count() == items.Count(a => a.MemberIdentityId.HasValue))
+            .WithMessage("Each person may appear only once in a reception.");
         RuleFor(x => x).Must(x => x.Attendees is null || x.People is null)
             .WithMessage("Use attendees or legacy people, not both.");
         RuleFor(x => x.Note).MaximumLength(NoteMaxLength);
@@ -173,3 +176,6 @@ public sealed class LockRsvpsValidator : AbstractValidator<LockRsvps>
 
 public sealed record CreateRsvpMember(Guid RequestId, string FullName);
 public sealed record RsvpMemberDto(Guid Id, string FullName);
+
+public sealed record CreateRsvpMembers(IReadOnlyList<CreateRsvpMember> Members);
+public sealed record CreatedRsvpMemberDto(Guid RequestId, Guid Id, string FullName);

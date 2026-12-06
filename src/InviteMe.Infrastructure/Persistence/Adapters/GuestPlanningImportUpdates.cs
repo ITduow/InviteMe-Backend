@@ -109,7 +109,8 @@ public sealed partial class GuestPlanningStore
     private async Task ApplyImportUpdate(Guid weddingId, PlanningImportUpdatePlan plan, Guid actor, CancellationToken ct)
     {
         var guest = await db.Set<ReceptionInvitation>().Include(x => x.Party)
-            .SingleAsync(x => x.WeddingId == weddingId && x.Id == plan.Before.Id && x.ArchivedAt == null, ct);
+            .SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == plan.Before.Id && x.ArchivedAt == null, ct)
+            ?? throw Rule("TARGET_RECEPTION_MISMATCH", "Use the existing-party allocation option to invite this party to another reception.");
         if (guest.Version != plan.Before.Version) throw Conflict("GUEST_VERSION_CONFLICT");
         var wg = guest.Party!;
         var after = plan.After;
@@ -140,7 +141,11 @@ public sealed partial class GuestPlanningStore
                     {
                         var next = places.Count == 0 ? 1 : places.Max(x => x.Position) + 1;
                         for (var count = places.Count; count < after.ExpectedPeople; count++)
-                            guest.Slots.Add(new InvitationSlot { Id = Guid.NewGuid(), GuestId = guest.Id, Position = next++ });
+                            {
+                                var added = new InvitationSlot { Id = Guid.NewGuid(), GuestId = guest.Id, WeddingId = guest.WeddingId,
+                                    PartyId = guest.WeddingGuestId, Position = next++ };
+                                guest.Slots.Add(added); db.Add(added);
+                            }
                     }
                     guest.ExpectedPeople = after.ExpectedPeople; break;
             }

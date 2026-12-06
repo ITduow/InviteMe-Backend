@@ -83,7 +83,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                           orderby place.Position
                           select new
                           {
-                              place.Id, place.Position, place.ParticipantId, PersonName = person == null ? null : (person.PersonGuest == null ? person.DisplayLabel : person.PersonGuest!.FullName),
+                              place.Id, place.Position, place.ParticipantId, PersonName = person == null ? null : (person.PersonGuest == null ? (person.DisplayLabel == "" ? "Khách đi cùng" : person.DisplayLabel) : person.PersonGuest!.FullName),
                               Attending = person != null && person.AttendanceStatus == "ATTENDING",
                               Declined = person != null && person.AttendanceStatus == "DECLINED",
                               Undecided = person != null && (person.AttendanceStatus == "PENDING" || person.AttendanceStatus == "MAYBE"),

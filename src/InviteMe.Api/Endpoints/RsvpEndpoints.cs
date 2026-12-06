@@ -40,6 +40,7 @@ internal static class RsvpEndpoints
             .WithName("ReplaceMyRsvp")
             .Produces<RsvpDto>().Produces<RsvpDto>(StatusCodes.Status202Accepted).ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status409Conflict).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+        guest.MapPost("/members/batch", (string token, CreateRsvpMembers input, RsvpHandler h, CancellationToken ct) => h.PublicCreateMembersAsync(token, input, ct));
         guest.MapPost("/members", (string token, CreateRsvpMember input, RsvpHandler h, CancellationToken ct) => h.PublicCreateMemberAsync(token, input, ct));
         guest.MapGet("/hub", (string token, RsvpHandler h, CancellationToken ct) => h.PublicHubGetAsync(token, ct))
             .WithName("GetMyRsvpHub")

@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace InviteMe.Infrastructure.Persistence.Configurations;
 
-/// <summary>RSVP module tables for Guest Planning v2 parties (planning_guests / planning_participants).</summary>
+/// <summary>RSVP module tables for reception invitations and invitation slots.</summary>
 public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<PlanningRsvp>, IEntityTypeConfiguration<PlanningRsvpHistory>,
     IEntityTypeConfiguration<PlanningDietaryNote>
 {

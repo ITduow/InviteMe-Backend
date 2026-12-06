@@ -1529,8 +1529,13 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasFilter("\"LegacyParticipantId\" IS NOT NULL");
 
+                    b.HasIndex("GuestId", "PersonGuestId")
+                        .IsUnique()
+                        .HasFilter("\"ArchivedAt\" IS NULL AND \"PersonGuestId\" IS NOT NULL");
+
                     b.HasIndex("GuestId", "Position")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("\"ArchivedAt\" IS NULL");
 
                     b.HasIndex("WeddingId", "ReceptionId", "PersonGuestId")
                         .IsUnique()
@@ -5006,15 +5011,16 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("InviteMe.Domain.Guests.Guest", b =>
                 {
-                    b.HasOne("InviteMe.Domain.Guests.Party", null)
-                        .WithMany()
-                        .HasForeignKey("PartyId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
                     b.HasOne("InviteMe.Domain.Weddings.Wedding", null)
                         .WithMany()
                         .HasForeignKey("WeddingId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("InviteMe.Domain.Guests.Party", null)
+                        .WithMany()
+                        .HasForeignKey("WeddingId", "PartyId")
+                        .HasPrincipalKey("WeddingId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -5023,7 +5029,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                 {
                     b.HasOne("InviteMe.Domain.Guests.ReceptionInvitation", null)
                         .WithMany("Slots")
-                        .HasForeignKey("GuestId")
+                        .HasForeignKey("WeddingId", "PartyId", "GuestId")
+                        .HasPrincipalKey("WeddingId", "WeddingGuestId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
@@ -5087,12 +5094,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("InviteMe.Domain.Guests.ReceptionInvitation", b =>
                 {
-                    b.HasOne("InviteMe.Domain.Guests.Party", "Party")
-                        .WithMany()
-                        .HasForeignKey("WeddingGuestId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
                     b.HasOne("InviteMe.Domain.Weddings.Wedding", null)
                         .WithMany()
                         .HasForeignKey("WeddingId")
@@ -5104,6 +5105,13 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasForeignKey("WeddingId", "ReceptionId")
                         .HasPrincipalKey("WeddingId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("InviteMe.Domain.Guests.Party", "Party")
+                        .WithMany()
+                        .HasForeignKey("WeddingId", "WeddingGuestId")
+                        .HasPrincipalKey("WeddingId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
 
                     b.Navigation("Party");
                 });

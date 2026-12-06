@@ -51,6 +51,9 @@ internal static class GuestPlanningEndpoints
         {
             return await handler.ListAsync(weddingId, new(page, pageSize, search, side, group, archivedOnly), ct);
         });
+        g.MapPost("/wedding-guests/{weddingGuestId:guid}/members", (Guid weddingId, Guid weddingGuestId,
+            CreatePartyMember input, GuestPlanningHandler handler, CancellationToken ct) =>
+            handler.CreatePartyMemberAsync(weddingId, weddingGuestId, input, ct));
         g.MapGet("/wedding-guests", (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct,
             int page = 1, int pageSize = 20, string? search = null, string? side = null,
             InviteMe.Domain.Guests.PlanningGroupKind? group = null, Guid? receptionId = null, string? status = null) =>

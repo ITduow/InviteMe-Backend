@@ -10,7 +10,7 @@ public sealed record PlanningImportPreview(string? PreviewToken, DateTimeOffset?
     int? QuotaRemaining, int ProposedPlaces, IReadOnlyList<PlanningImportUpdateCheck>? Updates = null, int? CapacityRemaining = null,
     IReadOnlyDictionary<Guid, int?>? ReceptionCapacities = null);
 public sealed record PlanningImportUpdateCheck(int RowNumber, Guid GuestId, string[] Fields, bool NoChange,
-    int PlaceDelta, IReadOnlyList<ImportIssue> Errors, IReadOnlyList<ImportIssue> Warnings);
+    int PlaceDelta, IReadOnlyList<ImportIssue> Errors, IReadOnlyList<ImportIssue> Warnings, IReadOnlyDictionary<Guid, int>? ReceptionDeltas = null);
 public sealed record PlanningImportRowCheck(int RowNumber, string Status, string[] Reasons,
     IReadOnlyList<PlanningImportCandidate> Matches, int MatchCount);
 public sealed record PlanningImportCandidate(Guid? GuestId, int? SourceRowNumber, string RecipientName,

@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
-// Guests are Guest Planning v2 invitations (planning_guests); the legacy guests table is no longer written.
+// Thank-you recipients are reception invitations; personal identities live in Guest.
 public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestReader
 {
     public Task<string?> NameAsync(Guid weddingId, Guid weddingGuestId, CancellationToken ct) =>

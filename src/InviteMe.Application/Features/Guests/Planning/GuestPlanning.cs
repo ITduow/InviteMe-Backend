@@ -109,6 +109,7 @@ public interface IGuestPlanningStore
         IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope = null) => throw new NotSupportedException();
     Task<PlanningGuestDto> RestoreAsync(Guid weddingId, Guid guestId, int expectedVersion, Guid actorId,
         CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope = null) => throw new NotSupportedException();
+    Task<PartyMemberDto> CreatePartyMemberAsync(Guid weddingId, Guid partyId, CreatePartyMember input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
     Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize, string? search,
         string? side, PlanningGroupKind? group, Guid? receptionId, string? status, CancellationToken ct,
         IReadOnlySet<PlanningGroupKind>? groupScope = null) => throw new NotSupportedException();
@@ -123,6 +124,15 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
     RequestValidation<UpdatePlanningGuest> updates, RequestValidation<CreatePlanningGuest> creates,
     ICurrentUser current, IPlanningChangePublisher changes)
 {
+    public async Task<PartyMemberDto> CreatePartyMemberAsync(Guid weddingId, Guid partyId, CreatePartyMember input, CancellationToken ct)
+    {
+        await RequireImportAccess(weddingId, ct);
+        if (input.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(input.FullName) || input.FullName.Trim().Length > 150)
+            throw new ValidationException("Provide a request ID and a name of 1-150 characters.");
+        var result = await store.CreatePartyMemberAsync(weddingId, partyId, input with { FullName = input.FullName.Trim() }, current.UserId!.Value, ct);
+        await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", partyId), ct);
+        return result;
+    }
     private async Task RequireImportAccess(Guid weddingId, CancellationToken ct)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
@@ -138,7 +148,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
     { await RequireImportAccess(weddingId, ct); await store.ResolveImportTaskAsync(weddingId, taskId, resolved, ct); }
     public async Task<PlanningImportPreview> CheckImportAsync(Guid weddingId, PlanningImport input, CancellationToken ct)
     {
-        if (input.Decisions?.Any(x => x?.Action == "UPDATE") == true) await RequireImportAccess(weddingId, ct);
+        if (input.Decisions?.Any(x => x?.Action is "UPDATE" or "ALLOCATE_EXISTING") == true) await RequireImportAccess(weddingId, ct);
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
         if (!scope.IsWeddingWide)
             throw new InviteMe.Application.Common.Errors.ApplicationProblemException(InviteMe.Application.Common.Errors.ProblemKind.Forbidden,
@@ -200,7 +210,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
 
     public async Task<PlanningImportOutcome> ImportAsync(Guid weddingId, string? idempotencyKey, PlanningImport input, CancellationToken ct)
     {
-        if (input.Decisions?.Any(x => x?.Action == "UPDATE") == true) await RequireImportAccess(weddingId, ct);
+        if (input.Decisions?.Any(x => x?.Action is "UPDATE" or "ALLOCATE_EXISTING") == true) await RequireImportAccess(weddingId, ct);
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
         if (!scope.IsWeddingWide)
             throw new InviteMe.Application.Common.Errors.ApplicationProblemException(InviteMe.Application.Common.Errors.ProblemKind.Forbidden, "GUEST_IMPORT_REQUIRES_WEDDING_SCOPE", "Guest import requires wedding-wide guest edit access.");
@@ -355,3 +365,6 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         return result;
     }
 }
+
+public sealed record CreatePartyMember(Guid RequestId, string FullName);
+public sealed record PartyMemberDto(Guid Id, Guid PartyId, string FullName);

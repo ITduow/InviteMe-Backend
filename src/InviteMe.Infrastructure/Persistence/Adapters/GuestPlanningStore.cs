@@ -25,6 +25,28 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         return new(limit - allocated, limit, allocated);
     }
 
+    public async Task<PartyMemberDto> CreatePartyMemberAsync(Guid weddingId, Guid partyId, CreatePartyMember input, Guid actorId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(db, weddingId, ct);
+        _ = await db.Set<Party>().SingleOrDefaultAsync(p => p.Id == partyId && p.WeddingId == weddingId && p.ArchivedAt == null, ct)
+            ?? throw Missing("GUEST_NOT_FOUND");
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"PARTY_MEMBER:{partyId}:{input.FullName}")));
+        var receipt = await db.Set<PlanningRequestReceipt>().IgnoreQueryFilters().SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Key == input.RequestId, ct);
+        if (receipt is not null)
+        {
+            if (receipt.RequestHash != hash) throw Conflict("IDEMPOTENCY_KEY_REUSED");
+            return JsonSerializer.Deserialize<PartyMemberDto>(receipt.ResultJson)!;
+        }
+        var person = new Guest { Id = Guid.NewGuid(), WeddingId = weddingId, PartyId = partyId, FullName = input.FullName };
+        var result = new PartyMemberDto(person.Id, partyId, person.FullName);
+        db.Add(person); db.Add(new PlanningRequestReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = input.RequestId,
+            RequestHash = hash, ResultJson = JsonSerializer.Serialize(result) });
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guests", person.Id, "PARTY_MEMBER_CREATED", actorId));
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return result;
+    }
+
     private sealed record ImportPreviewStamp(Guid WeddingId, string RowsHash, string SnapshotHash, DateTimeOffset ExpiresAt, Guid? ReceptionId = null);
     private IDataProtector PreviewProtector => protection.CreateProtector("InviteMe.GuestImportPreview.v1");
 
@@ -34,8 +56,21 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var baseGuests = lockRows
             ? db.Set<ReceptionInvitation>().FromSqlInterpolated($"SELECT * FROM inviteme.reception_invitations WHERE \"WeddingId\"={weddingId} AND \"ArchivedAt\" IS NULL FOR UPDATE")
             : db.Set<ReceptionInvitation>().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null);
-        if (weddingWide) baseGuests = baseGuests.IgnoreQueryFilters();
-        var guests = await baseGuests.Include(x => x.Party).AsNoTracking().ToListAsync(ct);
+        if (weddingWide || db.ReceptionContext?.Enabled == true) baseGuests = baseGuests.IgnoreQueryFilters();
+        var guestRows = await baseGuests.Include(x => x.Party).AsNoTracking()
+            .Select(g => new { Guest = g, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") }).ToListAsync(ct);
+        var roster = await db.Set<Guest>().AsNoTracking().Where(p => p.WeddingId == weddingId)
+            .Select(p => new { p.Id, p.PartyId, p.FullName, p.Version, p.ArchivedAt }).ToListAsync(ct);
+        var partyHashes = guestRows.GroupBy(row => row.Guest.WeddingGuestId).ToDictionary(group => group.Key,
+            group => PlanningImportChecks.Hash(new {
+                invitations = group.OrderBy(row => row.Guest.Id).Select(row => new { row.Guest.Id, row.Guest.Version, row.Guest.ArchivedAt,
+                    row.ReceptionId, slots = row.Guest.Slots.OrderBy(slot => slot.Id).Select(slot => new { slot.Id, slot.PersonGuestId, slot.AttendanceStatus, slot.ArchivedAt }) }),
+                members = roster.Where(p => p.PartyId == group.Key).OrderBy(p => p.Id)
+            }));
+        var guests = db.ReceptionContext?.Enabled == true
+            ? guestRows.GroupBy(row => row.Guest.WeddingGuestId).Select(group => group.OrderByDescending(row => row.ReceptionId == db.CurrentReceptionId)
+                .ThenBy(row => row.Guest.Id).First().Guest).ToList()
+            : guestRows.Select(row => row.Guest).ToList();
         var ids = guests.Select(x => x.Id).ToArray();
         var places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => ids.Contains(x.GuestId)).OrderBy(x => x.Id).ToListAsync(ct);
         var placeIds = places.Select(x => x.Id).ToArray();
@@ -52,9 +87,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 g.Party.Side, g.Party.Group, g.Party.Phone, g.Party.Email, g.Party.Note, g.Version, sp.Length > 0,
                 gj.Any(x => x.SentAt != null || x.ProviderAcceptedAt != null || x.Status is "PENDING" or "SENDING"), rsvp != null,
                 Math.Max(rsvp?.ConfirmedPartySize ?? 0, pp.Count(x => x.AttendanceStatus == "ATTENDING")), protectedPlaces,
-                PlanningImportChecks.Hash(new { gp, pp, sp, rsvp, jobs = gj.Select(x => new { x.Id, x.Status, x.SentAt, x.ProviderAcceptedAt }) }));
+                PlanningImportChecks.Hash(new { gp, pp, sp, rsvp, partyHash = partyHashes.GetValueOrDefault(g.WeddingGuestId), jobs = gj.Select(x => new { x.Id, x.Status, x.SentAt, x.ProviderAcceptedAt }) }));
         }).ToList();
-        if (weddingWide)
+        if (weddingWide && db.ReceptionContext?.Enabled == true)
         {
             var allocatedWgIds = guests.Select(g => g.WeddingGuestId).ToHashSet();
             var unallocatedWgs = await db.Set<Party>().AsNoTracking()
@@ -107,7 +142,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             return row.ReceptionAllocations;
         if (defaultReceptionIds is { Count: > 0 })
             return defaultReceptionIds.Distinct().Select(id => new PlanningImportReceptionAllocation(id, row.ExpectedPeople ?? 1)).ToArray();
-        return [];
+        return db.ReceptionContext?.Enabled == true ? [] : [new(Guid.Empty, row.ExpectedPeople ?? 1)];
     }
 
     public async Task<PlanningImportPreview> CheckImportAsync(Guid weddingId, PlanningImport input, CancellationToken ct)
@@ -126,6 +161,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         CheckImportContacts(input, guests, updates);
         var proposedPlaces = input.Rows!.Sum(x => ResolveAllocations(x!, input.DefaultReceptionIds).Sum(a => a.ExpectedPeople));
         var checks = await MatchWithCompanionsAsync(weddingId, input.Rows!, guests, ct);
+        var reused = await PlanReusedAllocations(weddingId, input, checks, ct);
+        updates.Checks.AddRange(reused.GroupBy(p => p.Row).Select(group => new PlanningImportUpdateCheck(group.Key, group.First().Party.Id,
+            ["receptions"], group.All(p => p.Delta == 0), group.Sum(p => p.Delta), [], [], group.ToDictionary(p => p.ReceptionId, p => p.Delta))));
         var result = new PlanningImportPreview(token, expires, checks, updates.Errors, remaining,
             proposedPlaces, updates.Checks, await GuestCapacity.Remaining(db, weddingId, ct), receptionCapacities);
         await tx.CommitAsync(ct);
@@ -149,7 +187,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var rowNumbers = checks.Select(x => x.RowNumber).ToHashSet();
         var decisions = input.Decisions;
         if (decisions is null || decisions.Any(x => x is null) || decisions.Count != input.Rows!.Count || decisions.Select(x => x.RowNumber).Distinct().Count() != decisions.Count ||
-            decisions.Any(x => x.Action is not ("SKIP" or "CREATE_SEPARATE" or "UPDATE") || !rowNumbers.Contains(x.RowNumber)))
+            decisions.Any(x => x.Action is not ("SKIP" or "CREATE_SEPARATE" or "UPDATE" or "ALLOCATE_EXISTING") || !rowNumbers.Contains(x.RowNumber)))
             throw Rule("IMPORT_DECISION_REQUIRED", "Chọn tạo riêng, cập nhật hoặc bỏ qua cho từng dòng.");
         return checks;
     }
@@ -210,6 +248,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 "Không thể lưu trữ khách đã check-in. Hãy xử lý check-in trước.");
 
         guest.ArchivedAt = DateTimeOffset.UtcNow;
+        foreach (var slot in guest.Slots.Where(s => s.ArchivedAt == null)) slot.ArchivedAt = guest.ArchivedAt;
         guest.InvitationToken = null;
         guest.Version++;
         var placeIds = await db.Set<InvitationSlot>().Where(x => x.GuestId == guestId).Select(x => x.Id).ToArrayAsync(ct);
@@ -301,6 +340,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         await GuestCapacity.Require(db, weddingId, restoredAllocation, ct);
         await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, restoredAllocation, ct);
 
+        await db.Entry(guest).Collection(x => x.Slots).Query().IgnoreQueryFilters().LoadAsync(ct);
+        var archivedAt = guest.ArchivedAt;
+        foreach (var slot in guest.Slots.Where(s => s.ArchivedAt == archivedAt)) slot.ArchivedAt = null;
         guest.ArchivedAt = null;
         // Archival revokes the old public link. Restoring creates a fresh token; callers must share the returned link.
         guest.InvitationToken = InvitationToken.Generate();
@@ -328,6 +370,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var checks = (await ValidateImportPreview(weddingId, input, ct)).ToDictionary(x => x.RowNumber);
         var decisions = input.Decisions!.ToDictionary(x => x.RowNumber, x => x.Action);
         var selected = input.Rows!.Where(x => decisions[x!.RowNumber] == "CREATE_SEPARATE").ToArray();
+        var reused = await PlanReusedAllocations(weddingId, input, checks.Values.ToArray(), ct);
         var guests = await ImportSnapshot(weddingId, ct);
         var updates = PlanUpdates(input, guests);
         CheckImportContacts(input, guests, updates);
@@ -336,7 +379,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var rowAllocations = selected.ToDictionary(r => r!.RowNumber, r => ResolveAllocations(r!, input.DefaultReceptionIds));
         if (!db.CurrentReceptionId.HasValue)
         {
-            var requestedReceptionIds = rowAllocations.Values.SelectMany(a => a).Select(a => a.ReceptionId).Distinct().ToArray();
+            var requestedReceptionIds = rowAllocations.Values.SelectMany(a => a).Select(a => a.ReceptionId).Where(id => id != Guid.Empty).Distinct().ToArray();
             if (requestedReceptionIds.Length > 0)
             {
                 var activeCount = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
@@ -344,15 +387,21 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 if (activeCount != requestedReceptionIds.Length)
                     throw Missing("RECEPTION_NOT_FOUND");
             }
-            var deltasByReception = rowAllocations.Values.SelectMany(a => a)
-                .GroupBy(a => a.ReceptionId)
-                .ToDictionary(grp => grp.Key, grp => grp.Sum(a => a.ExpectedPeople));
-            await GuestCapacity.RequireForReceptionsAsync(db, weddingId, deltasByReception, ct);
+
         }
         var totalCreatedPlaces = rowAllocations.Values.SelectMany(a => a).Sum(a => a.ExpectedPeople);
-        var delta = totalCreatedPlaces + updates.Plans.Sum(x => x.Plan.After.ExpectedPeople - x.Plan.Before.ExpectedPeople);
-        if (db.CurrentReceptionId.HasValue)
-            await GuestCapacity.Require(db, weddingId, delta, ct);
+        var delta = totalCreatedPlaces + updates.Plans.Sum(x => x.Plan.After.ExpectedPeople - x.Plan.Before.ExpectedPeople) + reused.Sum(p => p.Delta);
+        var reusedDeltas = reused.Select(p => (p.ReceptionId, p.Delta))
+            .Concat(rowAllocations.Values.SelectMany(a => a).Select(a => (a.ReceptionId, Delta: a.ExpectedPeople)))
+            .GroupBy(p => p.ReceptionId).ToDictionary(g => g.Key, g => g.Sum(p => p.Delta));
+        foreach (var update in updates.Plans)
+        {
+            var receptionId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == update.Plan.Before.Id)
+                .Select(g => EF.Property<Guid?>(g, "ReceptionId")).SingleAsync(ct) ?? Guid.Empty;
+            reusedDeltas[receptionId] = reusedDeltas.GetValueOrDefault(receptionId) + update.Plan.After.ExpectedPeople - update.Plan.Before.ExpectedPeople;
+        }
+        if (reusedDeltas.Remove(Guid.Empty, out var legacyReuseDelta)) await GuestCapacity.Require(db, weddingId, legacyReuseDelta, ct);
+        await GuestCapacity.RequireForReceptionsAsync(db, weddingId, reusedDeltas, ct);
         await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, Math.Max(0, delta), ct);
         var batch = new PlanningRequestReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
@@ -383,7 +432,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     var guest = AddGuest(weddingId, new CreatePlanningGuest(r.RecipientName!, r.Honorific,
                         alloc.ExpectedPeople, wg.Side, wg.Group, r.Phone, r.Note, r.Email), wg.Id);
                     if (!db.CurrentReceptionId.HasValue)
-                        db.Entry(guest).Property("ReceptionId").CurrentValue = alloc.ReceptionId;
+                        db.Entry(guest).Property("ReceptionId").CurrentValue = alloc.ReceptionId == Guid.Empty ? null : alloc.ReceptionId;
                     items.Add(new(r.RowNumber, guest.Id, guest.ExpectedPeople));
                 }
             }
@@ -393,6 +442,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var skipped = input.Rows!.Where(x => decisions[x!.RowNumber] == "SKIP").Select(x => new PlanningSkippedRow(x!.RowNumber)).ToArray();
         var updated = new List<PlanningImportedRow>(); var unchanged = new List<PlanningImportedRow>();
         var tasks = new List<PlanningImportTaskDto>();
+        foreach (var allocation in reused) updated.Add(await ApplyReusedAllocation(weddingId, allocation, ct));
         foreach (var update in updates.Plans)
         {
             var plan = update.Plan;
@@ -596,6 +646,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var peopleByPg = participants.ToLookup(p => p.GuestId);
         var placesByPg = places.ToLookup(pl => pl.GuestId);
 
+        var identities = await db.Set<Guest>().AsNoTracking().Where(p => p.WeddingId == weddingId && wgIds.Contains(p.PartyId) && p.ArchivedAt == null).ToListAsync(ct);
         WeddingGuestRowDto BuildRow(Party w)
         {
             var guestPgs = pgsByWg[w.Id].ToList();
@@ -614,6 +665,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
 
             // Build deduplicated member matrix across receptions, including unnamed reserved slots
             var memberGroups = new Dictionary<string, (string FullName, string Role, Dictionary<Guid, string> ByRec)>();
+            foreach (var person in identities.Where(p => p.PartyId == w.Id))
+                memberGroups[person.Id.ToString()] = (person.FullName, person.Id == w.LeaderGuestId ? "PRIMARY" : "COMPANION", new Dictionary<Guid, string>());
             foreach (var rec in receptions)
             {
                 var pg = guestPgs.FirstOrDefault(x => x.ReceptionId == rec.Id);
@@ -624,7 +677,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     var key = p.PersonGuestId?.ToString() ?? $"SLOT:{rec.Id}:{p.Id}";
                     if (!memberGroups.TryGetValue(key, out var entry))
                     {
-                        entry = (p.FullName, p.Role, new Dictionary<Guid, string>());
+                        entry = (string.IsNullOrWhiteSpace(p.FullName) ? $"Khách đi cùng {p.Position}" : p.FullName, p.PersonGuestId.HasValue ? p.Role : "UNASSIGNED", new Dictionary<Guid, string>());
                         memberGroups[key] = entry;
                     }
                     var effectiveStatus = p.AttendanceStatus;
@@ -733,6 +786,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     InviteMe.Application.Common.Errors.ProblemKind.BusinessRule, "GUEST_ALREADY_CHECKED_IN",
                     "Không thể bỏ mời khách đã check-in khỏi tiệc này.");
             pg.ArchivedAt = DateTimeOffset.UtcNow;
+            foreach (var slot in pg.Slots.Where(s => s.ArchivedAt == null)) slot.ArchivedAt = pg.ArchivedAt;
             pg.InvitationToken = null;
             pg.Version++;
             var placeIds = await db.Set<InvitationSlot>().Where(x => x.GuestId == pg.Id).Select(x => x.Id).ToArrayAsync(ct);
@@ -762,7 +816,11 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     {
                         var next = places.Count == 0 ? 1 : places.Max(x => x.Position) + 1;
                         for (var i = places.Count; i < expected; i++)
-                            pg.Slots.Add(new InvitationSlot { Id = Guid.NewGuid(), GuestId = pg.Id, Position = next++ });
+                            {
+                                var added = new InvitationSlot { Id = Guid.NewGuid(), GuestId = pg.Id, WeddingId = pg.WeddingId,
+                                    PartyId = pg.WeddingGuestId, Position = next++ };
+                                pg.Slots.Add(added); db.Add(added);
+                            }
                     }
                     pg.ExpectedPeople = expected;
                     pg.Version++;
@@ -788,6 +846,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         ToggleMemberReception input, Guid actorId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        using var operationScope = db.ReceptionContext is { Enabled: true } execution ? execution.EnterReadScope(weddingId, input.ReceptionId) : null;
         await LockWedding(db, weddingId, ct);
         var party = await db.Set<Party>().SingleOrDefaultAsync(x => x.Id == weddingGuestId && x.WeddingId == weddingId && x.ArchivedAt == null, ct)
             ?? throw Missing("GUEST_NOT_FOUND");
@@ -796,6 +855,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(x => x.Slots)
             .SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.WeddingGuestId == party.Id && x.ArchivedAt == null
                 && EF.Property<Guid?>(x, "ReceptionId") == input.ReceptionId, ct);
+        var createdInvitation = invitation is null;
         if (invitation is null)
         {
             if (!input.Invited) throw Missing("GUEST_NOT_FOUND");
@@ -810,9 +870,20 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         Guest? person = personId is { } pid ? await db.Set<Guest>().SingleOrDefaultAsync(x => x.Id == pid && x.PartyId == party.Id
             && x.WeddingId == weddingId && x.ArchivedAt == null, ct) : null;
         if (personId.HasValue && person is null) throw Missing("PARTICIPANT_NOT_FOUND");
+        var anonymousKey = input.MemberKey.StartsWith($"SLOT:{input.ReceptionId}:", StringComparison.Ordinal)
+            && Guid.TryParse(input.MemberKey.Split(':').Last(), out _);
+        if (!personId.HasValue && !anonymousKey) throw Missing("PARTICIPANT_NOT_FOUND");
+        if (createdInvitation && personId != party.LeaderGuestId)
+        {
+            // Creating an invitation for a companion must not silently invite the leader too.
+            var initial = invitation.Slots[0];
+            initial.PersonGuestId = null; initial.PersonGuest = null;
+            initial.ParticipantId = null; initial.Role = "UNASSIGNED";
+        }
         var slot = personId.HasValue ? slots.FirstOrDefault(x => x.PersonGuestId == personId)
             : input.MemberKey.StartsWith($"SLOT:{input.ReceptionId}:", StringComparison.Ordinal)
                 && Guid.TryParse(input.MemberKey.Split(':').Last(), out var slotId) ? slots.SingleOrDefault(x => x.Id == slotId) : null;
+        if (anonymousKey && slot is null) throw Missing("PARTICIPANT_NOT_FOUND");
         if (input.Invited)
         {
             slot ??= slots.FirstOrDefault(x => x.ParticipantId == null);
@@ -820,9 +891,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             {
                 await GuestCapacity.RequireForReceptionsAsync(db, weddingId, new Dictionary<Guid, int> { [input.ReceptionId] = 1 }, ct);
                 await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, 1, ct);
-                slot = new InvitationSlot { Id = Guid.NewGuid(), GuestId = invitation.Id,
+                slot = new InvitationSlot { Id = Guid.NewGuid(), GuestId = invitation.Id, WeddingId = weddingId, PartyId = party.Id,
                     Position = slots.Select(x => x.Position).DefaultIfEmpty(0).Max() + 1 };
-                invitation.Slots.Add(slot);
+                invitation.Slots.Add(slot); db.Add(slot);
             }
             slot.PersonGuestId = person?.Id; slot.PersonGuest = person;
             slot.Register(person?.Id == party.LeaderGuestId ? "PRIMARY" : "COMPANION");
@@ -840,6 +911,16 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             if (invitation.ExpectedPeople == 0) { invitation.ArchivedAt = DateTimeOffset.UtcNow; invitation.InvitationToken = null; }
         }
         invitation.Version++;
+        var rsvp = await db.Set<PlanningRsvp>().IgnoreQueryFilters().SingleOrDefaultAsync(r => r.GuestId == invitation.Id, ct);
+        if (rsvp is not null || input.AttendanceStatus is "ATTENDING" or "MAYBE" or "DECLINED")
+        {
+            var active = invitation.Slots.Where(s => s.ArchivedAt == null).ToArray();
+            var yes = active.Count(s => s.AttendanceStatus == "ATTENDING");
+            var maybe = active.Count(s => s.AttendanceStatus == "MAYBE");
+            if (rsvp is null) { rsvp = PlanningRsvp.Create(weddingId, invitation.Id, DateTimeOffset.UtcNow); db.Add(rsvp); }
+            rsvp.Submit(yes > 0 ? PlanningRsvp.Attending : maybe > 0 ? PlanningRsvp.Maybe : PlanningRsvp.Declined, yes, maybe, DateTimeOffset.UtcNow);
+            rsvp.SetResponse(null); rsvp.Advance();
+        }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "invitation_slots", slot!.Id, "SLOT_REGISTRATION_UPDATED", actorId,
             metadata: JsonSerializer.Serialize(new { input, guestId = slot.PersonGuestId, slot.AttendanceStatus })));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);

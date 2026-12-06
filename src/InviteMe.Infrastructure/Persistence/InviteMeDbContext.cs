@@ -123,7 +123,10 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
                 slot.PartyId != Guid.Empty && slot.PartyId != invitation.WeddingGuestId)
                 throw new InvalidOperationException("Slot ownership cannot change across wedding or party.");
             slot.WeddingId = invitation.WeddingId; slot.PartyId = invitation.WeddingGuestId;
+            if (entry.State == EntityState.Added && invitation.ArchivedAt != null) slot.ArchivedAt = invitation.ArchivedAt;
             slot.ReceptionId = Entry(invitation).Property<Guid?>("ReceptionId").CurrentValue;
+            if (slot.Role == "PRIMARY" && slot.PersonGuestId is null && invitation.Party?.LeaderGuestId is { } leaderId)
+                slot.PersonGuestId = leaderId;
             if (slot.ParticipantId.HasValue) slot.ParticipantId = slot.Id;
         }
     }

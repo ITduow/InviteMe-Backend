@@ -16,8 +16,9 @@ internal static class GuestCapacity
         var guests = db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.WeddingId == weddingId);
         if (!weddingWide) guests = guests.Where(g => EF.Property<Guid?>(g, "ReceptionId") == db.CurrentReceptionId);
         if (!includeArchived) guests = guests.Where(g => g.ArchivedAt == null);
-        return await guests.ToDictionaryAsync(g => g.Id,
-            g => db.Set<InvitationSlot>().IgnoreQueryFilters().Count(s => s.GuestId == g.Id && s.ArchivedAt == null), ct);
+        var rows = await guests.Select(g => new { g.Id, Allocated = db.Set<InvitationSlot>().IgnoreQueryFilters()
+            .Count(s => s.GuestId == g.Id && (s.ArchivedAt == null || includeArchived && s.ArchivedAt == g.ArchivedAt)) }).ToListAsync(ct);
+        return rows.ToDictionary(g => g.Id, g => g.Allocated);
     }
 
     internal static async Task<int?> Limit(InviteMeDbContext db, Guid weddingId, CancellationToken ct) =>

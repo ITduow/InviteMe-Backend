@@ -343,6 +343,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     FROM inviteme.invitation_slots s WHERE s."InvitationId"=g."Id") positions
                 CROSS JOIN LATERAL generate_series(1,GREATEST(0,g."ExpectedPeople"-positions.allocated)) n;
                 
+                UPDATE inviteme.invitation_slots s SET "ArchivedAt"=g."ArchivedAt"
+                FROM inviteme._legacy_planning_guests g WHERE g."Id"=s."InvitationId" AND g."ArchivedAt" IS NOT NULL;
+
                 UPDATE inviteme.planning_check_ins c SET "ParticipantId"=s."Id"
                 FROM inviteme.invitation_slots s WHERE c."ParticipantId"=s."LegacyParticipantId";
                 UPDATE inviteme.planning_gifts c SET participant_id=s."Id"

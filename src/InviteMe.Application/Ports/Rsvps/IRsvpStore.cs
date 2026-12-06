@@ -4,13 +4,14 @@ using InviteMe.Application.Features.Rsvps;
 namespace InviteMe.Application.Ports.Rsvps;
 
 /// <summary>
-/// RSVP persistence over Guest Planning v2 parties (planning_guests). Every write runs in one transaction that locks the
-/// wedding row, then the planning guest row.
+/// RSVP persistence over ReceptionInvitation and InvitationSlot. Each write locks
+/// the wedding row, then the invitation row in one transaction.
 /// </summary>
 public interface IRsvpStore
 {
     Task<RsvpDto> PublicGetAsync(string token, CancellationToken ct);
     Task<RsvpWriteResult> PublicSubmitAsync(string token, SubmitRsvp input, RsvpWriteMode mode, CancellationToken ct);
+    Task<IReadOnlyList<CreatedRsvpMemberDto>> PublicCreateMembersAsync(string token, CreateRsvpMembers input, CancellationToken ct);
     Task<RsvpMemberDto> PublicCreateMemberAsync(string token, CreateRsvpMember input, CancellationToken ct);
     Task<RsvpHubDto> PublicHubGetAsync(string token, CancellationToken ct);
     Task<RsvpWriteResult> PublicHubSubmitAsync(string token, Guid planningGuestId, SubmitRsvp input, RsvpWriteMode mode, CancellationToken ct);

@@ -1,8 +1,8 @@
 namespace InviteMe.Domain.Rsvps;
 
 /// <summary>
-/// RSVP of one Guest Planning v2 party (planning_guests row). Attendance of each person lives on
-/// planning_participants.AttendanceStatus so the planning guest list and seating read the same answer.
+/// Response metadata and summaries for one ReceptionInvitation. Current attendance lives on
+/// InvitationSlot so the guest list, seating and check-in read the same answer.
 /// Status = the guest's answer: ATTENDING (Có), MAYBE (Phân vân), DECLINED (Không).
 /// ConfirmedPartySize = people coming ("đăng ký bao nhiêu tính bấy nhiêu": every person of an ATTENDING answer counts);
 /// MaybePartySize = people a MAYBE guest expects to bring (shown, never counted).
