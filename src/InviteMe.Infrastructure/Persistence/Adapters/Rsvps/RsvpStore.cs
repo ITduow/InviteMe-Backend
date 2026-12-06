@@ -358,7 +358,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (plan.Attendees is not null) input = input with { Attendees = plan.Attendees };
         if (checkedInPlaceIds.Count > 0)
         {
-            var allPeople = participants.Concat(plan.NewPeople).ToDictionary(p => p.Id);
+            var allPeople = participants.ToDictionary(p => p.Id);
             var dropsCheckedIn = input.Decision != PlanningRsvp.Attending
                 || confirm < checkedInPlaceIds.Count
                 || places.Any(pl => checkedInPlaceIds.Contains(pl.Id) && pl.ParticipantId is { } pid
@@ -379,7 +379,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var namesChanged = participants.Any(p => !priorNames.TryGetValue(p.Id, out var old) || old != p.FullName);
         if (input.People is { } names)
         {
-            var allPeople = participants.Concat(plan.NewPeople).ToList();
+            var allPeople = participants.ToList();
             var namedIds = names.Where(n => n.ParticipantId is not null).Select(n => n.ParticipantId!.Value).ToHashSet();
             if (namedIds.Any(id => allPeople.All(p => p.Id != id)))
                 throw Rule("RSVP_INVALID_PARTICIPANT", "Người tham dự không thuộc lời mời này. Vui lòng tải lại biểu mẫu.");
@@ -401,7 +401,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var notesChanged = responseChanged || namesChanged || wantedNote != rsvp?.Note || wantedDietary != dietary?.Note;
 
         var bindingChanged = before.Snapshot != (rsvp is null ? null : Snapshot(rsvp.Status, rsvp.ConfirmedPartySize, places));
-        var attendanceUnchanged = !bindingChanged && !allocationChanged && rsvp is not null && plan.NewPeople.Count == 0 && plan.Placements.Count == 0 && rsvp.Status == input.Decision
+        var attendanceUnchanged = !bindingChanged && !allocationChanged && rsvp is not null && rsvp.Status == input.Decision
             && rsvp.ConfirmedPartySize == confirm && rsvp.MaybePartySize == maybe && participants.All(p => p.AttendanceStatus == plan.Targets[p])
             && (!hostAccepts || rsvp.AcceptedPartySize == confirm);
         if (attendanceUnchanged && !notesChanged)
@@ -416,7 +416,6 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
         if (wantedDietary != dietary?.Note)
         {
-            if (plan.NewPeople.Remove(plan.Primary)) { db.Add(plan.Primary); participants.Add(plan.Primary); }
             if (wantedDietary is null) db.Remove(dietary!);
             else if (dietary is null) db.Add(PlanningDietaryNote.Create(plan.Primary.Id, wantedDietary));
             else dietary.Rewrite(wantedDietary);
@@ -432,14 +431,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var oldConfirmed = participants.Where(p => p.AttendanceStatus == Attending).Select(p => p.Id).ToHashSet();
         var oldPlaceStatus = PlaceStatuses(places, participants, rsvp?.Status, p => p.AttendanceStatus);
 
-        // 6. New people and new reserved places (a place is never given a fake person).
-        foreach (var person in plan.NewPeople) { db.Add(person); participants.Add(person); }
+        // Slots already carry both registration and allocation; no participant-to-place linking step.
         var addedPlaces = places.Where(p => db.Entry(p).State == EntityState.Added).ToList();
-        foreach (var (person, place) in plan.Placements)
-        {
-            if (!places.Contains(place)) { db.Add(place); places.Add(place); addedPlaces.Add(place); }
-            place.ParticipantId = person.Id;
-        }
         var newPlaceStatus = PlaceStatuses(places, participants, input.Decision, p => plan.Targets[p]);
         var seatsFlagged = await FlagStoppedSeats(wedding.Id, actor, places, oldPlaceStatus, newPlaceStatus, ct);
         foreach (var p in participants) p.AttendanceStatus = plan.Targets[p];
@@ -476,8 +469,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         _ => (0, 0)
     };
 
-    private sealed record PeoplePlan(InvitationSlot Primary, List<InvitationSlot> NewPeople,
-        Dictionary<InvitationSlot, string> Targets, List<(InvitationSlot Person, InvitationSlot Place)> Placements,
+    private sealed record PeoplePlan(InvitationSlot Primary, Dictionary<InvitationSlot, string> Targets,
         IReadOnlyList<RsvpAttendee>? Attendees = null);
 
     private static bool SameResponse(string? left, string? right)
@@ -569,7 +561,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         }
         var primary = places.FirstOrDefault(p => claimed.Contains(p.Id) && p.PersonGuestId == guest.Party?.LeaderGuestId)
             ?? places.OrderBy(p => p.Position).First(p => claimed.Contains(p.Id));
-        return new(primary, [], targets, [], response);
+        return new(primary, targets, response);
     }
 
     private async Task<PeoplePlan> PlanPeople(ReceptionInvitation guest, List<InvitationSlot> participants, List<InvitationSlot> places,
@@ -590,7 +582,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             }
             else targets[slot] = decision == Declined || slot.ParticipantId != null ? Declined : Pending;
         }
-        return new(ordered.First(), [], targets, []);
+        return new(ordered.First(), targets);
     }
 
     // Usage of each place for an answer: USED when its person attends; PENDING without a firm answer (none / MAYBE); else UNUSED.
@@ -826,13 +818,6 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         await Task.CompletedTask;
         return guest.ExpectedPeople;
-    }
-
-    // "Khách đi kèm 2 của Nguyễn Văn An" (planning_participants.full_name is at most 150 characters).
-    private static string CompanionName(int number, string recipientName)
-    {
-        var name = $"Khách đi kèm {number} của {recipientName}";
-        return name.Length <= 150 ? name : name[..150];
     }
 
     private static int CompanionNumber(string fullName) =>
