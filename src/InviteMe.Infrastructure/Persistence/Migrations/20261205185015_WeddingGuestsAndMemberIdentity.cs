@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
@@ -23,41 +23,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
             migrationBuilder.DropCheckConstraint(
                 name: "ck_planning_side",
-                schema: "inviteme",
-                table: "planning_guests");
-
-            migrationBuilder.DropColumn(
-                name: "Email",
-                schema: "inviteme",
-                table: "planning_guests");
-
-            migrationBuilder.DropColumn(
-                name: "Group",
-                schema: "inviteme",
-                table: "planning_guests");
-
-            migrationBuilder.DropColumn(
-                name: "Honorific",
-                schema: "inviteme",
-                table: "planning_guests");
-
-            migrationBuilder.DropColumn(
-                name: "Note",
-                schema: "inviteme",
-                table: "planning_guests");
-
-            migrationBuilder.DropColumn(
-                name: "Phone",
-                schema: "inviteme",
-                table: "planning_guests");
-
-            migrationBuilder.DropColumn(
-                name: "RecipientName",
-                schema: "inviteme",
-                table: "planning_guests");
-
-            migrationBuilder.DropColumn(
-                name: "Side",
                 schema: "inviteme",
                 table: "planning_guests");
 
@@ -123,6 +88,53 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         principalColumn: "id",
                         onDelete: ReferentialAction.Cascade);
                 });
+
+            // Preserve one household per existing invitation; names/contacts are not identity keys.
+            // Backfill before adding the required FK or dropping any original data.
+            migrationBuilder.Sql("""
+                INSERT INTO inviteme.wedding_guests
+                    ("Id","WeddingId","RecipientName","Honorific","Side","Group","Phone","Email","Note",
+                     "Version","ArchivedAt","CreatedAt","UpdatedAt")
+                SELECT "Id","WeddingId","RecipientName","Honorific","Side","Group","Phone","Email","Note",
+                       "Version","ArchivedAt",CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
+                FROM inviteme.planning_guests;
+                UPDATE inviteme.planning_guests SET "WeddingGuestId" = "Id";
+                """);
+
+            migrationBuilder.DropColumn(
+                name: "Email",
+                schema: "inviteme",
+                table: "planning_guests");
+
+            migrationBuilder.DropColumn(
+                name: "Group",
+                schema: "inviteme",
+                table: "planning_guests");
+
+            migrationBuilder.DropColumn(
+                name: "Honorific",
+                schema: "inviteme",
+                table: "planning_guests");
+
+            migrationBuilder.DropColumn(
+                name: "Note",
+                schema: "inviteme",
+                table: "planning_guests");
+
+            migrationBuilder.DropColumn(
+                name: "Phone",
+                schema: "inviteme",
+                table: "planning_guests");
+
+            migrationBuilder.DropColumn(
+                name: "RecipientName",
+                schema: "inviteme",
+                table: "planning_guests");
+
+            migrationBuilder.DropColumn(
+                name: "Side",
+                schema: "inviteme",
+                table: "planning_guests");
 
             migrationBuilder.CreateIndex(
                 name: "IX_planning_participants_MemberIdentityId",
@@ -209,10 +221,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                 schema: "inviteme",
                 table: "planning_import_tasks");
 
-            migrationBuilder.DropTable(
-                name: "wedding_guests",
-                schema: "inviteme");
-
             migrationBuilder.DropIndex(
                 name: "IX_planning_participants_MemberIdentityId",
                 schema: "inviteme",
@@ -243,11 +251,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                 schema: "inviteme",
                 table: "planning_import_tasks");
 
-            migrationBuilder.DropColumn(
-                name: "WeddingGuestId",
-                schema: "inviteme",
-                table: "planning_guests");
-
             migrationBuilder.AlterColumn<Guid>(
                 name: "GuestId",
                 schema: "inviteme",
@@ -274,7 +277,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                 type: "character varying(16)",
                 maxLength: 16,
                 nullable: false,
-                defaultValue: "");
+                defaultValue: "OTHER");
 
             migrationBuilder.AddColumn<string>(
                 name: "Honorific",
@@ -307,7 +310,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                 type: "character varying(150)",
                 maxLength: 150,
                 nullable: false,
-                defaultValue: "");
+                defaultValue: "UNSPECIFIED");
 
             migrationBuilder.AddColumn<string>(
                 name: "Side",
@@ -315,7 +318,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                 table: "planning_guests",
                 type: "text",
                 nullable: false,
-                defaultValue: "");
+                defaultValue: "UNSPECIFIED");
 
             migrationBuilder.CreateIndex(
                 name: "IX_planning_import_tasks_ImportId_GuestId_Kind",
@@ -323,6 +326,19 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                 table: "planning_import_tasks",
                 columns: new[] { "ImportId", "GuestId", "Kind" },
                 unique: true);
+
+            migrationBuilder.Sql("""
+                UPDATE inviteme.planning_guests g SET
+                    "RecipientName"=w."RecipientName", "Honorific"=w."Honorific", "Side"=w."Side",
+                    "Group"=w."Group", "Phone"=w."Phone", "Email"=w."Email", "Note"=w."Note"
+                FROM inviteme.wedding_guests w WHERE w."Id"=g."WeddingGuestId";
+                """);
+            migrationBuilder.DropColumn(
+                name: "WeddingGuestId",
+                schema: "inviteme",
+                table: "planning_guests");
+
+            migrationBuilder.DropTable(name: "wedding_guests", schema: "inviteme");
 
             migrationBuilder.CreateIndex(
                 name: "IX_planning_guests_WeddingId_RecipientName",
