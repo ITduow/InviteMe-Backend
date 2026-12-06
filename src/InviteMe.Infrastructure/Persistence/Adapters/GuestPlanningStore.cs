@@ -36,19 +36,21 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var places = await db.Set<PlanningPlace>().AsNoTracking().Where(x => ids.Contains(x.GuestId)).OrderBy(x => x.Id).ToListAsync(ct);
         var placeIds = places.Select(x => x.Id).ToArray();
         var seats = await db.Set<PlanningSeatAssignment>().AsNoTracking().Where(x => placeIds.Contains(x.PlaceId)).OrderBy(x => x.PlaceId).ToListAsync(ct);
+        var checkIns = (await db.Set<PlanningCheckIn>().AsNoTracking().Where(x => placeIds.Contains(x.PlaceId)).OrderBy(x => x.PlaceId).Select(x => x.PlaceId).ToListAsync(ct)).ToHashSet();
         var people = await db.Set<PlanningParticipant>().AsNoTracking().Where(x => ids.Contains(x.GuestId)).OrderBy(x => x.Id).ToListAsync(ct);
         var rsvps = await db.Set<PlanningRsvp>().AsNoTracking().Where(x => ids.Contains(x.GuestId)).OrderBy(x => x.Id).ToListAsync(ct);
         var jobs = await db.InvitationSendJobs.AsNoTracking().Where(x => x.WeddingId == weddingId && x.PlanningGuestId != null).OrderBy(x => x.Id).ToListAsync(ct);
         return guests.Select(g => {
             var gp = places.Where(x => x.GuestId == g.Id).ToArray(); var pp = people.Where(x => x.GuestId == g.Id).ToArray();
             var sp = seats.Where(x => gp.Any(p => p.Id == x.PlaceId)).ToArray(); var rsvp = rsvps.SingleOrDefault(x => x.GuestId == g.Id);
-            var protectedPlaces = gp.Count(x => x.ParticipantId != null || sp.Any(y => y.PlaceId == x.Id));
+            var cp = gp.Where(x => checkIns.Contains(x.Id)).Select(x => x.Id).ToArray();
+            var protectedPlaces = gp.Count(x => x.ParticipantId != null || sp.Any(y => y.PlaceId == x.Id) || checkIns.Contains(x.Id));
             var gj = jobs.Where(x => x.PlanningGuestId == g.Id).ToArray();
             return new ImportGuestSnapshot(g.Id, null, g.RecipientName, g.Honorific, g.ExpectedPeople,
                 g.Side, g.Group ?? PlanningGroupKind.OTHER, g.Phone, g.Email, g.Note, g.Version, sp.Length > 0,
                 gj.Any(x => x.SentAt != null || x.ProviderAcceptedAt != null || x.Status is "PENDING" or "SENDING"), rsvp != null,
                 Math.Max(rsvp?.ConfirmedPartySize ?? 0, pp.Count(x => x.AttendanceStatus == "ATTENDING")), protectedPlaces,
-                PlanningImportChecks.Hash(new { gp, pp, sp, rsvp, jobs = gj.Select(x => new { x.Id, x.Status, x.SentAt, x.ProviderAcceptedAt }) }));
+                PlanningImportChecks.Hash(new { gp, pp, sp, cp, rsvp, jobs = gj.Select(x => new { x.Id, x.Status, x.SentAt, x.ProviderAcceptedAt }) }));
         }).ToList();
     }
 

@@ -76,12 +76,12 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync(Root(bride.Id) + "/guest-planning/check-ins", new CheckInGuests(null, g.Id, places))).StatusCode);
         output.WriteLine("04: Seat4; partial arrival2; two counters submit remaining2; actual arrivals4, no cross-reception check-in.");
 
-        await Read<RsvpDto>(await guest.PutAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(answer.Version, "DECLINED")));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await guest.PutAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(answer.Version, "DECLINED"))).StatusCode);
         Assert.Equal(4, await Arrivals());
         Assert.Equal(4, await db.Set<PlanningSeatAssignment>().CountAsync(x => places.Contains(x.PlaceId)));
         Assert.Equal(11, await Usage());
-        Assert.Equal(2, await db.Set<PlanningRsvpHistory>().CountAsync(x => x.RsvpId == answer.RsvpId));
-        output.WriteLine("05: Post-arrival cancellation retains actual4, seats4, reserved11, and two immutable RSVP history rows.");
+        Assert.Equal(1, await db.Set<PlanningRsvpHistory>().CountAsync(x => x.RsvpId == answer.RsvpId));
+        output.WriteLine("05: Post-arrival cancellation is rejected (422) and retains actual4, seats4, reserved11, and the original RSVP history row.");
         output.WriteLine("06: Delivery/reminders are covered by separate stubbed worker tests. Completion cannot be simulated: no completion API/state.");
         async Task<int> Usage() => (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces;
         Task<int> Arrivals() => db.Set<PlanningCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id);
@@ -171,16 +171,19 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var g = await Read<PlanningGuestDto>(await Post(owner, root + "/guest-planning/guests", new CreatePlanningGuest("Full-quota family", ExpectedPeople: 2)));
         var token = g.InvitationPath!.Split('/').Last();
         using var guest = factory.CreateHttpsClient();
-        var answer = await Read<RsvpDto>(await guest.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 6)));
-        Assert.Equal(6, answer.PartySize);
-        Assert.True(answer.OverLimit);
+        var rsvpResponse = await guest.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 6));
+        Assert.Equal(HttpStatusCode.Accepted, rsvpResponse.StatusCode);
+        var answer = await Read<RsvpDto>(rsvpResponse);
+        Assert.Equal(2, answer.PartySize);
+        Assert.False(answer.OverLimit);
+        Assert.Equal("EXTRA_PEOPLE", answer.PendingRequest?.Reason);
         Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
         Assert.Equal(2, await db.Set<PlanningGuest>().IgnoreQueryFilters().Where(x => x.Id == g.Id).Select(x => x.ExpectedPeople).SingleAsync());
-        Assert.Equal(6, await db.Set<PlanningPlace>().CountAsync(x => x.GuestId == g.Id));
+        Assert.Equal(2, await db.Set<PlanningPlace>().CountAsync(x => x.GuestId == g.Id));
         var addition = await Post(owner, root + "/guest-planning/walk-ins", new AddWalkIn(g.Id, null, 1));
         Assert.Equal(HttpStatusCode.Forbidden, addition.StatusCode);
         Assert.Equal(0, await db.Set<PlanningCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id));
-        output.WriteLine("Quota limit2/usage2; RSVP ATTENDING6 saved with over-limit warning, reserved usage2 and places6; explicit extra arrival rejected403 with actual0.");
+        output.WriteLine("Quota limit2/usage2; RSVP ATTENDING6 capped at 2 with EXTRA_PEOPLE request, reserved usage2 and places2; explicit extra arrival rejected403 with actual0.");
     });
 
     private static DatabaseApiFactory Factory(string connection) => new(connection, additionalConfiguration: new Dictionary<string, string?>

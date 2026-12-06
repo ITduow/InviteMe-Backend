@@ -40,6 +40,10 @@ public sealed class ReceptionExpansionTests
         var afterKeys = await Keys(db);
         foreach (var (name, definition) in keys)
             if (name.EndsWith(":PK_planning_seating_plans", StringComparison.Ordinal)) Assert.Equal("PRIMARY KEY (\"Id\")", afterKeys[name]);
+            else if (name.EndsWith(":ck_planning_rsvp_requests_reason", StringComparison.Ordinal))
+                Assert.Equal(definition.Replace("'LOCKED'::character varying", "'LOCKED'::character varying, 'EXTRA_PEOPLE'::character varying", StringComparison.Ordinal), afterKeys[name]);
+            else if (name.EndsWith(":ck_planning_rsvps_party_size", StringComparison.Ordinal))
+                Assert.Equal(definition.Replace("(confirmed_party_size >= 0) AND (maybe_party_size = 0)", "(confirmed_party_size >= 0) AND (maybe_party_size >= 0)", StringComparison.Ordinal), afterKeys[name]);
             else Assert.Equal(definition, afterKeys[name]);
         Assert.Equal(0L, await db.Set<WeddingReception>().LongCountAsync()); // No implicit backfill.
         Assert.Null(db.Entry(await db.Set<PlanningGuest>().SingleAsync()).Property<Guid?>("ReceptionId").CurrentValue);

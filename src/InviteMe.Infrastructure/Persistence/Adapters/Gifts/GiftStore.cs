@@ -308,6 +308,16 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
     // ---------- gift book ----------
 
+    public async Task<IReadOnlyList<GiftDeskGuestSearchDto>> SearchDeskGuestsAsync(Guid weddingId, string query, CancellationToken ct)
+    {
+        var normalized = query.ToLowerInvariant();
+        return await db.Set<PlanningGuest>().AsNoTracking()
+            .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && g.RecipientName.ToLower().Contains(normalized))
+            .OrderBy(g => g.RecipientName).ThenBy(g => g.Id).Take(20)
+            .Select(g => new GiftDeskGuestSearchDto(g.Id, g.RecipientName, g.Honorific, g.Side))
+            .ToListAsync(ct);
+    }
+
     public async Task<IReadOnlyList<GiftDto>> GiftsAsync(Guid weddingId, CancellationToken ct)
     {
         await RequireWedding(weddingId, ct);

@@ -3,11 +3,6 @@ using System.Threading.RateLimiting;
 using InviteMe.Application.Common.Models;
 using InviteMe.Application.Features.Gifts;
 using Microsoft.AspNetCore.RateLimiting;
-using InviteMe.Application.Ports.Authorization;
-using InviteMe.Domain.Weddings;
-using InviteMe.Domain.Guests;
-using InviteMe.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
 
 namespace InviteMe.Api.Endpoints;
 
@@ -79,18 +74,8 @@ internal static class GiftEndpoints
             Results.Json(await h.RecordAsync(weddingId, input with { FromDesk = true }, key, ct), statusCode: 201));
         desk.MapPost("/{giftId:guid}/receive", (Guid weddingId, Guid giftId, GiftHostHandler h, CancellationToken ct) =>
             h.ReceiveAsync(weddingId, giftId, ct));
-        desk.MapGet("/guests/search", async (Guid weddingId, string? q, IWeddingPermissionService permissions,
-            InviteMeDbContext db, CancellationToken ct) =>
-        {
-            await permissions.RequireAsync(weddingId, WeddingPermission.GIFT_RECORD, ct);
-            var query = q?.Trim() ?? "";
-            if (query.Length is < 2 or > 150) return Results.Ok(Array.Empty<object>());
-            var matches = await db.Set<PlanningGuest>().AsNoTracking().Where(g => g.WeddingId == weddingId &&
-                g.ArchivedAt == null && g.RecipientName.ToLower().Contains(query.ToLowerInvariant()))
-                .OrderBy(g => g.RecipientName).ThenBy(g => g.Id).Take(20)
-                .Select(g => new { GuestId = g.Id, g.RecipientName, g.Honorific, g.Side }).ToListAsync(ct);
-            return Results.Ok(matches);
-        });
+        desk.MapGet("/guests/search", (Guid weddingId, string? q, GiftHostHandler h, CancellationToken ct) =>
+            h.SearchDeskGuestsAsync(weddingId, q, ct));
 
         // Wedding owner (GIFT_VIEW / GIFT_EDIT, wedding-wide).
         var host = endpoints.MapGroup("/api/weddings/{weddingId:guid}/gifts").RequireAuthorization().WithTags("Gifts (Host)");

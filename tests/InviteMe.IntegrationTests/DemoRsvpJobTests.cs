@@ -1,10 +1,10 @@
 using System.Net;
 using System.Net.Http.Json;
 using InviteMe.Application.Features.Guests.Planning;
+using InviteMe.Application.Features.Rsvps;
 using InviteMe.Application.Features.Weddings.Receptions;
 using InviteMe.Domain.Gifts;
 using InviteMe.Domain.Rsvps;
-using InviteMe.Infrastructure.Rsvps;
 using Microsoft.EntityFrameworkCore;
 
 namespace InviteMe.IntegrationTests;
@@ -60,16 +60,16 @@ public sealed class DemoRsvpJobTests
         Assert.Equal(HttpStatusCode.Accepted, (await owner.PostAsJsonAsync(path, new StartDemoRsvp(0.02))).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(path, new StartDemoRsvp(0.02))).StatusCode);
         var first = await Wait(owner, path);
-        Assert.Equal((20, 1, 20, 0), (first.Total, first.DeclinedTarget, first.Processed, first.Failed));
+        Assert.Equal((20, 1, 20, 0, 12, 12), (first.Total, first.DeclinedTarget, first.Processed, first.Failed, first.GiftTarget, first.GiftSucceeded));
         var responses = await db.Set<PlanningRsvp>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
         Assert.Equal(19, responses.Count(x => x.Status == "ATTENDING"));
         Assert.Single(responses, x => x.Status == "DECLINED");
         var gifts = await db.Set<PlanningGift>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
-        Assert.Equal(20, gifts.Count);
+        Assert.Equal(12, gifts.Count);
         Assert.All(gifts, x => { Assert.Equal(PlanningGift.Cash, x.Method); Assert.Equal(PlanningGift.Paid, x.Status); });
         Assert.Equal(HttpStatusCode.Accepted, (await owner.PostAsJsonAsync(path, new StartDemoRsvp(0.02))).StatusCode);
         Assert.Equal("COMPLETED", (await Wait(owner, path)).Status);
-        Assert.Equal(20, await db.Set<PlanningGift>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wedding.Id));
+        Assert.Equal(12, await db.Set<PlanningGift>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wedding.Id));
     });
 
     private static async Task<DemoRsvpProgress> Wait(HttpClient client, string path)

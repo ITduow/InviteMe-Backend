@@ -99,12 +99,27 @@ public sealed class SeatingDragHubTests
 
     private static WeddingHub Hub(string connection, Guid user, IWeddingPermissionService permissions, ISeatingDragLeaseService leases,
         IPlanningSeatingStore plan, IAccountStore account) => new(permissions, leases, plan, account,
-        new DenyAccess(), new BuilderPresenceRegistry(TimeProvider.System))
+        new HubAccess(user, permissions), new BuilderPresenceRegistry(TimeProvider.System))
         { Context = new Caller(connection, user), Groups = new Groups() };
-    private sealed class DenyAccess : IWeddingAccessReader
+    private sealed class HubAccess(Guid caller, IWeddingPermissionService permissions) : IWeddingAccessReader
     {
-        public Task<WeddingAccess?> FindAsync(Guid weddingId, Guid userId, CancellationToken cancellationToken) =>
-            Task.FromResult<WeddingAccess?>(null);
+        public Task<WeddingAccess?> FindAsync(Guid weddingId, Guid userId, CancellationToken cancellationToken)
+        {
+            if (userId != caller) return Task.FromResult<WeddingAccess?>(null);
+            return Task.FromResult<WeddingAccess?>(permissions switch
+            {
+                Permissions { View: false } => null,
+                Permissions { Edit: false } => new WeddingAccess(Guid.NewGuid(), true,
+                    new HashSet<WeddingPermission> { WeddingPermission.WEDDING_VIEW, WeddingPermission.SEATING_VIEW }),
+                GroupPermissions => new WeddingAccess(Guid.NewGuid(), true, new HashSet<WeddingPermission>(),
+                    GroupPermissions: new Dictionary<WeddingPermission, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>>
+                    {
+                        [WeddingPermission.SEATING_VIEW] = new HashSet<InviteMe.Domain.Guests.PlanningGroupKind> { InviteMe.Domain.Guests.PlanningGroupKind.RELATIVES },
+                        [WeddingPermission.SEATING_EDIT] = new HashSet<InviteMe.Domain.Guests.PlanningGroupKind> { InviteMe.Domain.Guests.PlanningGroupKind.RELATIVES }
+                    }),
+                _ => new WeddingAccess(caller, true, new HashSet<WeddingPermission>())
+            });
+        }
     }
     private sealed class Caller(string connection, Guid user) : HubCallerContext
     {

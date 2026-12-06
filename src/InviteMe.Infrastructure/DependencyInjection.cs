@@ -186,6 +186,7 @@ public static class DependencyInjection
             client.Timeout = TimeSpan.FromSeconds(15));
         services.AddSingleton<InviteMe.Application.Ports.Rsvps.IRsvpReminderFailureClassifier, InviteMe.Infrastructure.Rsvps.RsvpReminderFailureClassifier>();
         services.AddSingleton<InviteMe.Infrastructure.Rsvps.DemoRsvpJob>();
+        services.AddSingleton<InviteMe.Application.Features.Rsvps.IDemoRsvpRunner>(sp => sp.GetRequiredService<InviteMe.Infrastructure.Rsvps.DemoRsvpJob>());
         services.AddHostedService(sp => sp.GetRequiredService<InviteMe.Infrastructure.Rsvps.DemoRsvpJob>());
         services.AddOptions<InviteMe.Infrastructure.Rsvps.RsvpReminderOptions>().BindConfiguration(InviteMe.Infrastructure.Rsvps.RsvpReminderOptions.SectionName);
         if (configuration.GetValue($"{InviteMe.Infrastructure.Rsvps.RsvpReminderOptions.SectionName}:WorkerEnabled", true))

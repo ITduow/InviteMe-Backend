@@ -58,7 +58,12 @@ internal sealed class DatabaseApiFactory(
         builder.ConfigureServices(services =>
         {
             if (!testAsyncConfirmation)
-                services.AddTransient<IStartupFilter, InlineTestConfirmationStartupFilter>();
+            {
+                foreach (var worker in services.Where(x => x.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService) &&
+                    x.ImplementationType == typeof(InviteMe.Infrastructure.Notifications.AccountConfirmationEmailWorker)).ToArray())
+                    services.Remove(worker);
+                services.TryAddEnumerable(ServiceDescriptor.Transient<IStartupFilter, InlineTestConfirmationStartupFilter>());
+            }
             services.RemoveAll<IAccountEmailSender>();
             services.AddScoped<IAccountEmailSender, AutoConfirmTestEmailSender>();
             services.RemoveAll<ICoHostInvitationEmailSender>();

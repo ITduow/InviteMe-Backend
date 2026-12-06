@@ -477,9 +477,9 @@ public sealed class PlanApiTests
         var invited = await Read<PlanningGuestDto>(await AddGuest(owner, w, 1), HttpStatusCode.Created);
         var token = await db.Set<PlanningGuest>().AsNoTracking().Where(x => x.Id == invited.Id).Select(x => x.InvitationToken!).SingleAsync();
 
-        // Guest RSVPs ATTENDING with 3 people (grows places to 3, ExpectedPeople stays 1).
+        // Guest RSVPs ATTENDING with 3 people (queues EXTRA_PEOPLE request at 202 Accepted; ExpectedPeople stays 1).
         using var anonymous = factory.CreateHttpsClient();
-        Assert.Equal(HttpStatusCode.Created, (await anonymous.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 3))).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await anonymous.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 3))).StatusCode);
         Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
 
         async Task<HttpResponseMessage> PostWalkIn(AddWalkIn input)
