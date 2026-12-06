@@ -31,6 +31,14 @@ public sealed class RsvpHandler(IRsvpStore store, IWeddingPermissionService perm
     public async Task<RsvpWriteResult> PublicReplaceAsync(string token, SubmitRsvp input, CancellationToken ct)
     { await ValidateGuestAsync(input, ct); return await Notify(await store.PublicSubmitAsync(token, input, RsvpWriteMode.Replace, ct), ct); }
 
+    public Task<RsvpHubDto> PublicHubGetAsync(string token, CancellationToken ct) => store.PublicHubGetAsync(token, ct);
+
+    public async Task<RsvpWriteResult> PublicHubCreateAsync(string token, Guid planningGuestId, SubmitRsvp input, CancellationToken ct)
+    { await ValidateGuestAsync(input, ct); return await Notify(await store.PublicHubSubmitAsync(token, planningGuestId, input, RsvpWriteMode.Create, ct), ct); }
+
+    public async Task<RsvpWriteResult> PublicHubReplaceAsync(string token, Guid planningGuestId, SubmitRsvp input, CancellationToken ct)
+    { await ValidateGuestAsync(input, ct); return await Notify(await store.PublicHubSubmitAsync(token, planningGuestId, input, RsvpWriteMode.Replace, ct), ct); }
+
     // The guest link is itself the source; only a host may state PHONE/CHAT/IN_PERSON/OTHER.
     private async Task ValidateGuestAsync(SubmitRsvp input, CancellationToken ct)
     {

@@ -1,30 +1,23 @@
 namespace InviteMe.Domain.Guests;
 
-// Schema v2 persistence model; workflow mutations are implemented by application features.
+/// <summary>
+/// Wedding-level guest / household profile (Single Source of Truth for identity and contact info).
+/// Imported once at the wedding level and allocated to one or more receptions via <see cref="PlanningGuest"/>.
+/// </summary>
 public sealed class WeddingGuest
 {
-    public Guid Id { get; private set; }
-    public Guid WeddingId { get; private set; }
-    public Guid? GroupId { get; private set; }
-    public string GuestCode { get; private set; } = "";
-    public string FullName { get; private set; } = "";
-    public string? Phone { get; private set; }
-    public string? Email { get; private set; }
-    public string? Relationship { get; private set; }
-    public string Side { get; private set; } = "MUTUAL";
-    public string RecordStatus { get; private set; } = "ACTIVE";
-    public bool AllowedPlusOne { get; private set; } = false;
-    public int MaxPlusOne { get; private set; } = 0;
-    public int ExpectedCompanionCount { get; private set; } = 0;
-    public string? Notes { get; private set; }
-    public DateTimeOffset CreatedAt { get; private set; }
-    public DateTimeOffset UpdatedAt { get; private set; }
-
-    public static WeddingGuest Create(Guid weddingId, string code, string name, string? email, string? phone,
-        string side, int expectedCompanions, int maxPlusOne) => new()
-    {
-        Id = Guid.NewGuid(), WeddingId = weddingId, GuestCode = code.Trim().ToUpperInvariant(), FullName = name.Trim(),
-        Email = string.IsNullOrWhiteSpace(email) ? null : email.Trim(), Phone = string.IsNullOrWhiteSpace(phone) ? null : phone.Trim(),
-        Side = side, ExpectedCompanionCount = expectedCompanions, AllowedPlusOne = maxPlusOne > 0, MaxPlusOne = maxPlusOne
-    };
+    public Guid Id { get; set; }
+    public Guid WeddingId { get; set; }
+    public string RecipientName { get; set; } = "";
+    public string? Honorific { get; set; }
+    public string Side { get; set; } = "UNSPECIFIED";
+    public PlanningGroupKind Group { get; set; } = PlanningGroupKind.OTHER;
+    public string? Phone { get; set; }
+    public string? Email { get; set; }
+    public string? Note { get; set; }
+    public string? InvitationToken { get; set; }
+    public int Version { get; set; } = 1;
+    public DateTimeOffset? ArchivedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

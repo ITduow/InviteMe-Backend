@@ -33,7 +33,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
             auto = await db.Set<ReceptionRsvpPolicy>().Where(p => p.WeddingId == weddingId && p.ReceptionId == receptionId).Select(p => (bool?)p.AutoRemindersEnabled).SingleOrDefaultAsync(ct) ?? true;
         }
         var guests = await db.Set<PlanningGuest>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
-            .Select(x => new { x.Id, x.RecipientName, x.Email, x.InvitationToken }).ToListAsync(ct);
+            .Select(x => new { x.Id, x.WeddingGuest!.RecipientName, x.WeddingGuest.Email, x.InvitationToken }).ToListAsync(ct);
         var answers = await db.Set<PlanningRsvp>().AsNoTracking().Where(x => x.WeddingId == weddingId).ToDictionaryAsync(x => x.GuestId, x => x.MaybePartySize > 0 ? PlanningRsvp.Maybe : x.Status, ct);
         var locked = (await db.Set<PlanningRsvpLock>().AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         var invited = (await db.InvitationSendJobs.AsNoTracking()
@@ -155,7 +155,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
         var guestIds = claimed.Select(x => x.GuestId).Distinct().ToList();
         var weddingIds = claimed.Select(x => x.WeddingId).Distinct().ToList();
         var guests = await db.Set<PlanningGuest>().AsNoTracking().Where(x => guestIds.Contains(x.Id))
-            .Select(x => new { x.Id, x.RecipientName, x.Email, x.InvitationToken }).ToDictionaryAsync(x => x.Id, ct);
+            .Select(x => new { x.Id, x.WeddingGuest!.RecipientName, x.WeddingGuest.Email, x.InvitationToken }).ToDictionaryAsync(x => x.Id, ct);
         var weddings = await db.Weddings.AsNoTracking().Where(x => weddingIds.Contains(x.Id)).ToDictionaryAsync(x => x.Id, ct);
         var settings = await db.WeddingSettings.AsNoTracking().Where(x => weddingIds.Contains(x.WeddingId))
             .Select(x => new { x.WeddingId, x.RsvpDeadline, x.Timezone }).ToDictionaryAsync(x => x.WeddingId, ct);
@@ -212,7 +212,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
         var query = from r in db.Set<PlanningRsvpReminder>().AsNoTracking()
                     join g in db.Set<PlanningGuest>() on r.GuestId equals g.Id
                     where r.WeddingId == weddingId
-                    select new { Reminder = r, g.RecipientName };
+                    select new { Reminder = r, g.WeddingGuest!.RecipientName };
         if (filter.GuestId is { } guestId) query = query.Where(x => x.Reminder.GuestId == guestId);
         if (filter.Status is { } status) query = query.Where(x => x.Reminder.Status == status);
         if (filter.Kind is { } kind) query = query.Where(x => x.Reminder.Kind == kind);

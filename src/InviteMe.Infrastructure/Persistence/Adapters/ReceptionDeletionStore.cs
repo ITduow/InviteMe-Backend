@@ -52,7 +52,7 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
     {
         var reception = await db.Set<WeddingReception>().AsNoTracking().SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Id == receptionId, ct) ?? throw Missing();
         var guests = await Owned<PlanningGuest>(weddingId, receptionId).AsNoTracking().OrderBy(g => g.Id)
-            .Select(g => new { g.Id, g.Version, g.ExpectedPeople, g.ArchivedAt, g.RecipientName }).ToListAsync(ct);
+            .Select(g => new { g.Id, g.Version, g.ExpectedPeople, g.ArchivedAt, g.WeddingGuest!.RecipientName }).ToListAsync(ct);
         var ids = guests.Select(g => g.Id).ToArray();
         var tables = await Owned<PlanningTable>(weddingId, receptionId).AsNoTracking().OrderBy(t => t.Id).ToListAsync(ct);
         var rsvps = await Owned<PlanningRsvp>(weddingId, receptionId).AsNoTracking().OrderBy(r => r.Id).ToListAsync(ct);

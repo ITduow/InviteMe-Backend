@@ -20,11 +20,12 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
     {
         if (await PublicTokenPersistence.Retired(db, token, ct)) return null;
         var row = await (from g in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
+            join wg in db.Set<WeddingGuest>().AsNoTracking() on g.WeddingGuestId equals wg.Id
             join w in db.Weddings on g.WeddingId equals w.Id
             join owner in db.Users on w.OwnerUserId equals owner.Id
             where g.InvitationToken == token && owner.Status == "ACTIVE" &&
                 (w.Status == "DRAFT" || w.Status == "PUBLISHED") && (weddingId == null || g.WeddingId == weddingId)
-            select new { g.Id, g.WeddingId, g.RecipientName, g.Honorific, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") }).SingleOrDefaultAsync(ct);
+            select new { g.Id, g.WeddingId, wg.RecipientName, wg.Honorific, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") }).SingleOrDefaultAsync(ct);
         if (row is null) return null;
         if ((weddingId.HasValue || db.CurrentReceptionId.HasValue) && db.CurrentReceptionId != row.ReceptionId)
         {

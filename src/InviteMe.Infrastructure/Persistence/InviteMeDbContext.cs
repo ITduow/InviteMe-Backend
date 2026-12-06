@@ -113,6 +113,9 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
                 modifiedProperties.All(x => x is nameof(PlanningGuest.ThankYouIdentityId) or nameof(PlanningGuest.Version))) continue;
 
             var ownership = entry.Property("ReceptionId");
+            if (entry.Entity is PlanningGuest && !CurrentReceptionId.HasValue &&
+                (!receptionContext.WeddingId.HasValue || Equals(entry.Property("WeddingId").CurrentValue, receptionContext.WeddingId.Value)))
+                continue;
             if (entry.State == EntityState.Added && CurrentReceptionId.HasValue)
                 ownership.CurrentValue = CurrentReceptionId;
             if (!Equals(ownership.CurrentValue, CurrentReceptionId) ||

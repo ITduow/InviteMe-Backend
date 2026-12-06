@@ -58,7 +58,7 @@ public sealed class WeddingAccessReader(InviteMeDbContext db) : IWeddingAccessRe
     public Task<InviteMe.Domain.Guests.PlanningGroupKind?> FindGuestGroupIdAsync(Guid weddingId, Guid guestId, CancellationToken cancellationToken) =>
         db.Set<InviteMe.Domain.Guests.PlanningGuest>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.Id == guestId)
-            .Select(x => x.Group).SingleOrDefaultAsync(cancellationToken);
+            .Select(x => (InviteMe.Domain.Guests.PlanningGroupKind?)x.WeddingGuest!.Group).SingleOrDefaultAsync(cancellationToken);
 
     internal IQueryable<WeddingAccessRow> BuildQuery(Guid weddingId, Guid userId)
     {

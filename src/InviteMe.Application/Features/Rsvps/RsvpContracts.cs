@@ -19,7 +19,7 @@ public sealed record SubmitRsvp(int ExpectedVersion, string Decision, int? Party
 public sealed record RsvpPersonName(Guid? ParticipantId, string FullName);
 
 /// <summary>One person in the response. Blank names use the existing name or a companion label. IDs belong to this invitation only.</summary>
-public sealed record RsvpAttendee(Guid? ParticipantId, string? FullName, string Decision);
+public sealed record RsvpAttendee(Guid? ParticipantId, string? FullName, string Decision, Guid? MemberIdentityId = null);
 
 /// <summary>
 /// Where an RSVP answer came from. The guest link always records GUEST_LINK; a host entering an answer on the guest's
@@ -31,7 +31,13 @@ public static class RsvpSource
     public static readonly IReadOnlySet<string> HostEntered = new HashSet<string> { Phone, Chat, InPerson, Other };
 }
 
-public sealed record RsvpParticipantDto(Guid Id, string FullName, string Role, string AttendanceStatus);
+public sealed record RsvpParticipantDto(Guid Id, string FullName, string Role, string AttendanceStatus, Guid? MemberIdentityId = null);
+
+public sealed record RsvpHubCompanionDto(Guid MemberIdentityId, string FullName, string SourceReceptionType);
+public sealed record RsvpHubReceptionDto(Guid PlanningGuestId, Guid ReceptionId, string ReceptionType,
+    string? VenueName, DateTimeOffset? StartsAt, RsvpDto Rsvp);
+public sealed record RsvpHubDto(Guid WeddingGuestId, string WeddingTitle, string RecipientName, string? Honorific,
+    IReadOnlyList<RsvpHubReceptionDto> Receptions, IReadOnlyList<RsvpHubCompanionDto> KnownCompanions);
 
 /// <summary>One reserved place of the invitation. Status: PENDING (no firm answer), USED, UNUSED (answered, left empty or declined).</summary>
 public sealed record RsvpPlaceDto(Guid Id, int Position, string Status, Guid? ParticipantId);

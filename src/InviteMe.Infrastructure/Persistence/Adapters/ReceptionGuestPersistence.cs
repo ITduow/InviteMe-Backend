@@ -31,12 +31,12 @@ internal static class ReceptionGuestPersistence
         var attending = await (from p in db.Set<PlanningParticipant>()
                                join g in db.Set<PlanningGuest>() on p.GuestId equals g.Id
                                where g.WeddingId == weddingId && g.ArchivedAt == null && p.AttendanceStatus == Attending
-                                     && (groups == null || g.Group.HasValue && groups.Contains(g.Group.Value))
+                                     && (groups == null || groups.Contains(g.WeddingGuest!.Group))
                                select p).LongCountAsync(ct);
         var counterVerifiedExtra = await (from c in db.Set<PlanningCheckIn>()
                                           join g in db.Set<PlanningGuest>() on c.GuestId equals g.Id
                                           where c.WeddingId == weddingId && g.WeddingId == weddingId && g.ArchivedAt == null
-                                                && (groups == null || g.Group.HasValue && groups.Contains(g.Group.Value))
+                                                && (groups == null || groups.Contains(g.WeddingGuest!.Group))
                                           join p in db.Set<PlanningParticipant>() on c.ParticipantId equals (Guid?)p.Id into people
                                           from p in people.DefaultIfEmpty()
                                           where p == null || p.AttendanceStatus != Attending

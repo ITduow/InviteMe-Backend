@@ -11,6 +11,8 @@ public interface IRsvpStore
 {
     Task<RsvpDto> PublicGetAsync(string token, CancellationToken ct);
     Task<RsvpWriteResult> PublicSubmitAsync(string token, SubmitRsvp input, RsvpWriteMode mode, CancellationToken ct);
+    Task<RsvpHubDto> PublicHubGetAsync(string token, CancellationToken ct);
+    Task<RsvpWriteResult> PublicHubSubmitAsync(string token, Guid planningGuestId, SubmitRsvp input, RsvpWriteMode mode, CancellationToken ct);
     Task<RsvpDto> GetAsync(Guid weddingId, Guid guestId, CancellationToken ct);
     Task<RsvpWriteResult> SubmitAsync(Guid weddingId, Guid guestId, Guid actor, SubmitRsvp input, CancellationToken ct);
     /// <summary>"Đã xem": the couple accepts the current number of people of an over-threshold invitation (warning off).</summary>

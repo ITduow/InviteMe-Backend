@@ -21,13 +21,13 @@ public sealed partial class GuestPlanningStore
         ? "SĐT đã được dùng cho một lời mời khác trong đám cưới."
         : "Email đã được dùng cho một lời mời khác trong đám cưới.";
 
-    private async Task RequireUniqueContacts(Guid weddingId, string? phone, string? email, Guid? guestId,
+    private async Task RequireUniqueContacts(Guid weddingId, string? phone, string? email, Guid? weddingGuestId,
         CancellationToken ct)
     {
         var keys = ContactKeys(phone, email).ToHashSet();
         if (keys.Count == 0) return;
-        var contacts = await db.Set<PlanningGuest>().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Id != guestId)
+        var contacts = await db.Set<WeddingGuest>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Id != weddingGuestId)
             .Select(x => new { x.Phone, x.Email }).ToListAsync(ct);
         foreach (var contact in contacts.SelectMany(x => ContactKeys(x.Phone, x.Email)))
             if (keys.Contains(contact))
@@ -103,25 +103,27 @@ public sealed partial class GuestPlanningStore
     private async Task SyncPrimaryName(PlanningGuest guest, string oldName, CancellationToken ct)
     {
         var primary = await db.Set<PlanningParticipant>().SingleOrDefaultAsync(x => x.GuestId == guest.Id && x.Role == "PRIMARY", ct);
-        if (primary is not null && primary.FullName == oldName) primary.FullName = guest.RecipientName;
+        if (primary is not null && primary.FullName == oldName) primary.FullName = guest.WeddingGuest!.RecipientName;
     }
 
     private async Task ApplyImportUpdate(Guid weddingId, PlanningImportUpdatePlan plan, Guid actor, CancellationToken ct)
     {
-        var guest = await db.Set<PlanningGuest>().SingleAsync(x => x.WeddingId == weddingId && x.Id == plan.Before.Id && x.ArchivedAt == null, ct);
+        var guest = await db.Set<PlanningGuest>().Include(x => x.WeddingGuest)
+            .SingleAsync(x => x.WeddingId == weddingId && x.Id == plan.Before.Id && x.ArchivedAt == null, ct);
         if (guest.Version != plan.Before.Version) throw Conflict("GUEST_VERSION_CONFLICT");
+        var wg = guest.WeddingGuest!;
         var after = plan.After;
         // Write only fields with an actual semantic difference. Blank values were rejected by Plan.
         foreach (var field in plan.Fields)
             switch (field)
             {
-                case "recipientName": guest.RecipientName = after.RecipientName; break;
-                case "honorific": guest.Honorific = Optional(after.Honorific); break;
-                case "phone": guest.Phone = Optional(after.Phone); break;
-                case "email": guest.Email = Optional(after.Email); break;
-                case "note": guest.Note = Optional(after.Note); break;
-                case "group": guest.Group = after.Group; break;
-                case "side": guest.Side = after.Side; break;
+                case "recipientName": wg.RecipientName = after.RecipientName; break;
+                case "honorific": wg.Honorific = Optional(after.Honorific); break;
+                case "phone": wg.Phone = Optional(after.Phone); break;
+                case "email": wg.Email = Optional(after.Email); break;
+                case "note": wg.Note = Optional(after.Note); break;
+                case "group": wg.Group = after.Group; break;
+                case "side": wg.Side = after.Side; break;
                 case "expectedPeople":
                     var places = await db.Set<PlanningPlace>().Where(x => x.GuestId == guest.Id).OrderBy(x => x.Position).ToListAsync(ct);
                     if (after.ExpectedPeople < plan.Before.ExpectedPeople)
@@ -148,14 +150,17 @@ public sealed partial class GuestPlanningStore
             metadata: JsonSerializer.Serialize(new { previousVersion = plan.Before.Version, version = guest.Version, fields = plan.Fields })));
     }
 
-    private static PlanningImportTaskDto TaskDto(PlanningImportTask task, string name) => new(task.Id, task.GuestId, name,
+    private static PlanningImportTaskDto TaskDto(PlanningImportTask task, string name) => new(task.Id, task.GuestId ?? task.WeddingGuestId ?? Guid.Empty, name,
         task.Kind, task.Reason, task.Kind == "SEATING" ? $"/weddings/{task.WeddingId}/seating" :
             task.Kind == "RSVP" ? $"/weddings/{task.WeddingId}/rsvp" : $"/weddings/{task.WeddingId}/invitations", task.ResolvedAt);
 
     public async Task<IReadOnlyList<PlanningImportTaskDto>> ImportTasksAsync(Guid weddingId, CancellationToken ct)
     {
-        var rows = await (from t in db.Set<PlanningImportTask>().AsNoTracking() join g in db.Set<PlanningGuest>() on t.GuestId equals g.Id
-            where t.WeddingId == weddingId orderby t.CreatedAt descending select new { Task = t, g.RecipientName }).ToListAsync(ct);
+        var rows = await (from t in db.Set<PlanningImportTask>().IgnoreQueryFilters().AsNoTracking()
+            join g in db.Set<PlanningGuest>().IgnoreQueryFilters() on t.GuestId equals g.Id into gs
+            from g in gs.DefaultIfEmpty()
+            join wg in db.Set<WeddingGuest>() on (t.WeddingGuestId ?? (g != null ? g.WeddingGuestId : (Guid?)null)) equals wg.Id
+            where t.WeddingId == weddingId orderby t.CreatedAt descending select new { Task = t, wg.RecipientName }).ToListAsync(ct);
         return rows.Select(x => TaskDto(x.Task, x.RecipientName)).ToArray();
     }
     public async Task ResolveImportTaskAsync(Guid weddingId, Guid taskId, bool resolved, CancellationToken ct)

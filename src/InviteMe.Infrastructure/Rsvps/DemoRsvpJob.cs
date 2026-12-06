@@ -106,7 +106,7 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
                 .SingleOrDefaultAsync(x => x.Id == receptionId && x.WeddingId == weddingId, ct);
             if (reception is null || reception.Status != WeddingReceptionStatus.ACTIVE)
                 throw Problem("DEMO_RECEPTION_INVALID", "An active reception is required.");
-            var guests = await db.Set<PlanningGuest>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
+            var guests = await db.Set<PlanningGuest>().Include(x => x.WeddingGuest).AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
                 .OrderBy(x => x.Id).ToListAsync(ct);
             if (guests.Count == 0 || guests.Any(x => string.IsNullOrWhiteSpace(x.InvitationToken)))
                 throw Problem("DEMO_GUESTS_INVALID", "Import guests with valid invitation tokens first.");
@@ -151,7 +151,7 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
                 manifest.Add(new(guest.Id, guest.InvitationToken!, decision, partySize,
                     decision == PlanningRsvp.Attending && i % 10 == 0 ? "Ăn chay (dữ liệu demo)" : null,
                     giftSlots.Contains(i),
-                    input.GiftAmounts?.GetValueOrDefault(guest.Group ?? PlanningGroupKind.OTHER, input.DefaultGiftAmount) ?? input.DefaultGiftAmount,
+                    input.GiftAmounts?.GetValueOrDefault(guest.WeddingGuest?.Group ?? PlanningGroupKind.OTHER, input.DefaultGiftAmount) ?? input.DefaultGiftAmount,
                     responses.ContainsKey(guest.Id),
                     existingGifts.Contains(guest.Id)));
             }

@@ -47,6 +47,16 @@ public sealed class PlanningRowValidator : AbstractValidator<PlanningRow>
             .WithMessage("Tổng người dự kiến phải là số nguyên từ 1 đến 10.");
         RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE");
         RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value)).WithErrorCode("INVALID_GROUP");
+        When(x => x.ReceptionAllocations is not null, () =>
+        {
+            RuleFor(x => x.ReceptionAllocations!)
+                .Must(list => list.All(a => a is not null && a.ReceptionId != Guid.Empty && a.ExpectedPeople is >= 1 and <= 10))
+                .WithErrorCode("INVALID_RECEPTION_ALLOCATION")
+                .WithMessage("Phân bổ tiệc không hợp lệ (số suất từ 1 đến 10).")
+                .Must(list => list.Select(a => a.ReceptionId).Distinct().Count() == list.Count)
+                .WithErrorCode("DUPLICATE_RECEPTION_ALLOCATION")
+                .WithMessage("Không được phân bổ trùng tiệc trên cùng một dòng.");
+        });
     }
 }
 

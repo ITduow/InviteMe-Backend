@@ -120,15 +120,48 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
     {
         if (await PublicTokenPersistence.Retired(db, token, ct)) return null;
         if (await FindReceptionPublicAsync(token, ct) is { } scoped) return scoped;
+        // Support unified wedding-level WeddingGuest.InvitationToken:
+        var wgRow = await (from wg in db.Set<WeddingGuest>().AsNoTracking()
+            join wedding in db.Weddings on wg.WeddingId equals wedding.Id
+            join owner in db.Users on wedding.OwnerUserId equals owner.Id
+            join settings in db.WeddingSettings on wedding.Id equals settings.WeddingId
+            where wg.InvitationToken == token && wg.ArchivedAt == null && owner.Status == "ACTIVE" &&
+                (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED")
+            select new { wg.Id, wg.WeddingId, wg.RecipientName, wg.Honorific, settings.InvitationDesignStatus, settings.InvitationPublishedSnapshotJson }).SingleOrDefaultAsync(ct);
+        if (wgRow is not null)
+        {
+            string? snapshotJson = wgRow.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED
+                ? wgRow.InvitationPublishedSnapshotJson
+                : null;
+            if (snapshotJson is null)
+            {
+                snapshotJson = await (from pg in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
+                    join r in db.Set<WeddingReception>() on EF.Property<Guid?>(pg, "ReceptionId") equals r.Id
+                    join inv in db.Set<WeddingReceptionInvitation>() on r.Id equals inv.ReceptionId
+                    where pg.WeddingGuestId == wgRow.Id && pg.ArchivedAt == null &&
+                        r.Status == WeddingReceptionStatus.ACTIVE && inv.Status == InvitationPublicationStatus.PUBLISHED
+                    orderby r.Type
+                    select inv.PublishedSnapshotJson).FirstOrDefaultAsync(ct);
+            }
+            if (snapshotJson is not null)
+            {
+                var wgSnapshot = JsonSerializer.Deserialize<JsonElement>(snapshotJson);
+                var wgPresets = wgSnapshot.GetProperty("wording").Deserialize<WordingPreset[]>()!;
+                var wgWording = InvitationWording.Render(wgPresets, new(wgRow.Id, wgRow.RecipientName, wgRow.Honorific));
+                return new(wgSnapshot.GetProperty("document").Clone(), wgWording.Content,
+                    Music: InvitationMusicPersistence.Published(wgSnapshot), RecipientLabel: wgWording.RecipientLabel);
+            }
+        }
         // Keep the legacy NULL-reception token path unchanged.
         var row = await (from guest in db.Set<PlanningGuest>().AsNoTracking()
+            join wg in db.Set<WeddingGuest>().AsNoTracking() on guest.WeddingGuestId equals wg.Id
             join wedding in db.Weddings on guest.WeddingId equals wedding.Id
             join owner in db.Users on wedding.OwnerUserId equals owner.Id
             join settings in db.WeddingSettings on wedding.Id equals settings.WeddingId
             where guest.InvitationToken == token && owner.Status == "ACTIVE" &&
                 (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED") &&
                 settings.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED
-            select new { guest.Id, guest.RecipientName, guest.Honorific, settings.InvitationPublishedSnapshotJson }).SingleOrDefaultAsync(ct);
+            select new { guest.Id, wg.RecipientName, wg.Honorific, settings.InvitationPublishedSnapshotJson }).SingleOrDefaultAsync(ct);
         if (row?.InvitationPublishedSnapshotJson is null) return null;
         var snapshot = JsonSerializer.Deserialize<JsonElement>(row.InvitationPublishedSnapshotJson);
         var presets = snapshot.GetProperty("wording").Deserialize<WordingPreset[]>()!;

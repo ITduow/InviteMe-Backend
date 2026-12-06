@@ -17,7 +17,7 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
 {
     public Task<string?> NameAsync(Guid weddingId, Guid weddingGuestId, CancellationToken ct) =>
         db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == weddingGuestId && x.WeddingId == weddingId)
-            .Select(x => x.RecipientName).SingleOrDefaultAsync(ct);
+            .Select(x => x.WeddingGuest!.RecipientName).SingleOrDefaultAsync(ct);
 
     public async Task<ThankYouGuestPreview?> PreviewAsync(Guid weddingId, Guid weddingGuestId, Guid? receptionId, CancellationToken ct)
     {
@@ -27,7 +27,7 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
             .Where(x => x.Id == weddingGuestId && x.WeddingId == weddingId && x.ArchivedAt == null);
         if (receptionId.HasValue) query = query.Where(x => EF.Property<Guid?>(x, "ReceptionId") == receptionId);
         var guest = await query
-            .Select(x => new { x.RecipientName }).SingleOrDefaultAsync(ct);
+            .Select(x => new { x.WeddingGuest!.RecipientName }).SingleOrDefaultAsync(ct);
         if (guest is null) return null;
         var paid = await db.Set<PlanningGift>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.GuestId == weddingGuestId && x.Status == PlanningGift.Paid)
@@ -43,7 +43,7 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
             .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && guestIds.Contains(x.Id));
         if (receptionId.HasValue) query = query.Where(x => EF.Property<Guid?>(x, "ReceptionId") == receptionId);
         var guests = await query
-            .Select(x => new { x.Id, x.Group, x.Side }).ToListAsync(ct);
+            .Select(x => new { x.Id, Group = (PlanningGroupKind?)x.WeddingGuest!.Group, x.WeddingGuest.Side }).ToListAsync(ct);
         if (guests.Count != guestIds.Count) return null;
         var rsvps = await db.Set<PlanningRsvp>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && guestIds.Contains(x.GuestId))
             .ToDictionaryAsync(x => x.GuestId, x => x.Status, ct);
