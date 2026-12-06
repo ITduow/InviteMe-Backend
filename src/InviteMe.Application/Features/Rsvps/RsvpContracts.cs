@@ -37,7 +37,7 @@ public sealed record RsvpHubCompanionDto(Guid MemberIdentityId, string FullName,
 public sealed record RsvpHubReceptionDto(Guid PlanningGuestId, Guid ReceptionId, string ReceptionType,
     string? VenueName, DateTimeOffset? StartsAt, RsvpDto Rsvp);
 public sealed record RsvpHubDto(Guid WeddingGuestId, string WeddingTitle, string RecipientName, string? Honorific,
-    IReadOnlyList<RsvpHubReceptionDto> Receptions, IReadOnlyList<RsvpHubCompanionDto> KnownCompanions, Guid? LeaderGuestId = null);
+    IReadOnlyList<RsvpHubReceptionDto> Receptions, IReadOnlyList<RsvpHubCompanionDto> KnownCompanions, Guid? LeaderGuestId = null, string? LeaderFullName = null);
 
 /// <summary>One reserved place of the invitation. Status: PENDING (no firm answer), USED, UNUSED (answered, left empty or declined).</summary>
 public sealed record RsvpPlaceDto(Guid Id, int Position, string Status, Guid? ParticipantId);
@@ -58,7 +58,8 @@ public sealed record RsvpRequestDto(Guid Id, Guid GuestId, string RecipientName,
     DateTimeOffset RequestedAt, DateTimeOffset? ResolvedAt);
 
 /// <summary>
-/// Current RSVP of one invitation (planning guest). Status: PENDING (chưa trả lời, RsvpId null, Version 0), ATTENDING, MAYBE, DECLINED.
+/// Current RSVP of one invitation (planning guest). Status: PENDING (no selected answer), ATTENDING, MAYBE, DECLINED.
+/// RsvpId/SubmittedAt distinguish an unsubmitted invitation from an explicitly submitted empty selection.
 /// PartySize = people coming (ATTENDING) or who may come (MAYBE); 0 otherwise. MaxPeople = the invitation's threshold
 /// (allocated invited places). Additional requested people appear in PendingRequest, not in PartySize.
 /// ThankYouMessage = the text the form shows after a saved answer; Message = extra information (over the threshold / locked).
@@ -128,12 +129,12 @@ public sealed class SubmitRsvpValidator : AbstractValidator<SubmitRsvp>
         RuleFor(x => x.PartySize).Must(x => x is null or 0).When(x => x.Attendees is null && x.Decision == PlanningRsvp.Declined)
             .WithMessage("Declined RSVP must not bring people.");
         RuleFor(x => x.Attendees).Must(items => items is null ||
-            (items.Count is >= 1 and <= PlanningRsvpSettings.MaxPartySize
+            (items.Count is >= 0 and <= PlanningRsvpSettings.MaxPartySize
              && items.All(p => p is not null && (p.FullName?.Trim().Length ?? 0) <= 150
                  && p.Decision is PlanningRsvp.Attending or PlanningRsvp.Maybe or PlanningRsvp.Declined)
              && items.Where(p => p.ParticipantId is not null).Select(p => p.ParticipantId).Distinct().Count()
                  == items.Count(p => p.ParticipantId is not null)))
-            .WithMessage("Provide 1–50 people with valid decisions, names up to 150 characters and unique participant IDs.");
+            .WithMessage("Provide 0–50 people with valid decisions, names up to 150 characters and unique participant IDs.");
         RuleFor(x => x.Attendees).Must(items => items is null || items.Where(a => a.MemberIdentityId.HasValue)
             .Select(a => a.MemberIdentityId).Distinct().Count() == items.Count(a => a.MemberIdentityId.HasValue))
             .WithMessage("Each person may appear only once in a reception.");

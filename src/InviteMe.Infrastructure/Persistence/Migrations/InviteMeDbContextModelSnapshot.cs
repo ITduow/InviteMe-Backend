@@ -2641,9 +2641,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_planning_rsvps_accepted_party_size", "accepted_party_size IS NULL OR accepted_party_size >= 0");
 
-                            t.HasCheckConstraint("ck_planning_rsvps_party_size", "(status = 'ATTENDING' AND confirmed_party_size >= 0 AND maybe_party_size >= 0) OR (status = 'MAYBE' AND confirmed_party_size = 0 AND maybe_party_size >= 1) OR (status = 'DECLINED' AND confirmed_party_size = 0 AND maybe_party_size = 0)");
+                            t.HasCheckConstraint("ck_planning_rsvps_party_size", "(status = 'ATTENDING' AND confirmed_party_size >= 0 AND maybe_party_size >= 0) OR (status = 'MAYBE' AND confirmed_party_size = 0 AND maybe_party_size >= 1) OR (status IN ('DECLINED','PENDING') AND confirmed_party_size = 0 AND maybe_party_size = 0)");
 
-                            t.HasCheckConstraint("ck_planning_rsvps_status", "status IN ('ATTENDING','MAYBE','DECLINED')");
+                            t.HasCheckConstraint("ck_planning_rsvps_status", "status IN ('PENDING','ATTENDING','MAYBE','DECLINED')");
                         });
                 });
 

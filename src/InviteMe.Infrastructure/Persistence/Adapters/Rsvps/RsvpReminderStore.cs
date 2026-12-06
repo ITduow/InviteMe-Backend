@@ -238,5 +238,5 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
     private static ApplicationProblemException Missing(string code) => new(ProblemKind.NotFound, code, "Record is unavailable in this wedding.");
 
     // A firm answer stops the reminders; MAYBE (Phân vân) keeps getting them (meeting 26/10).
-    private static bool Firm(string? status) => status is not null && status != PlanningRsvp.Maybe;
+    private static bool Firm(string? status) => status is PlanningRsvp.Attending or PlanningRsvp.Declined;
 }

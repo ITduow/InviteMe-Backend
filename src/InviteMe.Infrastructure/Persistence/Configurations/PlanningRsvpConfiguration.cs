@@ -15,11 +15,11 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<Plannin
     {
         b.ToTable("planning_rsvps", t =>
         {
-            t.HasCheckConstraint("ck_planning_rsvps_status", "status IN ('ATTENDING','MAYBE','DECLINED')");
+            t.HasCheckConstraint("ck_planning_rsvps_status", "status IN ('PENDING','ATTENDING','MAYBE','DECLINED')");
             t.HasCheckConstraint("ck_planning_rsvps_party_size",
                 "(status = 'ATTENDING' AND confirmed_party_size >= 0 AND maybe_party_size >= 0) OR " +
                 "(status = 'MAYBE' AND confirmed_party_size = 0 AND maybe_party_size >= 1) OR " +
-                "(status = 'DECLINED' AND confirmed_party_size = 0 AND maybe_party_size = 0)");
+                "(status IN ('DECLINED','PENDING') AND confirmed_party_size = 0 AND maybe_party_size = 0)");
             t.HasCheckConstraint("ck_planning_rsvps_accepted_party_size", "accepted_party_size IS NULL OR accepted_party_size >= 0");
         });
         b.HasKey(x => x.Id);

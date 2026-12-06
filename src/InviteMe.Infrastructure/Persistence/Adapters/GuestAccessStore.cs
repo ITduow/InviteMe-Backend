@@ -69,7 +69,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
     public async Task<IReadOnlyList<ReceptionSeatDto>> SeatsAsync(Guid guestId, CancellationToken ct)
     {
         var rsvp = await db.Set<PlanningRsvp>().AsNoTracking().SingleOrDefaultAsync(x => x.GuestId == guestId, ct);
-        var answered = rsvp is not null && rsvp.Status != PlanningRsvp.Maybe;
+        var answered = rsvp is not null && rsvp.Status is PlanningRsvp.Attending or PlanningRsvp.Declined;
         var rows = await (from place in db.Set<InvitationSlot>().AsNoTracking()
                           where place.GuestId == guestId
                           join person in db.Set<InvitationSlot>() on place.ParticipantId equals (Guid?)person.Id into people

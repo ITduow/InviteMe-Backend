@@ -119,10 +119,10 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var pgIds = pgs.Select(x => x.Guest.Id).ToArray();
         var recTypeByPg = pgs.ToDictionary(x => x.Guest.Id, x => x.Reception.Type.ToString());
         var known = await db.Set<Guest>().AsNoTracking().Where(g => g.WeddingId == wedding.Id && g.PartyId == wg.Id
-            && g.ArchivedAt == null && g.Id != wg.LeaderGuestId).OrderBy(g => g.FullName).ToListAsync(ct);
-        var knownCompanions = known.Select(g => new RsvpHubCompanionDto(g.Id, g.FullName, "")).ToList();
+            && g.ArchivedAt == null).OrderBy(g => g.FullName).ToListAsync(ct);
+        var knownCompanions = known.Where(g => g.Id != wg.LeaderGuestId).Select(g => new RsvpHubCompanionDto(g.Id, g.FullName, "")).ToList();
 
-        return new RsvpHubDto(wg.Id, wedding.Title, wg.RecipientName, wg.Honorific, receptionDtos, knownCompanions, wg.LeaderGuestId);
+        return new RsvpHubDto(wg.Id, wedding.Title, wg.RecipientName, wg.Honorific, receptionDtos, knownCompanions, wg.LeaderGuestId, known.FirstOrDefault(g => g.Id == wg.LeaderGuestId)?.FullName);
     }
 
     public async Task<RsvpWriteResult> PublicHubSubmitAsync(string token, Guid planningGuestId, SubmitRsvp input,
@@ -170,7 +170,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
         input = Canonical(input);
         var result = await Submit(wedding, guest, null, input, mode, null, ct);
-        if (InviteMe.Application.Features.Notifications.RsvpNotifications.For(result, input.ExpectedVersion, input.Decision, input.PartySize) is { } note)
+        if (InviteMe.Application.Features.Notifications.RsvpNotifications.For(result, input.ExpectedVersion, input.Attendees is { Count: 0 } ? Pending : input.Decision, input.Attendees is { Count: 0 } ? 0 : input.PartySize) is { } note)
         {
             await notifier.RsvpAsync(wedding.Id, guest.Party!.Group, note.Type, note.Data, ct);
             await db.SaveChangesAsync(ct);
@@ -267,7 +267,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         input = Canonical(input);
         var result = await Submit(wedding, guest, null, input, mode, null, ct);
         // Tell the couple (and co-hosts who see this guest) in the same transaction as the answer.
-        if (InviteMe.Application.Features.Notifications.RsvpNotifications.For(result, input.ExpectedVersion, input.Decision, input.PartySize) is { } note)
+        if (InviteMe.Application.Features.Notifications.RsvpNotifications.For(result, input.ExpectedVersion, input.Attendees is { Count: 0 } ? Pending : input.Decision, input.Attendees is { Count: 0 } ? 0 : input.PartySize) is { } note)
         {
             await notifier.RsvpAsync(wedding.Id, guest.Party!.Group, note.Type, note.Data, ct);
             await db.SaveChangesAsync(ct);
@@ -292,6 +292,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         var now = clock.GetUtcNow();
         input = Canonical(input);
+        var status = input.Attendees is { Count: 0 } ? Pending : input.Decision;
+        var allowIdentityEdits = actor is not null && approved is null;
 
         // 1. Create vs replace, and the version the client last read (0 = never answered).
         var rsvp = await db.Set<PlanningRsvp>().SingleOrDefaultAsync(x => x.GuestId == guest.Id, ct);
@@ -353,7 +355,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var before = Before(rsvp, places);
         var priorNames = participants.ToDictionary(p => p.Id, p => p.FullName);
         var plan = input.Attendees is { } attendees
-            ? await PlanDetailedPeople(guest, participants, places, attendees, checkedInPlaceIds, ct)
+            ? await PlanDetailedPeople(guest, participants, places, attendees, checkedInPlaceIds, allowIdentityEdits, ct)
             : await PlanPeople(guest, participants, places, input.Decision, input.Decision == PlanningRsvp.Maybe ? maybe : confirm, checkedInPlaceIds, ct);
         if (plan.Attendees is not null) input = input with { Attendees = plan.Attendees };
         if (checkedInPlaceIds.Count > 0)
@@ -373,8 +375,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
         // 5. Notes (optional; omitted = unchanged). The dietary note lives on the recipient. Never copied into RSVP history.
         var wantedNote = input.Note is null ? rsvp?.Note : Normalize(input.Note);
-        var dietary = await db.Set<PlanningDietaryNote>().SingleOrDefaultAsync(x => x.ParticipantId == plan.Primary.Id, ct);
-        var wantedDietary = input.DietaryNote is null ? dietary?.Note : Normalize(input.DietaryNote);
+        var dietary = plan.Primary is null ? null : await db.Set<PlanningDietaryNote>().SingleOrDefaultAsync(x => x.ParticipantId == plan.Primary.Id, ct);
+        var wantedDietary = plan.Primary is null ? null : input.DietaryNote is null ? dietary?.Note : Normalize(input.DietaryNote);
         // Names identify existing people by ID, never by the spelling of their name.
         var namesChanged = participants.Any(p => !priorNames.TryGetValue(p.Id, out var old) || old != p.FullName);
         if (input.People is { } names)
@@ -392,8 +394,9 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                 if (person is null || (input.Decision == PlanningRsvp.Attending && plan.Targets[person] != Attending))
                     throw Rule("RSVP_INVALID_PARTICIPANT", "Danh sách tên không khớp với số người tham dự. Vui lòng tải lại biểu mẫu.");
                 var fullName = name.FullName.Trim();
-                namesChanged |= person.FullName != fullName;
-                await Identify(guest, person, fullName, ct);
+                var oldName = person.FullName;
+                await Identify(guest, person, fullName, allowIdentityEdits, ct);
+                namesChanged |= oldName != person.FullName;
             }
         }
         var responseJson = input.Attendees is null ? null : JsonSerializer.Serialize(input with { ExpectedVersion = 0, Source = null }, SnapshotJson);
@@ -401,7 +404,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var notesChanged = responseChanged || namesChanged || wantedNote != rsvp?.Note || wantedDietary != dietary?.Note;
 
         var bindingChanged = before.Snapshot != (rsvp is null ? null : Snapshot(rsvp.Status, rsvp.ConfirmedPartySize, places));
-        var attendanceUnchanged = !bindingChanged && !allocationChanged && rsvp is not null && rsvp.Status == input.Decision
+        var attendanceUnchanged = !bindingChanged && !allocationChanged && rsvp is not null && rsvp.Status == status
             && rsvp.ConfirmedPartySize == confirm && rsvp.MaybePartySize == maybe && participants.All(p => p.AttendanceStatus == plan.Targets[p])
             && (!hostAccepts || rsvp.AcceptedPartySize == confirm);
         if (attendanceUnchanged && !notesChanged)
@@ -417,7 +420,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (wantedDietary != dietary?.Note)
         {
             if (wantedDietary is null) db.Remove(dietary!);
-            else if (dietary is null) db.Add(PlanningDietaryNote.Create(plan.Primary.Id, wantedDietary));
+            else if (dietary is null) db.Add(PlanningDietaryNote.Create(plan.Primary!.Id, wantedDietary));
             else dietary.Rewrite(wantedDietary);
         }
         if (attendanceUnchanged)
@@ -433,9 +436,9 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
         // Slots already carry both registration and allocation; no participant-to-place linking step.
         var addedPlaces = places.Where(p => db.Entry(p).State == EntityState.Added).ToList();
-        var newPlaceStatus = PlaceStatuses(places, participants, input.Decision, p => plan.Targets[p]);
+        var newPlaceStatus = PlaceStatuses(places, participants, status, p => plan.Targets[p]);
         var seatsFlagged = await FlagStoppedSeats(wedding.Id, actor, places, oldPlaceStatus, newPlaceStatus, ct);
-        foreach (var p in participants) p.AttendanceStatus = plan.Targets[p];
+        foreach (var p in places) p.AttendanceStatus = plan.Targets[p];
         var grew = await FlagUnseatedGrowth(wedding.Id, guest.Id, addedPlaces, actor, ct);
 
         // 7. RSVP + immutable history. Only the couple accepting the number again writes an audit row without a history row.
@@ -443,10 +446,10 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var wasOver = rsvp?.OverThreshold(threshold) ?? false;
         var created = rsvp is null;
         if (rsvp is null) { rsvp = PlanningRsvp.Create(wedding.Id, guest.Id, now); db.Add(rsvp); }
-        var confirmedChanged = created || before.Status != input.Decision || before.Size != confirm || rsvp.MaybePartySize != maybe
+        var confirmedChanged = created || before.Status != status || before.Size != confirm || rsvp.MaybePartySize != maybe
             || !oldConfirmed.SetEquals(participants.Where(p => plan.Targets[p] == Attending).Select(p => p.Id))
-            || before.Snapshot != Snapshot(input.Decision, confirm, participants);
-        rsvp.Submit(input.Decision, confirm, maybe, now); rsvp.SetNote(wantedNote, now); rsvp.SetResponse(responseJson);
+            || before.Snapshot != Snapshot(status, confirm, places);
+        rsvp.Submit(status, confirm, maybe, now); rsvp.SetNote(wantedNote, now); rsvp.SetResponse(responseJson);
         if (hostAccepts) rsvp.Accept(now);
         var historyReason = approved is not null ? "RSVP_CHANGE_APPROVED" : created ? "RSVP_SUBMITTED" : "RSVP_UPDATED";
         if (confirmedChanged || before.Snapshot != Snapshot(rsvp.Status, rsvp.ConfirmedPartySize, places)) AddHistory(rsvp, before, places, actor, guest.Id, historyReason, now);
@@ -469,7 +472,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         _ => (0, 0)
     };
 
-    private sealed record PeoplePlan(InvitationSlot Primary, Dictionary<InvitationSlot, string> Targets,
+    private sealed record PeoplePlan(InvitationSlot? Primary, Dictionary<InvitationSlot, string> Targets,
         IReadOnlyList<RsvpAttendee>? Attendees = null);
 
     private static bool SameResponse(string? left, string? right)
@@ -489,10 +492,11 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             PartySize = yes > 0 ? yes : maybe > 0 ? maybe : null };
     }
 
-    private async Task Identify(ReceptionInvitation invitation, InvitationSlot slot, string fullName, CancellationToken ct)
+    private async Task Identify(ReceptionInvitation invitation, InvitationSlot slot, string fullName, bool allowIdentityEdits, CancellationToken ct)
     {
         if (slot.PersonGuestId is { } id)
         {
+            if (!allowIdentityEdits) return;
             slot.PersonGuest ??= await db.Set<Guest>().SingleAsync(g => g.Id == id && g.WeddingId == invitation.WeddingId
                 && g.PartyId == invitation.WeddingGuestId && g.ArchivedAt == null, ct);
             slot.PersonGuest.FullName = fullName;
@@ -508,7 +512,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     }
 
     private async Task<PeoplePlan> PlanDetailedPeople(ReceptionInvitation guest, List<InvitationSlot> participants,
-        List<InvitationSlot> places, IReadOnlyList<RsvpAttendee> attendees, HashSet<Guid> checkedInPlaceIds, CancellationToken ct)
+        List<InvitationSlot> places, IReadOnlyList<RsvpAttendee> attendees, HashSet<Guid> checkedInPlaceIds, bool allowIdentityEdits, CancellationToken ct)
     {
         var targets = new Dictionary<InvitationSlot, string>();
         var response = new List<RsvpAttendee>();
@@ -541,14 +545,14 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                     if (note is not null) db.Remove(note);
                 }
                 slot.PersonGuestId = person.Id; slot.PersonGuest = person;
-                if (!string.IsNullOrWhiteSpace(entry.FullName) && person.FullName != entry.FullName.Trim())
+                if (allowIdentityEdits && !string.IsNullOrWhiteSpace(entry.FullName) && person.FullName != entry.FullName.Trim())
                 { person.FullName = entry.FullName.Trim(); person.Version++; }
             }
-            else if (!string.IsNullOrWhiteSpace(entry.FullName)) await Identify(guest, slot, entry.FullName.Trim(), ct);
+            else if (!string.IsNullOrWhiteSpace(entry.FullName)) await Identify(guest, slot, entry.FullName.Trim(), allowIdentityEdits, ct);
             slot.Register(slot.PersonGuestId == guest.Party?.LeaderGuestId ? Primary : Companion);
             if (!participants.Contains(slot)) participants.Add(slot);
             targets[slot] = entry.Decision;
-            response.Add(entry with { ParticipantId = slot.Id, MemberIdentityId = slot.PersonGuestId });
+            response.Add(entry with { ParticipantId = slot.Id, MemberIdentityId = slot.PersonGuestId, FullName = slot.PersonGuest?.FullName });
         }
         foreach (var slot in places.Where(p => !claimed.Contains(p.Id)))
         {
@@ -560,7 +564,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             targets[slot] = Pending;
         }
         var primary = places.FirstOrDefault(p => claimed.Contains(p.Id) && p.PersonGuestId == guest.Party?.LeaderGuestId)
-            ?? places.OrderBy(p => p.Position).First(p => claimed.Contains(p.Id));
+            ?? places.OrderBy(p => p.Position).FirstOrDefault(p => claimed.Contains(p.Id));
         return new(primary, targets, response);
     }
 
@@ -591,7 +595,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         places.ToDictionary(x => x.Id, x =>
         {
             var person = people.FirstOrDefault(p => p.Id == x.ParticipantId);
-            return RsvpPlaceStatus.Of(answer is not null && answer != PlanningRsvp.Maybe && (person is null || attendance(person) != Pending && attendance(person) != PlanningRsvp.Maybe),
+            return RsvpPlaceStatus.Of(answer is not null && answer != PlanningRsvp.Maybe && answer != Pending && (person is null || attendance(person) != Pending && attendance(person) != PlanningRsvp.Maybe),
                 person is not null && attendance(person) == Attending,
                 person is not null && attendance(person) == Declined);
         });
@@ -794,10 +798,10 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var status = rsvp?.Status ?? Pending;
         var threshold = await Threshold(guest, ct);
         var over = rsvp?.OverThreshold(threshold) ?? false;
-        var answered = rsvp is not null && status != PlanningRsvp.Maybe;
+        var answered = rsvp is not null && status is Attending or Declined;
         return new(guest.Id, guest.Party!.RecipientName, rsvp?.Version ?? 0, rsvp?.Id, status,
             status == PlanningRsvp.Maybe ? rsvp!.MaybePartySize : rsvp?.ConfirmedPartySize ?? 0, threshold, over,
-            rsvp is null ? null : RsvpMessages.ThankYou(status, deadline),
+            rsvp is null ? null : status == Pending && rsvp.ResponsePayload is not null ? "Đã ghi nhận phản hồi. Bạn chưa chọn thành viên nào cho tiệc này." : RsvpMessages.ThankYou(status, deadline),
             pending?.Reason == PlanningRsvpRequest.ExtraPeopleReason
                 ? $"Đã xác nhận {rsvp?.ConfirmedPartySize ?? 0} người. Phản hồi bổ sung đang chờ chủ tiệc xử lý."
                 : pending is not null ? RsvpMessages.Locked : over ? RsvpMessages.OverLimit(threshold) : null, rsvp?.Note, dietary,

@@ -89,7 +89,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var settings = await ReceptionPolicyPersistence.Read(db, weddingId, ct);
         var policy = settings.RsvpCheckInPolicy;
         var rsvp = await db.Set<PlanningRsvp>().AsNoTracking().SingleOrDefaultAsync(x => x.GuestId == guestId, ct);
-        var answered = rsvp is not null && rsvp.Status != PlanningRsvp.Maybe;
+        var answered = rsvp is not null && rsvp.Status is PlanningRsvp.Attending or PlanningRsvp.Declined;
         var requestedIds = placeIds.Distinct().ToArray();
         var currentPlaces = await (from place in db.Set<InvitationSlot>()
                                    where place.GuestId == guestId && requestedIds.Contains(place.Id)
@@ -220,7 +220,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                               Assigned = db.Set<PlanningSeatAssignment>().Any(a => a.PlaceId == place.Id)
                           }).ToListAsync(ct);
         return rows.Select(x => new CheckInPlaceStats(x.Side,
-            RsvpPlaceStatus.Of(x.RsvpStatus is not null && x.RsvpStatus != PlanningRsvp.Maybe && !x.Undecided, x.Attending, x.Declined), x.CheckIn is not null,
+            RsvpPlaceStatus.Of(x.RsvpStatus is PlanningRsvp.Attending or PlanningRsvp.Declined && !x.Undecided, x.Attending, x.Declined), x.CheckIn is not null,
             x.CheckIn?.Kind == PlanningCheckInKind.WalkIn, x.CheckIn?.Kind, x.CheckIn?.CheckInMethod,
             x.CheckIn?.OriginalRsvpStatus, x.Assigned,
             x.CheckIn?.ExceptionReason is not null)).ToList();
@@ -426,7 +426,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             originalRsvpStatus = rsvp?.Status ?? "NOT_RESPONDED";
             if (rsvp?.Status == PlanningRsvp.Declined)
                 throw Rule("RSVP_DECLINED", "This guest declined the invitation. Companions cannot be added to bypass that response.");
-            var pending = rsvp is null || rsvp.Status == PlanningRsvp.Maybe;
+            var pending = rsvp is null || rsvp.Status is PlanningRsvp.Maybe or "PENDING";
             if (pending && (settings?.RsvpCheckInPolicy ?? PlanningRsvpSettings.CheckInRequired) == PlanningRsvpSettings.CheckInRequired)
                 throw Rule("RSVP_CONFIRMATION_REQUIRED", "This wedding requires an RSVP response before adding companions.");
             if (pending) checkInMethod = PlanningCheckInMethod.CounterVerified;

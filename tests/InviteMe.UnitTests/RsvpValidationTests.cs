@@ -52,7 +52,7 @@ public sealed class RsvpValidationTests
         var people = new RsvpAttendee[] { new(A, null, "ATTENDING"), new(null, "", "MAYBE"), new(B, "Bình", "DECLINED") };
         Assert.True(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: people)));
         Assert.True(Valid(new SubmitRsvp(0, "DECLINED", Attendees: people))); // summary is derived by persistence
-        Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: [])));
+        Assert.True(Valid(new SubmitRsvp(0, "DECLINED", Attendees: []))); // empty selection is not a refusal
         Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: [people[0], people[0]])));
         Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: [people[0] with { Decision = "WAITLISTED" }])));
         Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: [people[0] with { FullName = new string('a', 151) }])));
@@ -149,7 +149,9 @@ public sealed class RsvpValidationTests
         Assert.Equal((1, 1), (rsvp.ConfirmedPartySize, rsvp.MaybePartySize));
         Assert.Throws<ArgumentException>(() => rsvp.Submit("ATTENDING", 1, -1, DateTimeOffset.UtcNow));
         Assert.Throws<ArgumentException>(() => rsvp.Submit("DECLINED", 1, 0, DateTimeOffset.UtcNow));
-        Assert.Throws<ArgumentException>(() => rsvp.Submit("PENDING", 0, 0, DateTimeOffset.UtcNow));
+        rsvp.Submit("PENDING", 0, 0, DateTimeOffset.UtcNow);
+        Assert.Equal(("PENDING", 0, 0), (rsvp.Status, rsvp.ConfirmedPartySize, rsvp.MaybePartySize));
+        Assert.Throws<ArgumentException>(() => rsvp.Submit("PENDING", 1, 0, DateTimeOffset.UtcNow));
     }
 
     private static RsvpDashboardGuest G(string name, string side, string? status, int maybe = 0, bool request = false, bool over = false,

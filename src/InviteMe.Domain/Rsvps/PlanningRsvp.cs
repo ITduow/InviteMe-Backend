@@ -35,7 +35,7 @@ public sealed class PlanningRsvp
         {
             Attending => confirmed >= 0 && maybe >= 0,
             Maybe => confirmed == 0 && maybe >= 1,
-            Declined => confirmed == 0 && maybe == 0,
+            Declined or "PENDING" => confirmed == 0 && maybe == 0,
             _ => false
         };
         if (!valid) throw new ArgumentException("Invalid RSVP state/headcount.");

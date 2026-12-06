@@ -65,7 +65,7 @@ public static class RsvpGuestStatus
 
     public static string Of(RsvpDashboardGuest g) => g.RsvpStatus switch
     {
-        null => NotResponded, "MAYBE" => Maybe, "DECLINED" => Declined, _ => Attending
+        null or "PENDING" => NotResponded, "MAYBE" => Maybe, "DECLINED" => Declined, _ => Attending
     };
 
     public static bool WaitsForCouple(RsvpDashboardGuest g) => g.OverLimit || g.PendingRequest;
@@ -170,7 +170,7 @@ public static class RsvpDashboardMath
             guests.Count(g => g.Locked),
             new(dietary.Count, guests.Count(g => g.Note is not null), topNotes),
             guests.GroupBy(g => g.Side).OrderBy(x => x.Key, StringComparer.Ordinal)
-                .Select(x => new RsvpSideStats(x.Key, x.Count(), x.Count(g => g.RsvpStatus is not null),
+                .Select(x => new RsvpSideStats(x.Key, x.Count(), x.Count(g => g.RsvpStatus is not null and not "PENDING"),
                     x.Sum(g => g.People.Count(p => p.AttendanceStatus == "ATTENDING")))).ToList());
     }
 
