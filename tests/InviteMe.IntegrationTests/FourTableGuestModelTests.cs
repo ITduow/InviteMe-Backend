@@ -103,11 +103,11 @@ public sealed class FourTableGuestModelTests
         await db.SaveChangesAsync();
         var mai = await Read<RsvpMemberDto>(await guest.PostAsJsonAsync(path + "/members", new CreateRsvpMember(Guid.NewGuid(), "Mai")));
         var people = confirmed.Participants.Select(p => new RsvpAttendee(p.Id, null, "ATTENDING",
-            p.Id == slots[1].Id ? mai.Id : p.MemberIdentityId)).ToArray();
+            p.Id == slots[1].Id ? mai.Id : p.GuestId)).ToArray();
         var identified = await Read<RsvpDto>(await guest.PutAsJsonAsync(path, new SubmitRsvp(confirmed.Version, "ATTENDING", 4, Attendees: people)));
-        Assert.Equal(mai.Id, identified.Participants.Single(p => p.Id == slots[1].Id).MemberIdentityId);
+        Assert.Equal(mai.Id, identified.Participants.Single(p => p.Id == slots[1].Id).GuestId);
         var nhi = await Read<RsvpMemberDto>(await guest.PostAsJsonAsync(path + "/members", new CreateRsvpMember(Guid.NewGuid(), "Nhi")));
-        people = people.Select(p => p.ParticipantId == slots[1].Id ? p with { MemberIdentityId = nhi.Id } : p).ToArray();
+        people = people.Select(p => p.ParticipantId == slots[1].Id ? p with { GuestId = nhi.Id } : p).ToArray();
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await guest.PutAsJsonAsync(path,
             new SubmitRsvp(identified.Version, "ATTENDING", 4, Attendees: people))).StatusCode);
         Assert.Equal(4, await db.Set<SeatAssignment>().CountAsync(a => a.TableId == table.Id));
@@ -183,9 +183,9 @@ public sealed class FourTableGuestModelTests
             [new(null, "An", isGroom ? "DECLINED" : "ATTENDING", hub.LeaderGuestId),
              new(null, "Nhi", isGroom ? "ATTENDING" : "MAYBE", nhi.Id),
              new(null, isGroom ? "Linh" : "Mai", "ATTENDING", isGroom ? linh.Id : mai.Id)]);
-            var response = await Read<RsvpDto>(await guest.PostAsJsonAsync(tokenPath + $"/receptions/{reception.PlanningGuestId}", reply));
+            var response = await Read<RsvpDto>(await guest.PostAsJsonAsync(tokenPath + $"/receptions/{reception.ReceptionInvitationId}", reply));
             Assert.Equal(3, response.Places.Count);
-            Assert.Equal(isGroom ? "ATTENDING" : "MAYBE", response.Participants.Single(p => p.MemberIdentityId == nhi.Id).AttendanceStatus);
+            Assert.Equal(isGroom ? "ATTENDING" : "MAYBE", response.Participants.Single(p => p.GuestId == nhi.Id).AttendanceStatus);
         }
         Assert.Equal(4, await db.Set<Guest>().CountAsync(g => g.PartyId == party.Id));
         Assert.Equal(2, await db.Set<InvitationSlot>().CountAsync(s => s.GuestId == nhi.Id));
@@ -200,12 +200,12 @@ public sealed class FourTableGuestModelTests
         var groomReply = refreshedHub.Receptions.Single(r => r.ReceptionId == groom.Id).Rsvp;
         var replaced = await Read<RsvpDto>(await guest.PutAsJsonAsync(tokenPath + $"/receptions/{groomReply.GuestId}",
             new SubmitRsvp(groomReply.Version, "ATTENDING", 2, Attendees:
-            [new(groomReply.Participants.Single(p => p.MemberIdentityId == hub.LeaderGuestId).Id, "An", "DECLINED", hub.LeaderGuestId),
-             new(groomReply.Participants.Single(p => p.MemberIdentityId == nhi.Id).Id, "Nhi", "ATTENDING", nhi.Id),
+            [new(groomReply.Participants.Single(p => p.GuestId == hub.LeaderGuestId).Id, "An", "DECLINED", hub.LeaderGuestId),
+             new(groomReply.Participants.Single(p => p.GuestId == nhi.Id).Id, "Nhi", "ATTENDING", nhi.Id),
              new(occupied.Id, "Mai", "ATTENDING", mai.Id)])));
-        Assert.Equal(occupied.Id, replaced.Participants.Single(p => p.MemberIdentityId == mai.Id).Id);
+        Assert.Equal(occupied.Id, replaced.Participants.Single(p => p.GuestId == mai.Id).Id);
         Assert.Equal(table.Id, (await db.Set<SeatAssignment>().AsNoTracking().SingleAsync(a => a.PlaceId == occupied.Id)).TableId);
-        Assert.DoesNotContain(replaced.Participants, p => p.MemberIdentityId == linh.Id);
+        Assert.DoesNotContain(replaced.Participants, p => p.GuestId == linh.Id);
         Assert.True(await db.Set<Guest>().AnyAsync(g => g.Id == linh.Id));
         var history = await db.Set<PlanningRsvpHistory>().Select(h => h.NewSnapshot).ToListAsync();
         Assert.Contains(history, snapshot => snapshot != null && snapshot.Contains(mai.Id.ToString()));

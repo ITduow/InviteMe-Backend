@@ -240,7 +240,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             return new(prior.Id, true);
         }
 
-        var targets = new List<(Guid? PlanningGuestId, Guid? PartyId, Guid TargetId, string RecipientName, string? Email, string? Phone, string? InvitationToken)>();
+        var targets = new List<(Guid? ReceptionInvitationId, Guid? PartyId, Guid TargetId, string RecipientName, string? Email, string? Phone, string? InvitationToken)>();
         var guestsQuery = db.Set<ReceptionInvitation>().Include(x => x.Party).AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null);
         if (input.Group is { } group)
         {
@@ -341,7 +341,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                 db.InvitationSendJobs.Add(new InvitationSendJob
                 {
                     Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId,
-                    ReceptionInvitationId = guest.PlanningGuestId, PartyId = guest.PartyId,
+                    ReceptionInvitationId = guest.ReceptionInvitationId, PartyId = guest.PartyId,
                     Channel = channel, Recipient = channel == "EMAIL" ? guest.Email!.Trim() : NormalizeSmsPhone(guest.Phone),
                     Subject = InvitationMessageTemplate.PersonalizeSubject(subject, guest.RecipientName, weddingContext.CoupleNames),
                     Content = rendered, RsvpLink = rsvp, QrLink = channel == "EMAIL" ? qr : "",

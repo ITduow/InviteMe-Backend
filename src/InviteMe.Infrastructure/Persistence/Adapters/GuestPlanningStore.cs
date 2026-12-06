@@ -710,29 +710,29 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         }
 
         static bool IsIncompleteRsvp(WeddingGuestReceptionStatusDto r) =>
-            r.PlanningGuestId != null && r.Phase is "OPEN" or "LOCKED" or "EXPIRED" && r.RsvpStatus is null or "PENDING";
+            r.ReceptionInvitationId != null && r.Phase is "OPEN" or "LOCKED" or "EXPIRED" && r.RsvpStatus is null or "PENDING";
 
         var allRows = wgs.Select(BuildRow).ToList();
         IEnumerable<WeddingGuestRowDto> scopedQuery = allRows;
         if (receptionId is { } rid)
-            scopedQuery = scopedQuery.Where(x => x.Receptions.Any(r => r.ReceptionId == rid && r.PlanningGuestId != null));
+            scopedQuery = scopedQuery.Where(x => x.Receptions.Any(r => r.ReceptionId == rid && r.ReceptionInvitationId != null));
 
         var scopedRows = scopedQuery.ToList();
         var scopedReceptions = scopedRows.SelectMany(r => r.Receptions)
             .Where(r => receptionId == null || r.ReceptionId == receptionId).ToList();
-        var scopedPgIds = scopedReceptions.Where(r => r.PlanningGuestId.HasValue)
-            .Select(r => r.PlanningGuestId!.Value).ToHashSet();
+        var scopedPgIds = scopedReceptions.Where(r => r.ReceptionInvitationId.HasValue)
+            .Select(r => r.ReceptionInvitationId!.Value).ToHashSet();
         var scopedSlots = places.Where(pl => scopedPgIds.Contains(pl.InvitationId)).ToList();
         var totalSlots = scopedReceptions.Sum(r => r.ExpectedPeople);
         var confirmedSlots = scopedSlots.Count(s => s.AttendanceStatus == "ATTENDING");
         var maybeSlots = scopedSlots.Count(s => s.AttendanceStatus == "MAYBE");
         var declinedSlots = scopedSlots.Count(s => s.AttendanceStatus == "DECLINED");
-        var pendingReceptions = scopedReceptions.Count(r => r.PlanningGuestId != null && r.RsvpStatus is null or "PENDING");
+        var pendingReceptions = scopedReceptions.Count(r => r.ReceptionInvitationId != null && r.RsvpStatus is null or "PENDING");
         var incompleteParties = scopedRows.Count(row => row.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && IsIncompleteRsvp(r)));
         var incompleteSlots = scopedReceptions.Where(IsIncompleteRsvp).Sum(r => r.ExpectedPeople);
         var uniqueAttending = scopedSlots.Where(s => s.AttendanceStatus == "ATTENDING" && s.GuestId.HasValue)
             .Select(s => s.GuestId!.Value).Distinct().Count();
-        var summary = new WeddingGuestListSummaryDto(scopedRows.Count, scopedReceptions.Count(r => r.PlanningGuestId != null),
+        var summary = new WeddingGuestListSummaryDto(scopedRows.Count, scopedReceptions.Count(r => r.ReceptionInvitationId != null),
             totalSlots, confirmedSlots, confirmedSlots, maybeSlots, declinedSlots, pendingReceptions,
             scopedRows.Sum(r => r.Members.Count), incompleteParties, incompleteSlots, uniqueAttending);
 
@@ -741,9 +741,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         {
             filtered = status switch
             {
-                "UNALLOCATED" => filtered.Where(x => x.Receptions.All(r => r.PlanningGuestId == null)),
+                "UNALLOCATED" => filtered.Where(x => x.Receptions.All(r => r.ReceptionInvitationId == null)),
                 "INCOMPLETE_RSVP" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && IsIncompleteRsvp(r))),
-                "PENDING" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.PlanningGuestId != null && r.RsvpStatus is null or "PENDING")),
+                "PENDING" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && r.RsvpStatus is null or "PENDING")),
                 "ATTENDING" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ConfirmedPartySize > 0)),
                 "MAYBE" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.MaybePartySize > 0)),
                 "DECLINED" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.DeclinedPartySize > 0)),

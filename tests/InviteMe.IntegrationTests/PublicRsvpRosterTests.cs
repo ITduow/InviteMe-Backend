@@ -43,7 +43,7 @@ public sealed class PublicRsvpRosterTests
         Assert.Equal(2, hub.KnownCompanions.Count);
         Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(x => x.PartyId == party.Id));
         var groomPath = path + $"/receptions/{created.Id}";
-        var brideInvitation = hub.Receptions.Single(x => x.ReceptionId == bride.Id).PlanningGuestId;
+        var brideInvitation = hub.Receptions.Single(x => x.ReceptionId == bride.Id).ReceptionInvitationId;
         var initialEmpty = await Read<RsvpDto>(await guest.PostAsJsonAsync(path + $"/receptions/{brideInvitation}",
             new SubmitRsvp(0, "DECLINED", Attendees: [])));
         Assert.Equal("PENDING", initialEmpty.Status);
@@ -55,10 +55,10 @@ public sealed class PublicRsvpRosterTests
             [new(null, "Changed leader", "ATTENDING", party.LeaderGuestId),
              new(null, "Changed Nhi", "DECLINED", people[0].Id), new(null, null, "MAYBE", people[1].Id)])));
         Assert.Equal((1, 1), (first.PartySize, first.MaybePartySize));
-        Assert.Equal("An", first.Participants.Single(x => x.MemberIdentityId == party.LeaderGuestId).FullName);
-        Assert.All(first.Participants.Where(x => x.MemberIdentityId != party.LeaderGuestId), x => Assert.Equal("Nhi", x.FullName));
+        Assert.Equal("An", first.Participants.Single(x => x.GuestId == party.LeaderGuestId).FullName);
+        Assert.All(first.Participants.Where(x => x.GuestId != party.LeaderGuestId), x => Assert.Equal("Nhi", x.FullName));
         Assert.DoesNotContain(first.Response!.Attendees!, x => x.FullName?.StartsWith("Changed") == true);
-        var seatedSlot = first.Participants.Single(x => x.MemberIdentityId == people[0].Id).Id;
+        var seatedSlot = first.Participants.Single(x => x.GuestId == people[0].Id).Id;
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Roster table", Capacity = 3 };
         db.Add(table); db.Entry(table).Property("ReceptionId").CurrentValue = groom.Id;
         db.Add(new SeatAssignment { PlaceId = seatedSlot, TableId = table.Id, SeatNumber = 1 });
@@ -75,9 +75,9 @@ public sealed class PublicRsvpRosterTests
         Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(x => x.PartyId == party.Id));
         Assert.True(await db.Set<SeatAssignment>().AnyAsync(x => x.PlaceId == seatedSlot && x.TableId == table.Id));
         var afterEmptyHub = await Read<RsvpHubDto>(await guest.GetAsync(path + "/hub"));
-        var unchanged = afterEmptyHub.Receptions.Single(x => x.PlanningGuestId == brideReply.GuestId).Rsvp;
+        var unchanged = afterEmptyHub.Receptions.Single(x => x.ReceptionInvitationId == brideReply.GuestId).Rsvp;
         Assert.Equal(brideReply.Version, unchanged.Version);
-        Assert.Equal(people[0].Id, Assert.Single(unchanged.Participants).MemberIdentityId);
+        Assert.Equal(people[0].Id, Assert.Single(unchanged.Participants).GuestId);
         var stats = await Read<RsvpDashboardDto>(await owner.GetAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}/rsvps/dashboard"));
         Assert.Equal(0, stats.Invitations.Declined);
         Assert.Equal(0, stats.People.Expected);

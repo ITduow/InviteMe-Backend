@@ -82,7 +82,7 @@ public sealed class GuestManagementLifecycleTests
         await db.Set<SeatAssignment>().IgnoreQueryFilters().Where(s => s.PlaceId == slot.Id).ExecuteDeleteAsync();
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/receptions", new SetWeddingGuestReceptions([new(groom.Id, 0), new(bride.Id, 3)], row.Version)));
         var zero = row.Receptions.Single(r => r.ReceptionId == groom.Id);
-        Assert.NotNull(zero.PlanningGuestId);
+        Assert.NotNull(zero.ReceptionInvitationId);
         Assert.Equal(0, zero.ExpectedPeople);
         Assert.Equal("LOCKED", zero.Phase);
         var newer = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}", new UpdateReception(groom.Version, null, null, groom.Timezone, null, null, DateTimeOffset.UtcNow.AddHours(-1), 20)));

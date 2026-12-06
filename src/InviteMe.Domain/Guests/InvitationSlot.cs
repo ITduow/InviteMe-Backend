@@ -20,7 +20,6 @@ public sealed class InvitationSlot
     public string AttendanceStatus { get; set; } = "PENDING";
     public DateTimeOffset? ArchivedAt { get; set; }
     [NotMapped] public bool IdentityRequested { get; set; }
-    [NotMapped] public Guid? MemberIdentityId { get => GuestId; set => GuestId = value; }
     [NotMapped] public string FullName
     {
         get => Guest?.FullName ?? DisplayLabel;

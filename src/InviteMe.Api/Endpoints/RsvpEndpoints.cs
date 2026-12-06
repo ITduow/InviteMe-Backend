@@ -45,13 +45,13 @@ internal static class RsvpEndpoints
         guest.MapGet("/hub", (string token, RsvpHandler h, CancellationToken ct) => h.PublicHubGetAsync(token, ct))
             .WithName("GetMyRsvpHub")
             .Produces<RsvpHubDto>().ProducesProblem(StatusCodes.Status404NotFound);
-        guest.MapPost("/receptions/{planningGuestId:guid}", async (string token, Guid planningGuestId, SubmitRsvp input, RsvpHandler h, CancellationToken ct) =>
-                Written(await h.PublicHubCreateAsync(token, planningGuestId, input, ct), created: true))
+        guest.MapPost("/receptions/{receptionInvitationId:guid}", async (string token, Guid receptionInvitationId, SubmitRsvp input, RsvpHandler h, CancellationToken ct) =>
+                Written(await h.PublicHubCreateAsync(token, receptionInvitationId, input, ct), created: true))
             .WithName("CreateMyHubRsvp")
             .Produces<RsvpDto>(StatusCodes.Status201Created).Produces<RsvpDto>(StatusCodes.Status202Accepted).ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status409Conflict).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
-        guest.MapPut("/receptions/{planningGuestId:guid}", async (string token, Guid planningGuestId, SubmitRsvp input, RsvpHandler h, CancellationToken ct) =>
-                Written(await h.PublicHubReplaceAsync(token, planningGuestId, input, ct), created: false))
+        guest.MapPut("/receptions/{receptionInvitationId:guid}", async (string token, Guid receptionInvitationId, SubmitRsvp input, RsvpHandler h, CancellationToken ct) =>
+                Written(await h.PublicHubReplaceAsync(token, receptionInvitationId, input, ct), created: false))
             .WithName("ReplaceMyHubRsvp")
             .Produces<RsvpDto>().Produces<RsvpDto>(StatusCodes.Status202Accepted).ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status409Conflict).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
