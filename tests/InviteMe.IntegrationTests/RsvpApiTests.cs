@@ -883,12 +883,12 @@ public sealed class RsvpApiTests
     private static async Task<Seeded> Seed(InviteMeDbContext db, Guid guestId)
     {
         var token = await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.Id == guestId).Select(x => x.InvitationToken!).SingleAsync();
-        var main = await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).AsNoTracking().Where(x => x.GuestId == guestId).Select(x => x.Id).SingleAsync();
+        var main = await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).AsNoTracking().Where(x => x.InvitationId == guestId).Select(x => x.Id).SingleAsync();
         return new(guestId, token, main);
     }
 
     private static Task<int> Confirmed(InviteMeDbContext db, Guid weddingId) =>
-        (from p in db.Set<InvitationSlot>().Where(p => p.ParticipantId != null) join g in db.Set<ReceptionInvitation>() on p.GuestId equals g.Id
+        (from p in db.Set<InvitationSlot>().Where(p => p.ParticipantId != null) join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id
          where g.WeddingId == weddingId && p.AttendanceStatus == "ATTENDING" select p).CountAsync();
     private static Task<List<RsvpResponseHistory>> History(InviteMeDbContext db) =>
         db.Set<RsvpResponseHistory>().AsNoTracking().OrderBy(x => x.ChangedAt).ThenBy(x => x.Id).ToListAsync();

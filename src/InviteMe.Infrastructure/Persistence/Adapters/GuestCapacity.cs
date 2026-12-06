@@ -17,7 +17,7 @@ internal static class GuestCapacity
         if (!weddingWide) guests = guests.Where(g => EF.Property<Guid?>(g, "ReceptionId") == db.CurrentReceptionId);
         if (!includeArchived) guests = guests.Where(g => g.ArchivedAt == null);
         var rows = await guests.Select(g => new { g.Id, Allocated = db.Set<InvitationSlot>().IgnoreQueryFilters()
-            .Count(s => s.GuestId == g.Id && (s.ArchivedAt == null || includeArchived && s.ArchivedAt == g.ArchivedAt)) }).ToListAsync(ct);
+            .Count(s => s.InvitationId == g.Id && (s.ArchivedAt == null || includeArchived && s.ArchivedAt == g.ArchivedAt)) }).ToListAsync(ct);
         return rows.ToDictionary(g => g.Id, g => g.Allocated);
     }
 
@@ -44,7 +44,7 @@ internal static class GuestCapacity
             {
                 g.Id,
                 ReceptionId = EF.Property<Guid?>(g, "ReceptionId")!.Value,
-                Allocated = db.Set<InvitationSlot>().IgnoreQueryFilters().Count(s => s.GuestId == g.Id && s.ArchivedAt == null)
+                Allocated = db.Set<InvitationSlot>().IgnoreQueryFilters().Count(s => s.InvitationId == g.Id && s.ArchivedAt == null)
             }).ToListAsync(ct);
         var usedByReception = guests.GroupBy(x => x.ReceptionId)
             .ToDictionary(grp => grp.Key, grp => grp.Sum(g => g.Allocated));

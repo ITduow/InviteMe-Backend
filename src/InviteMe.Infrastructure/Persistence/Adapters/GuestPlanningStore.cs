@@ -109,7 +109,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var baseChecks = PlanningImportChecks.Match(rows, existing);
         if (db.CurrentReceptionId.HasValue) return baseChecks;
         var companions = await (from p in db.Set<InvitationSlot>().AsNoTracking()
-            join g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking() on p.GuestId equals g.Id
+            join g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking() on p.InvitationId equals g.Id
             join wg in db.Set<Party>().AsNoTracking() on g.PartyId equals wg.Id
             where g.WeddingId == weddingId && g.ArchivedAt == null && p.Role == "COMPANION"
             select new { FullName = (p.Guest == null ? p.DisplayLabel : p.Guest.FullName), LeadName = wg.RecipientName, g.PartyId }).ToListAsync(ct);
@@ -872,7 +872,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                         var next = places.Count == 0 ? 1 : places.Max(x => x.Position) + 1;
                         for (var i = places.Count; i < expected; i++)
                             {
-                                var added = new InvitationSlot { Id = Guid.NewGuid(), GuestId = pg.Id, WeddingId = pg.WeddingId,
+                                var added = new InvitationSlot { Id = Guid.NewGuid(), InvitationId = pg.Id, WeddingId = pg.WeddingId,
                                     PartyId = pg.PartyId, Position = next++ };
                                 pg.Slots.Add(added); db.Add(added);
                             }
@@ -963,7 +963,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 if (slots.Count >= 500) throw Rule("PARTY_SIZE_LIMIT", "An invitation can reserve at most 500 slots.");
                 await GuestCapacity.RequireForReceptionsAsync(db, weddingId, new Dictionary<Guid, int> { [input.ReceptionId] = 1 }, ct);
                 await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, 1, ct);
-                slot = new InvitationSlot { Id = Guid.NewGuid(), GuestId = invitation.Id, WeddingId = weddingId, PartyId = party.Id,
+                slot = new InvitationSlot { Id = Guid.NewGuid(), InvitationId = invitation.Id, WeddingId = weddingId, PartyId = party.Id,
                     Position = slots.Select(x => x.Position).DefaultIfEmpty(0).Max() + 1 };
                 invitation.Slots.Add(slot); db.Add(slot);
             }

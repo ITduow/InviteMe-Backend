@@ -789,9 +789,9 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         var now = clock.GetUtcNow();
         var rsvp = await db.Set<RsvpResponse>().AsNoTracking().SingleOrDefaultAsync(x => x.GuestId == guest.Id, ct);
-        var places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.GuestId == guest.Id).OrderBy(x => x.Position).ToListAsync(ct);
+        var places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.InvitationId == guest.Id).OrderBy(x => x.Position).ToListAsync(ct);
         var position = places.Where(x => x.ParticipantId is not null).ToDictionary(x => x.ParticipantId!.Value, x => x.Position);
-        var people = await db.Set<InvitationSlot>().AsNoTracking().Where(p => p.GuestId == guest.Id && p.ParticipantId != null).ToListAsync(ct);
+        var people = await db.Set<InvitationSlot>().AsNoTracking().Where(p => p.InvitationId == guest.Id && p.ParticipantId != null).ToListAsync(ct);
         var ordered = people.OrderBy(p => p.Role == Primary ? 0 : 1).ThenBy(p => position.GetValueOrDefault(p.Id, int.MaxValue))
             .ThenBy(p => CompanionNumber(p.FullName)).ThenBy(p => p.Id).ToList();
         var primaryIds = people.Where(p => p.Role == Primary).Select(p => p.Id).ToList();

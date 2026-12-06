@@ -289,7 +289,7 @@ public sealed class GiftApiTests
         await AssertProblem(HttpStatusCode.NotFound, "GIFT_PROOF_NOT_FOUND", await Send(owner, path,
             new RecordGift(Gift.Transfer, 200_000, GiverName: "Lại ảnh cũ", ProofId: proof.Id), "owner-book-3"));
         // A sealed envelope in the gift box: only who gave it, here Lan's companion; the couple counts the money later.
-        var hoa = new InvitationSlot { Id = Guid.NewGuid(), InvitationId = guests["Lan"].Id, FullName = "Chị Hoa", Role = "COMPANION" };
+        var hoa = new InvitationSlot { Id = Guid.NewGuid(), InvitationId = guests["Lan"].Id, Position = 99, FullName = "Chị Hoa", Role = "COMPANION" };
         db.Add(hoa); await db.SaveChangesAsync();
         var sealedEnvelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(Gift.Cash, GuestId: guests["Lan"].Id,
             ParticipantId: hoa.Id), "desk-5"), HttpStatusCode.Created);

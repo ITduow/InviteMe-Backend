@@ -144,7 +144,7 @@ public sealed partial class GuestPlanningStore
                         var next = places.Count == 0 ? 1 : places.Max(x => x.Position) + 1;
                         for (var count = places.Count; count < after.ExpectedPeople; count++)
                             {
-                                var added = new InvitationSlot { Id = Guid.NewGuid(), GuestId = guest.Id, WeddingId = guest.WeddingId,
+                                var added = new InvitationSlot { Id = Guid.NewGuid(), InvitationId = guest.Id, WeddingId = guest.WeddingId,
                                     PartyId = guest.PartyId, Position = next++ };
                                 guest.Slots.Add(added); db.Add(added);
                             }

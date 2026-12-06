@@ -54,9 +54,9 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var guests = await guestQuery
             .Select(x => new { x.Id, x.Party!.RecipientName, x.Party.Honorific, x.Party.Side, x.Party.Phone }).ToListAsync(ct);
         var people = (await (from p in db.Set<InvitationSlot>().AsNoTracking()
-                             join g in db.Set<ReceptionInvitation>() on p.GuestId equals g.Id
+                             join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id
                              where g.WeddingId == weddingId && (scopeIds == null || scopeIds.Contains(g.Party!.Group))
-                             select new { p.GuestId, FullName = (p.Guest == null ? p.DisplayLabel : p.Guest.FullName) }).ToListAsync(ct)).ToLookup(x => x.GuestId, x => x.FullName);
+                             select new { p.InvitationId, FullName = (p.Guest == null ? p.DisplayLabel : p.Guest.FullName) }).ToListAsync(ct)).ToLookup(x => x.InvitationId, x => x.FullName);
         var places = (await (from place in db.Set<InvitationSlot>().AsNoTracking()
                              join g in db.Set<ReceptionInvitation>() on place.InvitationId equals g.Id
                              where g.WeddingId == weddingId && (scopeIds == null || scopeIds.Contains(g.Party!.Group))
@@ -371,7 +371,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
 
     public Task<Guid?> FindGuestIdByPlaceAsync(Guid weddingId, Guid placeId, CancellationToken ct) =>
         (from place in db.Set<InvitationSlot>().AsNoTracking()
-         join guest in db.Set<ReceptionInvitation>().AsNoTracking() on place.GuestId equals guest.Id
+         join guest in db.Set<ReceptionInvitation>().AsNoTracking() on place.InvitationId equals guest.Id
          where guest.WeddingId == weddingId && place.Id == placeId && db.Set<GuestCheckIn>().Any(x => x.PlaceId == placeId)
          select (Guid?)guest.Id).SingleOrDefaultAsync(ct);
 
@@ -413,7 +413,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
                 .Select(x => x.Party!.RecipientName)
                 .Concat(from participant in db.Set<InvitationSlot>().AsNoTracking()
-                        join invitedGuest in db.Set<ReceptionInvitation>().AsNoTracking() on participant.GuestId equals invitedGuest.Id
+                        join invitedGuest in db.Set<ReceptionInvitation>().AsNoTracking() on participant.InvitationId equals invitedGuest.Id
                         where invitedGuest.WeddingId == weddingId && invitedGuest.ArchivedAt == null
                         select (participant.Guest == null ? participant.DisplayLabel : participant.Guest.FullName))
                 .ToListAsync(ct);
@@ -475,7 +475,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         for (var i = 0; people.Count < input.People; i++)
             people.Add(new InvitationSlot
             {
-                Id = Guid.NewGuid(), GuestId = guest.Id, Role = "COMPANION", AttendanceStatus = Attending,
+                Id = Guid.NewGuid(), InvitationId = guest.Id, Role = "COMPANION", AttendanceStatus = Attending,
                 FullName = i < names.Count ? PlanningText.Clean(names[i]) : $"Người đi cùng {position + people.Count + 1}"
             });
         var now = clock.GetUtcNow();
