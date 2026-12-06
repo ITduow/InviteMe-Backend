@@ -49,7 +49,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                 && !await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AnyAsync(g => g.WeddingGuestId == party.Id && g.InvitationToken == token && g.ArchivedAt == null, ct))
             throw InvitationUnavailable();
         var publicReceptions = await db.Set<WeddingReception>().Where(r => r.WeddingId == party.WeddingId && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(g => g.WeddingGuestId == party.Id && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == r.Id)).ToListAsync(ct);
-        if (publicReceptions.Count > 0 && publicReceptions.All(r => r.RsvpPhase(clock.GetUtcNow()) is "NOT_OPEN" or "CLOSED"))
+        if (publicReceptions.Count > 0 && publicReceptions.All(r => r.RsvpPhase(clock.GetUtcNow(), hub.Receptions.FirstOrDefault(x => x.ReceptionId == r.Id)?.Rsvp.RsvpDeadline) is "NOT_OPEN" or "CLOSED"))
             throw Rule("RSVP_UNAVAILABLE", "Chưa có tiệc mở nhận phản hồi hoặc các tiệc đã kết thúc.");
         var created = new List<CreatedRsvpMemberDto>();
         foreach (var member in input.Members)
@@ -241,7 +241,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             .Select(x => new { x.GuestId, x.Status, x.SentAt, x.CreatedAt }).ToListAsync(ct)).ToLookup(x => x.GuestId);
         var deadline = await Deadline(weddingId, ct);
         var receptionWindow = db.CurrentReceptionId is { } windowId ? await db.Set<WeddingReception>().AsNoTracking().SingleAsync(r => r.Id == windowId && r.WeddingId == weddingId, ct) : null;
-        var lateForAll = receptionWindow is not null ? receptionWindow.RsvpPhase(clock.GetUtcNow()) != "OPEN" : deadline <= clock.GetUtcNow();
+        var lateForAll = receptionWindow is not null ? receptionWindow.RsvpPhase(clock.GetUtcNow(), deadline) != "OPEN" : deadline <= clock.GetUtcNow();
         var occupied = await Occupied(weddingId, ct, scopedIds);
         var capacity = db.CurrentReceptionId is { } selectedReception
             ? await db.Set<WeddingReception>().Where(x => x.Id == selectedReception && x.WeddingId == weddingId).Select(x => x.MaxCapacity).SingleAsync(ct)
@@ -864,7 +864,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     }
 
     private Task<DateTimeOffset?> Deadline(Guid weddingId, CancellationToken ct) => db.CurrentReceptionId is { } receptionId
-        ? db.Set<WeddingReception>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == receptionId).Select(x => x.RsvpDeadline).SingleOrDefaultAsync(ct)
+        ? db.Set<WeddingReception>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == receptionId).Select(x => x.RsvpDeadline ?? db.WeddingSettings.Where(s => s.WeddingId == weddingId).Select(s => s.RsvpDeadline).SingleOrDefault()).SingleOrDefaultAsync(ct)
         : db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.RsvpDeadline).SingleOrDefaultAsync(ct);
 
     private async Task<string?> LockReason(Guid weddingId, Guid guestId, DateTimeOffset now, CancellationToken ct)

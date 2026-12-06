@@ -6,6 +6,17 @@ public sealed class ReceptionRsvpWindowTests
 {
     private static readonly DateTimeOffset Now = new(2027, 6, 1, 12, 0, 0, TimeSpan.Zero);
     [Fact]
+    public void InheritedDeadlineIsEffectiveWithoutCopyingItIntoReception()
+    {
+        var reception = WeddingReception.Create(Guid.NewGuid(), WeddingReceptionType.BRIDE, Now);
+        reception.ConfigureRsvp(Now.AddDays(-2), null, true, Now, Now.AddDays(1));
+        Assert.Null(reception.RsvpDeadline);
+        Assert.Equal("EXPIRED", reception.RsvpPhase(Now, Now.AddHours(-1)));
+        Assert.Throws<InvalidOperationException>(() => reception.ConfigureRsvp(reception.RsvpOpensAt, null, false, Now, Now.AddHours(-1)));
+        reception.ConfigureRsvp(reception.RsvpOpensAt, null, false, Now, Now.AddDays(1));
+        Assert.Equal("OPEN", reception.RsvpPhase(Now, Now.AddDays(1)));
+    }
+    [Fact]
     public void ScheduleOpensAutomaticallyAndDeadlineOverridesRetainedLock()
     {
         var reception = WeddingReception.Create(Guid.NewGuid(), WeddingReceptionType.GROOM, Now);

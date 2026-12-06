@@ -603,6 +603,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             .OrderBy(r => r.Type).ThenBy(r => r.CreatedAt)
             .ToListAsync(ct);
 
+        var commonDeadline = await db.WeddingSettings.AsNoTracking().Where(s => s.WeddingId == weddingId).Select(s => s.RsvpDeadline).SingleOrDefaultAsync(ct);
         var wgQuery = db.Set<Party>().AsNoTracking()
             .Where(w => w.WeddingId == weddingId && w.ArchivedAt == null);
         if (groupScope is not null)
@@ -661,16 +662,16 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             var recStatuses = receptions.Select(rec =>
             {
                 var pg = guestPgs.FirstOrDefault(x => x.ReceptionId == rec.Id);
-                if (pg is null) return new WeddingGuestReceptionStatusDto(rec.Id, rec.Type.ToString(), null, 0, null, 0, 0, null, false, "NOT_INVITED", rec.RsvpDeadline);
+                if (pg is null) return new WeddingGuestReceptionStatusDto(rec.Id, rec.Type.ToString(), null, 0, null, 0, 0, null, false, "NOT_INVITED", rec.RsvpDeadline ?? commonDeadline);
                 rsvps.TryGetValue(pg.Id, out var rsvp);
                 var slots = placesByPg[pg.Id].ToList();
                 var yes = slots.Count(s => s.AttendanceStatus == "ATTENDING");
                 var maybe = slots.Count(s => s.AttendanceStatus == "MAYBE");
                 var answer = yes > 0 ? "ATTENDING" : maybe > 0 ? "MAYBE" : slots.Any(s => s.AttendanceStatus == "DECLINED") ? "DECLINED" : rsvp is not null ? "PENDING" : null;
-                var phase = rec.RsvpPhase(DateTimeOffset.UtcNow);
+                var phase = rec.RsvpPhase(DateTimeOffset.UtcNow, commonDeadline);
                 if (phase == "OPEN" && locks.Contains(pg.Id)) phase = "LOCKED";
                 return new WeddingGuestReceptionStatusDto(rec.Id, rec.Type.ToString(), pg.Id, pg.ExpectedPeople, answer, yes, maybe,
-                    pg.InvitationToken == null ? null : "/invite/" + pg.InvitationToken, sentPgIds.Contains(pg.Id), phase, rec.RsvpDeadline,
+                    pg.InvitationToken == null ? null : "/invite/" + pg.InvitationToken, sentPgIds.Contains(pg.Id), phase, rec.RsvpDeadline ?? commonDeadline,
                     slots.Count(s => s.PersonGuestId == null), slots.Count(s => s.PersonGuestId == null && s.AttendanceStatus == "ATTENDING"), pg.Version, locks.Contains(pg.Id));
             }).ToArray();
 

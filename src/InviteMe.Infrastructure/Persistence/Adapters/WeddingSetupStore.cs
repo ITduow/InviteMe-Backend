@@ -69,6 +69,13 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
         var oldSlug = wedding.Slug;
         var settings = await db.WeddingSettings.SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         if (settings is null) { settings = WeddingSettings.Create(weddingId); db.WeddingSettings.Add(settings); }
+        if (input.RsvpDeadline is { } newDeadline && newDeadline != settings.RsvpDeadline)
+        {
+            var inheriting = await db.Set<WeddingReception>().Where(r => r.WeddingId == weddingId && r.RsvpDeadline == null && r.Status == WeddingReceptionStatus.ACTIVE).ToListAsync(ct);
+            if (inheriting.Any(r => newDeadline <= r.RsvpOpensAt || newDeadline > r.StartsAt))
+                throw new ApplicationProblemException(ProblemKind.BusinessRule, "RSVP_DEADLINE_CONFLICT", "Hạn RSVP chung phải sau giờ mở và không muộn hơn giờ bắt đầu các tiệc đang dùng hạn chung. Hãy chỉnh lịch hoặc đặt hạn riêng cho tiệc bị ảnh hưởng.");
+            foreach (var reception in inheriting) reception.RefreshInheritedDeadline(DateTimeOffset.UtcNow);
+        }
         var effectiveEventDateTime = input.EventDateTime ?? settings.MainEventAt;
         var effectiveRsvpDeadline = input.RsvpDeadline ?? settings.RsvpDeadline;
         if (effectiveEventDateTime is { } eventDateTime && effectiveRsvpDeadline is { } rsvpDeadline && rsvpDeadline > eventDateTime)

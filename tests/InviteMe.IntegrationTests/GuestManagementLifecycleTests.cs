@@ -170,6 +170,57 @@ public sealed class GuestManagementLifecycleTests
         Assert.Equal("OPEN", page.Items.Single(p => p.Id == mai.PartyId).Receptions.Single().Phase);
     });
 
+    [PostgreSqlFact]
+    public Task CommonDeadlineFlowsThroughSettingsGuestViewAndLocksWithoutOverwritingReceptionOverride() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
+        using var owner = await CoHostPermissionTests.SignIn(factory, "deadline-owner");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "deadline-inheritance");
+        var weddingPath = $"/api/weddings/{wedding.Id}";
+        async Task SetCommon(DateTimeOffset due)
+        {
+            var setup = await Read<InviteMe.Application.Features.Weddings.Setup.WeddingSetupDto>(await owner.GetAsync(weddingPath));
+            await Read<InviteMe.Application.Features.Weddings.Setup.WeddingSetupDto>(await owner.PutAsJsonAsync(weddingPath,
+                new InviteMe.Application.Features.Weddings.Setup.UpdateWeddingInput(setup.Name, setup.Slug, setup.EventDateTime, setup.VenueName, setup.VenueAddress, setup.Capacity, due, setup.Version, setup.CoverImageUrl)));
+        }
+        await SetCommon(DateTimeOffset.UtcNow.AddDays(5));
+        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync(weddingPath + "/receptions", new CreateReception(InviteMe.Domain.Weddings.WeddingReceptionType.GROOM)));
+        var other = await Read<ReceptionDto>(await owner.PostAsJsonAsync(weddingPath + "/receptions", new CreateReception(InviteMe.Domain.Weddings.WeddingReceptionType.BRIDE, RsvpDeadline: DateTimeOffset.UtcNow.AddDays(3))));
+        Assert.True(rec.UsesWeddingRsvpDeadline);
+        Assert.NotNull(rec.RsvpDeadline);
+        Assert.Null(rec.RsvpDeadlineOverride);
+        var path = weddingPath + $"/receptions/{rec.Id}";
+        rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(path + "/rsvp-window", new SetReceptionRsvp(rec.Version, DateTimeOffset.UtcNow.AddDays(-2), null, true)));
+        Assert.True(rec.UsesWeddingRsvpDeadline);
+        var stale = rec;
+        await SetCommon(DateTimeOffset.UtcNow.AddDays(6));
+        rec = await Read<ReceptionDto>(await owner.GetAsync(path));
+        Assert.True(rec.RsvpDeadline > stale.RsvpDeadline);
+        Assert.True(rec.Version > stale.Version);
+        Assert.Equal("LOCKED", rec.RsvpPhase);
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.PutAsJsonAsync(path + "/rsvp-window", new SetReceptionRsvp(stale.Version, stale.RsvpOpensAt, null, false))).StatusCode);
+        var unchanged = await Read<ReceptionDto>(await owner.GetAsync(weddingPath + $"/receptions/{other.Id}"));
+        Assert.NotNull(other.RsvpDeadline);
+        Assert.NotNull(unchanged.RsvpDeadline);
+        Assert.True(Math.Abs((other.RsvpDeadline.Value - unchanged.RsvpDeadline.Value).Ticks) < 10,
+            $"Expected unchanged deadline {other.RsvpDeadline}, got {unchanged.RsvpDeadline}");
+        Assert.False(unchanged.UsesWeddingRsvpDeadline);
+        using var request = new HttpRequestMessage(HttpMethod.Post, path + "/guest-planning/guests") { Content = JsonContent.Create(new CreatePlanningGuest("An")) };
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var an = await Read<PlanningGuestDto>(await owner.SendAsync(request));
+        var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == an.Id);
+        using var guest = factory.CreateHttpsClient();
+        var publicPath = $"/api/rsvp/{invitation.InvitationToken}";
+        Assert.Equal(rec.RsvpDeadline, (await Read<RsvpDto>(await guest.GetAsync(publicPath))).RsvpDeadline);
+        rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(path + "/rsvp-window", new SetReceptionRsvp(rec.Version, rec.RsvpOpensAt, null, false)));
+        Assert.Equal("OPEN", rec.RsvpPhase);
+        Assert.Equal("OPEN", (await Read<RsvpDto>(await guest.GetAsync(publicPath))).Phase);
+        await SetCommon(DateTimeOffset.UtcNow.AddHours(-1));
+        Assert.Equal("EXPIRED", (await Read<RsvpDto>(await guest.GetAsync(publicPath))).Phase);
+        Assert.Equal("EXPIRED", (await Read<ReceptionDto>(await owner.GetAsync(path))).RsvpPhase);
+    });
+
     private static async Task Problem(string code, HttpResponseMessage response)
     {
         Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);

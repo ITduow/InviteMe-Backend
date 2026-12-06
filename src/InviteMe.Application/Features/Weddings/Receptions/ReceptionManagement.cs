@@ -10,7 +10,7 @@ namespace InviteMe.Application.Features.Weddings.Receptions;
 public sealed record ReceptionDto(Guid Id, Guid WeddingId, WeddingReceptionType Type, WeddingReceptionStatus Status,
     DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, string Timezone, string? VenueName, string? VenueAddress,
     DateTimeOffset? RsvpDeadline, int? MaxCapacity, int Version, int DefaultPartySlots = 1, bool AllowExtraSlotRequests = true,
-    DateTimeOffset? RsvpOpensAt = null, bool RsvpLocked = false, string RsvpPhase = "NOT_OPEN");
+    DateTimeOffset? RsvpOpensAt = null, bool RsvpLocked = false, string RsvpPhase = "NOT_OPEN", DateTimeOffset? RsvpDeadlineOverride = null, DateTimeOffset? WeddingRsvpDeadline = null, bool UsesWeddingRsvpDeadline = true);
 public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked);
 public sealed record CreateReception(WeddingReceptionType Type, DateTimeOffset? StartsAt = null,
     DateTimeOffset? EndsAt = null, string Timezone = "Asia/Ho_Chi_Minh", string? VenueName = null,

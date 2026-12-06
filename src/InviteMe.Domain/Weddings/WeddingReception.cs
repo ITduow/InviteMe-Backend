@@ -23,20 +23,21 @@ public sealed class WeddingReception
     public DateTimeOffset? RsvpDeadline { get; private set; }
     public DateTimeOffset? RsvpOpensAt { get; private set; }
     public bool RsvpLocked { get; private set; }
-    public string RsvpPhase(DateTimeOffset now) => Status != WeddingReceptionStatus.ACTIVE || EndsAt <= now ? "CLOSED"
-        : RsvpDeadline <= now ? "EXPIRED" : RsvpLocked ? "LOCKED"
+    public string RsvpPhase(DateTimeOffset now, DateTimeOffset? inheritedDeadline = null) => Status != WeddingReceptionStatus.ACTIVE || EndsAt <= now ? "CLOSED"
+        : (RsvpDeadline ?? inheritedDeadline) <= now ? "EXPIRED" : RsvpLocked ? "LOCKED"
         : RsvpOpensAt is null || RsvpOpensAt > now ? "NOT_OPEN" : "OPEN";
 
-    public void ConfigureRsvp(DateTimeOffset? opensAt, DateTimeOffset? deadline, bool locked, DateTimeOffset now)
+    public void ConfigureRsvp(DateTimeOffset? opensAt, DateTimeOffset? deadline, bool locked, DateTimeOffset now, DateTimeOffset? inheritedDeadline = null)
     {
         RequireActive();
         // PostgreSQL timestamps preserve microseconds; keep API round trips stable at that precision.
         if (opensAt is { } opening) opensAt = new DateTimeOffset(opening.UtcTicks - opening.UtcTicks % 10, TimeSpan.Zero);
+        var effectiveDeadline = deadline ?? inheritedDeadline;
         if (EndsAt <= now) throw new InvalidOperationException("Tiệc đã kết thúc.");
         if (RsvpOpensAt <= now && opensAt != RsvpOpensAt) throw new InvalidOperationException("RSVP đã từng mở. Hãy dùng khóa RSVP để ngừng nhận phản hồi.");
-        if (opensAt.HasValue && deadline.HasValue && opensAt >= deadline) throw new ArgumentException("Giờ mở phải trước hạn phản hồi.");
-        if (deadline.HasValue && StartsAt.HasValue && deadline > StartsAt) throw new ArgumentException("Hạn phản hồi phải trước hoặc bằng giờ bắt đầu tiệc.");
-        if (RsvpLocked && !locked && (deadline <= now || opensAt is null || opensAt > now)) throw new InvalidOperationException("Chỉ có thể mở lại khi đã đến giờ mở và chưa hết hạn RSVP. Hãy điều chỉnh lịch trước.");
+        if (opensAt.HasValue && effectiveDeadline.HasValue && opensAt >= effectiveDeadline) throw new ArgumentException("Giờ mở phải trước hạn phản hồi.");
+        if (effectiveDeadline.HasValue && StartsAt.HasValue && effectiveDeadline > StartsAt) throw new ArgumentException("Hạn phản hồi phải trước hoặc bằng giờ bắt đầu tiệc.");
+        if (RsvpLocked && !locked && (effectiveDeadline <= now || opensAt is null || opensAt > now)) throw new InvalidOperationException("Chỉ có thể mở lại khi đã đến giờ mở và chưa hết hạn RSVP. Hãy điều chỉnh lịch trước.");
         RsvpOpensAt = opensAt?.ToUniversalTime(); RsvpDeadline = deadline?.ToUniversalTime(); RsvpLocked = locked; Advance(now);
     }
     public int? MaxCapacity { get; private set; }
@@ -89,6 +90,8 @@ public sealed class WeddingReception
         VenueAddress = string.IsNullOrWhiteSpace(venueAddress) ? null : venueAddress.Trim();
         RsvpDeadline = deadline?.ToUniversalTime(); MaxCapacity = maxCapacity; Advance(now);
     }
+
+    public void RefreshInheritedDeadline(DateTimeOffset now) { RequireActive(); Advance(now); }
 
     public void BeginDeletion(DateTimeOffset now) { RequireActive(); Status = WeddingReceptionStatus.DELETING; Advance(now); }
     private void RequireActive() { if (Status != WeddingReceptionStatus.ACTIVE) throw new InvalidOperationException("Reception is deleting."); }

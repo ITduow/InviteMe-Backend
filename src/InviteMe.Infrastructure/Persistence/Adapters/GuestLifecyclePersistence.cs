@@ -22,7 +22,8 @@ internal static class GuestLifecyclePersistence
             : db.Entry(invitation).Property<Guid?>("ReceptionId").CurrentValue;
         var rec = recId is { } id ? await db.Set<WeddingReception>().AsNoTracking().SingleOrDefaultAsync(r => r.Id == id && r.WeddingId == invitation.WeddingId, ct) : null;
         var now = DateTimeOffset.UtcNow;
-        var phase = rec?.RsvpPhase(now) ?? (await db.WeddingSettings.Where(w => w.WeddingId == invitation.WeddingId).Select(w => w.RsvpDeadline).SingleOrDefaultAsync(ct) <= now ? "EXPIRED" : "OPEN");
+        var common = await db.WeddingSettings.Where(w => w.WeddingId == invitation.WeddingId).Select(w => w.RsvpDeadline).SingleOrDefaultAsync(ct);
+        var phase = rec?.RsvpPhase(now, common) ?? (common <= now ? "EXPIRED" : "OPEN");
         return phase == "OPEN" && await db.Set<PlanningRsvpLock>().IgnoreQueryFilters().AnyAsync(l => l.GuestId == invitation.Id, ct) ? "LOCKED" : phase;
     }
 
