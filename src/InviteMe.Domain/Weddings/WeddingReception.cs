@@ -22,6 +22,8 @@ public sealed class WeddingReception
     public string? VenueAddress { get; private set; }
     public DateTimeOffset? RsvpDeadline { get; private set; }
     public int? MaxCapacity { get; private set; }
+    public int DefaultPartySlots { get; private set; } = 1;
+    public bool AllowExtraSlotRequests { get; private set; } = true;
     public int Version { get; private set; } = 1;
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
@@ -51,7 +53,7 @@ public sealed class WeddingReception
     }
 
     public void Configure(DateTimeOffset? startsAt, DateTimeOffset? endsAt, string timezone,
-        string? venueName, string? venueAddress, DateTimeOffset? deadline, int? maxCapacity, DateTimeOffset now)
+        string? venueName, string? venueAddress, DateTimeOffset? deadline, int? maxCapacity, DateTimeOffset now, int? defaultPartySlots = null, bool? allowExtraSlotRequests = null)
     {
         RequireActive();
         if (string.IsNullOrWhiteSpace(timezone) || timezone.Length > 100) throw new ArgumentException("Timezone is required.", nameof(timezone));
@@ -60,6 +62,9 @@ public sealed class WeddingReception
         if (deadline.HasValue && startsAt.HasValue && deadline > startsAt) throw new ArgumentException("Deadline must not follow start.", nameof(deadline));
         if (maxCapacity is <= 0) throw new ArgumentOutOfRangeException(nameof(maxCapacity));
         if (venueName?.Trim().Length > 200 || venueAddress?.Trim().Length > 2000) throw new ArgumentException("Venue is too long.");
+        if (defaultPartySlots is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(defaultPartySlots));
+        if (defaultPartySlots.HasValue) DefaultPartySlots = defaultPartySlots.Value;
+        if (allowExtraSlotRequests.HasValue) AllowExtraSlotRequests = allowExtraSlotRequests.Value;
         StartsAt = startsAt?.ToUniversalTime(); EndsAt = endsAt?.ToUniversalTime(); Timezone = timezone;
         VenueName = string.IsNullOrWhiteSpace(venueName) ? null : venueName.Trim();
         VenueAddress = string.IsNullOrWhiteSpace(venueAddress) ? null : venueAddress.Trim();

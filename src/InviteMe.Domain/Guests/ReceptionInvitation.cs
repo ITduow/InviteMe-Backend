@@ -26,7 +26,7 @@ public sealed class ReceptionInvitation
     }
     public void Resize(int count)
     {
-        if (count is < 1 or > 500) throw new ArgumentOutOfRangeException(nameof(count));
+        if (count is < 0 or > 500) throw new ArgumentOutOfRangeException(nameof(count));
         var active = Slots.Where(x => x.ArchivedAt == null).ToList();
         if (active.Count > count)
         {
@@ -40,6 +40,7 @@ public sealed class ReceptionInvitation
             Slots.Add(new InvitationSlot { Id = Guid.NewGuid(), GuestId = Id, WeddingId = WeddingId, PartyId = WeddingGuestId, Position = ++position });
     }
     public string? InvitationToken { get; set; }
+    public DateTimeOffset? PublishedAt { get; set; }
     public string? GiftTransferCode { get; set; }
     public Guid? ThankYouIdentityId { get; set; }
     public int Version { get; set; } = 1;

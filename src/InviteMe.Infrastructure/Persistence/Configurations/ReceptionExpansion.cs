@@ -14,6 +14,8 @@ internal static class ReceptionExpansion
     public static void Configure(ModelBuilder model)
     {
         var reception = model.Entity<WeddingReception>();
+        reception.Property(r => r.DefaultPartySlots).HasDefaultValue(1).ValueGeneratedNever();
+        reception.Property(r => r.AllowExtraSlotRequests).HasDefaultValue(true).ValueGeneratedNever();
         reception.ToTable("wedding_receptions", t =>
         {
             t.HasCheckConstraint("ck_reception_type", "\"Type\" IN ('UNCLASSIFIED','GROOM','BRIDE','JOINT') AND (\"Type\" <> 'UNCLASSIFIED' OR \"IsLegacy\")");
