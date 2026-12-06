@@ -12,7 +12,7 @@ public sealed class Party
     public string RecipientName { get; set; } = "";
     public string? Honorific { get; set; }
     public string Side { get; set; } = "UNSPECIFIED";
-    public PlanningGroupKind Group { get; set; } = PlanningGroupKind.OTHER;
+    public GuestGroupKind Group { get; set; } = GuestGroupKind.OTHER;
     public string? Phone { get; set; }
     public string? Email { get; set; }
     public string? Note { get; set; }

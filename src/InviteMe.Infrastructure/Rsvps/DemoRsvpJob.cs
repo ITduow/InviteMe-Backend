@@ -31,7 +31,7 @@ public sealed class DemoRsvpOptions
 }
 
 public sealed record StartDemoRsvp(double DelaySeconds = 0.02, bool RecordGifts = true,
-    Dictionary<PlanningGroupKind, long>? GiftAmounts = null, long DefaultGiftAmount = 500_000,
+    Dictionary<GuestGroupKind, long>? GiftAmounts = null, long DefaultGiftAmount = 500_000,
     double GiftRate = 0.6);
 
 public sealed record DemoRsvpProgress(Guid WeddingId, Guid ReceptionId, string Status, int Total,
@@ -94,8 +94,8 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
         RequireEnabled(weddingId);
         if (!double.IsFinite(input.DelaySeconds) || input.DelaySeconds is < 0 or > 60
             || !double.IsFinite(input.GiftRate) || input.GiftRate is < 0 or > 1
-            || input.DefaultGiftAmount is < PlanningGift.MinAmount or > PlanningGift.MaxAmount
-            || input.GiftAmounts?.Any(x => !Enum.IsDefined(x.Key) || x.Value is < PlanningGift.MinAmount or > PlanningGift.MaxAmount) == true)
+            || input.DefaultGiftAmount is < Gift.MinAmount or > Gift.MaxAmount
+            || input.GiftAmounts?.Any(x => !Enum.IsDefined(x.Key) || x.Value is < Gift.MinAmount or > Gift.MaxAmount) == true)
             throw Problem("DEMO_INPUT_INVALID", "Interval must be 0–60 seconds; gift rate must be 0–1; gift amounts must be 10,000–100,000,000 VND.", ProblemKind.BadRequest);
         await gate.WaitAsync(ct);
         try
@@ -121,11 +121,11 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
                 .Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId)).ToDictionaryAsync(x => x.GuestId, ct);
             if (responses.Values.Any(x => x.Note != Marker))
                 throw Problem("DEMO_REAL_RESPONSE_EXISTS", "A guest already has a non-demo response; it will not be overwritten.");
-            if (input.RecordGifts && await db.Set<PlanningGift>().AsNoTracking()
+            if (input.RecordGifts && await db.Set<Gift>().AsNoTracking()
                 .AnyAsync(x => x.WeddingId == weddingId && x.GuestId != null && ids.Contains(x.GuestId.Value) && x.Message != Marker, ct))
                 throw Problem("DEMO_REAL_GIFT_EXISTS", "A guest already has a non-demo gift; use a fresh demo reception.");
             var existingGifts = input.RecordGifts
-                ? (await db.Set<PlanningGift>().AsNoTracking()
+                ? (await db.Set<Gift>().AsNoTracking()
                     .Where(x => x.WeddingId == weddingId && x.GuestId != null && ids.Contains(x.GuestId.Value) && x.Message == Marker)
                     .Select(x => x.GuestId!.Value).ToListAsync(ct)).ToHashSet()
                 : [];
@@ -151,7 +151,7 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
                 manifest.Add(new(guest.Id, guest.InvitationToken!, decision, partySize,
                     decision == RsvpResponse.Attending && i % 10 == 0 ? "Ăn chay (dữ liệu demo)" : null,
                     giftSlots.Contains(i),
-                    input.GiftAmounts?.GetValueOrDefault(guest.Party?.Group ?? PlanningGroupKind.OTHER, input.DefaultGiftAmount) ?? input.DefaultGiftAmount,
+                    input.GiftAmounts?.GetValueOrDefault(guest.Party?.Group ?? GuestGroupKind.OTHER, input.DefaultGiftAmount) ?? input.DefaultGiftAmount,
                     responses.ContainsKey(guest.Id),
                     existingGifts.Contains(guest.Id)));
             }
@@ -254,10 +254,10 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
                     {
                         if (!guest.AlreadyGifted)
                         {
-                            if (await db.Set<PlanningGift>().AsNoTracking().AnyAsync(x => x.WeddingId == run.WeddingId
+                            if (await db.Set<Gift>().AsNoTracking().AnyAsync(x => x.WeddingId == run.WeddingId
                                 && x.GuestId == guest.Id && x.Message != Marker, itemCt))
                                 throw Problem("DEMO_REAL_GIFT_EXISTS", "A non-demo gift was recorded after the job was queued.");
-                            var input = new RecordGift(PlanningGift.Cash, guest.Amount, guest.Id, Message: Marker);
+                            var input = new RecordGift(Gift.Cash, guest.Amount, guest.Id, Message: Marker);
                             await new RecordGiftValidator().ValidateAndThrowAsync(input, itemCt);
                             var gift = await scope.ServiceProvider.GetRequiredService<IGiftStore>().RecordAsync(run.WeddingId, input, run.Actor,
                                 GiftKey(run.ReceptionId, guest.Id), itemCt);

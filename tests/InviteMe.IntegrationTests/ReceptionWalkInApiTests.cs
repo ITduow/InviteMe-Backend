@@ -27,7 +27,7 @@ public sealed class ReceptionWalkInApiTests
         var account = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
         var wedding = Wedding.Create(account.Id, "Walk-in Wedding", "walk-in", 4);
         db.Weddings.Add(wedding);
-        var policy = PlanningRsvpSettings.Create(wedding.Id); policy.Update(0, PlanningRsvpSettings.CheckInRequired, true); db.Add(policy);
+        var policy = WeddingRsvpSettings.Create(wedding.Id); policy.Update(0, WeddingRsvpSettings.CheckInRequired, true); db.Add(policy);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
@@ -47,7 +47,7 @@ public sealed class ReceptionWalkInApiTests
         var dung = await Read<WalkInResultDto>(await Send(owner, path, key, stranger));
         Assert.Equal((true, false, "Phạm Thị Dung"), (dung.NewGuest, dung.OverCapacity, dung.RecipientName));
         Assert.Equal(new[] { "Phạm Thị Dung", "Bé Na" }, dung.Places.Select(x => x.PersonName));
-        Assert.All(dung.Places, x => Assert.Equal((CheckInOutcome.CheckedIn, PlanningCheckInKind.WalkIn), (x.Result, x.Kind)));
+        Assert.All(dung.Places, x => Assert.Equal((CheckInOutcome.CheckedIn, CheckInKind.WalkIn), (x.Result, x.Kind)));
 
         // A retry with the same key replays; the same key with another body is refused.
         var replay = await Read<WalkInResultDto>(await Send(owner, path, key, stranger));
@@ -67,7 +67,7 @@ public sealed class ReceptionWalkInApiTests
         Assert.Equal((false, false, 3, "Người đi cùng 3"), (added.NewGuest, added.OverCapacity, cuongExtra.Position, cuongExtra.PersonName));
         Assert.Null((await db.Set<GuestCheckIn>().SingleAsync(x => x.PlaceId == cuongExtra.PlaceId)).ExceptionReason);
         var lookup = await Read<SeatLookupDto>(await owner.GetAsync(path + $"/seat-lookup?code={cuong.InvitationToken}"));
-        Assert.Equal(new[] { null, null, PlanningCheckInKind.InvitedCompanion }, lookup.Seats.Select(x => x.CheckInKind));
+        Assert.Equal(new[] { null, null, CheckInKind.InvitedCompanion }, lookup.Seats.Select(x => x.CheckInKind));
         await Problem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path, Guid.NewGuid().ToString(), extra with { GuestId = Guid.NewGuid() }));
 
         var summary = await Read<CheckInSummaryDto>(await owner.GetAsync(path + "/check-ins/summary"));
@@ -111,7 +111,7 @@ public sealed class ReceptionWalkInApiTests
         var account = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
         var wedding = Wedding.Create(account.Id, "Archived Walk-in Wedding", "walk-in-archived", 2);
         db.Weddings.Add(wedding);
-        var policy = PlanningRsvpSettings.Create(wedding.Id); policy.Update(0, PlanningRsvpSettings.CheckInRequired, true); db.Add(policy);
+        var policy = WeddingRsvpSettings.Create(wedding.Id); policy.Update(0, WeddingRsvpSettings.CheckInRequired, true); db.Add(policy);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
@@ -145,8 +145,8 @@ public sealed class ReceptionWalkInApiTests
         // Wedding A: OPTIONAL check-in capacity enforcement + voided companion cannot be re-checked in.
         var wedding = Wedding.Create(account.Id, "Optional Cap Wedding", "optional-cap", 4);
         db.Weddings.Add(wedding);
-        var policy = PlanningRsvpSettings.Create(wedding.Id);
-        policy.Update(0, PlanningRsvpSettings.CheckInOptional, true);
+        var policy = WeddingRsvpSettings.Create(wedding.Id);
+        policy.Update(0, WeddingRsvpSettings.CheckInOptional, true);
         db.Add(policy);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
@@ -225,15 +225,15 @@ public sealed class ReceptionWalkInApiTests
         // Wedding B: single-reception wedding where first arrival is a WalkIn that gets voided STILL locks check-in policy.
         var wPolicy = Wedding.Create(account.Id, "Single Policy Wedding", "single-policy-lock", 10);
         db.Weddings.Add(wPolicy);
-        var pPolicy = PlanningRsvpSettings.Create(wPolicy.Id);
-        pPolicy.Update(0, PlanningRsvpSettings.CheckInOptional, true);
+        var pPolicy = WeddingRsvpSettings.Create(wPolicy.Id);
+        pPolicy.Update(0, WeddingRsvpSettings.CheckInOptional, true);
         db.Add(pPolicy);
         await db.SaveChangesAsync();
         var wPath = $"/api/weddings/{wPolicy.Id}/guest-planning";
         var walkIn = await Read<WalkInResultDto>(await Send(owner, wPath, Guid.NewGuid().ToString(), new AddWalkIn(null, "Khách Mở Màn", 1)));
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(wPath + $"/check-ins/{walkIn.Places[0].PlaceId}/void", new VoidCheckIn("Hủy mở màn")));
         await Problem(HttpStatusCode.UnprocessableEntity, "CHECKIN_POLICY_LOCKED",
-            await owner.PutAsJsonAsync($"/api/weddings/{wPolicy.Id}/rsvp-settings", new SaveRsvpSettings(pPolicy.Version, 0, PlanningRsvpSettings.CheckInRequired, false)));
+            await owner.PutAsJsonAsync($"/api/weddings/{wPolicy.Id}/rsvp-settings", new SaveRsvpSettings(pPolicy.Version, 0, WeddingRsvpSettings.CheckInRequired, false)));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

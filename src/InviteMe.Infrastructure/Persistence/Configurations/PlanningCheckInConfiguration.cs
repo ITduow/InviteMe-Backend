@@ -18,7 +18,7 @@ public sealed class PlanningCheckInConfiguration : IEntityTypeConfiguration<Gues
             t.HasCheckConstraint("ck_planning_check_ins_method", "\"CheckInMethod\" IS NULL OR \"CheckInMethod\" IN ('NORMAL','COUNTER_VERIFIED')");
             t.HasCheckConstraint("ck_planning_check_ins_original_rsvp", "\"OriginalRsvpStatus\" IS NULL OR \"OriginalRsvpStatus\" IN ('ATTENDING','MAYBE','DECLINED','NOT_RESPONDED')");
         });
-        b.Property(x => x.Kind).HasMaxLength(24).HasDefaultValue(PlanningCheckInKind.Invited);
+        b.Property(x => x.Kind).HasMaxLength(24).HasDefaultValue(CheckInKind.Invited);
         b.Property(x => x.CheckInMethod).HasMaxLength(24);
         b.Property(x => x.OriginalRsvpStatus).HasMaxLength(24);
         b.HasKey(x => x.Id);

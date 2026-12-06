@@ -78,7 +78,7 @@ public sealed class ReceptionFoundationTests
         Assert.Equal(new[] { "WeddingId", "ReceptionId" }, seatingReceptionFk.Properties.Select(p => p.Name));
         Assert.Equal(DeleteBehavior.Restrict, seatingReceptionFk.DeleteBehavior);
 
-        foreach (var type in new[] { typeof(PlanningRsvpSettings), typeof(InvitationDraft), typeof(InvitationWordingSettings) })
+        foreach (var type in new[] { typeof(WeddingRsvpSettings), typeof(InvitationDraft), typeof(InvitationWordingSettings) })
         {
             var entity = db.Model.FindEntityType(type)!;
             Assert.Equal("WeddingId", Assert.Single(entity.FindPrimaryKey()!.Properties).Name);

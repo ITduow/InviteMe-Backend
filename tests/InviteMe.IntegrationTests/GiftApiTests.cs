@@ -47,7 +47,7 @@ public sealed class GiftApiTests
         Assert.Equal(HttpStatusCode.BadRequest, (await Send(guest, an, new CreateGuestGift(5_000), "k0")).StatusCode);
         var gift = await Read<GuestGiftDto>(await Send(guest, an, new CreateGuestGift(500_000, "Chúc hai bạn hạnh phúc"), "k1"), HttpStatusCode.Created);
         Assert.Matches("^MC[A-Z2-9]{8}$", gift.Code!);
-        Assert.Equal(PlanningGift.Pending, gift.Status);
+        Assert.Equal(Gift.Pending, gift.Status);
         Assert.Contains($"970422-0000000001-compact2.png?amount=500000&addInfo={gift.Code}", gift.QrImageUrl);
         var replay = await Read<GuestGiftDto>(await Send(guest, an, new CreateGuestGift(500_000, "Chúc hai bạn hạnh phúc"), "k1"), HttpStatusCode.OK);
         Assert.Equal(gift.Id, replay.Id);
@@ -60,37 +60,37 @@ public sealed class GiftApiTests
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
         Assert.True(JsonDocument.Parse(await ok.Content.ReadAsStringAsync()).RootElement.GetProperty("success").GetBoolean());
         var paid = (await guest.GetFromJsonAsync<GuestGiftDto>($"{an}/{gift.Id}"))!;
-        Assert.Equal((PlanningGift.Paid, 500_000L), (paid.Status, paid.Amount!.Value));
+        Assert.Equal((Gift.Paid, 500_000L), (paid.Status, paid.Amount!.Value));
         Assert.Null(paid.QrImageUrl);
         Assert.Contains("Cảm ơn", paid.Notice);
         Assert.Equal(HttpStatusCode.OK, (await Webhook(sepay, 40532, gift.Code!, 500_000)).StatusCode); // SePay retry: stored once
-        Assert.Equal(1, await db.Set<PlanningGiftTransaction>().CountAsync(x => x.ProviderTransactionId == 40532));
+        Assert.Equal(1, await db.Set<GiftTransaction>().CountAsync(x => x.ProviderTransactionId == 40532));
 
         // A second payment with the same code, a transfer without code and money going out.
         await Webhook(sepay, 40533, gift.Code!, 500_000);
         await Webhook(sepay, 40534, null, 300_000, content: "chuc mung hanh phuc");
         await Webhook(sepay, 40535, null, 100_000, transferType: "out");
         var review = (await owner.GetFromJsonAsync<List<GiftTransactionDto>>(path + "/transactions"))!;
-        Assert.Equal(new[] { PlanningGiftTransaction.Duplicate, PlanningGiftTransaction.Unmatched }, review.Select(x => x.Status).OrderBy(x => x).ToArray());
-        var unmatched = review.Single(x => x.Status == PlanningGiftTransaction.Unmatched);
+        Assert.Equal(new[] { GiftTransaction.Duplicate, GiftTransaction.Unmatched }, review.Select(x => x.Status).OrderBy(x => x).ToArray());
+        var unmatched = review.Single(x => x.Status == GiftTransaction.Unmatched);
         var assigned = await Read<GiftDto>(await owner.PostAsJsonAsync($"{path}/transactions/{unmatched.Id}/assign",
             new AssignGiftTransaction(GiverName: "Cô Lan")), HttpStatusCode.OK);
-        Assert.Equal((PlanningGift.Transfer, PlanningGift.Paid, 300_000L), (assigned.Method, assigned.Status, assigned.AmountReceived!.Value));
-        Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsync($"{path}/transactions/{review.Single(x => x.Status == PlanningGiftTransaction.Duplicate).Id}/dismiss", null)).StatusCode);
+        Assert.Equal((Gift.Transfer, Gift.Paid, 300_000L), (assigned.Method, assigned.Status, assigned.AmountReceived!.Value));
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsync($"{path}/transactions/{review.Single(x => x.Status == GiftTransaction.Duplicate).Id}/dismiss", null)).StatusCode);
         Assert.Empty((await owner.GetFromJsonAsync<List<GiftTransactionDto>>(path + "/transactions"))!);
 
         // A guest id from another wedding (or Swagger's sample id) is refused, not a server error.
         await AssertProblem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path,
-            new RecordGift(PlanningGift.Cash, 1_000_000, Guid.Parse("3fa85f64-5717-4562-b3fc-2c963f66afa6"), "Bác Ba"), "bad-guest"));
+            new RecordGift(Gift.Cash, 1_000_000, Guid.Parse("3fa85f64-5717-4562-b3fc-2c963f66afa6"), "Bác Ba"), "bad-guest"));
 
         // Cash envelope (idempotent) and a guest who says "đã chuyển" but the couple confirms a different amount.
-        var cash = await Read<GiftDto>(await Send(owner, path, new RecordGift(PlanningGift.Cash, 1_000_000, GiverName: "Bác Ba"), "cash-1"), HttpStatusCode.Created);
-        Assert.Equal(cash.Id, (await Read<GiftDto>(await Send(owner, path, new RecordGift(PlanningGift.Cash, 1_000_000, GiverName: "Bác Ba"), "cash-1"), HttpStatusCode.Created)).Id);
+        var cash = await Read<GiftDto>(await Send(owner, path, new RecordGift(Gift.Cash, 1_000_000, GiverName: "Bác Ba"), "cash-1"), HttpStatusCode.Created);
+        Assert.Equal(cash.Id, (await Read<GiftDto>(await Send(owner, path, new RecordGift(Gift.Cash, 1_000_000, GiverName: "Bác Ba"), "cash-1"), HttpStatusCode.Created)).Id);
         var binh = "/api/gifts/" + guests["Bình"].Token;
         var promise = await Read<GuestGiftDto>(await Send(guest, binh, new CreateGuestGift(200_000), "b1"), HttpStatusCode.Created);
-        Assert.Equal(PlanningGift.Claimed, (await Read<GuestGiftDto>(await guest.PostAsync($"{binh}/{promise.Id}/claim", null), HttpStatusCode.OK)).Status);
+        Assert.Equal(Gift.Claimed, (await Read<GuestGiftDto>(await guest.PostAsync($"{binh}/{promise.Id}/claim", null), HttpStatusCode.OK)).Status);
         var confirmed = await Read<GiftDto>(await owner.PostAsJsonAsync($"{path}/{promise.Id}/confirm", new ConfirmGift(300_000)), HttpStatusCode.OK);
-        Assert.Equal((PlanningGift.Manual, true), (confirmed.Confirmation, confirmed.AmountMismatch));
+        Assert.Equal((Gift.Manual, true), (confirmed.Confirmation, confirmed.AmountMismatch));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PostAsync($"{path}/{promise.Id}/cancel", null)).StatusCode);
 
         var summary = (await owner.GetFromJsonAsync<GiftSummaryDto>(path + "/summary"))!;
@@ -103,7 +103,7 @@ public sealed class GiftApiTests
         var csv = await export.Content.ReadAsByteArrayAsync();
         Assert.Equal(new byte[] { 0xEF, 0xBB, 0xBF }, csv[..3]); // Excel reads Vietnamese as UTF-8
         Assert.Contains("Bác Ba", Encoding.UTF8.GetString(csv[3..]));
-        Assert.Equal(PlanningGift.Paid, (await db.Set<PlanningGift>().AsNoTracking().SingleAsync(x => x.Id == gift.Id)).Status);
+        Assert.Equal(Gift.Paid, (await db.Set<Gift>().AsNoTracking().SingleAsync(x => x.Id == gift.Id)).Status);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -121,8 +121,8 @@ public sealed class GiftApiTests
         // The code of this couple's gift, paid into an account that is not theirs (another couple's Bank Hub account): not received,
         // and that account's movements are not kept.
         Assert.Equal(HttpStatusCode.OK, (await BankHub(sepay, "40999", $"{gift.Code} mung cuoi", 500_000, account: "9999999999")).StatusCode);
-        Assert.Equal(PlanningGift.Pending, (await guest.GetFromJsonAsync<GuestGiftDto>($"{an}/{gift.Id}"))!.Status);
-        Assert.False(await db.Set<PlanningGiftTransaction>().AnyAsync(x => x.Provider == PlanningGiftTransaction.SePayBankHub && x.ProviderTransactionId == 40999));
+        Assert.Equal(Gift.Pending, (await guest.GetFromJsonAsync<GuestGiftDto>($"{an}/{gift.Id}"))!.Status);
+        Assert.False(await db.Set<GiftTransaction>().AnyAsync(x => x.Provider == GiftTransaction.SePayBankHub && x.ProviderTransactionId == 40999));
         Assert.Equal(HttpStatusCode.Unauthorized, (await BankHub(sepay, "40532", $"{gift.Code} mung cuoi", 500_000, key: "Apikey wrong")).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await BankHub(sepay, "40532", $"{gift.Code} mung cuoi", 500_000, key: null)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await BankHub(sepay, "", $"{gift.Code} mung cuoi", 500_000)).StatusCode);
@@ -131,20 +131,20 @@ public sealed class GiftApiTests
         var ok = await BankHub(sepay, "40532", $"{gift.Code} mung cuoi", 500_000);
         Assert.Equal(HttpStatusCode.OK, ok.StatusCode);
         Assert.True(JsonDocument.Parse(await ok.Content.ReadAsStringAsync()).RootElement.GetProperty("success").GetBoolean());
-        Assert.Equal(PlanningGift.Paid, (await guest.GetFromJsonAsync<GuestGiftDto>($"{an}/{gift.Id}"))!.Status);
+        Assert.Equal(Gift.Paid, (await guest.GetFromJsonAsync<GuestGiftDto>($"{an}/{gift.Id}"))!.Status);
         Assert.Equal(HttpStatusCode.OK, (await BankHub(sepay, "40532", $"{gift.Code} mung cuoi", 500_000, key: BankHubKey)).StatusCode); // retry, bare key
-        Assert.Equal(1, await db.Set<PlanningGiftTransaction>().CountAsync(x => x.Provider == PlanningGiftTransaction.SePayBankHub && x.ProviderTransactionId == 40532));
+        Assert.Equal(1, await db.Set<GiftTransaction>().CountAsync(x => x.Provider == GiftTransaction.SePayBankHub && x.ProviderTransactionId == 40532));
 
         // The couple's own account: money without a gift code (salary, a friend paying back) and money going out are not kept.
         Assert.Equal(HttpStatusCode.OK, (await BankHub(sepay, "b1293181-f086-11f0-b16e-52c7e9b4f41b", "chuyen tien", 300_000)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await BankHub(sepay, "c0000000-0000-0000-0000-000000000001", "rut tien", 100_000, transferType: "debit")).StatusCode);
         var review = (await owner.GetFromJsonAsync<List<GiftTransactionDto>>(path + "/transactions"))!;
-        Assert.Equal(new[] { PlanningGiftTransaction.Unmatched }, review.Select(x => x.Status).ToArray()); // only SePay's own webhook
+        Assert.Equal(new[] { GiftTransaction.Unmatched }, review.Select(x => x.Status).ToArray()); // only SePay's own webhook
         var gift2 = await Read<GuestGiftDto>(await Send(guest, an, new CreateGuestGift(200_000), "bh2"), HttpStatusCode.Created);
         var simulated = await Read<GiftWebhookResult>(await owner.PostAsJsonAsync(path + "/dev/simulate-bankhub",
             new SimulateSePayTransfer(200_000, gift2.Code + " mung cuoi")), HttpStatusCode.OK);
-        Assert.Equal((PlanningGiftTransaction.Matched, true), (simulated.Status, simulated.Paid));
-        Assert.Equal(2, await db.Set<PlanningGiftTransaction>().CountAsync(x => x.Provider == PlanningGiftTransaction.SePayBankHub));
+        Assert.Equal((GiftTransaction.Matched, true), (simulated.Status, simulated.Paid));
+        Assert.Equal(2, await db.Set<GiftTransaction>().CountAsync(x => x.Provider == GiftTransaction.SePayBankHub));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -161,7 +161,7 @@ public sealed class GiftApiTests
         Assert.StartsWith("https://bankhub.sepay.vn/link/", link.HostedLinkUrl);
         await Read<BankHubLinkDto>(await owner.PostAsync(path + "/bank-hub/link", null), HttpStatusCode.OK);
         Assert.Equal(1, Hub.Companies);
-        Assert.Equal("company-1", await db.Set<PlanningGiftBankHub>().Where(x => x.WeddingId == w).Select(x => x.CompanyXid).SingleAsync());
+        Assert.Equal("company-1", await db.Set<GiftBankHub>().Where(x => x.WeddingId == w).Select(x => x.CompanyXid).SingleAsync());
 
         // The couple finished in Bank Hub: the account becomes a receiving account confirmed by the bank.
         Hub.Linked = [new("acc-1", "970422", "MBBank", "0123456789", "NGUYEN VAN A", true), new("acc-x", null, "Unknown bank", "555", null, true)];
@@ -206,7 +206,7 @@ public sealed class GiftApiTests
         // Development helper: the same webhook body SePay sends, without a SePay account.
         var simulated = await Read<GiftWebhookResult>(await owner.PostAsJsonAsync(path + "/dev/simulate-sepay",
             new SimulateSePayTransfer(200_000, toGroom.Code + " mung cuoi", groom.Id)), HttpStatusCode.OK);
-        Assert.Equal((PlanningGiftTransaction.Matched, true), (simulated.Status, simulated.Paid));
+        Assert.Equal((GiftTransaction.Matched, true), (simulated.Status, simulated.Paid));
 
         // Money stays with the wedding owner: co-hosts cannot be given gift permissions, and others get 403.
         using var viewer = await SignIn(factory, "gift-viewer"); using var outsider = await SignIn(factory, "gift-outsider");
@@ -221,7 +221,7 @@ public sealed class GiftApiTests
             Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(path + "/accounts", new SaveGiftAccount("970422", "1", "X"))).StatusCode);
         }
         Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync($"{path}/accounts/{groom.Id}")).StatusCode);
-        Assert.Equal(PlanningGift.Paid, (await db.Set<PlanningGift>().AsNoTracking().SingleAsync(x => x.Id == toGroom.Id)).Status); // gift kept
+        Assert.Equal(Gift.Paid, (await db.Set<Gift>().AsNoTracking().SingleAsync(x => x.Id == toGroom.Id)).Status); // gift kept
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -231,21 +231,21 @@ public sealed class GiftApiTests
         var path = $"/api/weddings/{w}/gifts";
 
         // A present handed over at the wedding is received when recorded; it has no amount.
-        var present = await Read<GiftDto>(await Send(owner, path, new RecordGift(PlanningGift.Item, GiverName: "Cô Lan",
+        var present = await Read<GiftDto>(await Send(owner, path, new RecordGift(Gift.Item, GiverName: "Cô Lan",
             ItemName: "Nồi chiên không dầu", Quantity: 1, EstimatedValue: 1_500_000), "item-1"), HttpStatusCode.Created);
-        Assert.Equal((PlanningGift.Item, PlanningGift.Paid, (long?)null, "Nồi chiên không dầu", (int?)1, (long?)1_500_000),
+        Assert.Equal((Gift.Item, Gift.Paid, (long?)null, "Nồi chiên không dầu", (int?)1, (long?)1_500_000),
             (present.Method, present.Status, present.AmountReceived, present.ItemName, present.ItemQuantity, present.ItemValue));
-        Assert.Equal(present.Id, (await Read<GiftDto>(await Send(owner, path, new RecordGift(PlanningGift.Item, GiverName: "Cô Lan",
+        Assert.Equal(present.Id, (await Read<GiftDto>(await Send(owner, path, new RecordGift(Gift.Item, GiverName: "Cô Lan",
             ItemName: "Nồi chiên không dầu", Quantity: 1, EstimatedValue: 1_500_000), "item-1"), HttpStatusCode.Created)).Id);
         foreach (var invalid in new[]
                  {
-                     new RecordGift(PlanningGift.Item, 500_000, GiverName: "A", ItemName: "Bộ ấm chén"), // a present has no amount
-                     new RecordGift(PlanningGift.Item, GiverName: "A"),                                  // name required
-                     new RecordGift(PlanningGift.Cash, 500_000, GiverName: "A", ItemName: "x"),         // item fields only for ITEM
-                     new RecordGift(PlanningGift.Item, GiverName: "A", ItemName: "Ly", Quantity: 0)
+                     new RecordGift(Gift.Item, 500_000, GiverName: "A", ItemName: "Bộ ấm chén"), // a present has no amount
+                     new RecordGift(Gift.Item, GiverName: "A"),                                  // name required
+                     new RecordGift(Gift.Cash, 500_000, GiverName: "A", ItemName: "x"),         // item fields only for ITEM
+                     new RecordGift(Gift.Item, GiverName: "A", ItemName: "Ly", Quantity: 0)
                  })
             Assert.Equal(HttpStatusCode.BadRequest, (await Send(owner, path, invalid, Guid.NewGuid().ToString())).StatusCode);
-        await Read<GiftDto>(await Send(owner, path, new RecordGift(PlanningGift.Cash, 1_000_000, GiverName: "Bác Ba"), "cash-1"), HttpStatusCode.Created);
+        await Read<GiftDto>(await Send(owner, path, new RecordGift(Gift.Cash, 1_000_000, GiverName: "Bác Ba"), "cash-1"), HttpStatusCode.Created);
 
         // Presents are listed and exported, never added to money totals.
         var summary = (await owner.GetFromJsonAsync<GiftSummaryDto>(path + "/summary"))!;
@@ -259,67 +259,67 @@ public sealed class GiftApiTests
         var deskEmail = (await desk.GetFromJsonAsync<AccountDto>("/api/auth/me"))!.Email;
         var guests = await Import(db, owner, w, "Lan");
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync($"/api/weddings/{w}/co-host-invitations",
-            new CreateCoHostInvitationInput(deskEmail, [new("GIFT_RECORD", [PlanningGroupKind.RELATIVES], false)]))).StatusCode);
+            new CreateCoHostInvitationInput(deskEmail, [new("GIFT_RECORD", [GuestGroupKind.RELATIVES], false)]))).StatusCode);
         await CoHostPermissionTests.AddCoHostAsync(owner, desk, w, "GIFT_RECORD");
-        var deskPresent = await Read<GiftDto>(await Send(desk, path, new RecordGift(PlanningGift.Item, GiverName: "Nhóm bạn đại học", ItemName: "Tranh cưới"), "desk-2"),
+        var deskPresent = await Read<GiftDto>(await Send(desk, path, new RecordGift(Gift.Item, GiverName: "Nhóm bạn đại học", ItemName: "Tranh cưới"), "desk-2"),
             HttpStatusCode.Created);
-        Assert.Equal(PlanningGift.Paid, deskPresent.Status);
+        Assert.Equal(Gift.Paid, deskPresent.Status);
         // The desk writes down no money: no amount on an envelope, no value on a present, no transfers (they come through the
         // invitation's gift code), the owner on the desk screen included.
         foreach (var (who, money, key) in new[]
                  {
-                     (desk, new RecordGift(PlanningGift.Cash, 500_000, guests["Lan"].Id), "desk-1"),
-                     (desk, new RecordGift(PlanningGift.Transfer, 250_000, GiverName: "Anh Tín"), "desk-3"),
-                     (owner, new RecordGift(PlanningGift.Transfer, 400_000, GiverName: "Chị Mai", FromDesk: true), "owner-desk-1"),
-                     (owner, new RecordGift(PlanningGift.Cash, 400_000, GiverName: "Chị Mai", FromDesk: true), "owner-desk-2"),
-                     (desk, new RecordGift(PlanningGift.Item, GiverName: "Anh Tín", ItemName: "Bộ ly", EstimatedValue: 800_000), "desk-4")
+                     (desk, new RecordGift(Gift.Cash, 500_000, guests["Lan"].Id), "desk-1"),
+                     (desk, new RecordGift(Gift.Transfer, 250_000, GiverName: "Anh Tín"), "desk-3"),
+                     (owner, new RecordGift(Gift.Transfer, 400_000, GiverName: "Chị Mai", FromDesk: true), "owner-desk-1"),
+                     (owner, new RecordGift(Gift.Cash, 400_000, GiverName: "Chị Mai", FromDesk: true), "owner-desk-2"),
+                     (desk, new RecordGift(Gift.Item, GiverName: "Anh Tín", ItemName: "Bộ ly", EstimatedValue: 800_000), "desk-4")
                  })
             Assert.Equal(HttpStatusCode.BadRequest, (await Send(who, path, money, key)).StatusCode);
         // Recorded in the gift book (not the desk), the owner's transfer is money already seen in the bank app.
-        var seen = await Read<GiftDto>(await Send(owner, path, new RecordGift(PlanningGift.Transfer, 600_000, GiverName: "Anh Quang"), "owner-book-1"),
+        var seen = await Read<GiftDto>(await Send(owner, path, new RecordGift(Gift.Transfer, 600_000, GiverName: "Anh Quang"), "owner-book-1"),
             HttpStatusCode.Created);
-        Assert.Equal(PlanningGift.Paid, seen.Status);
+        Assert.Equal(Gift.Paid, seen.Status);
         // The gift book can keep a photo of the transfer screen with it; one photo, one gift.
         Assert.Equal(HttpStatusCode.BadRequest, (await UploadProof(owner, path + "/proofs", Encoding.UTF8.GetBytes("not an image"))).StatusCode);
         var proof = await Read<GiftProofDto>(await UploadProof(owner, path + "/proofs", Png), HttpStatusCode.Created);
-        var withPhoto = await Read<GiftDto>(await Send(owner, path, new RecordGift(PlanningGift.Transfer, 300_000, GiverName: "Anh Tú", ProofId: proof.Id),
+        var withPhoto = await Read<GiftDto>(await Send(owner, path, new RecordGift(Gift.Transfer, 300_000, GiverName: "Anh Tú", ProofId: proof.Id),
             "owner-book-2"), HttpStatusCode.Created);
-        Assert.Equal((PlanningGift.Paid, true), (withPhoto.Status, withPhoto.HasProof));
+        Assert.Equal((Gift.Paid, true), (withPhoto.Status, withPhoto.HasProof));
         Assert.Equal("image/png", (await owner.GetAsync($"{path}/{withPhoto.Id}/proof")).Content.Headers.ContentType!.MediaType);
         await AssertProblem(HttpStatusCode.NotFound, "GIFT_PROOF_NOT_FOUND", await Send(owner, path,
-            new RecordGift(PlanningGift.Transfer, 200_000, GiverName: "Lại ảnh cũ", ProofId: proof.Id), "owner-book-3"));
+            new RecordGift(Gift.Transfer, 200_000, GiverName: "Lại ảnh cũ", ProofId: proof.Id), "owner-book-3"));
         // A sealed envelope in the gift box: only who gave it, here Lan's companion; the couple counts the money later.
         var hoa = new InvitationSlot { Id = Guid.NewGuid(), InvitationId = guests["Lan"].Id, FullName = "Chị Hoa", Role = "COMPANION" };
         db.Add(hoa); await db.SaveChangesAsync();
-        var sealedEnvelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(PlanningGift.Cash, GuestId: guests["Lan"].Id,
+        var sealedEnvelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(Gift.Cash, GuestId: guests["Lan"].Id,
             ParticipantId: hoa.Id), "desk-5"), HttpStatusCode.Created);
-        Assert.Equal(("Chị Hoa", (Guid?)hoa.Id, guests["Lan"].Id, PlanningGift.Claimed, (long?)null),
+        Assert.Equal(("Chị Hoa", (Guid?)hoa.Id, guests["Lan"].Id, Gift.Claimed, (long?)null),
             (sealedEnvelope.GiverName, sealedEnvelope.ParticipantId, sealedEnvelope.GuestId!.Value, sealedEnvelope.Status, sealedEnvelope.AmountReceived));
         await AssertProblem(HttpStatusCode.NotFound, "PARTICIPANT_NOT_FOUND", await Send(desk, path,
-            new RecordGift(PlanningGift.Cash, GuestId: guests["Lan"].Id, ParticipantId: Guid.NewGuid()), "desk-6"));
+            new RecordGift(Gift.Cash, GuestId: guests["Lan"].Id, ParticipantId: Guid.NewGuid()), "desk-6"));
         Assert.Equal(1, (await owner.GetFromJsonAsync<GiftSummaryDto>(path + "/summary"))!.EnvelopesToCount);
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_AMOUNT_REQUIRED",
             await owner.PostAsJsonAsync($"{path}/{sealedEnvelope.Id}/confirm", new ConfirmGift()));
         Assert.Equal(HttpStatusCode.Forbidden, (await desk.PostAsJsonAsync($"{path}/{sealedEnvelope.Id}/confirm", new ConfirmGift(700_000))).StatusCode);
         var counted = await Read<GiftDto>(await owner.PostAsJsonAsync($"{path}/{sealedEnvelope.Id}/confirm", new ConfirmGift(700_000)), HttpStatusCode.OK);
-        Assert.Equal((PlanningGift.Paid, (long?)700_000), (counted.Status, counted.AmountReceived));
+        Assert.Equal((Gift.Paid, (long?)700_000), (counted.Status, counted.AmountReceived));
 
         var reception = (await desk.GetFromJsonAsync<List<GiftDto>>(path + "/reception"))!;
         Assert.Equal(5, reception.Count); // owner: present + cash + transfer with a photo; desk: present + sealed envelope
         Assert.DoesNotContain(reception, g => g.Id == seen.Id); // the gift book's own transfers are not desk records
-        Assert.All(reception, g => Assert.True(g.Method is PlanningGift.Cash or PlanningGift.Item || g.HasProof || g.ClaimedAt is not null));
+        Assert.All(reception, g => Assert.True(g.Method is Gift.Cash or Gift.Item || g.HasProof || g.ClaimedAt is not null));
         Assert.All(reception, g => Assert.Null(g.Message)); // wishes stay with the couple
         Assert.Contains(reception, g => g.ItemName == "Nồi chiên không dầu");
         Assert.Contains(1_000_000L, (await owner.GetFromJsonAsync<List<GiftDto>>(path + "/reception"))!.Select(g => g.AmountReceived ?? 0));
         foreach (var hidden in new[] { path, path + "/summary", path + "/export", path + "/transactions" })
             Assert.Equal(HttpStatusCode.Forbidden, (await desk.GetAsync(hidden)).StatusCode);
         var deskId = (await desk.GetFromJsonAsync<AccountDto>("/api/auth/me"))!.Id;
-        Assert.Equal(deskId, (await db.Set<PlanningGift>().AsNoTracking().SingleAsync(x => x.Id == deskPresent.Id)).RecordedBy);
+        Assert.Equal(deskId, (await db.Set<Gift>().AsNoTracking().SingleAsync(x => x.Id == deskPresent.Id)).RecordedBy);
 
         // Without GIFT_RECORD a co-host records nothing.
         using var helper = await SignIn(factory, "gift-helper");
         await CoHostPermissionTests.AddCoHostAsync(owner, helper, w, "RSVP_VIEW");
-        Assert.Equal(HttpStatusCode.Forbidden, (await Send(helper, path, new RecordGift(PlanningGift.Cash, 500_000, GiverName: "Y"), "h-1")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Send(helper, path, new RecordGift(Gift.Cash, 500_000, GiverName: "Y"), "h-1")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await helper.GetAsync(path + "/reception")).StatusCode);
     });
 
@@ -335,12 +335,12 @@ public sealed class GiftApiTests
         var gift = await Read<GuestGiftDto>(await Send(guest, an, new CreateGuestGift(500_000), "r1"), HttpStatusCode.Created);
 
         var sent = await Read<GuestGiftDto>(await UploadProof(guest, $"{an}/{gift.Id}/proof", Png), HttpStatusCode.OK);
-        Assert.Equal(PlanningGift.Claimed, sent.Status);
+        Assert.Equal(Gift.Claimed, sent.Status);
         await AssertProblem(HttpStatusCode.Conflict, "GIFT_PROOF_EXISTS", await UploadProof(guest, $"{an}/{gift.Id}/proof", Png));
         Assert.Equal(HttpStatusCode.NotFound, (await UploadProof(guest, $"/api/gifts/{guests["Bình"].Token}/{gift.Id}/proof", Png)).StatusCode); // not Bình's gift
 
         var listed = (await owner.GetFromJsonAsync<PagedResult<GiftDto>>(path))!.Items.Single();
-        Assert.Equal((PlanningGift.Claimed, true), (listed.Status, listed.HasProof));
+        Assert.Equal((Gift.Claimed, true), (listed.Status, listed.HasProof));
         Assert.Equal(Png, await (await owner.GetAsync($"{path}/{gift.Id}/proof")).Content.ReadAsByteArrayAsync());
 
         // Receipts sent online are for the couple: a reception co-host neither lists the QR gift nor opens its receipt.
@@ -348,13 +348,13 @@ public sealed class GiftApiTests
         await CoHostPermissionTests.AddCoHostAsync(owner, desk, w, "GIFT_RECORD");
         Assert.Empty((await desk.GetFromJsonAsync<List<GiftDto>>(path + "/reception"))!);
         Assert.Equal(HttpStatusCode.NotFound, (await desk.GetAsync($"{path}/{gift.Id}/proof")).StatusCode);
-        var envelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(PlanningGift.Cash, GiverName: "Chị Mai"), "d1"), HttpStatusCode.Created);
+        var envelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(Gift.Cash, GiverName: "Chị Mai"), "d1"), HttpStatusCode.Created);
         using var otherDesk = await SignIn(factory, "receipt-desk-2");
         await CoHostPermissionTests.AddCoHostAsync(owner, otherDesk, w, "GIFT_RECORD");
         Assert.Equal(envelope.Id, Assert.Single((await otherDesk.GetFromJsonAsync<List<GiftDto>>(path + "/reception"))!).Id);
-        Assert.Equal(PlanningGift.Paid, (await Read<GiftDto>(await owner.PostAsJsonAsync($"{path}/{gift.Id}/confirm", new ConfirmGift()), HttpStatusCode.OK)).Status);
+        Assert.Equal(Gift.Paid, (await Read<GiftDto>(await owner.PostAsJsonAsync($"{path}/{gift.Id}/confirm", new ConfirmGift()), HttpStatusCode.OK)).Status);
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_CLOSED", await UploadProof(guest, $"{an}/{gift.Id}/proof", Png)); // money confirmed
-        var stored = await db.Set<PlanningGiftProof>().AsNoTracking().SingleAsync(x => x.GuestId == guests["An"].Id);
+        var stored = await db.Set<GiftProof>().AsNoTracking().SingleAsync(x => x.GuestId == guests["An"].Id);
         Assert.Matches(@"^[0-9a-f]{48}\.png$", stored.StorageKey); // the database keeps the key, the image is in private storage
         Assert.Equal(Png.Length, stored.Size);
     });
@@ -371,7 +371,7 @@ public sealed class GiftApiTests
 
         var blanket = await Read<GuestGiftDto>(await Send(guest, an + "/items",
             new DeclareGuestItem(" Bộ chăn ga ", 2, "Chúc hai bạn hạnh phúc", true, "Gửi Grab ngày 10/11"), "i1"), HttpStatusCode.Created);
-        Assert.Equal((PlanningGift.Item, PlanningGift.Pending, "Bộ chăn ga", (int?)2, "Gửi Grab ngày 10/11", (long?)null, (string?)null, (string?)null),
+        Assert.Equal((Gift.Item, Gift.Pending, "Bộ chăn ga", (int?)2, "Gửi Grab ngày 10/11", (long?)null, (string?)null, (string?)null),
             (blanket.Method, blanket.Status, blanket.ItemName, blanket.ItemQuantity, blanket.Note, blanket.Amount, blanket.Code, blanket.QrImageUrl));
         // Same key, same present: replayed; same key, another present: refused.
         var replay = await Send(guest, an + "/items", new DeclareGuestItem("Bộ chăn ga", 2, "Chúc hai bạn hạnh phúc", true, "Gửi Grab ngày 10/11"), "i1");
@@ -391,33 +391,33 @@ public sealed class GiftApiTests
 
         // In the gift book it waits for the couple, outside the received totals.
         var listed = (await owner.GetFromJsonAsync<PagedResult<GiftDto>>(path))!.Items.Single();
-        Assert.Equal((PlanningGift.Pending, true, "Gửi Grab ngày 10/11"), (listed.Status, listed.DeclaredByGuest, listed.Note));
+        Assert.Equal((Gift.Pending, true, "Gửi Grab ngày 10/11"), (listed.Status, listed.DeclaredByGuest, listed.Note));
         var summary = (await owner.GetFromJsonAsync<GiftSummaryDto>(path + "/summary"))!;
         Assert.Equal((0, 0, 1), (summary.ReceivedCount, summary.ItemCount, summary.Waiting));
 
         // The guest may withdraw a waiting present (twice is harmless); nobody else may.
         var pot = await Read<GuestGiftDto>(await Send(guest, an + "/items", new DeclareGuestItem("Nồi cơm điện"), "i2"), HttpStatusCode.Created);
         await AssertProblem(HttpStatusCode.NotFound, "GIFT_NOT_FOUND", await guest.PostAsync($"/api/gifts/{guests["Bình"].Token}/{pot.Id}/cancel", null));
-        Assert.Equal(PlanningGift.Cancelled, (await Read<GuestGiftDto>(await guest.PostAsync($"{an}/{pot.Id}/cancel", null), HttpStatusCode.OK)).Status);
-        Assert.Equal(PlanningGift.Cancelled, (await Read<GuestGiftDto>(await guest.PostAsync($"{an}/{pot.Id}/cancel", null), HttpStatusCode.OK)).Status);
+        Assert.Equal(Gift.Cancelled, (await Read<GuestGiftDto>(await guest.PostAsync($"{an}/{pot.Id}/cancel", null), HttpStatusCode.OK)).Status);
+        Assert.Equal(Gift.Cancelled, (await Read<GuestGiftDto>(await guest.PostAsync($"{an}/{pot.Id}/cancel", null), HttpStatusCode.OK)).Status);
 
         // At the reception desk the waiting present shows up for An; a co-host marks it received, no confirmation needed.
         using var desk = await SignIn(factory, "declared-desk");
         await CoHostPermissionTests.AddCoHostAsync(owner, desk, w, "GIFT_RECORD");
         var atDesk = Assert.Single((await desk.GetFromJsonAsync<List<GiftDto>>(path + "/reception"))!); // the withdrawn one is not there
-        Assert.Equal((blanket.Id, guests["An"].Id, PlanningGift.Pending, true, (string?)null),
+        Assert.Equal((blanket.Id, guests["An"].Id, Gift.Pending, true, (string?)null),
             (atDesk.Id, atDesk.GuestId!.Value, atDesk.Status, atDesk.DeclaredByGuest, atDesk.Message));
         var received = await Read<GiftDto>(await desk.PostAsync($"{path}/{blanket.Id}/receive", null), HttpStatusCode.OK);
-        Assert.Equal((PlanningGift.Paid, (string?)null), (received.Status, received.Message));
+        Assert.Equal((Gift.Paid, (string?)null), (received.Status, received.Message));
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_CLOSED", await desk.PostAsync($"{path}/{blanket.Id}/receive", null)); // second desk
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_CLOSED", await guest.PostAsync($"{an}/{blanket.Id}/cancel", null));
         var deskId = (await desk.GetFromJsonAsync<AccountDto>("/api/auth/me"))!.Id;
-        Assert.Equal(deskId, (await db.Set<PlanningGift>().AsNoTracking().SingleAsync(x => x.Id == blanket.Id)).RecordedBy);
-        Assert.Equal(PlanningGift.Paid, (await guest.GetFromJsonAsync<GuestGiftDto>($"{an}/{blanket.Id}"))!.Status);
+        Assert.Equal(deskId, (await db.Set<Gift>().AsNoTracking().SingleAsync(x => x.Id == blanket.Id)).RecordedBy);
+        Assert.Equal(Gift.Paid, (await guest.GetFromJsonAsync<GuestGiftDto>($"{an}/{blanket.Id}"))!.Status);
         summary = (await owner.GetFromJsonAsync<GiftSummaryDto>(path + "/summary"))!;
         Assert.Equal((0L, 1, 2), (summary.TotalReceived, summary.ItemCount, summary.ItemQuantity));
         // Only declared presents are received this way; a desk without GIFT_RECORD receives nothing.
-        var envelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(PlanningGift.Cash, GiverName: "Chị Mai"), "d1"), HttpStatusCode.Created);
+        var envelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(Gift.Cash, GiverName: "Chị Mai"), "d1"), HttpStatusCode.Created);
         await AssertProblem(HttpStatusCode.NotFound, "GIFT_NOT_FOUND", await desk.PostAsync($"{path}/{envelope.Id}/receive", null));
         using var helper = await SignIn(factory, "declared-helper");
         await CoHostPermissionTests.AddCoHostAsync(owner, helper, w, "RSVP_VIEW");
@@ -428,11 +428,11 @@ public sealed class GiftApiTests
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_ITEM_NO_AMOUNT",
             await owner.PostAsJsonAsync($"{path}/{vase.Id}/confirm", new ConfirmGift(500_000)));
         var confirmed = await Read<GiftDto>(await owner.PostAsJsonAsync($"{path}/{vase.Id}/confirm", new ConfirmGift()), HttpStatusCode.OK);
-        Assert.Equal((PlanningGift.Paid, (long?)null), (confirmed.Status, confirmed.AmountReceived));
+        Assert.Equal((Gift.Paid, (long?)null), (confirmed.Status, confirmed.AmountReceived));
 
         // At most 20 waiting presents per guest (seeded directly: the guest API is rate-limited).
-        for (var i = 0; i < PlanningGift.MaxDeclaredPerGuest; i++)
-            db.Add(PlanningGift.DeclaredItem(w, guests["An"].Id, "An", $"Món {i}", 1, null, false, null, $"G:seed-{i}", DateTimeOffset.UtcNow));
+        for (var i = 0; i < Gift.MaxDeclaredPerGuest; i++)
+            db.Add(Gift.DeclaredItem(w, guests["An"].Id, "An", $"Món {i}", 1, null, false, null, $"G:seed-{i}", DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_ITEM_LIMIT", await Send(guest, an + "/items", new DeclareGuestItem("Thêm nữa"), "bulk-x"));
     });

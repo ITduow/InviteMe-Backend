@@ -17,7 +17,7 @@ public sealed record PlanningImportCandidate(Guid? GuestId, int? SourceRowNumber
     IReadOnlyList<PlanningImportDifference> Differences, ImportGuestSnapshot? Guest = null);
 public sealed record PlanningImportDifference(string Field, string? Existing, string? Incoming);
 public sealed record ImportGuestSnapshot(Guid? Id, int? RowNumber, string RecipientName, string? Honorific,
-    int ExpectedPeople, string Side, PlanningGroupKind Group, string? Phone, string? Email, string? Note,
+    int ExpectedPeople, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
     int Version = 1, bool Seated = false, bool InvitationSent = false, bool HasRsvp = false,
     int ConfirmedPeople = 0, int ProtectedPlaces = 0, string RelatedHash = "");
 
@@ -26,7 +26,7 @@ public static class PlanningImportChecks
     public static ImportGuestSnapshot FromRow(PlanningRow row) => new(null, row.RowNumber,
         PlanningText.Clean(row.RecipientName), PlanningText.Clean(row.Honorific),
         row.ExpectedPeople ?? 1, string.IsNullOrEmpty(row.Side) ? "UNSPECIFIED" : row.Side,
-        row.Group ?? PlanningGroupKind.OTHER, row.Phone, row.Email, PlanningText.Clean(row.Note));
+        row.Group ?? GuestGroupKind.OTHER, row.Phone, row.Email, PlanningText.Clean(row.Note));
 
     public static string Hash(object? value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value))));
     // Exclude ReceptionAllocations / DefaultReceptionIds from RowsHash so Couple can adjust per-reception ticks in Preview without invalidating PreviewToken.

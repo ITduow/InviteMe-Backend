@@ -111,7 +111,7 @@ public sealed class ReceptionGuestRsvpApiTests
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(groomPolicyPath, new SaveRsvpSettings(0, 5)), HttpStatusCode.OK);
         var bridePolicy = (await owner.GetFromJsonAsync<RsvpSettingsDto>($"/api/weddings/{wedding.Id}/receptions/{bride.Id}/rsvp-settings"))!;
         Assert.Equal((0, bride.Id), (bridePolicy.PlusOneLimit, bridePolicy.ReceptionId));
-        Assert.Equal(0, await db.Set<InviteMe.Domain.Rsvps.PlanningRsvpSettings>().CountAsync());
+        Assert.Equal(0, await db.Set<InviteMe.Domain.Rsvps.WeddingRsvpSettings>().CountAsync());
         var tokens = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id)
             .ToDictionaryAsync(x => x.Id, x => x.InvitationToken!);
         using var anonymous = factory.CreateHttpsClient();

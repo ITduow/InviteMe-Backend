@@ -199,20 +199,20 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
     {
         var guests = await ReceptionGuestPersistence.Active(db).AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && guestIds.Contains(x.Id))
-            .Select(x => new { x.Id, x.Party!.RecipientName, x.Party.Email, x.Party.Phone, Group = (PlanningGroupKind?)x.Party.Group, x.Party.Side }).ToListAsync(ct);
+            .Select(x => new { x.Id, x.Party!.RecipientName, x.Party.Email, x.Party.Phone, Group = (GuestGroupKind?)x.Party.Group, x.Party.Side }).ToListAsync(ct);
         var ids = guests.Select(x => x.Id).ToArray();
         var rsvps = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId))
             .ToDictionaryAsync(x => x.GuestId, ct);
         var participantCounts = await db.Set<InvitationSlot>().AsNoTracking().Where(x => ids.Contains(x.InvitationId) && x.AttendanceStatus == "ATTENDING")
             .GroupBy(x => x.InvitationId).Select(x => new { Id = x.Key, Count = x.Count() }).ToDictionaryAsync(x => x.Id, x => x.Count, ct);
-        var gifts = await db.Set<PlanningGift>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.GuestId != null && ids.Contains(x.GuestId.Value))
+        var gifts = await db.Set<Gift>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.GuestId != null && ids.Contains(x.GuestId.Value))
             .Select(x => new { GuestId = x.GuestId!.Value, x.Message, x.MessagePublic, x.Status, x.AmountReceived }).ToListAsync(ct);
         return guests.Select(g =>
         {
             rsvps.TryGetValue(g.Id, out var rsvp);
             var publicWish = gifts.Where(x => x.GuestId == g.Id && x.MessagePublic && !string.IsNullOrWhiteSpace(x.Message))
-                .OrderByDescending(x => x.Status == PlanningGift.Paid).Select(x => x.Message).FirstOrDefault();
-            var paidAmount = gifts.Where(x => x.GuestId == g.Id && x.Status == PlanningGift.Paid).Sum(x => x.AmountReceived ?? 0);
+                .OrderByDescending(x => x.Status == Gift.Paid).Select(x => x.Message).FirstOrDefault();
+            var paidAmount = gifts.Where(x => x.GuestId == g.Id && x.Status == Gift.Paid).Sum(x => x.AmountReceived ?? 0);
             return new ThankYouGuestContext(g.Id, g.RecipientName, g.Email, g.Phone,
                 g.Group?.Vietnamese(),
                 g.Side, rsvp?.Status ?? "PENDING", rsvp?.ConfirmedPartySize ?? participantCounts.GetValueOrDefault(g.Id, 0),
@@ -386,8 +386,8 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
             channels.Contains("SMS") && guests.Any(x => string.IsNullOrWhiteSpace(x.Phone)))
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "THANK_YOU_CONTACT_REQUIRED", "Every selected guest needs contact details for the chosen channels.");
 
-        var paidAmounts = await db.Set<PlanningGift>().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.GuestId != null && ids.Contains(x.GuestId.Value) && x.Status == PlanningGift.Paid)
+        var paidAmounts = await db.Set<Gift>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.GuestId != null && ids.Contains(x.GuestId.Value) && x.Status == Gift.Paid)
             .GroupBy(x => x.GuestId!.Value)
             .Select(x => new { GuestId = x.Key, Amount = x.Sum(g => g.AmountReceived ?? 0) })
             .ToDictionaryAsync(x => x.GuestId, x => x.Amount, ct);

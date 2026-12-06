@@ -7,15 +7,15 @@ using InviteMe.Domain.Weddings;
 
 namespace InviteMe.Application.Features.Seating.Planning;
 
-public sealed record PlanningTableDto(Guid Id, string Name, int Capacity, InviteMe.Domain.Guests.PlanningGroupKind? Group = null, string? Side = null, int? Row = null, int? Column = null);
+public sealed record PlanningTableDto(Guid Id, string Name, int Capacity, InviteMe.Domain.Guests.GuestGroupKind? Group = null, string? Side = null, int? Row = null, int? Column = null);
 public sealed record PlanningAssignmentDto(Guid PlaceId, Guid TableId, int SeatNumber);
 public sealed record PlanningSeatingPlace(Guid Id, Guid GuestId, int Position, PlanningPersonDto? Person);
 public sealed record PlanningSeatingDto(Guid WeddingId, int Version, IReadOnlyList<PlanningTableDto> Tables,
-    IReadOnlyList<PlanningGuestDto> Guests, IReadOnlyList<PlanningSeatingPlace> Places, IReadOnlyList<PlanningAssignmentDto> Assignments, int BrideTablesPerRow = 2, int GroomTablesPerRow = 2, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null);
+    IReadOnlyList<PlanningGuestDto> Guests, IReadOnlyList<PlanningSeatingPlace> Places, IReadOnlyList<PlanningAssignmentDto> Assignments, int BrideTablesPerRow = 2, int GroomTablesPerRow = 2, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null);
 public sealed record ChangePlanningSeating(int ExpectedVersion, string Action, Guid? TableId = null,
     string? Name = null, int? Capacity = null, IReadOnlyList<Guid>? PlaceIds = null, int? SeatNumber = null,
     int? TableCount = null,
-    Guid? DragToken = null, InviteMe.Domain.Guests.PlanningGroupKind? Group = null, int? TargetRow = null, int? TargetColumn = null, int? BrideTablesPerRow = null, int? GroomTablesPerRow = null, string? Side = null, int? Row = null, int? Column = null, CanvasLayout? CanvasLayout = null);
+    Guid? DragToken = null, InviteMe.Domain.Guests.GuestGroupKind? Group = null, int? TargetRow = null, int? TargetColumn = null, int? BrideTablesPerRow = null, int? GroomTablesPerRow = null, string? Side = null, int? Row = null, int? Column = null, CanvasLayout? CanvasLayout = null);
 
 public interface IPlanningSeatingStore
 {
@@ -23,8 +23,8 @@ public interface IPlanningSeatingStore
     Task<PlanningSeatingDto> ArrangeAsync(Guid weddingId, ArrangeSeating input, CancellationToken ct);
     Task<PlanningSeatingDto> GenerateAsync(Guid weddingId, GenerateSeating input, CancellationToken ct);
     Task<PlanningSeatingDto> ChangeAsync(Guid weddingId, ChangePlanningSeating input, CancellationToken ct);
-    Task<PlanningSeatingDto> GetScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope) => GetAsync(weddingId, ct);
-    Task<PlanningSeatingDto> ChangeScopedAsync(Guid weddingId, ChangePlanningSeating input, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope) => ChangeAsync(weddingId, input, ct);
+    Task<PlanningSeatingDto> GetScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) => GetAsync(weddingId, ct);
+    Task<PlanningSeatingDto> ChangeScopedAsync(Guid weddingId, ChangePlanningSeating input, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) => ChangeAsync(weddingId, input, ct);
 }
 public sealed class ChangePlanningSeatingValidator : AbstractValidator<ChangePlanningSeating>
 {

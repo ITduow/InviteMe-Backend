@@ -45,18 +45,18 @@ public sealed class PlanningInvitationLinkTests
     {
         public Task<PlanningCapacityDto> CapacityAsync(Guid weddingId, CancellationToken ct) => Task.FromResult(new PlanningCapacityDto(null, null));
         public PlanningGuestDto Guest { get; } = new(Guid.NewGuid(), 1, "An", null, 1,
-            "BRIDE", PlanningGroupKind.OTHER, null, null, InvitationPath: "/invite/" + new string('a', 64));
-        public Task<PlanningGuestPage> ListAsync(Guid id, int page, int size, string? search, string? side, PlanningGroupKind? group, CancellationToken ct) =>
+            "BRIDE", GuestGroupKind.OTHER, null, null, InvitationPath: "/invite/" + new string('a', 64));
+        public Task<PlanningGuestPage> ListAsync(Guid id, int page, int size, string? search, string? side, GuestGroupKind? group, CancellationToken ct) =>
             Task.FromResult(new PlanningGuestPage([Guest], page, size, 1));
-        public Task<IReadOnlyList<PlanningGroupKind>> ListGroupsAsync(Guid weddingId, CancellationToken ct,
-            IReadOnlySet<PlanningGroupKind>? groupScope = null) => Task.FromResult<IReadOnlyList<PlanningGroupKind>>([]);
+        public Task<IReadOnlyList<GuestGroupKind>> ListGroupsAsync(Guid weddingId, CancellationToken ct,
+            IReadOnlySet<GuestGroupKind>? groupScope = null) => Task.FromResult<IReadOnlyList<GuestGroupKind>>([]);
         public Task<PlanningGuestDetail> DetailAsync(Guid id, Guid guestId, CancellationToken ct) =>
             Task.FromResult(new PlanningGuestDetail(Guest, []));
         public Task<PlanningImportOutcome> ImportAsync(Guid id, Guid key, PlanningImport input, Guid actorId, CancellationToken ct) =>
             throw new NotSupportedException();
         public Task<CreatePlanningGuestOutcome> CreateAsync(Guid weddingId, Guid key, CreatePlanningGuest input,
-            Guid actorId, CancellationToken ct, IReadOnlySet<PlanningGroupKind>? groupScope = null) => throw new NotSupportedException();
+            Guid actorId, CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope = null) => throw new NotSupportedException();
         public Task<ArchivePlanningGuestResult> ArchiveAsync(Guid weddingId, Guid guestId, int expectedVersion,
-            Guid actorId, CancellationToken ct, IReadOnlySet<PlanningGroupKind>? groupScope = null) => throw new NotSupportedException();
+            Guid actorId, CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope = null) => throw new NotSupportedException();
     }
 }

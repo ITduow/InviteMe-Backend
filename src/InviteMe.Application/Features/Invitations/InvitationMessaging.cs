@@ -32,7 +32,7 @@ public sealed record InvitationSmsFitIssue(Guid GuestId, string RecipientName, s
 public sealed record InvitationSmsPreflightDto(int RecipientCount, int RecommendedCopyLimit, int MaximumSegments, int ShortenedCount,
     int UnsendableCount, IReadOnlyList<InvitationSmsFitIssue> Issues, int AdditionalIssueCount);
 public sealed record InvitationTestSendDto(Guid GuestId);
-public sealed record QueueInvitationBatch(IReadOnlyList<Guid>? GuestIds, InviteMe.Domain.Guests.PlanningGroupKind? Group, IReadOnlyList<string> Channels,
+public sealed record QueueInvitationBatch(IReadOnlyList<Guid>? GuestIds, InviteMe.Domain.Guests.GuestGroupKind? Group, IReadOnlyList<string> Channels,
     string? Subject = null, string? Content = null, string? SmsContent = null);
 public sealed record InvitationSendJobDto(Guid Id, Guid GuestId, string Channel, string Recipient, string Status,
     int AttemptCount, DateTimeOffset? SentAt, string? ErrorCode, DateTimeOffset? ProviderAcceptedAt = null,
@@ -42,7 +42,7 @@ public sealed record InvitationSendBatchDto(Guid Id, string Status, int TotalCou
     int AcceptedCount = 0, int DeliveredCount = 0, int UnknownCount = 0, int SimulatedCount = 0);
 
 public sealed record InvitationRecipient(Guid Id, string RecipientName, string? Email, string? Phone, string? Token,
-    string CoupleNames = "", PlanningGroupKind? Group = null);
+    string CoupleNames = "", GuestGroupKind? Group = null);
 public sealed record InvitationBatchWriteResult(Guid BatchId, bool Replayed);
 public sealed record InvitationMessagingLinks(string FrontendUrl, string PublicApiUrl);
 public sealed record InvitationEmailPreview(string Html, string PlainText, string? ImageUrl);

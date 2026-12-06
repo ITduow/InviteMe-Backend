@@ -61,7 +61,7 @@ public sealed class RsvpResponse
 }
 
 /// <summary>Append-only (DB trigger). Snapshots hold ids and attendance only: no names, notes or tokens.</summary>
-public sealed class PlanningRsvpHistory
+public sealed class RsvpResponseHistory
 {
     public Guid Id { get; private set; }
     public Guid RsvpId { get; private set; }
@@ -77,7 +77,7 @@ public sealed class PlanningRsvpHistory
     public string Reason { get; private set; } = "";
     public DateTimeOffset ChangedAt { get; private set; }
 
-    public static PlanningRsvpHistory Record(Guid rsvpId, string? oldStatus, int? oldSize, string newStatus, int newSize,
+    public static RsvpResponseHistory Record(Guid rsvpId, string? oldStatus, int? oldSize, string newStatus, int newSize,
         string? oldSnapshot, string newSnapshot, Guid? userId, Guid? guestId, string reason, DateTimeOffset now) => new()
     {
         Id = Guid.NewGuid(), RsvpId = rsvpId, OldStatus = oldStatus, OldConfirmedPartySize = oldSize, NewStatus = newStatus,
@@ -88,11 +88,11 @@ public sealed class PlanningRsvpHistory
 }
 
 /// <summary>Dietary note of the RSVP form, stored on the invitation's main person.</summary>
-public sealed class PlanningDietaryNote
+public sealed class SlotDietaryNote
 {
     public Guid ParticipantId { get; private set; }
     public string Note { get; private set; } = "";
-    public static PlanningDietaryNote Create(Guid participantId, string note) => new() { ParticipantId = participantId, Note = note };
+    public static SlotDietaryNote Create(Guid participantId, string note) => new() { ParticipantId = participantId, Note = note };
     public void Rewrite(string note) => Note = note;
 }
 
@@ -141,7 +141,7 @@ public sealed class InvitationRsvpLock
 /// Wedding-wide RSVP rule set at wedding setup. PlusOneLimit = how many extra people an invitation may bring beyond the people
 /// invited on it before the couple is warned (1 = a one-person invitation may come as two, a family of 4 as five).
 /// </summary>
-public sealed class PlanningRsvpSettings
+public sealed class WeddingRsvpSettings
 {
     public const int MaxPlusOneLimit = 20, MaxPartySize = 50;
     public const string CheckInRequired = "REQUIRED", CheckInOptional = "OPTIONAL";
@@ -152,7 +152,7 @@ public sealed class PlanningRsvpSettings
     public bool AutoRemindersEnabled { get; private set; } = true;
     public string RsvpCheckInPolicy { get; private set; } = CheckInRequired;
     public bool AllowWalkIns { get; private set; }
-    public static PlanningRsvpSettings Create(Guid weddingId) => new() { WeddingId = weddingId };
+    public static WeddingRsvpSettings Create(Guid weddingId) => new() { WeddingId = weddingId };
     public void SetAutoReminders(bool enabled) => AutoRemindersEnabled = enabled;
     public void Update(int plusOneLimit, string rsvpCheckInPolicy, bool allowWalkIns)
     {

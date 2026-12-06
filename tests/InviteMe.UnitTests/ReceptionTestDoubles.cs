@@ -11,7 +11,7 @@ namespace InviteMe.UnitTests;
 internal sealed record TestUser(Guid? UserId) : ICurrentUser;
 
 /// <summary>Grants exactly these permissions, for the whole wedding or (group set) for one guest group.</summary>
-internal sealed class GrantedPermissions(IReadOnlyCollection<WeddingPermission> granted, PlanningGroupKind? group = null) : IWeddingPermissionService
+internal sealed class GrantedPermissions(IReadOnlyCollection<WeddingPermission> granted, GuestGroupKind? group = null) : IWeddingPermissionService
 {
     public Task RequireAsync(Guid weddingId, WeddingPermission permission, CancellationToken ct) => granted.Contains(permission)
         ? Task.CompletedTask
@@ -20,7 +20,7 @@ internal sealed class GrantedPermissions(IReadOnlyCollection<WeddingPermission> 
     public async Task<WeddingPermissionScope> RequireScopeAsync(Guid weddingId, WeddingPermission permission, CancellationToken ct)
     {
         await RequireAsync(weddingId, permission, ct);
-        return new(group is null, group is { } one ? new HashSet<PlanningGroupKind> { one } : new HashSet<PlanningGroupKind>());
+        return new(group is null, group is { } one ? new HashSet<GuestGroupKind> { one } : new HashSet<GuestGroupKind>());
     }
 }
 

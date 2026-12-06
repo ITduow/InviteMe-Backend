@@ -19,7 +19,7 @@ public sealed class CoHostInvitationStore(InviteMeDbContext db, InviteMe.Applica
         .Where(x => x.Id == weddingId).Select(x => x.Title).SingleOrDefaultAsync(ct);
 
     public async Task<Guid> CreateAsync(Guid weddingId, string email, string tokenHash, Guid actorId, DateTimeOffset expiresAt,
-        IReadOnlyList<(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds)> grants, CancellationToken ct)
+        IReadOnlyList<(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind> GroupIds)> grants, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE").SingleOrDefaultAsync(ct)

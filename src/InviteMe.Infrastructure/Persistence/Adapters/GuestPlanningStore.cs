@@ -198,7 +198,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         return checks;
     }
     public async Task<CreatePlanningGuestOutcome> CreateAsync(Guid weddingId, Guid key, CreatePlanningGuest input,
-        Guid actorId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope = null)
+        Guid actorId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope = null)
     {
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(input))));
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -242,7 +242,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     }
 
     public async Task<ArchivePlanningGuestResult> ArchiveAsync(Guid weddingId, Guid guestId, int expectedVersion,
-        Guid actorId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope = null)
+        Guid actorId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
@@ -292,7 +292,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     }
 
     public async Task<PlanningGuestDto> UpdateAsync(Guid weddingId, Guid guestId, UpdatePlanningGuest input, Guid actorId,
-        CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope = null)
+        CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
@@ -329,7 +329,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     }
 
     public async Task<PlanningGuestDto> RestoreAsync(Guid weddingId, Guid guestId, int expectedVersion, Guid actorId,
-        CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope = null)
+        CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
@@ -431,7 +431,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 Id = Guid.NewGuid(), WeddingId = weddingId,
                 RecipientName = PlanningText.Clean(r.RecipientName), Honorific = Optional(r.Honorific),
                 Side = string.IsNullOrEmpty(r.Side) ? "UNSPECIFIED" : r.Side,
-                Group = r.Group ?? PlanningGroupKind.OTHER,
+                Group = r.Group ?? GuestGroupKind.OTHER,
                 Phone = Optional(r.Phone), Email = Optional(r.Email), Note = Optional(r.Note),
                 InvitationToken = InvitationToken.Generate()
             };
@@ -517,22 +517,22 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         return invitation;
     }
 
-    public Task<PlanningGuestPage> ListAsync(Guid weddingId, int page, int pageSize, string? search, string? side, InviteMe.Domain.Guests.PlanningGroupKind? group, CancellationToken ct) =>
+    public Task<PlanningGuestPage> ListAsync(Guid weddingId, int page, int pageSize, string? search, string? side, InviteMe.Domain.Guests.GuestGroupKind? group, CancellationToken ct) =>
         ListScopedAsync(weddingId, page, pageSize, search, side, group, ct, null);
 
-    public Task<IReadOnlyList<PlanningGroupKind>> ListGroupsAsync(Guid weddingId, CancellationToken ct,
-        IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope = null)
+    public Task<IReadOnlyList<GuestGroupKind>> ListGroupsAsync(Guid weddingId, CancellationToken ct,
+        IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope = null)
     {
-        IReadOnlyList<PlanningGroupKind> groups = Enum.GetValues<PlanningGroupKind>()
+        IReadOnlyList<GuestGroupKind> groups = Enum.GetValues<GuestGroupKind>()
             .Where(x => groupScope is null || groupScope.Contains(x)).ToArray();
         return Task.FromResult(groups);
     }
 
-    public async Task<PlanningGuestPage> ListScopedAsync(Guid weddingId, int page, int pageSize, string? search, string? side, InviteMe.Domain.Guests.PlanningGroupKind? group, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope)
+    public async Task<PlanningGuestPage> ListScopedAsync(Guid weddingId, int page, int pageSize, string? search, string? side, InviteMe.Domain.Guests.GuestGroupKind? group, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope)
         => await ListByArchiveStatusAsync(weddingId, page, pageSize, search, side, group, false, ct, groupScope);
 
     public async Task<PlanningGuestPage> ListByArchiveStatusAsync(Guid weddingId, int page, int pageSize, string? search,
-        string? side, InviteMe.Domain.Guests.PlanningGroupKind? group, bool archivedOnly, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope)
+        string? side, InviteMe.Domain.Guests.GuestGroupKind? group, bool archivedOnly, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope)
     {
         var query = db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == weddingId &&
             (archivedOnly ? x.ArchivedAt != null : x.ArchivedAt == null));
@@ -566,7 +566,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     }
 
     private async Task<bool> HasPossibleDuplicateAsync(Guid weddingId, string recipientName, string? phone,
-        Guid? excludingGuestId, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope, CancellationToken ct)
+        Guid? excludingGuestId, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope, CancellationToken ct)
     {
         var nameKey = PlanningText.Key(recipientName);
         var phoneKey = PlanningText.PhoneKey(phone);
@@ -595,8 +595,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     }
 
     public async Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize,
-        string? search, string? side, PlanningGroupKind? group, Guid? receptionId, string? status,
-        CancellationToken ct, IReadOnlySet<PlanningGroupKind>? groupScope = null)
+        string? search, string? side, GuestGroupKind? group, Guid? receptionId, string? status,
+        CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope = null)
     {
         var receptions = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
             .Where(r => r.WeddingId == weddingId && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE)
@@ -710,29 +710,29 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         }
 
         static bool IsIncompleteRsvp(WeddingGuestReceptionStatusDto r) =>
-            r.PlanningGuestId != null && r.Phase is "OPEN" or "LOCKED" or "EXPIRED" && r.RsvpStatus is null or "PENDING";
+            r.ReceptionInvitationId != null && r.Phase is "OPEN" or "LOCKED" or "EXPIRED" && r.RsvpStatus is null or "PENDING";
 
         var allRows = wgs.Select(BuildRow).ToList();
         IEnumerable<WeddingGuestRowDto> scopedQuery = allRows;
         if (receptionId is { } rid)
-            scopedQuery = scopedQuery.Where(x => x.Receptions.Any(r => r.ReceptionId == rid && r.PlanningGuestId != null));
+            scopedQuery = scopedQuery.Where(x => x.Receptions.Any(r => r.ReceptionId == rid && r.ReceptionInvitationId != null));
 
         var scopedRows = scopedQuery.ToList();
         var scopedReceptions = scopedRows.SelectMany(r => r.Receptions)
             .Where(r => receptionId == null || r.ReceptionId == receptionId).ToList();
-        var scopedPgIds = scopedReceptions.Where(r => r.PlanningGuestId.HasValue)
-            .Select(r => r.PlanningGuestId!.Value).ToHashSet();
+        var scopedPgIds = scopedReceptions.Where(r => r.ReceptionInvitationId.HasValue)
+            .Select(r => r.ReceptionInvitationId!.Value).ToHashSet();
         var scopedSlots = places.Where(pl => scopedPgIds.Contains(pl.InvitationId)).ToList();
         var totalSlots = scopedReceptions.Sum(r => r.ExpectedPeople);
         var confirmedSlots = scopedSlots.Count(s => s.AttendanceStatus == "ATTENDING");
         var maybeSlots = scopedSlots.Count(s => s.AttendanceStatus == "MAYBE");
         var declinedSlots = scopedSlots.Count(s => s.AttendanceStatus == "DECLINED");
-        var pendingReceptions = scopedReceptions.Count(r => r.PlanningGuestId != null && r.RsvpStatus is null or "PENDING");
+        var pendingReceptions = scopedReceptions.Count(r => r.ReceptionInvitationId != null && r.RsvpStatus is null or "PENDING");
         var incompleteParties = scopedRows.Count(row => row.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && IsIncompleteRsvp(r)));
         var incompleteSlots = scopedReceptions.Where(IsIncompleteRsvp).Sum(r => r.ExpectedPeople);
         var uniqueAttending = scopedSlots.Where(s => s.AttendanceStatus == "ATTENDING" && s.GuestId.HasValue)
             .Select(s => s.GuestId!.Value).Distinct().Count();
-        var summary = new WeddingGuestListSummaryDto(scopedRows.Count, scopedReceptions.Count(r => r.PlanningGuestId != null),
+        var summary = new WeddingGuestListSummaryDto(scopedRows.Count, scopedReceptions.Count(r => r.ReceptionInvitationId != null),
             totalSlots, confirmedSlots, confirmedSlots, maybeSlots, declinedSlots, pendingReceptions,
             scopedRows.Sum(r => r.Members.Count), incompleteParties, incompleteSlots, uniqueAttending);
 
@@ -741,9 +741,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         {
             filtered = status switch
             {
-                "UNALLOCATED" => filtered.Where(x => x.Receptions.All(r => r.PlanningGuestId == null)),
+                "UNALLOCATED" => filtered.Where(x => x.Receptions.All(r => r.ReceptionInvitationId == null)),
                 "INCOMPLETE_RSVP" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && IsIncompleteRsvp(r))),
-                "PENDING" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.PlanningGuestId != null && r.RsvpStatus is null or "PENDING")),
+                "PENDING" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && r.RsvpStatus is null or "PENDING")),
                 "ATTENDING" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ConfirmedPartySize > 0)),
                 "MAYBE" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.MaybePartySize > 0)),
                 "DECLINED" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.DeclinedPartySize > 0)),
@@ -977,7 +977,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             if (slot is null) throw Missing("PARTICIPANT_NOT_FOUND");
             if (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AnyAsync(c => c.PlaceId == slot.Id, ct))
                 throw Rule("GUEST_ALREADY_CHECKED_IN", "A checked-in slot cannot be withdrawn.");
-            var dietary = await db.Set<PlanningDietaryNote>().SingleOrDefaultAsync(n => n.ParticipantId == slot.Id, ct);
+            var dietary = await db.Set<SlotDietaryNote>().SingleOrDefaultAsync(n => n.ParticipantId == slot.Id, ct);
             if (dietary is not null) db.Remove(dietary);
             slot.GuestId = null; slot.Guest = null; slot.ParticipantId = null;
             slot.Role = "UNASSIGNED"; slot.AttendanceStatus = "PENDING";
@@ -993,7 +993,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             rsvp.Submit(yes > 0 ? RsvpResponse.Attending : maybe > 0 ? RsvpResponse.Maybe : active.Any(s => s.AttendanceStatus == "DECLINED") ? RsvpResponse.Declined : "PENDING", yes, maybe, DateTimeOffset.UtcNow);
             rsvp.SetResponse(null); rsvp.Advance();
             var afterSnapshot = Snapshot(rsvp.Status, rsvp.ConfirmedPartySize);
-            if (oldSnapshot != afterSnapshot) db.Add(PlanningRsvpHistory.Record(rsvp.Id, oldStatus, oldSize, rsvp.Status, rsvp.ConfirmedPartySize,
+            if (oldSnapshot != afterSnapshot) db.Add(RsvpResponseHistory.Record(rsvp.Id, oldStatus, oldSize, rsvp.Status, rsvp.ConfirmedPartySize,
                 oldSnapshot, afterSnapshot, actorId, invitation.Id, "RSVP_HOST_UPDATED", DateTimeOffset.UtcNow));
         }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "invitation_slots", slot!.Id, "SLOT_REGISTRATION_UPDATED", actorId,

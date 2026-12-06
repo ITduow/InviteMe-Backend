@@ -69,7 +69,7 @@ public sealed class ReceptionCounterScopeTests
         Assert.Equal("WRONG_RECEPTION", wrongCheckInBody.GetProperty("code").GetString());
         Assert.Equal("GROOM", wrongCheckInBody.GetProperty("receptionType").GetString());
         var arrived = await Read<CheckInResultDto>(await Post(groom.Id, "check-ins", new CheckInGuests(null, invited.Id, places)));
-        Assert.All(arrived.Places, p => Assert.Equal(PlanningCheckInMethod.CounterVerified, p.CheckInMethod));
+        Assert.All(arrived.Places, p => Assert.Equal(CheckInMethod.CounterVerified, p.CheckInMethod));
         Assert.Equal(2, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.GuestId == invited.Id && EF.Property<Guid?>(c, "ReceptionId") == groom.Id));
         await Read<VoidCheckInResultDto>(await Post(groom.Id, $"check-ins/{places[0]}/void", new VoidCheckIn("Wrong scan")));
         var locked = await owner.PutAsJsonAsync(Root(groom.Id) + "/rsvp-settings", new SaveRsvpSettings(1, 0, "REQUIRED", true));

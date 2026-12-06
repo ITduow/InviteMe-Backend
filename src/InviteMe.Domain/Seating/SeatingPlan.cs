@@ -10,7 +10,7 @@ public sealed class SeatingPlan
     public int Version { get; set; }
     public int BrideTablesPerRow { get; set; } = 2;
     public int GroomTablesPerRow { get; set; } = 2;
-    public PlanningGroupKind[]? PositionPriority { get; set; }
+    public GuestGroupKind[]? PositionPriority { get; set; }
     // Guest07: when set, guests can see their table on the invitation page. Publishing never freezes the plan.
     public DateTimeOffset? PublishedAt { get; set; }
     public Guid? PublishedBy { get; set; }
@@ -24,7 +24,7 @@ public sealed class SeatingTable
     public string? Side { get; set; }
     public int? Row { get; set; }
     public int? Column { get; set; }
-    public InviteMe.Domain.Guests.PlanningGroupKind? Group { get; set; } = InviteMe.Domain.Guests.PlanningGroupKind.OTHER;
+    public InviteMe.Domain.Guests.GuestGroupKind? Group { get; set; } = InviteMe.Domain.Guests.GuestGroupKind.OTHER;
 }
 public sealed class SeatAssignment
 {

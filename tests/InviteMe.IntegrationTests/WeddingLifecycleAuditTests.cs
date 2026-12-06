@@ -80,7 +80,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         Assert.Equal(4, await Arrivals());
         Assert.Equal(4, await db.Set<SeatAssignment>().CountAsync(x => places.Contains(x.PlaceId)));
         Assert.Equal(11, await Usage());
-        Assert.Equal(2, await db.Set<PlanningRsvpHistory>().CountAsync(x => x.RsvpId == answer.RsvpId));
+        Assert.Equal(2, await db.Set<RsvpResponseHistory>().CountAsync(x => x.RsvpId == answer.RsvpId));
         output.WriteLine("05: Post-arrival cancellation retains actual4, seats4, reserved11, and two immutable RSVP history rows.");
         output.WriteLine("06: Delivery/reminders are covered by separate stubbed worker tests. Completion cannot be simulated: no completion API/state.");
         async Task<int> Usage() => (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces;

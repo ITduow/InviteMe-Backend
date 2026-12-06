@@ -8,8 +8,8 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace InviteMe.Infrastructure.Persistence.Configurations;
 
 /// <summary>RSVP module tables for reception invitations and invitation slots.</summary>
-public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpResponse>, IEntityTypeConfiguration<PlanningRsvpHistory>,
-    IEntityTypeConfiguration<PlanningDietaryNote>
+public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpResponse>, IEntityTypeConfiguration<RsvpResponseHistory>,
+    IEntityTypeConfiguration<SlotDietaryNote>
 {
     public void Configure(EntityTypeBuilder<RsvpResponse> b)
     {
@@ -41,7 +41,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpRes
         b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvps_guest");
     }
 
-    public void Configure(EntityTypeBuilder<PlanningRsvpHistory> b)
+    public void Configure(EntityTypeBuilder<RsvpResponseHistory> b)
     {
         b.ToTable("planning_rsvp_history", t =>
         {
@@ -71,7 +71,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpRes
         b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ActorGuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_guest");
     }
 
-    public void Configure(EntityTypeBuilder<PlanningDietaryNote> b)
+    public void Configure(EntityTypeBuilder<SlotDietaryNote> b)
     {
         b.ToTable("planning_dietary_notes");
         b.HasKey(x => x.ParticipantId);
@@ -82,7 +82,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpRes
 }
 
 public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<RsvpChangeRequest>, IEntityTypeConfiguration<InvitationRsvpLock>,
-    IEntityTypeConfiguration<PlanningRsvpSettings>
+    IEntityTypeConfiguration<WeddingRsvpSettings>
 {
     public void Configure(EntityTypeBuilder<RsvpChangeRequest> b)
     {
@@ -122,7 +122,7 @@ public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<Rsv
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.LockedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_locks_user");
     }
 
-    public void Configure(EntityTypeBuilder<PlanningRsvpSettings> b)
+    public void Configure(EntityTypeBuilder<WeddingRsvpSettings> b)
     {
         b.ToTable("planning_rsvp_settings", t =>
         {
@@ -135,7 +135,7 @@ public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<Rsv
         b.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken();
         // Sentinel true: a new row keeps the DB default (true) while an explicit false is still written.
         b.Property(x => x.AutoRemindersEnabled).HasColumnName("auto_reminders_enabled").HasDefaultValue(true).HasSentinel(true);
-        b.Property(x => x.RsvpCheckInPolicy).HasColumnName("rsvp_check_in_policy").HasMaxLength(12).HasDefaultValue(PlanningRsvpSettings.CheckInRequired);
+        b.Property(x => x.RsvpCheckInPolicy).HasColumnName("rsvp_check_in_policy").HasMaxLength(12).HasDefaultValue(WeddingRsvpSettings.CheckInRequired);
         b.Property(x => x.AllowWalkIns).HasColumnName("allow_walk_ins").HasDefaultValue(false);
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_settings_wedding");
     }

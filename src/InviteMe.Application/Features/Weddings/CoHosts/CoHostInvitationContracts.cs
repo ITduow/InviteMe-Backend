@@ -9,9 +9,9 @@ using System.Text;
 
 namespace InviteMe.Application.Features.Weddings.CoHosts;
 
-public sealed record CoHostPermissionScopeInput(string Permission, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds, bool WeddingWide = false);
+public sealed record CoHostPermissionScopeInput(string Permission, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind> GroupIds, bool WeddingWide = false);
 public sealed record CreateCoHostInvitationInput(string Email, IReadOnlyList<CoHostPermissionScopeInput> Grants);
-public sealed record CoHostInvitationGrantDto(string Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds);
+public sealed record CoHostInvitationGrantDto(string Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind> GroupIds);
 public sealed record CoHostInvitationDto(Guid Id, Guid WeddingId, string Email, string Status, DateTimeOffset ExpiresAt,
     string WeddingTitle, IReadOnlyList<CoHostInvitationGrantDto> Grants);
 public sealed record CoHostInvitationCreated(Guid Id, string Email, string Status, DateTimeOffset ExpiresAt);
@@ -21,7 +21,7 @@ public interface ICoHostInvitationStore
     Task<Guid?> GetWeddingOwnerIdAsync(Guid weddingId, CancellationToken ct);
     Task<string?> GetWeddingTitleAsync(Guid weddingId, CancellationToken ct);
     Task<Guid> CreateAsync(Guid weddingId, string email, string tokenHash, Guid actorId, DateTimeOffset expiresAt,
-        IReadOnlyList<(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds)> grants, CancellationToken ct);
+        IReadOnlyList<(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind> GroupIds)> grants, CancellationToken ct);
     Task MarkSentAsync(Guid invitationId, CancellationToken ct);
     Task<CoHostInvitationDto?> GetForAcceptAsync(string tokenHash, Guid userId, CancellationToken ct);
     Task AcceptAsync(string tokenHash, Guid userId, CancellationToken ct);

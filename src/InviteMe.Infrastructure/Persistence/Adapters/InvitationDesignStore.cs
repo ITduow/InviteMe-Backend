@@ -108,7 +108,7 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
         }
         if (config is not { Mode: "LINKED" } gift) return;
         var ids = gift.Recipients.Where(r => r.Enabled).Select(r => r.AccountId!.Value).ToArray();
-        var count = await db.Set<InviteMe.Domain.Gifts.PlanningGiftAccount>().CountAsync(a => a.WeddingId == weddingId && ids.Contains(a.Id) && a.BankHubAccountXid != null, ct);
+        var count = await db.Set<InviteMe.Domain.Gifts.GiftBankAccount>().CountAsync(a => a.WeddingId == weddingId && ids.Contains(a.Id) && a.BankHubAccountXid != null, ct);
         if (count != ids.Length) throw Rule("INVITATION_GIFT_ACCOUNT_NOT_LINKED", "Tài khoản nhận mừng phải thuộc đám cưới này và đã liên kết ngân hàng thành công. Vui lòng liên kết hoặc chọn QR có sẵn.");
     }
 

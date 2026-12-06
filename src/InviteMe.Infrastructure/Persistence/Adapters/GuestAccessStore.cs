@@ -123,11 +123,11 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                               CheckInRsvpStatus = checkIn == null ? null : checkIn.OriginalRsvpStatus
                           }).ToListAsync(ct);
         return rows.Select(x => new ReceptionSeatDto(x.Id, x.Position, x.ParticipantId, x.PersonName,
-            x.CheckInKind is PlanningCheckInKind.WalkIn or PlanningCheckInKind.InvitedCompanion
+            x.CheckInKind is CheckInKind.WalkIn or CheckInKind.InvitedCompanion
                 ? RsvpPlaceStatus.Used
                 : RsvpPlaceStatus.Of(answered && !x.Undecided, x.Attending, x.Declined),
             x.Table, x.SeatNumber, x.CheckedInAt, x.CheckInKind, x.CheckInMethod,
-            x.CheckInKind == PlanningCheckInKind.WalkIn ? null : x.CheckInRsvpStatus ?? rsvp?.Status ?? "NOT_RESPONDED")).ToList();
+            x.CheckInKind == CheckInKind.WalkIn ? null : x.CheckInRsvpStatus ?? rsvp?.Status ?? "NOT_RESPONDED")).ToList();
     }
 
     public async Task<ReceptionPolicyDto> CheckInPolicyAsync(Guid weddingId, CancellationToken ct)

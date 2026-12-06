@@ -24,10 +24,10 @@ public sealed class GuestPlanningApiTests
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var groupScope = await owner.GetFromJsonAsync<PlanningGroupList>(path + "/groups");
         Assert.True(groupScope!.IsWeddingWide);
-        Assert.Contains(PlanningGroupKind.FAMILY, groupScope.Items);
-        Assert.Contains(PlanningGroupKind.VIP, groupScope.Items);
+        Assert.Contains(GuestGroupKind.FAMILY, groupScope.Items);
+        Assert.Contains(GuestGroupKind.VIP, groupScope.Items);
         var key = Guid.NewGuid();
-        var input = new CreatePlanningGuest("Nguyễn Thị Mai", "Cô", 3, "BRIDE", PlanningGroupKind.FAMILY,
+        var input = new CreatePlanningGuest("Nguyễn Thị Mai", "Cô", 3, "BRIDE", GuestGroupKind.FAMILY,
             "0900123456", "Dị ứng đậu phộng", "mai@example.test");
 
         async Task<HttpResponseMessage> Create(CreatePlanningGuest body)
@@ -41,7 +41,7 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var guest = (await created.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
         Assert.Equal("mai@example.test", guest.Email);
-        Assert.Equal(PlanningGroupKind.FAMILY, guest.Group);
+        Assert.Equal(GuestGroupKind.FAMILY, guest.Group);
         Assert.Equal(3, guest.ExpectedPeople);
         Assert.NotNull(guest.InvitationPath);
         Assert.Equal(3, await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == guest.Id));
@@ -54,7 +54,7 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding.Id));
 
         var updated = await owner.PutAsJsonAsync(path + $"/guests/{guest.Id}",
-            new UpdatePlanningGuest(guest.Version, guest.RecipientName, input.Honorific, "BRIDE", PlanningGroupKind.VIP,
+            new UpdatePlanningGuest(guest.Version, guest.RecipientName, input.Honorific, "BRIDE", GuestGroupKind.VIP,
                 input.Phone, input.Note, input.Email));
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
         var updatedDetail = await owner.GetFromJsonAsync<JsonElement>(path + $"/guests/{guest.Id}");
@@ -92,7 +92,7 @@ public sealed class GuestPlanningApiTests
         Assert.Empty((await owner.GetFromJsonAsync<PlanningGuestPage>(path + "/guests"))!.Items);
         Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync(path + $"/guests/{guest.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await owner.PutAsJsonAsync(path + $"/guests/{guest.Id}",
-            new UpdatePlanningGuest(guest.Version, "Mai", null, "BRIDE", PlanningGroupKind.OTHER, null, null, null))).StatusCode);
+            new UpdatePlanningGuest(guest.Version, "Mai", null, "BRIDE", GuestGroupKind.OTHER, null, null, null))).StatusCode);
         Assert.Empty((await owner.GetFromJsonAsync<PlanningSeatingDto>(planPath))!.Assignments);
         Assert.Equal(plan.Version + 1, (await owner.GetFromJsonAsync<PlanningSeatingDto>(planPath))!.Version);
         Assert.Equal(HttpStatusCode.NotFound, (await guestClient.GetAsync($"/api/guest-invitations/{tokenBeforeArchive}/qr")).StatusCode);
@@ -160,8 +160,8 @@ public sealed class GuestPlanningApiTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "manual-guest-scoped-owner");
         using var cohost = await CoHostPermissionTests.SignIn(factory, "manual-guest-scoped-cohost");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "manual-guest-scoped-test");
-        var assigned = PlanningGroupKind.RELATIVES;
-        var other = PlanningGroupKind.FRIENDS;
+        var assigned = GuestGroupKind.RELATIVES;
+        var other = GuestGroupKind.FRIENDS;
         await CoHostPermissionTests.AddCoHostAsync(owner, cohost, wedding.Id, "GUEST_VIEW", "GUEST_EDIT");
         var cohostAccount = (await cohost.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
         var scope = new UpdateCoHostScopesInput([
@@ -231,7 +231,7 @@ public sealed class GuestPlanningApiTests
             request.Headers.Add("Idempotency-Key", key.ToString());
             return await owner.SendCheckedImportAsync(request);
         }
-        var group = PlanningGroupKind.FAMILY;
+        var group = GuestGroupKind.FAMILY;
         var good = new PlanningRow(2, "Nguyễn Văn An", "Bác", 4, "BRIDE", group,
             Phone: "0900123456", Email: " an@example.com ");
         var badContact = await Import(new([good, new(7, "Nam", Phone: "abc", Email: "invalid")]), Guid.NewGuid());
@@ -243,7 +243,7 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
         Assert.Equal(0, await db.Set<ReceptionInvitation>().CountAsync());
         var key = Guid.NewGuid();
-        var body = new PlanningImport([good, new(3, "Trần Thị Hoa", ExpectedPeople: 2, Group: PlanningGroupKind.VIP)]);
+        var body = new PlanningImport([good, new(3, "Trần Thị Hoa", ExpectedPeople: 2, Group: GuestGroupKind.VIP)]);
         var response = await Import(body, key);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var result = (await response.Content.ReadFromJsonAsync<PlanningImportResult>())!;
@@ -274,7 +274,7 @@ public sealed class GuestPlanningApiTests
         var page = await owner.GetFromJsonAsync<PlanningGuestPage>(path + "/guests?search=Nguyễn&side=BRIDE");
         Assert.Equal(1, page!.TotalItems);
         Assert.Equal("an@example.com", page.Items[0].Email);
-        var badGroup = await Import(new([good with { Group = (PlanningGroupKind)99 }]), Guid.NewGuid());
+        var badGroup = await Import(new([good with { Group = (GuestGroupKind)99 }]), Guid.NewGuid());
         Assert.Equal(HttpStatusCode.UnprocessableEntity, badGroup.StatusCode);
         Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync());
         Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync(path + "/guests/" + Guid.NewGuid())).StatusCode);

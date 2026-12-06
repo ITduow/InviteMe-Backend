@@ -12,7 +12,7 @@ public sealed class ReceptionInvitation
     [NotMapped] public string RecipientName { get => Profile.RecipientName; set => Profile.RecipientName = value; }
     [NotMapped] public string? Honorific { get => Profile.Honorific; set => Profile.Honorific = value; }
     [NotMapped] public string Side { get => Profile.Side; set => Profile.Side = value; }
-    [NotMapped] public PlanningGroupKind? Group { get => Profile.Group; set => Profile.Group = value ?? PlanningGroupKind.OTHER; }
+    [NotMapped] public GuestGroupKind? Group { get => Profile.Group; set => Profile.Group = value ?? GuestGroupKind.OTHER; }
     [NotMapped] public string? Phone { get => Profile.Phone; set => Profile.Phone = value; }
     [NotMapped] public string? Email { get => Profile.Email; set => Profile.Email = value; }
     [NotMapped] public string? Note { get => Profile.Note; set => Profile.Note = value; }

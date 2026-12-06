@@ -46,7 +46,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
     public async Task<IReadOnlyList<ReceptionCandidate>> CandidatesAsync(Guid weddingId, CancellationToken ct)
         => await CandidatesScopedAsync(weddingId, ct, null);
 
-    public async Task<IReadOnlyList<ReceptionCandidate>> CandidatesScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope)
+    public async Task<IReadOnlyList<ReceptionCandidate>> CandidatesScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope)
     {
         var scopeIds = groupScope?.ToArray();
         var guestQuery = db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null);
@@ -115,7 +115,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                     rsvp?.Status == RsvpResponse.Declined
                         ? "This guest declined the invitation and cannot be checked in."
                         : "This invited place is not attending and cannot be checked in.");
-            if (status == RsvpPlaceStatus.Pending && policy == PlanningRsvpSettings.CheckInRequired)
+            if (status == RsvpPlaceStatus.Pending && policy == WeddingRsvpSettings.CheckInRequired)
                 throw Rule("RSVP_CONFIRMATION_REQUIRED", "This wedding requires an RSVP response before check-in.");
             toCheckIn.Add((place.Id, place.ParticipantId, status));
         }
@@ -169,15 +169,15 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         foreach (var place in toCheckIn)
         {
             var method = place.Status == RsvpPlaceStatus.Pending
-                ? PlanningCheckInMethod.CounterVerified
-                : PlanningCheckInMethod.Normal;
+                ? CheckInMethod.CounterVerified
+                : CheckInMethod.Normal;
             var rawRsvpStatus = rsvp?.Status ?? "NOT_RESPONDED";
             var rows = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO inviteme.planning_check_ins
                     ("Id", "WeddingId", "GuestId", "PlaceId", "ParticipantId", "CheckedInAt", "CheckedInBy", "ExceptionReason", "Kind", "CheckInMethod", "OriginalRsvpStatus", reception_id)
                 VALUES
                     ({Guid.NewGuid()}, {weddingId}, {guestId}, {place.Id}, {place.ParticipantId}, {now}, {actor}, NULL,
-                     {PlanningCheckInKind.Invited}, {method}, {rawRsvpStatus}, {db.CurrentReceptionId})
+                     {CheckInKind.Invited}, {method}, {rawRsvpStatus}, {db.CurrentReceptionId})
                 ON CONFLICT ("PlaceId") DO NOTHING
                 """, ct);
             if (rows == 0) continue;
@@ -198,7 +198,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
 
     public Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsAsync(Guid weddingId, CancellationToken ct) => PlaceStatsScopedAsync(weddingId, ct, null);
 
-    public async Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope)
+    public async Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope)
     {
         var scopeIds = groupScope?.ToArray();
         var rows = await (from place in db.Set<InvitationSlot>().AsNoTracking()
@@ -221,12 +221,12 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                           }).ToListAsync(ct);
         return rows.Select(x => new CheckInPlaceStats(x.Side,
             RsvpPlaceStatus.Of(x.RsvpStatus is RsvpResponse.Attending or RsvpResponse.Declined && !x.Undecided, x.Attending, x.Declined), x.CheckIn is not null,
-            x.CheckIn?.Kind == PlanningCheckInKind.WalkIn, x.CheckIn?.Kind, x.CheckIn?.CheckInMethod,
+            x.CheckIn?.Kind == CheckInKind.WalkIn, x.CheckIn?.Kind, x.CheckIn?.CheckInMethod,
             x.CheckIn?.OriginalRsvpStatus, x.Assigned,
             x.CheckIn?.ExceptionReason is not null)).ToList();
     }
 
-    public async Task<CheckInExportData> ExportDataAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<PlanningGroupKind>? groupScope)
+    public async Task<CheckInExportData> ExportDataAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope)
     {
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var scopeIds = groupScope?.ToArray();
@@ -261,7 +261,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var guestRows = await db.Set<ReceptionInvitation>().AsNoTracking()
             .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || scopeIds.Contains(g.Party!.Group)))
             .OrderBy(g => g.Party!.RecipientName).ThenBy(g => g.Id)
-            .Select(g => new { g.Id, g.Party!.RecipientName, g.Party.Honorific, g.Party.Side, Group = (PlanningGroupKind?)g.Party.Group, ExpectedPeople = g.Slots.Count(s => s.ArchivedAt == null) })
+            .Select(g => new { g.Id, g.Party!.RecipientName, g.Party.Honorific, g.Party.Side, Group = (GuestGroupKind?)g.Party.Group, ExpectedPeople = g.Slots.Count(s => s.ArchivedAt == null) })
             .ToListAsync(ct);
 
         var guestIds = guestRows.Select(g => g.Id).ToArray();
@@ -313,7 +313,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                                  }).ToListAsync(ct);
 
         var checkInsByGuest = checkInRows.GroupBy(x => x.GuestId).ToDictionary(x => x.Key, x => x.Count());
-        var walkInGuestIds = checkInRows.Where(x => x.Kind == PlanningCheckInKind.WalkIn).Select(x => x.GuestId).ToHashSet();
+        var walkInGuestIds = checkInRows.Where(x => x.Kind == CheckInKind.WalkIn).Select(x => x.GuestId).ToHashSet();
 
         var guests = guestRows.Select(g =>
         {
@@ -399,7 +399,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
 
         var settings = await ReceptionPolicyPersistence.Read(db, weddingId, ct);
         var newGuest = guest is null;
-        string? checkInMethod = PlanningCheckInMethod.Normal;
+        string? checkInMethod = CheckInMethod.Normal;
         string? originalRsvpStatus = null;
         if (newGuest)
         {
@@ -427,9 +427,9 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             if (rsvp?.Status == RsvpResponse.Declined)
                 throw Rule("RSVP_DECLINED", "This guest declined the invitation. Companions cannot be added to bypass that response.");
             var pending = rsvp is null || rsvp.Status is RsvpResponse.Maybe or "PENDING";
-            if (pending && (settings?.RsvpCheckInPolicy ?? PlanningRsvpSettings.CheckInRequired) == PlanningRsvpSettings.CheckInRequired)
+            if (pending && (settings?.RsvpCheckInPolicy ?? WeddingRsvpSettings.CheckInRequired) == WeddingRsvpSettings.CheckInRequired)
                 throw Rule("RSVP_CONFIRMATION_REQUIRED", "This wedding requires an RSVP response before adding companions.");
-            if (pending) checkInMethod = PlanningCheckInMethod.CounterVerified;
+            if (pending) checkInMethod = CheckInMethod.CounterVerified;
         }
 
         var capacity = await ReceptionGuestPersistence.CapacityAsync(db, weddingId, ct);
@@ -495,7 +495,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             db.Add(new GuestCheckIn
             {
                 Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guest.Id, PlaceId = slot.Id, ParticipantId = slot.Id, CheckedInAt = now,
-                CheckedInBy = actor, Kind = newGuest ? PlanningCheckInKind.WalkIn : PlanningCheckInKind.InvitedCompanion,
+                CheckedInBy = actor, Kind = newGuest ? CheckInKind.WalkIn : CheckInKind.InvitedCompanion,
                 CheckInMethod = checkInMethod, OriginalRsvpStatus = originalRsvpStatus
             });
         }
@@ -530,7 +530,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         if (row is null) return null;
         db.Remove(row);
         var now = clock.GetUtcNow();
-        if (row.Kind is PlanningCheckInKind.WalkIn or PlanningCheckInKind.InvitedCompanion)
+        if (row.Kind is CheckInKind.WalkIn or CheckInKind.InvitedCompanion)
         {
             if (row.ParticipantId is { } personId &&
                 await db.Set<InvitationSlot>().SingleOrDefaultAsync(x => x.Id == personId, ct) is { } person)
@@ -542,7 +542,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 if (assignment is not null) db.Remove(assignment);
                 slot.ArchivedAt = now;
             }
-            else if (row.Kind == PlanningCheckInKind.WalkIn)
+            else if (row.Kind == CheckInKind.WalkIn)
             {
                 var hasOtherCheckIns = await db.Set<GuestCheckIn>()
                     .AnyAsync(x => x.GuestId == guest.Id && x.PlaceId != placeId, ct);

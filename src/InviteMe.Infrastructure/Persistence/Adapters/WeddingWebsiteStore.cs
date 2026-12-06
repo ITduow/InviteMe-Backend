@@ -19,7 +19,7 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
     public async Task<bool> GiftAccountsBelongToWeddingAsync(Guid weddingId, IReadOnlyCollection<Guid> accountIds, CancellationToken ct)
     {
         if (accountIds.Count == 0) return true;
-        var found = await db.Set<PlanningGiftAccount>().AsNoTracking()
+        var found = await db.Set<GiftBankAccount>().AsNoTracking()
             .CountAsync(account => account.WeddingId == weddingId && accountIds.Contains(account.Id), ct);
         return found == accountIds.Distinct().Count();
     }
@@ -396,7 +396,7 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
             AccountId = Guid.TryParse(item["accountId"]?.GetValue<string>(), out var id) ? id : Guid.Empty,
         }).Where(item => item.AccountId != Guid.Empty && item.Role is "groom" or "bride").ToArray();
         var accountIds = selections.Select(item => item.AccountId).Distinct().ToArray();
-        var accounts = await db.Set<PlanningGiftAccount>().AsNoTracking().Where(account => account.WeddingId == weddingId && accountIds.Contains(account.Id))
+        var accounts = await db.Set<GiftBankAccount>().AsNoTracking().Where(account => account.WeddingId == weddingId && accountIds.Contains(account.Id))
             .Select(account => new { account.Id, account.BankBin, account.BankName, account.AccountName, account.AccountNumber, account.Label })
             .ToDictionaryAsync(account => account.Id, ct);
         var publicAccounts = new JsonArray();

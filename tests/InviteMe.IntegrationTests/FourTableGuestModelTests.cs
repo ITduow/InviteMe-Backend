@@ -207,7 +207,7 @@ public sealed class FourTableGuestModelTests
         Assert.Equal(table.Id, (await db.Set<SeatAssignment>().AsNoTracking().SingleAsync(a => a.PlaceId == occupied.Id)).TableId);
         Assert.DoesNotContain(replaced.Participants, p => p.GuestId == linh.Id);
         Assert.True(await db.Set<Guest>().AnyAsync(g => g.Id == linh.Id));
-        var history = await db.Set<PlanningRsvpHistory>().Select(h => h.NewSnapshot).ToListAsync();
+        var history = await db.Set<RsvpResponseHistory>().Select(h => h.NewSnapshot).ToListAsync();
         Assert.Contains(history, snapshot => snapshot != null && snapshot.Contains(mai.Id.ToString()));
         Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(s => s.PartyId == party.Id));
         // Two people may have the same name; adding a known member does not allocate more seats.

@@ -44,12 +44,12 @@ public sealed class DemoRsvpJobTests
         var responses = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
         Assert.Equal(19, responses.Count(x => x.Status == "ATTENDING"));
         Assert.Single(responses, x => x.Status == "DECLINED");
-        var gifts = await db.Set<PlanningGift>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
+        var gifts = await db.Set<Gift>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
         Assert.Equal(20, gifts.Count);
-        Assert.All(gifts, x => { Assert.Equal(PlanningGift.Cash, x.Method); Assert.Equal(PlanningGift.Paid, x.Status); });
+        Assert.All(gifts, x => { Assert.Equal(Gift.Cash, x.Method); Assert.Equal(Gift.Paid, x.Status); });
         Assert.Equal(HttpStatusCode.Accepted, (await owner.PostAsJsonAsync(path, new StartDemoRsvp(0.02))).StatusCode);
         Assert.Equal("COMPLETED", (await Wait(owner, path)).Status);
-        Assert.Equal(20, await db.Set<PlanningGift>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wedding.Id));
+        Assert.Equal(20, await db.Set<Gift>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wedding.Id));
     });
 
     private static async Task<DemoRsvpProgress> Wait(HttpClient client, string path)

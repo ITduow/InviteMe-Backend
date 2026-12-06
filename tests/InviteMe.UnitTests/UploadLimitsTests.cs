@@ -21,7 +21,7 @@ public sealed class UploadLimitsTests
     [Fact]
     public void EveryImageUploadUsesTheSameLimit()
     {
-        Assert.Equal(UploadLimits.MaxImageBytes, PlanningGiftProof.MaxBytes);
+        Assert.Equal(UploadLimits.MaxImageBytes, GiftProof.MaxBytes);
         Assert.Equal(UploadLimits.MaxImageBytes, new InviteMe.Application.Features.Weddings.Setup.WeddingMediaOptions().MaximumFileSizeBytes);
         Assert.True(UploadLimits.MaxImageRequestBytes > UploadLimits.MaxImageBytes);
         Assert.Equal("5 MB", new InviteMe.Application.Features.Weddings.Setup.ImageUploadLimit(UploadLimits.MaxImageBytes).Label);

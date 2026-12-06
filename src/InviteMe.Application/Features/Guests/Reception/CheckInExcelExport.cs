@@ -14,7 +14,7 @@ public sealed record CheckInExportGuestRow(
     string RecipientName,
     string? Honorific,
     string Side,
-    PlanningGroupKind? Group,
+    GuestGroupKind? Group,
     int ExpectedPeople,
     string? RsvpStatus,
     int ConfirmedPartySize,
@@ -191,16 +191,16 @@ public static class CheckInExcelExport
 
     private static string CheckInKindLabel(string kind) => kind switch
     {
-        PlanningCheckInKind.Invited => "Khách mời",
-        PlanningCheckInKind.InvitedCompanion => "Đi cùng bổ sung",
-        PlanningCheckInKind.WalkIn => "Khách vãng lai (Walk-in)",
+        CheckInKind.Invited => "Khách mời",
+        CheckInKind.InvitedCompanion => "Đi cùng bổ sung",
+        CheckInKind.WalkIn => "Khách vãng lai (Walk-in)",
         _ => kind
     };
 
     private static string CheckInMethodLabel(string? method) => method switch
     {
-        PlanningCheckInMethod.Normal => "Bình thường",
-        PlanningCheckInMethod.CounterVerified => "Xác minh tại quầy",
+        CheckInMethod.Normal => "Bình thường",
+        CheckInMethod.CounterVerified => "Xác minh tại quầy",
         _ => method ?? ""
     };
 

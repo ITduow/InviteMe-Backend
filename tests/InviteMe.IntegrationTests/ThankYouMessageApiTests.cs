@@ -27,8 +27,8 @@ public sealed class ThankYouMessageApiTests
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task GeneratesOptionsInOneAiCall_ApprovesOneSharedTemplate_AndQueuesPerGuestJobs() => WithApi(async (db, f) =>
     {
-        db.Set<PlanningGift>().Add(PlanningGift.Recorded(f.WeddingId, f.GuestId, "Personalized Guest",
-            PlanningGift.Cash, 750_000, null, f.OwnerId, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
+        db.Set<Gift>().Add(Gift.Recorded(f.WeddingId, f.GuestId, "Personalized Guest",
+            Gift.Cash, 750_000, null, f.OwnerId, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
 
         var templateRoot = $"/api/weddings/{f.WeddingId}/ai/thank-you-templates";

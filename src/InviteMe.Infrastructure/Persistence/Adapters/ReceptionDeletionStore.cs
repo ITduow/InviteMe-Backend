@@ -58,7 +58,7 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
         var rsvps = await Owned<RsvpResponse>(weddingId, receptionId).AsNoTracking().OrderBy(r => r.Id).ToListAsync(ct);
         var jobs = await Owned<InvitationSendJob>(weddingId, receptionId).AsNoTracking().OrderBy(j => j.Id).ToListAsync(ct);
         var thanks = await db.ThankYouSendJobs.AsNoTracking().Where(j => j.WeddingId == weddingId && j.GuestId.HasValue && ids.Contains(j.GuestId.Value)).OrderBy(j => j.Id).ToListAsync(ct);
-        var gifts = await db.Set<InviteMe.Domain.Gifts.PlanningGift>().AsNoTracking().Where(g => g.WeddingId == weddingId && g.GuestId.HasValue && ids.Contains(g.GuestId.Value)).OrderBy(g => g.Id).ToListAsync(ct);
+        var gifts = await db.Set<InviteMe.Domain.Gifts.Gift>().AsNoTracking().Where(g => g.WeddingId == weddingId && g.GuestId.HasValue && ids.Contains(g.GuestId.Value)).OrderBy(g => g.Id).ToListAsync(ct);
         var invitation = await db.Set<ReceptionInvitationDesign>().AsNoTracking().SingleOrDefaultAsync(i => i.WeddingId == weddingId && i.ReceptionId == receptionId, ct);
         var places = await db.Set<InvitationSlot>().AsNoTracking().Where(p => ids.Contains(p.InvitationId)).OrderBy(p => p.Id).ToListAsync(ct);
         var checkIns = await Owned<InviteMe.Domain.CheckIn.GuestCheckIn>(weddingId, receptionId).AsNoTracking().OrderBy(c => c.Id).ToListAsync(ct);

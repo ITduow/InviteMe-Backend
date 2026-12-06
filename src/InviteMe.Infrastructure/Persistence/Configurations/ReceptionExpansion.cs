@@ -78,7 +78,7 @@ internal static class ReceptionExpansion
             b.HasIndex("WeddingId", "ReceptionId", nameof(SeatingTable.Side), nameof(SeatingTable.Row), nameof(SeatingTable.Column))
                 .IsUnique().HasFilter("reception_id IS NOT NULL");
         });
-        Scope<RsvpResponse>(model); Scope<PlanningRsvpSettings>(model); Scope<RsvpChangeRequest>(model);
+        Scope<RsvpResponse>(model); Scope<WeddingRsvpSettings>(model); Scope<RsvpChangeRequest>(model);
         Scope<InvitationRsvpLock>(model); Scope<RsvpReminder>(model); Scope<GuestCheckIn>(model);
         Scope<InvitationDraft>(model); Scope<InvitationSendBatch>(model); Scope<InvitationSendJob>(model);
         Scope<InvitationWordingSettings>(model);

@@ -15,7 +15,7 @@ public sealed class SeatingArrangementApiTests
         var wedding=await CoHostPermissionTests.CreateWedding(db,owner,"arrange-existing");
         var guests=await PlanningTestData.Guests(db,wedding.Id,"DECLINED","A","B");
         guests[0].Side="BRIDE"; guests[1].Side="MUTUAL";
-        guests[0].Group=PlanningGroupKind.RELATIVES;guests[1].Group=PlanningGroupKind.FRIENDS;
+        guests[0].Group=GuestGroupKind.RELATIVES;guests[1].Group=GuestGroupKind.FRIENDS;
         guests[0].ExpectedPeople=3;guests[1].ExpectedPeople=2;
         db.AddRange(guests.SelectMany(g => g.Slots).Where(s => s.Position > 1));
         await db.SaveChangesAsync();
@@ -48,7 +48,7 @@ public sealed class SeatingArrangementApiTests
         Assert.Equal(HttpStatusCode.InternalServerError,(await owner.PostAsJsonAsync(url+"/arrange-apply",input)).StatusCode);
         Assert.Equal(1,await db.Set<SeatAssignment>().CountAsync());
         Assert.Equal(plan.Version,(await owner.GetFromJsonAsync<PlanningSeatingDto>(url))!.Version);
-        Assert.Equal(PlanningGroupKind.OTHER,(await db.Set<SeatingTable>().AsNoTracking().SingleAsync()).Group);
+        Assert.Equal(GuestGroupKind.OTHER,(await db.Set<SeatingTable>().AsNoTracking().SingleAsync()).Group);
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_arrangement ON inviteme.planning_seat_assignments; DROP FUNCTION inviteme.fail_arrangement();");
         var race=await Task.WhenAll(owner.PostAsJsonAsync(url+"/arrange-apply",input),owner.PostAsJsonAsync(url+"/arrange-apply",input));
         Assert.Single(race,r=>r.StatusCode==HttpStatusCode.OK);Assert.Single(race,r=>r.StatusCode==HttpStatusCode.Conflict);

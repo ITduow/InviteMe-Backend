@@ -15,10 +15,10 @@ public sealed class PlanningImportUpdateApiTests
     private static GuestPlanningStore Store(InviteMeDbContext db, int max = 50) => new(db, new Quota(db, max), new EphemeralDataProtectionProvider());
     private static async Task<ReceptionInvitation> Seed(InviteMeDbContext db, GuestPlanningStore store, Guid wedding, Guid actor)
     {
-        var result = await store.CreateAsync(wedding, Guid.NewGuid(), new("Nguyễn Văn An", "Bác", 4, "BRIDE", PlanningGroupKind.RELATIVES, "0901111111", "Có trẻ nhỏ"), actor, default);
+        var result = await store.CreateAsync(wedding, Guid.NewGuid(), new("Nguyễn Văn An", "Bác", 4, "BRIDE", GuestGroupKind.RELATIVES, "0901111111", "Có trẻ nhỏ"), actor, default);
         return await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == result.Guest.Id);
     }
-    private static PlanningRow Row(int number = 2, int size = 6) => new(number, "Nguyễn Văn An", "Bác", size, "BRIDE", PlanningGroupKind.RELATIVES, "0988888888", "New note");
+    private static PlanningRow Row(int number = 2, int size = 6) => new(number, "Nguyễn Văn An", "Bác", size, "BRIDE", GuestGroupKind.RELATIVES, "0988888888", "New note");
     private static PlanningImportDecision Update(ReceptionInvitation guest, int line = 2, params string[] fields) => new(line, "UPDATE", guest.Id, guest.Version, fields.Length == 0 ? ["phone", "expectedPeople"] : fields);
     private static async Task<PlanningImport> Checked(GuestPlanningStore store, Guid wedding, PlanningRow[] rows, params PlanningImportDecision[] decisions)
     {
@@ -173,7 +173,7 @@ public sealed class PlanningImportUpdateApiTests
         var other = await store.CreateAsync(wedding.Id, Guid.NewGuid(),
             new("Bình", Email: "binh@example.com"), wedding.OwnerUserId, default);
         var edit = new UpdatePlanningGuest(guest.Version, guest.RecipientName, guest.Honorific, guest.Side,
-            PlanningGroupKind.RELATIVES, guest.Phone, guest.Note, "BINH@example.com");
+            GuestGroupKind.RELATIVES, guest.Phone, guest.Note, "BINH@example.com");
         var editError = await Assert.ThrowsAsync<ApplicationProblemException>(() =>
             store.UpdateAsync(wedding.Id, guest.Id, edit, wedding.OwnerUserId, default));
         Assert.Equal("GUEST_CONTACT_IN_USE", editError.Code);

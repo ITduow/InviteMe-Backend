@@ -76,7 +76,7 @@ public sealed class InvitationMessagingApiTests
         using var importRequest = new HttpRequestMessage(HttpMethod.Post, guestsPath + "/imports")
         {
             Content = JsonContent.Create(new PlanningImport([
-                new PlanningRow(1, "Nguyễn Văn An", Phone: "0900123456", Email: "an@example.test", Group: PlanningGroupKind.RELATIVES)]))
+                new PlanningRow(1, "Nguyễn Văn An", Phone: "0900123456", Email: "an@example.test", Group: GuestGroupKind.RELATIVES)]))
         };
         importRequest.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var imported = await owner.SendCheckedImportAsync(importRequest);
@@ -84,7 +84,7 @@ public sealed class InvitationMessagingApiTests
             $"Guest import failed ({(int)imported.StatusCode}): {await imported.Content.ReadAsStringAsync()}");
         var importResult = (await imported.Content.ReadFromJsonAsync<PlanningImportResult>())!;
         var guestId = importResult.Items.Single().GuestId;
-        var groupId = PlanningGroupKind.RELATIVES;
+        var groupId = GuestGroupKind.RELATIVES;
         var path = $"/api/weddings/{wedding.Id}/invitation-messages";
 
         var generated = await owner.PostAsJsonAsync(path + "/draft/generate", new GenerateInvitationDraft());

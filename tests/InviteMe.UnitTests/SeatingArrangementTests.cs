@@ -5,7 +5,7 @@ using InviteMe.Domain.Guests;
 namespace InviteMe.UnitTests;
 public sealed class SeatingArrangementTests
 {
-    private static PlanningSeatingDto Source(int tableCount, params (int Size, PlanningGroupKind Group)[] rows)
+    private static PlanningSeatingDto Source(int tableCount, params (int Size, GuestGroupKind Group)[] rows)
     {
         var guests = rows.Select((row,i) => new PlanningGuestDto(Guid.NewGuid(),1,$"Guest {i}",null,row.Size,"GROOM",row.Group,null,null)).ToArray();
         var places = guests.SelectMany((guest,i) => Enumerable.Range(1,rows[i].Size).Select(n => new PlanningSeatingPlace(Guid.NewGuid(),guest.Id,n,null))).ToArray();
@@ -15,9 +15,9 @@ public sealed class SeatingArrangementTests
     [Fact]
     public void ExistingTablesFitTwentySixPlacesInWholeRelationshipGroupsDeterministically()
     {
-        var source=Source(3,(4,PlanningGroupKind.RELATIVES),(3,PlanningGroupKind.RELATIVES),(2,PlanningGroupKind.RELATIVES),
-            (4,PlanningGroupKind.FRIENDS),(3,PlanningGroupKind.FRIENDS),(2,PlanningGroupKind.FRIENDS),
-            (3,PlanningGroupKind.COLLEAGUES),(2,PlanningGroupKind.COLLEAGUES),(2,PlanningGroupKind.COLLEAGUES),(1,PlanningGroupKind.COLLEAGUES));
+        var source=Source(3,(4,GuestGroupKind.RELATIVES),(3,GuestGroupKind.RELATIVES),(2,GuestGroupKind.RELATIVES),
+            (4,GuestGroupKind.FRIENDS),(3,GuestGroupKind.FRIENDS),(2,GuestGroupKind.FRIENDS),
+            (3,GuestGroupKind.COLLEAGUES),(2,GuestGroupKind.COLLEAGUES),(2,GuestGroupKind.COLLEAGUES),(1,GuestGroupKind.COLLEAGUES));
         var result=SeatingArranger.Preview(source,new(0));
         Assert.Equal(26,result.NewlyAssignedCount);Assert.Empty(result.Unassigned);Assert.Empty(source.Assignments);
         Assert.Equal(result.Assignments,SeatingArranger.Preview(source,new(0)).Assignments);
@@ -34,7 +34,7 @@ public sealed class SeatingArrangementTests
     [Fact]
     public void FixedSeatAndPartiallySeatedInvitationRemainOnTheirTable()
     {
-        var source=Source(2,(4,PlanningGroupKind.RELATIVES),(4,PlanningGroupKind.FRIENDS));
+        var source=Source(2,(4,GuestGroupKind.RELATIVES),(4,GuestGroupKind.FRIENDS));
         var pinned=new PlanningAssignmentDto(source.Places[0].Id,source.Tables[0].Id,10);
         source=source with {Assignments=[pinned]};
         var result=SeatingArranger.Preview(source,new(0));
@@ -45,7 +45,7 @@ public sealed class SeatingArrangementTests
     [Fact]
     public void SearchCanImproveGreedyWithoutSplittingAndFallsBackSafelyAtItsLimit()
     {
-        var source=Source(2,new[]{6,5,3,2,2,2}.Select(n=>(n,PlanningGroupKind.OTHER)).ToArray());
+        var source=Source(2,new[]{6,5,3,2,2,2}.Select(n=>(n,GuestGroupKind.OTHER)).ToArray());
         var result=SeatingArranger.Preview(source,new(0));Assert.Equal(20,result.NewlyAssignedCount);Assert.Empty(result.Unassigned);
         var bounded=SeatingArranger.Preview(source,new(0),0);
         Assert.Contains("SEARCH_LIMIT_REACHED",bounded.Warnings);
@@ -56,7 +56,7 @@ public sealed class SeatingArrangementTests
     [Fact]
     public void LegacyTablesRequirePositionsButSharedGuestsCanBeSeated()
     {
-        var source=Source(1,(2,PlanningGroupKind.OTHER));
+        var source=Source(1,(2,GuestGroupKind.OTHER));
         var legacySource=source with {Tables=[source.Tables[0] with {Side=null,Row=null,Column=null}]};
         var legacy=SeatingArranger.Preview(legacySource,new(0));Assert.Equal(0,legacy.NewlyAssignedCount);Assert.Contains("TABLES_NEED_POSITIONS",legacy.Warnings);
         Assert.Equal("NO_TABLE_FITS",Assert.Single(legacy.Unassigned).Code);
@@ -67,7 +67,7 @@ public sealed class SeatingArrangementTests
     [Fact]
     public void ExistingManualSplitsStayFixedAndOppositeSidesCanBeSeated()
     {
-        var source=Source(2,(3,PlanningGroupKind.RELATIVES));
+        var source=Source(2,(3,GuestGroupKind.RELATIVES));
         var first=new PlanningAssignmentDto(source.Places[0].Id,source.Tables[0].Id,1);
         var second=new PlanningAssignmentDto(source.Places[1].Id,source.Tables[1].Id,1);
         var result=SeatingArranger.Preview(source with {Assignments=[first,second]},new(0));

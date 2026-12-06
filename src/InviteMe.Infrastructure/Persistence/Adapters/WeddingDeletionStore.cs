@@ -99,7 +99,7 @@ public sealed class WeddingDeletionStore(InviteMeDbContext db, TimeProvider cloc
         .OrderBy(w => w.UpdatedAt).Select(w => w.Id).Take(limit).ToListAsync(ct);
 
     public async Task<IReadOnlyList<string>> GiftProofKeysAsync(Guid weddingId, CancellationToken ct) =>
-        await db.Set<InviteMe.Domain.Gifts.PlanningGiftProof>().AsNoTracking()
+        await db.Set<InviteMe.Domain.Gifts.GiftProof>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId).Select(x => x.StorageKey).ToListAsync(ct);
 
     public async Task PurgeAsync(Guid weddingId, CancellationToken ct)
@@ -127,9 +127,9 @@ public sealed class WeddingDeletionStore(InviteMeDbContext db, TimeProvider cloc
         await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<SeatAssignment>().IgnoreQueryFilters().Where(x => db.Set<SeatingTable>().IgnoreQueryFilters().Any(t => t.WeddingId == weddingId &&
             t.Id == x.TableId)).ExecuteDeleteAsync(ct);
-        await db.Set<PlanningDietaryNote>().IgnoreQueryFilters().Where(x => db.Set<InvitationSlot>().IgnoreQueryFilters().Any(p =>
+        await db.Set<SlotDietaryNote>().IgnoreQueryFilters().Where(x => db.Set<InvitationSlot>().IgnoreQueryFilters().Any(p =>
             db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(g => g.WeddingId == weddingId && g.Id == p.InvitationId) && p.Id == x.ParticipantId)).ExecuteDeleteAsync(ct);
-        await db.Set<PlanningRsvpHistory>().IgnoreQueryFilters().Where(x => db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.WeddingId == weddingId && r.Id == x.RsvpId)).ExecuteDeleteAsync(ct);
+        await db.Set<RsvpResponseHistory>().IgnoreQueryFilters().Where(x => db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.WeddingId == weddingId && r.Id == x.RsvpId)).ExecuteDeleteAsync(ct);
         await db.Set<RsvpResponse>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<InvitationSendJob>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
@@ -137,7 +137,7 @@ public sealed class WeddingDeletionStore(InviteMeDbContext db, TimeProvider cloc
         await db.Set<InvitationDraft>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<InvitationWordingSettings>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<RsvpReminder>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
-        await db.Set<PlanningRsvpSettings>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
+        await db.Set<WeddingRsvpSettings>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<RsvpChangeRequest>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<InvitationRsvpLock>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<GuestImportTask>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);

@@ -79,7 +79,7 @@ public sealed class PlanPaymentApiTests
         Assert.Equal(new[] { (PlanPayment.Review, (string?)PlanOrderRules.OrderClosed), (PlanPayment.Review, PlanOrderRules.UnknownCode) },
             (await db.Set<PlanPayment>().AsNoTracking().Where(x => x.ProviderTransactionId >= 70003).OrderBy(x => x.ProviderTransactionId)
                 .Select(x => new { x.Status, x.Reason }).ToListAsync()).Select(x => (x.Status, x.Reason)).ToArray());
-        Assert.Equal(70005, (await db.Set<PlanningGiftTransaction>().AsNoTracking().SingleAsync()).ProviderTransactionId);
+        Assert.Equal(70005, (await db.Set<GiftTransaction>().AsNoTracking().SingleAsync()).ProviderTransactionId);
 
         // Upgrade costs the full price of the new plan; the same plan cannot be bought twice.
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "PLAN_ALREADY_ACTIVE", await owner.PostAsJsonAsync(orders, new CreatePlanOrder("BASIC")));

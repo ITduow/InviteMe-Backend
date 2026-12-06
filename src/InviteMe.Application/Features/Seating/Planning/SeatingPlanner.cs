@@ -7,28 +7,28 @@ namespace InviteMe.Application.Features.Seating.Planning;
 public sealed record SeatingRows(int Bride = 2, int Groom = 2);
 public sealed record GenerateSeating(int ExpectedVersion, int TableCapacity = 10, SeatingRows? TablesPerRow = null,
     string? SourceFingerprint = null, string? AlgorithmVersion = null, SeatingGenerationDraft? Draft = null,
-    IReadOnlyList<PlanningGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null, string ReceptionMode = "JOINT");
+    IReadOnlyList<GuestGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null, string ReceptionMode = "JOINT");
 public sealed record SeatingDraftTable(string Code, string Name, string Side, int Row, int Column, int Capacity);
 public sealed record SeatingGenerationDraft(IReadOnlyList<SeatingDraftTable>? Tables, IReadOnlyList<GeneratedAssignment>? Assignments);
-public sealed record GeneratedTable(string Code, string Side, int Row, int Column, int Capacity, PlanningGroupKind? Group, IReadOnlyList<Guid> GuestIds);
+public sealed record GeneratedTable(string Code, string Side, int Row, int Column, int Capacity, GuestGroupKind? Group, IReadOnlyList<Guid> GuestIds);
 public sealed record GeneratedAssignment(Guid PlaceId, string TableCode, int SeatNumber);
 public sealed record GenerationSummary(int Guests, int Places, int Tables, int EmptySeats);
 public sealed record SeatingGenerationPreview(int SourceVersion, string SourceFingerprint, string AlgorithmVersion,
     string OptimizationStatus, GenerationSummary Summary, IReadOnlyList<GeneratedTable> Tables,
     IReadOnlyList<GeneratedAssignment> Assignments, IReadOnlyList<string> Warnings,
-    IReadOnlyList<PlanningGroupKind> PositionPriority, string ReceptionMode = "JOINT");
+    IReadOnlyList<GuestGroupKind> PositionPriority, string ReceptionMode = "JOINT");
 
 // Deterministic best-fit decreasing within each guest side and relationship group.
 public static class SeatingPlanner
 {
     public const string AlgorithmVersion = "strict-group-bfd-v2";
-    public static IReadOnlyList<PlanningGroupKind> DefaultPositionPriority { get; } = Array.AsReadOnly(new[]
+    public static IReadOnlyList<GuestGroupKind> DefaultPositionPriority { get; } = Array.AsReadOnly(new[]
     {
-        PlanningGroupKind.FAMILY, PlanningGroupKind.VIP, PlanningGroupKind.RELATIVES, PlanningGroupKind.PARTNERS,
-        PlanningGroupKind.COLLEAGUES, PlanningGroupKind.FRIENDS, PlanningGroupKind.NEIGHBORS, PlanningGroupKind.OTHER
+        GuestGroupKind.FAMILY, GuestGroupKind.VIP, GuestGroupKind.RELATIVES, GuestGroupKind.PARTNERS,
+        GuestGroupKind.COLLEAGUES, GuestGroupKind.FRIENDS, GuestGroupKind.NEIGHBORS, GuestGroupKind.OTHER
     });
 
-    private static IReadOnlyList<PlanningGroupKind> ResolvePriority(PlanningSeatingDto source, GenerateSeating input)
+    private static IReadOnlyList<GuestGroupKind> ResolvePriority(PlanningSeatingDto source, GenerateSeating input)
     {
         var priority = input.PositionPriority ?? source.PositionPriority ?? DefaultPositionPriority;
         if (priority.Count != DefaultPositionPriority.Count || !DefaultPositionPriority.All(priority.Contains))
@@ -36,12 +36,12 @@ public static class SeatingPlanner
         return priority;
     }
 
-    private sealed record Party(Guid Id, string Side, PlanningGroupKind Group, PlanningSeatingPlace[] Places);
+    private sealed record Party(Guid Id, string Side, GuestGroupKind Group, PlanningSeatingPlace[] Places);
 
-    private sealed class PackedTable(string side, PlanningGroupKind group)
+    private sealed class PackedTable(string side, GuestGroupKind group)
     {
         public string Side { get; } = side;
-        public PlanningGroupKind Group { get; } = group;
+        public GuestGroupKind Group { get; } = group;
         public List<Party> Parties { get; } = [];
         public int Used { get; private set; }
 

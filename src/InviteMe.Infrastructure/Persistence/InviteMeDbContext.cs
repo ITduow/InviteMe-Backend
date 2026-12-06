@@ -65,7 +65,7 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         FilterReception<ReceptionInvitation>(builder); FilterReception<IdempotencyReceipt>(builder);
         FilterReception<GuestImportTask>(builder); FilterReception<InviteMe.Domain.Seating.SeatingTable>(builder);
         FilterReception<InviteMe.Domain.Seating.SeatingPlan>(builder); FilterReception<RsvpResponse>(builder);
-        FilterReception<PlanningRsvpSettings>(builder); FilterReception<RsvpChangeRequest>(builder);
+        FilterReception<WeddingRsvpSettings>(builder); FilterReception<RsvpChangeRequest>(builder);
         FilterReception<InvitationRsvpLock>(builder); FilterReception<RsvpReminder>(builder);
         FilterReception<InviteMe.Domain.CheckIn.GuestCheckIn>(builder); FilterReception<InvitationDraft>(builder);
         FilterReception<InvitationSendBatch>(builder); FilterReception<InvitationSendJob>(builder);

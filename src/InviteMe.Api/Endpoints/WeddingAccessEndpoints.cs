@@ -28,7 +28,7 @@ internal static class WeddingAccessEndpoints
             var groupIds = allowed.Where(permission => !access.IsWeddingWide(userId.Value, permission))
                 .SelectMany(access.GroupsFor).Distinct().ToArray();
             var names = groupIds.Length == 0
-                ? (IReadOnlyDictionary<InviteMe.Domain.Guests.PlanningGroupKind, string>)new Dictionary<InviteMe.Domain.Guests.PlanningGroupKind, string>()
+                ? (IReadOnlyDictionary<InviteMe.Domain.Guests.GuestGroupKind, string>)new Dictionary<InviteMe.Domain.Guests.GuestGroupKind, string>()
                 : await reader.FindGroupNamesAsync(id, groupIds, ct);
             var scopes = allowed.Select(permission => access.IsWeddingWide(userId.Value, permission)
                 ? new AccessScopeDto(permission.ToString(), true, [])
@@ -44,4 +44,4 @@ internal static class WeddingAccessEndpoints
 }
 
 internal sealed record AccessScopeDto(string Permission, bool WeddingWide, IReadOnlyList<AccessGroupDto> Groups);
-internal sealed record AccessGroupDto(InviteMe.Domain.Guests.PlanningGroupKind Group, string Name);
+internal sealed record AccessGroupDto(InviteMe.Domain.Guests.GuestGroupKind Group, string Name);

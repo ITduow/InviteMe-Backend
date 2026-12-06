@@ -40,7 +40,7 @@ public sealed record CreateGuestGift(long Amount, string? Message = null, Guid? 
 /// </summary>
 public sealed record GuestGiftDto(Guid Id, string? Code, long? Amount, string Status, string? Message, bool MessagePublic,
     GiftBankAccountDto? Account, string? QrImageUrl, string? TransferContent, DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt,
-    DateTimeOffset? PaidAt, string? Notice, string Method = PlanningGift.Qr, string? ItemName = null, int? ItemQuantity = null,
+    DateTimeOffset? PaidAt, string? Notice, string Method = Gift.Qr, string? ItemName = null, int? ItemQuantity = null,
     string? Note = null);
 
 /// <summary>
@@ -225,9 +225,9 @@ public sealed class CreateGuestGiftValidator : AbstractValidator<CreateGuestGift
 {
     public CreateGuestGiftValidator()
     {
-        RuleFor(x => x.Amount).InclusiveBetween(PlanningGift.MinAmount, PlanningGift.MaxAmount)
+        RuleFor(x => x.Amount).InclusiveBetween(Gift.MinAmount, Gift.MaxAmount)
             .WithMessage("Số tiền mừng từ 10.000đ đến 100.000.000đ.");
-        RuleFor(x => x.Message).MaximumLength(PlanningGift.MessageMaxLength);
+        RuleFor(x => x.Message).MaximumLength(Gift.MessageMaxLength);
         RuleFor(x => x.AccountId).Must(x => x is null || x != Guid.Empty);
     }
 }
@@ -236,10 +236,10 @@ public sealed class DeclareGuestItemValidator : AbstractValidator<DeclareGuestIt
 {
     public DeclareGuestItemValidator()
     {
-        RuleFor(x => x.ItemName).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Nhập tên món quà.").MaximumLength(PlanningGift.ItemNameMaxLength);
-        RuleFor(x => x.Quantity).InclusiveBetween(1, PlanningGift.MaxItemQuantity);
-        RuleFor(x => x.Message).MaximumLength(PlanningGift.MessageMaxLength);
-        RuleFor(x => x.Note).MaximumLength(PlanningGift.NoteMaxLength);
+        RuleFor(x => x.ItemName).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Nhập tên món quà.").MaximumLength(Gift.ItemNameMaxLength);
+        RuleFor(x => x.Quantity).InclusiveBetween(1, Gift.MaxItemQuantity);
+        RuleFor(x => x.Message).MaximumLength(Gift.MessageMaxLength);
+        RuleFor(x => x.Note).MaximumLength(Gift.NoteMaxLength);
     }
 }
 
@@ -258,35 +258,35 @@ public sealed class RecordGiftValidator : AbstractValidator<RecordGift>
 {
     public RecordGiftValidator()
     {
-        RuleFor(x => x.Method).Must(x => x is PlanningGift.Cash or PlanningGift.Transfer or PlanningGift.Item)
+        RuleFor(x => x.Method).Must(x => x is Gift.Cash or Gift.Transfer or Gift.Item)
             .WithMessage("Method must be CASH, TRANSFER or ITEM.");
-        When(x => x.Method == PlanningGift.Item, () =>
+        When(x => x.Method == Gift.Item, () =>
         {
-            RuleFor(x => x.ItemName).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Nhập tên món quà.").MaximumLength(PlanningGift.ItemNameMaxLength);
-            RuleFor(x => x.Quantity).InclusiveBetween(1, PlanningGift.MaxItemQuantity).When(x => x.Quantity is not null);
-            RuleFor(x => x.EstimatedValue).InclusiveBetween(0, PlanningGift.MaxAmount).When(x => x.EstimatedValue is not null);
+            RuleFor(x => x.ItemName).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Nhập tên món quà.").MaximumLength(Gift.ItemNameMaxLength);
+            RuleFor(x => x.Quantity).InclusiveBetween(1, Gift.MaxItemQuantity).When(x => x.Quantity is not null);
+            RuleFor(x => x.EstimatedValue).InclusiveBetween(0, Gift.MaxAmount).When(x => x.EstimatedValue is not null);
             RuleFor(x => x.Amount).Null().WithMessage("Quà hiện vật không có số tiền; dùng EstimatedValue nếu muốn ghi giá trị.");
         }).Otherwise(() =>
         {
-            RuleFor(x => x.Amount).NotNull().When(x => x.Method != PlanningGift.Cash).WithMessage("Nhập số tiền.");
-            RuleFor(x => x.Amount).InclusiveBetween(PlanningGift.MinAmount, PlanningGift.MaxAmount).When(x => x.Amount is not null);
+            RuleFor(x => x.Amount).NotNull().When(x => x.Method != Gift.Cash).WithMessage("Nhập số tiền.");
+            RuleFor(x => x.Amount).InclusiveBetween(Gift.MinAmount, Gift.MaxAmount).When(x => x.Amount is not null);
             RuleFor(x => x).Must(x => x.ItemName is null && x.Quantity is null && x.EstimatedValue is null)
                 .WithMessage("ItemName, Quantity and EstimatedValue are only for ITEM.");
         });
         RuleFor(x => x.ProofId).Must(x => x is null || x != Guid.Empty);
         RuleFor(x => x.ParticipantId).Must(x => x is null || x != Guid.Empty);
         RuleFor(x => x).Must(x => x.ParticipantId is null || x.GuestId is not null).WithMessage("Chọn thiệp của người mừng (GuestId).");
-        RuleFor(x => x).Must(x => x.ProofId is null || x.Method == PlanningGift.Transfer).WithMessage("Ảnh chuyển khoản chỉ dùng cho TRANSFER.");
+        RuleFor(x => x).Must(x => x.ProofId is null || x.Method == Gift.Transfer).WithMessage("Ảnh chuyển khoản chỉ dùng cho TRANSFER.");
         RuleFor(x => x.GuestId).Must(x => x is null || x != Guid.Empty);
         RuleFor(x => x).Must(x => x.GuestId is not null || !string.IsNullOrWhiteSpace(x.GiverName)).WithMessage("Choose a guest or enter the giver name.");
-        RuleFor(x => x.GiverName).MaximumLength(PlanningGift.GiverNameMaxLength);
-        RuleFor(x => x.Message).MaximumLength(PlanningGift.MessageMaxLength);
+        RuleFor(x => x.GiverName).MaximumLength(Gift.GiverNameMaxLength);
+        RuleFor(x => x.Message).MaximumLength(Gift.MessageMaxLength);
     }
 }
 
 public sealed class ConfirmGiftValidator : AbstractValidator<ConfirmGift>
 {
-    public ConfirmGiftValidator() => RuleFor(x => x.Amount).InclusiveBetween(1, PlanningGift.MaxAmount).When(x => x.Amount is not null);
+    public ConfirmGiftValidator() => RuleFor(x => x.Amount).InclusiveBetween(1, Gift.MaxAmount).When(x => x.Amount is not null);
 }
 
 public sealed class AssignGiftTransactionValidator : AbstractValidator<AssignGiftTransaction>
@@ -296,8 +296,8 @@ public sealed class AssignGiftTransactionValidator : AbstractValidator<AssignGif
         RuleFor(x => x).Must(x => x.GiftId is not null || x.GuestId is not null || !string.IsNullOrWhiteSpace(x.GiverName))
             .WithMessage("Choose a gift, a guest or enter the giver name.");
         RuleFor(x => x).Must(x => x.GiftId is null || (x.GuestId is null && x.GiverName is null)).WithMessage("Use either giftId or guest details.");
-        RuleFor(x => x.GiverName).MaximumLength(PlanningGift.GiverNameMaxLength);
-        RuleFor(x => x.Message).MaximumLength(PlanningGift.MessageMaxLength);
+        RuleFor(x => x.GiverName).MaximumLength(Gift.GiverNameMaxLength);
+        RuleFor(x => x.Message).MaximumLength(Gift.MessageMaxLength);
     }
 }
 
@@ -305,9 +305,9 @@ public sealed class GiftLedgerFilterValidator : AbstractValidator<GiftLedgerFilt
 {
     public GiftLedgerFilterValidator()
     {
-        RuleFor(x => x.Status).Must(x => x is null || x == PlanningGift.Expired || PlanningGift.Statuses.Contains(x))
+        RuleFor(x => x.Status).Must(x => x is null || x == Gift.Expired || Gift.Statuses.Contains(x))
             .WithMessage("Status must be PENDING, CLAIMED, PAID, CANCELLED or EXPIRED.");
-        RuleFor(x => x.Method).Must(x => x is null or PlanningGift.Qr or PlanningGift.Cash or PlanningGift.Transfer or PlanningGift.Item);
+        RuleFor(x => x.Method).Must(x => x is null or Gift.Qr or Gift.Cash or Gift.Transfer or Gift.Item);
         RuleFor(x => x.Search).MaximumLength(100);
     }
 }

@@ -18,7 +18,7 @@ public sealed record CoHostDto(
     DateTimeOffset CreatedAt,
     IReadOnlyList<CoHostPermissionScopeDto>? Scopes = null);
 
-public sealed record CoHostPermissionScopeDto(string Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds);
+public sealed record CoHostPermissionScopeDto(string Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind> GroupIds);
 
 public sealed record UpdateCoHostScopesInput(IReadOnlyList<CoHostPermissionScopeInput> Grants);
 

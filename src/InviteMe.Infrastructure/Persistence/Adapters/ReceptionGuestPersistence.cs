@@ -26,7 +26,7 @@ internal static class ReceptionGuestPersistence
             : db.Weddings.Where(x => x.Id == weddingId).Select(x => x.MaxCapacity).SingleAsync(ct);
 
     // Venue places committed by ATTENDING people plus un-RSVPed/MAYBE places already checked in under OPTIONAL.
-    public static async Task<long> CommittedCountAsync(InviteMeDbContext db, Guid weddingId, CancellationToken ct, PlanningGroupKind[]? groups = null)
+    public static async Task<long> CommittedCountAsync(InviteMeDbContext db, Guid weddingId, CancellationToken ct, GuestGroupKind[]? groups = null)
     {
         var attending = await (from p in db.Set<InvitationSlot>()
                                join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id

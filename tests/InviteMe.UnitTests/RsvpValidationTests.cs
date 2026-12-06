@@ -76,7 +76,7 @@ public sealed class RsvpValidationTests
     [InlineData(4, 1, 5)]  // a family of 4 may come as five
     [InlineData(2, 3, 5)]
     public void ThresholdIsThePeopleInvitedPlusThePlusOneLimit(int invited, int limit, int expected) =>
-        Assert.Equal(expected, InviteMe.Domain.Rsvps.PlanningRsvpSettings.Threshold(invited, limit));
+        Assert.Equal(expected, InviteMe.Domain.Rsvps.WeddingRsvpSettings.Threshold(invited, limit));
 
     [Fact]
     public void OverThresholdWarnsUntilTheCoupleHasSeenTheNumber()
@@ -107,10 +107,10 @@ public sealed class RsvpValidationTests
         Assert.False(settings.Validate(new SaveRsvpSettings(0, 0, "ALWAYS")).IsValid);
         var locks = new LockRsvpsValidator();
         Assert.True(locks.Validate(new LockRsvps(true, [A])).IsValid);
-        Assert.True(locks.Validate(new LockRsvps(false, Group: InviteMe.Domain.Guests.PlanningGroupKind.RELATIVES)).IsValid);
+        Assert.True(locks.Validate(new LockRsvps(false, Group: InviteMe.Domain.Guests.GuestGroupKind.RELATIVES)).IsValid);
         Assert.False(locks.Validate(new LockRsvps(true)).IsValid);
         Assert.False(locks.Validate(new LockRsvps(true, [A, A])).IsValid);
-        Assert.False(locks.Validate(new LockRsvps(true, Group: (InviteMe.Domain.Guests.PlanningGroupKind)99)).IsValid);
+        Assert.False(locks.Validate(new LockRsvps(true, Group: (InviteMe.Domain.Guests.GuestGroupKind)99)).IsValid);
     }
 
     [Fact]

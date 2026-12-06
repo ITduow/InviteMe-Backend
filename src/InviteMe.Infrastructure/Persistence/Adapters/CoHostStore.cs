@@ -112,7 +112,7 @@ public sealed class CoHostStore(InviteMeDbContext db) : ICoHostStore
     }
 
     public async Task<CoHostDto> UpdateScopesAsync(Guid weddingId, Guid coHostUserId,
-        IReadOnlyList<(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds)> grants, Guid actorId, CancellationToken ct)
+        IReadOnlyList<(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind> GroupIds)> grants, Guid actorId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var member = await FindMemberForUpdateAsync(weddingId, coHostUserId, ct)

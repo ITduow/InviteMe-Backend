@@ -22,7 +22,7 @@ public sealed class SeatingGenerationApiTests
             var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception-" + host);
             var guests = await PlanningTestData.Guests(db, wedding.Id, "PENDING", "Bride family", "Groom family");
             guests[0].Side = "BRIDE"; guests[1].Side = "GROOM";
-            guests[0].Group = guests[1].Group = PlanningGroupKind.FAMILY;
+            guests[0].Group = guests[1].Group = GuestGroupKind.FAMILY;
             await db.SaveChangesAsync();
             var url = $"/api/weddings/{wedding.Id}/guest-planning/seating-plan";
             var config = new GenerateSeating(0, ReceptionMode: host);
@@ -73,7 +73,7 @@ public sealed class SeatingGenerationApiTests
         using var editor=await CoHostPermissionTests.SignIn(factory,"generation-sco.ed");
         var wedding=await CoHostPermissionTests.CreateWedding(db,owner,"generation-quota");
         var member=await CoHostPermissionTests.AddCoHostAsync(owner,editor,wedding.Id,"SEATING_VIEW","SEATING_EDIT");
-        var grants=new UpdateCoHostScopesInput([new("SEATING_VIEW",[PlanningGroupKind.RELATIVES],false),new("SEATING_EDIT",[PlanningGroupKind.RELATIVES],false)]);
+        var grants=new UpdateCoHostScopesInput([new("SEATING_VIEW",[GuestGroupKind.RELATIVES],false),new("SEATING_EDIT",[GuestGroupKind.RELATIVES],false)]);
         Assert.Equal(HttpStatusCode.OK,(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/co-hosts/{member.UserId}/scopes",grants)).StatusCode);
         var guests=await PlanningTestData.Guests(db,wedding.Id,"CONFIRMED","A","B","C","D","E","F");
         foreach(var g in guests) { g.Side="BRIDE"; g.ExpectedPeople=7;
