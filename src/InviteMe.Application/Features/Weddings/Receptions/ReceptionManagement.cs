@@ -9,15 +9,15 @@ namespace InviteMe.Application.Features.Weddings.Receptions;
 
 public sealed record ReceptionDto(Guid Id, Guid WeddingId, WeddingReceptionType Type, WeddingReceptionStatus Status,
     DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, string Timezone, string? VenueName, string? VenueAddress,
-    DateTimeOffset? RsvpDeadline, int? MaxCapacity, int Version);
+    DateTimeOffset? RsvpDeadline, int? MaxCapacity, int Version, int DefaultPartySlots = 1, bool AllowExtraSlotRequests = true);
 public sealed record CreateReception(WeddingReceptionType Type, DateTimeOffset? StartsAt = null,
     DateTimeOffset? EndsAt = null, string Timezone = "Asia/Ho_Chi_Minh", string? VenueName = null,
-    string? VenueAddress = null, DateTimeOffset? RsvpDeadline = null, int? MaxCapacity = null)
+    string? VenueAddress = null, DateTimeOffset? RsvpDeadline = null, int? MaxCapacity = null, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null)
 {
-    public UpdateReception Information() => new(1, StartsAt, EndsAt, Timezone, VenueName, VenueAddress, RsvpDeadline, MaxCapacity);
+    public UpdateReception Information() => new(1, StartsAt, EndsAt, Timezone, VenueName, VenueAddress, RsvpDeadline, MaxCapacity, DefaultPartySlots, AllowExtraSlotRequests);
 }
 public sealed record UpdateReception(int ExpectedVersion, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt,
-    string Timezone, string? VenueName, string? VenueAddress, DateTimeOffset? RsvpDeadline, int? MaxCapacity);
+    string Timezone, string? VenueName, string? VenueAddress, DateTimeOffset? RsvpDeadline, int? MaxCapacity, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null);
 
 public interface IReceptionManagementStore
 {
@@ -38,6 +38,7 @@ public sealed class UpdateReceptionValidator : AbstractValidator<UpdateReception
     public UpdateReceptionValidator()
     {
         RuleFor(x => x.ExpectedVersion).GreaterThan(0);
+        RuleFor(x => x.DefaultPartySlots).InclusiveBetween(1, 10).When(x => x.DefaultPartySlots.HasValue);
         RuleFor(x => x.Timezone).Must(ValidTimezone).WithMessage("Choose a valid timezone.");
         RuleFor(x => x.VenueName).MaximumLength(200);
         RuleFor(x => x.VenueAddress).MaximumLength(2000);

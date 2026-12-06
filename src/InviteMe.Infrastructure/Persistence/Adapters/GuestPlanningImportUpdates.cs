@@ -114,6 +114,8 @@ public sealed partial class GuestPlanningStore
         if (guest.Version != plan.Before.Version) throw Conflict("GUEST_VERSION_CONFLICT");
         var wg = guest.Party!;
         var after = plan.After;
+        if (plan.Fields.Any(f => f is "recipientName" or "honorific") && await GuestLifecyclePersistence.Published(db, weddingId, wg.Id, ct)) throw GuestLifecyclePersistence.IdentityLocked();
+        if (after.ExpectedPeople < guest.ExpectedPeople) await GuestLifecyclePersistence.RequireMemberEdit(db, guest, ct);
         // Write only fields with an actual semantic difference. Blank values were rejected by Plan.
         foreach (var field in plan.Fields)
             switch (field)

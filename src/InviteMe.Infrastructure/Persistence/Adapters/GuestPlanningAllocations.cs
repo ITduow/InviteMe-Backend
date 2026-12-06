@@ -48,6 +48,8 @@ public sealed partial class GuestPlanningStore
     private async Task<PlanningImportedRow> ApplyReusedAllocation(Guid weddingId, ReusedAllocation plan, CancellationToken ct)
     {
         var invitation = plan.Existing;
+        if (invitation is null && await GuestLifecyclePersistence.Published(db, weddingId, plan.Party.Id, ct)) throw GuestLifecyclePersistence.IdentityLocked();
+        if (invitation is not null && plan.Delta < 0) await GuestLifecyclePersistence.RequireMemberEdit(db, invitation, ct);
         if (invitation is null)
         {
             invitation = AddGuest(weddingId, new CreatePlanningGuest(plan.Party.RecipientName, plan.Party.Honorific,

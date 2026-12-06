@@ -11,14 +11,14 @@ public sealed class PlanningImportValidationTests
     [InlineData(0, false)]
     [InlineData(11, false)]
     [InlineData(500, false)]
-    public void ExpectedPeopleHasSameLimitForImportAndManualCreate(int count, bool valid)
+    public void ExplicitCountsShareLimitsAndManualZeroUsesReceptionDefault(int count, bool valid)
     {
         var row = new PlanningRow(2, "An", ExpectedPeople: count);
         var importErrors = Validate(new([row]));
         Assert.Equal(valid, !importErrors.Any(x => x.Field == "expectedPeople"));
         var create = new CreatePlanningGuest("An", null, count, "GROOM", PlanningGroupKind.OTHER, null, null, null);
         var createErrors = new CreatePlanningGuestValidator().Validate(create).Errors;
-        Assert.Equal(valid, !createErrors.Any(x => x.PropertyName == "ExpectedPeople"));
+        Assert.Equal(count == 0 || valid, !createErrors.Any(x => x.PropertyName == "ExpectedPeople"));
     }
 
     [Theory]

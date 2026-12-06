@@ -114,7 +114,7 @@ public sealed class CreatePlanningGuestValidator : AbstractValidator<CreatePlann
     {
         RuleFor(x => x.RecipientName).Must(x => PlanningText.Valid(x, 150, required: true)).WithErrorCode("INVALID_TEXT");
         RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithErrorCode("INVALID_TEXT");
-        RuleFor(x => x.ExpectedPeople).InclusiveBetween(1, 10).WithErrorCode("INVALID_EXPECTED_PEOPLE")
+        RuleFor(x => x.ExpectedPeople).InclusiveBetween(0, 10).WithErrorCode("INVALID_EXPECTED_PEOPLE")
             .WithMessage("Tổng người dự kiến phải là số nguyên từ 1 đến 10.");
         RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE");
         RuleFor(x => x.Group).IsInEnum().WithErrorCode("INVALID_GROUP");

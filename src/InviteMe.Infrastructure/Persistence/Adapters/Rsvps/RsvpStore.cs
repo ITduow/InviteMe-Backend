@@ -290,6 +290,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     private async Task<RsvpWriteResult> Submit(Wedding wedding, ReceptionInvitation guest, Guid? actor, SubmitRsvp input, RsvpWriteMode mode,
         PlanningRsvpRequest? approved, CancellationToken ct)
     {
+        if (actor is not null && approved is null) await GuestLifecyclePersistence.RequireMemberEdit(db, guest, ct, response: true);
+        if (actor is null && guest.PublishedAt is null) { guest.PublishedAt = clock.GetUtcNow(); guest.Version++; }
         var now = clock.GetUtcNow();
         input = Canonical(input);
         var status = input.Attendees is { Count: 0 } ? Pending : input.Decision;
@@ -321,8 +323,10 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var reserved = guest.ExpectedPeople;
         if (actor is null && requestedPlaces > reserved)
         {
+            if (db.CurrentReceptionId is { } recId && !await db.Set<WeddingReception>().Where(r => r.Id == recId && r.WeddingId == wedding.Id).Select(r => r.AllowExtraSlotRequests).SingleAsync(ct))
+                throw Rule("EXTRA_REQUESTS_DISABLED", "Tiệc này chưa cho phép yêu cầu thêm suất. Bạn chỉ có thể chọn người trong số suất đã được cấp.");
             var baseChange = Canonical(input with { PartySize = reserved, People = input.People?.Take(reserved).ToArray(),
-                Attendees = input.Attendees?.Take(reserved).ToArray() });
+                Attendees = input.Attendees?.Take(reserved).ToArray() ?? (reserved == 0 ? [] : null) });
             var saved = await Submit(wedding, guest, null, baseChange, mode, null, ct);
             if (input.Attendees is { } full && saved.Rsvp.Response?.Attendees is { } savedPeople)
                 input = input with { Attendees = full.Select((person, index) => index < savedPeople.Count
@@ -586,7 +590,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             }
             else targets[slot] = decision == Declined || slot.ParticipantId != null ? Declined : Pending;
         }
-        return new(ordered.First(), targets);
+        return new(ordered.FirstOrDefault(), targets);
     }
 
     // Usage of each place for an answer: USED when its person attends; PENDING without a firm answer (none / MAYBE); else UNUSED.
@@ -696,6 +700,12 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (input.Group is { } group)
         {
             ids.UnionWith(await db.Set<ReceptionInvitation>().Where(x => x.WeddingId == weddingId && x.Party!.Group == group).Select(x => x.Id).ToListAsync(ct));
+        }
+        if (!input.Locked)
+        {
+            var rec = db.CurrentReceptionId is { } recId ? await db.Set<WeddingReception>().SingleAsync(r => r.Id == recId && r.WeddingId == weddingId, ct) : null;
+            if (await Deadline(weddingId, ct) <= clock.GetUtcNow() || rec?.EndsAt <= clock.GetUtcNow() || rec is { Status: not WeddingReceptionStatus.ACTIVE })
+                throw Rule("RSVP_REOPEN_BLOCKED", "Không thể mở lại RSVP sau hạn xác nhận hoặc khi tiệc đã kết thúc. Hãy kiểm tra deadline và trạng thái tiệc.");
         }
         var existing = await db.Set<PlanningRsvpLock>().Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId)).ToListAsync(ct);
         int affected;

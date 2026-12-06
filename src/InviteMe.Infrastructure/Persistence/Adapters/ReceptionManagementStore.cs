@@ -27,7 +27,7 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
         await entitlements.RequireQuotaAsync(weddingId, PlanQuota.Receptions, 1, ct);
         var row = WeddingReception.Create(weddingId, input.Type, clock.GetUtcNow());
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
-            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow());
+            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), input.DefaultPartySlots, input.AllowExtraSlotRequests);
         db.Add(row);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_CREATED", actorId));
         try { await db.SaveChangesAsync(ct); }
@@ -54,7 +54,7 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "CAPACITY_BELOW_ALLOCATED",
                 $"Không thể giảm sức chứa xuống {limit} vì tiệc hiện có {allocated} suất đã phân bổ. Vui lòng điều chỉnh danh sách khách trước khi giảm sức chứa.");
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
-            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow());
+            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), input.DefaultPartySlots, input.AllowExtraSlotRequests);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_UPDATED", actorId));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -69,5 +69,5 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
     }
     private static ApplicationProblemException Duplicate() => new(ProblemKind.Conflict, "RECEPTION_TYPE_EXISTS", "This reception type already exists.");
     private static ReceptionDto Dto(WeddingReception row) => new(row.Id, row.WeddingId, row.Type, row.Status,
-        row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline, row.MaxCapacity, row.Version);
+        row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline, row.MaxCapacity, row.Version, row.DefaultPartySlots, row.AllowExtraSlotRequests);
 }
