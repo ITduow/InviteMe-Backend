@@ -8,7 +8,7 @@ public sealed class RsvpHistoryTests
     public void FirstSubmissionHasNoPreviousStateAndGuestActor()
     {
         var guest = Guid.NewGuid();
-        var row = RsvpHistory.Record(Guid.NewGuid(), null, null, "ATTENDING", 2, null, "{}", RsvpActor.WeddingGuest(guest), "RSVP_SUBMITTED");
+        var row = RsvpHistory.Record(Guid.NewGuid(), null, null, "ATTENDING", 2, null, "{}", RsvpActor.Party(guest), "RSVP_SUBMITTED");
         Assert.Null(row.OldStatus); Assert.Null(row.OldConfirmedPartySize); Assert.Null(row.OldSnapshot);
         Assert.Equal(("WEDDING_GUEST", guest, (Guid?)null), (row.ActorType, row.ActorGuestId!.Value, row.ChangedBy));
     }

@@ -240,7 +240,7 @@ public sealed class RsvpReminderApiTests
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var result = await Read<PlanningImportResult>(await owner.SendCheckedImportAsync(request));
         var ids = result.Items.Select(x => x.GuestId).ToList();
-        return await db.Set<PlanningGuest>().AsNoTracking().Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.RecipientName, x => x.Id);
+        return await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.RecipientName, x => x.Id);
     }
 
     // What Invitation Messaging records after it e-mailed the invitation (only read by the reminder module).
@@ -263,7 +263,7 @@ public sealed class RsvpReminderApiTests
     }
 
     private static Task<string> Token(InviteMeDbContext db, Guid guestId) =>
-        db.Set<PlanningGuest>().AsNoTracking().Where(x => x.Id == guestId).Select(x => x.InvitationToken!).SingleAsync();
+        db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.Id == guestId).Select(x => x.InvitationToken!).SingleAsync();
 
     private static async Task<RsvpReminderRunResult> RunNow(HttpClient owner, string path, DateTimeOffset? at) =>
         await Read<RsvpReminderRunResult>(await owner.PostAsync(path + "/run-now" + (at is { } t ? "?at=" + Uri.EscapeDataString(t.ToString("O")) : ""), null));

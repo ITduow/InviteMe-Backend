@@ -289,7 +289,7 @@ public sealed class GiftApiTests
         await AssertProblem(HttpStatusCode.NotFound, "GIFT_PROOF_NOT_FOUND", await Send(owner, path,
             new RecordGift(PlanningGift.Transfer, 200_000, GiverName: "Lại ảnh cũ", ProofId: proof.Id), "owner-book-3"));
         // A sealed envelope in the gift box: only who gave it, here Lan's companion; the couple counts the money later.
-        var hoa = new PlanningParticipant { Id = Guid.NewGuid(), GuestId = guests["Lan"].Id, FullName = "Chị Hoa", Role = "COMPANION" };
+        var hoa = new InvitationSlot { Id = Guid.NewGuid(), GuestId = guests["Lan"].Id, FullName = "Chị Hoa", Role = "COMPANION" };
         db.Add(hoa); await db.SaveChangesAsync();
         var sealedEnvelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(PlanningGift.Cash, GuestId: guests["Lan"].Id,
             ParticipantId: hoa.Id), "desk-5"), HttpStatusCode.Created);
@@ -515,7 +515,7 @@ public sealed class GiftApiTests
         { Content = JsonContent.Create(new PlanningImport(names.Select((n, i) => new PlanningRow(i + 2, n)).ToArray())) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var ids = (await Read<PlanningImportResult>(await owner.SendCheckedImportAsync(request), HttpStatusCode.Created)).Items.Select(x => x.GuestId).ToList();
-        return await db.Set<PlanningGuest>().AsNoTracking().Where(x => ids.Contains(x.Id))
+        return await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => ids.Contains(x.Id))
             .ToDictionaryAsync(x => x.RecipientName, x => (x.Id, x.InvitationToken!));
     }
 

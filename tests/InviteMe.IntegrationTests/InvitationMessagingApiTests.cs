@@ -363,7 +363,7 @@ public sealed class InvitationMessagingApiTests
         Assert.Equal(HttpStatusCode.Forbidden, overLimit.StatusCode);
         Assert.Equal(jobsBeforeQuota + 2, await db.InvitationSendJobs.CountAsync());
 
-        var guestToArchive = await db.Set<PlanningGuest>().AsNoTracking().SingleAsync(x => x.Id == guestId);
+        var guestToArchive = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.Id == guestId);
         var archive = await owner.DeleteAsync(
             guestsPath + $"/guests/{guestId}?expectedVersion={guestToArchive.Version}");
         Assert.Equal(HttpStatusCode.OK, archive.StatusCode);

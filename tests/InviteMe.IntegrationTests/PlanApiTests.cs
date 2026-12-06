@@ -199,7 +199,7 @@ public sealed class PlanApiTests
         var w = (await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings", new CreateWeddingInput("Limits wedding", "limits-wedding",
             eventAt, "Hall", "Address", 100, eventAt.AddDays(-7))), HttpStatusCode.Created)).Id;
         Assert.Equal(HttpStatusCode.Created, (await Import(owner, w, 3)).StatusCode);
-        var token = await db.Set<Domain.Guests.PlanningGuest>().Where(x => x.WeddingId == w).Select(x => x.InvitationToken!).FirstAsync();
+        var token = await db.Set<Domain.Guests.ReceptionInvitation>().Where(x => x.WeddingId == w).Select(x => x.InvitationToken!).FirstAsync();
         var planning = $"/api/weddings/{w}/guest-planning";
         var version = (await owner.GetFromJsonAsync<PlanningSeatingDto>($"{planning}/seating-plan"))!.Version;
 
@@ -475,7 +475,7 @@ public sealed class PlanApiTests
         var planning = $"/api/weddings/{w}/guest-planning";
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)), HttpStatusCode.OK);
         var invited = await Read<PlanningGuestDto>(await AddGuest(owner, w, 1), HttpStatusCode.Created);
-        var token = await db.Set<PlanningGuest>().AsNoTracking().Where(x => x.Id == invited.Id).Select(x => x.InvitationToken!).SingleAsync();
+        var token = await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.Id == invited.Id).Select(x => x.InvitationToken!).SingleAsync();
 
         // Guest RSVPs ATTENDING with 3 people (grows places to 3, ExpectedPeople stays 1).
         using var anonymous = factory.CreateHttpsClient();
@@ -505,12 +505,12 @@ public sealed class PlanApiTests
         // Voiding 1st of the 2 walk-in places decrements ExpectedPeople (3 -> 2) without archiving.
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync($"{planning}/check-ins/{walkIn.Places[1].PlaceId}/void", new VoidCheckIn("Không đi")), HttpStatusCode.OK);
         Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
-        Assert.Null((await db.Set<PlanningGuest>().AsNoTracking().SingleAsync(x => x.Id == walkIn.GuestId)).ArchivedAt);
+        Assert.Null((await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.Id == walkIn.GuestId)).ArchivedAt);
 
         // Voiding the last walk-in place archives the walk-in guest and returns the final slot (2 -> 1).
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync($"{planning}/check-ins/{walkIn.Places[0].PlaceId}/void", new VoidCheckIn("Bấm nhầm cả nhóm")), HttpStatusCode.OK);
         Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
-        Assert.NotNull((await db.Set<PlanningGuest>().AsNoTracking().SingleAsync(x => x.Id == walkIn.GuestId)).ArchivedAt);
+        Assert.NotNull((await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.Id == walkIn.GuestId)).ArchivedAt);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

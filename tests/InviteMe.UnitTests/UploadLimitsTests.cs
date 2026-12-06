@@ -27,10 +27,11 @@ public sealed class UploadLimitsTests
         Assert.Equal("5 MB", new InviteMe.Application.Features.Weddings.Setup.ImageUploadLimit(UploadLimits.MaxImageBytes).Label);
     }
 
-    private static string RepositoryRoot()
+    private static string RepositoryRoot([System.Runtime.CompilerServices.CallerFilePath] string sourceFile = "")
     {
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-            if (Directory.Exists(Path.Combine(dir.FullName, ".platform"))) return dir.FullName;
+        foreach (var start in new[] { AppContext.BaseDirectory, Directory.GetCurrentDirectory(), Path.GetDirectoryName(sourceFile)! })
+            for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
+                if (Directory.Exists(Path.Combine(dir.FullName, ".platform"))) return dir.FullName;
         throw new DirectoryNotFoundException("Repository root (.platform) not found.");
     }
 }

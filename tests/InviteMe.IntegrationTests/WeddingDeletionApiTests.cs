@@ -111,7 +111,7 @@ public sealed class WeddingDeletionApiTests
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         await Ok(await owner.SendCheckedImportAsync(import));
-        var an = await db.Set<PlanningGuest>().AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id && x.RecipientName == "An");
+        var an = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id && x.Party!.RecipientName == "An");
         await Ok(await guest.PostAsJsonAsync($"/api/rsvp/{an.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 2, "Không ăn cay")));
         var plan = (await (await Ok(await owner.PatchAsJsonAsync(root + "/guest-planning/seating-plan",
             new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 10)))).Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
@@ -133,14 +133,14 @@ public sealed class WeddingDeletionApiTests
 
     private static async Task<SortedDictionary<string, int>> Counts(InviteMeDbContext db, Guid wedding) => new()
     {
-        ["guests"] = await db.Set<PlanningGuest>().CountAsync(x => x.WeddingId == wedding),
-        ["places"] = await db.Set<PlanningPlace>().CountAsync(x => db.Set<PlanningGuest>().Any(g => g.Id == x.GuestId && g.WeddingId == wedding)),
+        ["guests"] = await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding),
+        ["places"] = await db.Set<InvitationSlot>().CountAsync(x => db.Set<ReceptionInvitation>().Any(g => g.Id == x.GuestId && g.WeddingId == wedding)),
         ["rsvps"] = await db.Set<PlanningRsvp>().CountAsync(x => x.WeddingId == wedding),
         ["history"] = await db.Set<PlanningRsvpHistory>().CountAsync(x => db.Set<PlanningRsvp>().Any(r => r.Id == x.RsvpId && r.WeddingId == wedding)),
         ["tables"] = await db.Set<PlanningTable>().CountAsync(x => x.WeddingId == wedding),
         ["seats"] = await db.Set<PlanningSeatAssignment>().CountAsync(x => db.Set<PlanningTable>().Any(t => t.Id == x.TableId && t.WeddingId == wedding)),
-        ["check-ins"] = await db.Set<PlanningCheckIn>().CountAsync(x => db.Set<PlanningPlace>().Any(p => p.Id == x.PlaceId &&
-            db.Set<PlanningGuest>().Any(g => g.Id == p.GuestId && g.WeddingId == wedding))),
+        ["check-ins"] = await db.Set<PlanningCheckIn>().CountAsync(x => db.Set<InvitationSlot>().Any(p => p.Id == x.PlaceId &&
+            db.Set<ReceptionInvitation>().Any(g => g.Id == p.GuestId && g.WeddingId == wedding))),
         ["gift accounts"] = await db.Set<PlanningGiftAccount>().CountAsync(x => x.WeddingId == wedding),
         ["gifts"] = await db.Set<PlanningGift>().CountAsync(x => x.WeddingId == wedding),
         ["co-host invitations"] = await db.CoHostInvitations.CountAsync(x => x.WeddingId == wedding),

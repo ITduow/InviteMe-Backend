@@ -10,7 +10,7 @@ public sealed class ArchitectureBoundaryTests
     [Fact]
     public void DomainAndApplicationHaveNoPersistenceOrProviderDependency()
     {
-        var domain = typeof(WeddingGuest).Assembly;
+        var domain = typeof(Party).Assembly;
         Assert.All(domain.GetReferencedAssemblies(), reference =>
             Assert.True(reference.Name!.StartsWith("System", StringComparison.Ordinal) || reference.Name == "netstandard",
                 $"Domain must remain framework-independent: {reference.Name}"));

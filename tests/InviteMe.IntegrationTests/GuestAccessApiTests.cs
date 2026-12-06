@@ -28,7 +28,7 @@ public sealed class GuestAccessApiTests
         { Content = JsonContent.Create(new PlanningImport([new(2, "Nguyễn Văn An", "Bác", 4, "BRIDE", InviteMe.Domain.Guests.PlanningGroupKind.RELATIVES)])) };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
-        var guest = await db.Set<PlanningGuest>().AsNoTracking().SingleAsync();
+        var guest = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync();
         var token = guest.InvitationToken!;
         using var anonymous = factory.CreateHttpsClient();
 

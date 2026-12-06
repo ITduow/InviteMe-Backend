@@ -42,14 +42,14 @@ public sealed class ReceptionExpansionTests
             if (name.EndsWith(":PK_planning_seating_plans", StringComparison.Ordinal)) Assert.Equal("PRIMARY KEY (\"Id\")", afterKeys[name]);
             else Assert.Equal(definition, afterKeys[name]);
         Assert.Equal(0L, await db.Set<WeddingReception>().LongCountAsync()); // No implicit backfill.
-        Assert.Null(db.Entry(await db.Set<PlanningGuest>().SingleAsync()).Property<Guid?>("ReceptionId").CurrentValue);
+        Assert.Null(db.Entry(await db.Set<ReceptionInvitation>().SingleAsync()).Property<Guid?>("ReceptionId").CurrentValue);
         // Simulate an old writer omitting reception_id after expansion.
         var next = Guid.NewGuid();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO inviteme.planning_guests("Id","WeddingId","RecipientName","ExpectedPeople","Side","Group","Version")
             VALUES ({next},{wedding},'Old writer',2,'GROOM','OTHER',1);
             """);
-        Assert.Equal(5, await db.Set<PlanningGuest>().SumAsync(x => x.ExpectedPeople));
+        Assert.Equal(5, await db.Set<ReceptionInvitation>().SumAsync(x => x.ExpectedPeople));
         Assert.Equal(7, await Scalar<int>(db, $"SELECT \"Version\" FROM inviteme.planning_seating_plans WHERE \"WeddingId\"='{wedding}'"));
     });
 
@@ -80,11 +80,11 @@ public sealed class ReceptionExpansionTests
         var duplicate = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         Assert.Equal(PostgresErrorCodes.UniqueViolation, Assert.IsType<PostgresException>(duplicate.InnerException).SqlState);
         db.ChangeTracker.Clear();
-        var guest = new PlanningGuest { Id = Guid.NewGuid(), WeddingId = firstWedding, RecipientName = "Foreign reception", ExpectedPeople = 1 };
+        var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = firstWedding, RecipientName = "Foreign reception", ExpectedPeople = 1 };
         db.Add(guest); db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue = other.Id;
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         db.ChangeTracker.Clear();
-        Assert.Empty(await db.Set<PlanningGuest>().ToListAsync());
+        Assert.Empty(await db.Set<ReceptionInvitation>().ToListAsync());
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

@@ -77,7 +77,7 @@ public sealed class SeatingGenerationApiTests
         Assert.Equal(HttpStatusCode.OK,(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/co-hosts/{member.UserId}/scopes",grants)).StatusCode);
         var guests=await PlanningTestData.Guests(db,wedding.Id,"CONFIRMED","A","B","C","D","E","F");
         foreach(var g in guests) { g.Side="BRIDE"; g.ExpectedPeople=7;
-            for(var i=2;i<=7;i++) db.Add(new PlanningPlace {Id=Guid.NewGuid(),GuestId=g.Id,Position=i}); }
+            db.AddRange(g.Slots.Where(s => s.Position > 1)); }
         var free=await db.Set<Plan>().SingleAsync(p=>p.Code==Plan.Free);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId,free.Id,wedding.Id,DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
@@ -103,7 +103,7 @@ public sealed class SeatingGenerationApiTests
         var wedding=await CoHostPermissionTests.CreateWedding(db,client,"generation");
         var guests=await PlanningTestData.Guests(db,wedding.Id,"DECLINED","A","B");
         foreach(var g in guests) { g.Side="GROOM"; g.ExpectedPeople=7;
-            for(var i=2;i<=7;i++) db.Add(new PlanningPlace { Id=Guid.NewGuid(), GuestId=g.Id, Position=i }); }
+            db.AddRange(g.Slots.Where(s => s.Position > 1)); }
         await db.SaveChangesAsync();
         var url=$"/api/weddings/{wedding.Id}/guest-planning/seating-plan";
         var priority = SeatingPlanner.DefaultPositionPriority.Reverse().ToArray();
@@ -152,7 +152,7 @@ public sealed class SeatingGenerationApiTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity,invalid.StatusCode);
         var bride=await PlanningTestData.Guests(db,wedding.Id,"CONFIRMED","Bride");
         bride[0].Side="BRIDE"; await db.SaveChangesAsync();
-        var bridePlace=await db.Set<PlanningPlace>().SingleAsync(p=>p.GuestId==bride[0].Id);
+        var bridePlace=await db.Set<InvitationSlot>().SingleAsync(p=>p.GuestId==bride[0].Id);
         var move=await client.PatchAsJsonAsync(url,new ChangePlanningSeating(plan.Version,"MOVE_PLACES",first.Id,PlaceIds:[bridePlace.Id]));
         Assert.Equal(HttpStatusCode.OK,move.StatusCode);
         plan=(await move.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;

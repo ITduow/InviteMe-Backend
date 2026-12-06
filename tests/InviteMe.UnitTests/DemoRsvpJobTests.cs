@@ -8,9 +8,10 @@ namespace InviteMe.UnitTests;
 public sealed class DemoRsvpJobTests
 {
     [Fact]
-    public void ThreeHundredInvitationsHaveExactlyFifteenDeclines()
+    public void ThreeHundredInvitationsHaveFifteenNonAttendingSplitBetweenDeclinedAndMaybe()
     {
-        Assert.Equal(15, DemoRsvpJob.DeclinedCount(300));
+        Assert.Equal((8, 7), DemoRsvpJob.NonAttendingCounts(300));
+        Assert.Equal(8, DemoRsvpJob.DeclinedCount(300));
         Assert.Equal(0.02, new StartDemoRsvp().DelaySeconds);
     }
 

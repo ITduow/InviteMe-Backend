@@ -9,6 +9,16 @@ public sealed class RsvpValidationTests
     private static bool Valid(SubmitRsvp input) => new SubmitRsvpValidator().Validate(input).IsValid;
 
     [Fact]
+    public void SamePersonCannotClaimTwoSlotsButTwoPeopleMayShareAName()
+    {
+        var person = Guid.NewGuid();
+        Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", 2, Attendees:
+            [new(A, "Nhi", "ATTENDING", person), new(B, "Nhi", "ATTENDING", person)])));
+        Assert.True(Valid(new SubmitRsvp(0, "ATTENDING", 2, Attendees:
+            [new(A, "Nhi", "ATTENDING", person), new(B, "Nhi", "ATTENDING", Guid.NewGuid())])));
+    }
+
+    [Fact]
     public void AcceptsAttendingMaybeDecliningWithANumberOfPeople()
     {
         Assert.True(Valid(new SubmitRsvp(1, "ATTENDING", 2)));

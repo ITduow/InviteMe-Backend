@@ -37,7 +37,7 @@ public sealed class ReceptionCheckInApiTests
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
-        var guests = await db.Set<PlanningGuest>().AsNoTracking().ToListAsync();
+        var guests = await db.Set<ReceptionInvitation>().AsNoTracking().ToListAsync();
         var duc = guests.Single(x => x.RecipientName == "Nguyễn Văn Đức");
         var binh = guests.Single(x => x.RecipientName == "Trần Thị Bình");
         using var anonymous = factory.CreateHttpsClient();

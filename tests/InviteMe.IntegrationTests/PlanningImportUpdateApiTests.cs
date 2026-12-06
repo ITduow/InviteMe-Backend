@@ -13,13 +13,13 @@ namespace InviteMe.IntegrationTests;
 public sealed class PlanningImportUpdateApiTests
 {
     private static GuestPlanningStore Store(InviteMeDbContext db, int max = 50) => new(db, new Quota(db, max), new EphemeralDataProtectionProvider());
-    private static async Task<PlanningGuest> Seed(InviteMeDbContext db, GuestPlanningStore store, Guid wedding, Guid actor)
+    private static async Task<ReceptionInvitation> Seed(InviteMeDbContext db, GuestPlanningStore store, Guid wedding, Guid actor)
     {
         var result = await store.CreateAsync(wedding, Guid.NewGuid(), new("Nguyễn Văn An", "Bác", 4, "BRIDE", PlanningGroupKind.RELATIVES, "0901111111", "Có trẻ nhỏ"), actor, default);
-        return await db.Set<PlanningGuest>().SingleAsync(x => x.Id == result.Guest.Id);
+        return await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == result.Guest.Id);
     }
     private static PlanningRow Row(int number = 2, int size = 6) => new(number, "Nguyễn Văn An", "Bác", size, "BRIDE", PlanningGroupKind.RELATIVES, "0988888888", "New note");
-    private static PlanningImportDecision Update(PlanningGuest guest, int line = 2, params string[] fields) => new(line, "UPDATE", guest.Id, guest.Version, fields.Length == 0 ? ["phone", "expectedPeople"] : fields);
+    private static PlanningImportDecision Update(ReceptionInvitation guest, int line = 2, params string[] fields) => new(line, "UPDATE", guest.Id, guest.Version, fields.Length == 0 ? ["phone", "expectedPeople"] : fields);
     private static async Task<PlanningImport> Checked(GuestPlanningStore store, Guid wedding, PlanningRow[] rows, params PlanningImportDecision[] decisions)
     {
         var input = new PlanningImport(rows, Decisions: decisions);
@@ -36,12 +36,12 @@ public sealed class PlanningImportUpdateApiTests
         var body = await Checked(store, wedding.Id, [Row(), new(3, "Hoa", ExpectedPeople: 2)], Update(guest), new(3, "CREATE_SEPARATE"));
         var key = Guid.NewGuid(); var result = (await store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default)).Result!;
         Assert.Equal(1, result.CreatedGuestCount); Assert.Equal(1, result.UpdatedGuestCount);
-        Assert.Equal(8, await db.Set<PlanningGuest>().SumAsync(x => x.ExpectedPeople));
-        Assert.Equal(6, await db.Set<PlanningPlace>().CountAsync(x => x.GuestId == guest.Id));
+        Assert.Equal(8, await db.Set<ReceptionInvitation>().SumAsync(x => x.Slots.Count(s => s.ArchivedAt == null)));
+        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(x => x.GuestId == guest.Id));
         Assert.Equal("Có trẻ nhỏ", guest.Note); Assert.Equal(token, guest.InvitationToken); Assert.Equal(2, guest.Version);
         Assert.Equal("0988888888", guest.Phone);
         Assert.True((await store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default)).Replayed);
-        Assert.Equal(2, await db.Set<PlanningGuest>().CountAsync());
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync());
         var noChange = await Checked(store, wedding.Id, [Row() with { Phone = "0988 888 888" }], Update(guest, 2, "phone"));
         var unchanged = (await store.ImportAsync(wedding.Id, Guid.NewGuid(), noChange, wedding.OwnerUserId, default)).Result!;
         Assert.Equal(1, unchanged.NoChangeCount); Assert.Equal(0, unchanged.UpdatedGuestCount); Assert.Equal(2, guest.Version);
@@ -53,12 +53,12 @@ public sealed class PlanningImportUpdateApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "update-blocked");
         var store = Store(db); var guest = await Seed(db, store, wedding.Id, wedding.OwnerUserId);
         var table = new PlanningTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "A", Capacity = 8 };
-        db.Add(table); var place = await db.Set<PlanningPlace>().FirstAsync(x => x.GuestId == guest.Id);
+        db.Add(table); var place = await db.Set<InvitationSlot>().FirstAsync(x => x.GuestId == guest.Id);
         db.Add(new PlanningSeatAssignment { PlaceId = place.Id, TableId = table.Id, SeatNumber = 1 }); await db.SaveChangesAsync();
         var body = await Checked(store, wedding.Id, [Row() with { Side = "GROOM" }, new(3, "Hoa", ExpectedPeople: 2)], Update(guest, 2, "side"), new(3, "CREATE_SEPARATE"));
         var failed = await store.ImportAsync(wedding.Id, Guid.NewGuid(), body, wedding.OwnerUserId, default);
         Assert.Null(failed.Result); Assert.Contains(failed.Errors, x => x.Code == "SIDE_LOCKED_BY_SEATING");
-        Assert.Equal(1, await db.Set<PlanningGuest>().CountAsync()); Assert.Equal("BRIDE", guest.Side);
+        Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync()); Assert.Equal("BRIDE", guest.Side);
         var duplicate = await Checked(store, wedding.Id, [Row(), Row(3)], Update(guest, 2, "phone"), Update(guest, 3, "note"));
         Assert.Contains((await store.ImportAsync(wedding.Id, Guid.NewGuid(), duplicate, wedding.OwnerUserId, default)).Errors, x => x.Code == "DUPLICATE_UPDATE_TARGET");
         var blank = await Checked(store, wedding.Id, [Row() with { Group = null }], Update(guest, 2, "group"));
@@ -72,18 +72,18 @@ public sealed class PlanningImportUpdateApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "update-tasks");
         var store = Store(db); var guest = await Seed(db, store, wedding.Id, wedding.OwnerUserId);
         var table = new PlanningTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "A", Capacity = 4 }; db.Add(table);
-        var places = await db.Set<PlanningPlace>().Where(x => x.GuestId == guest.Id).OrderBy(x => x.Position).ToListAsync();
+        var places = await db.Set<InvitationSlot>().Where(x => x.GuestId == guest.Id).OrderBy(x => x.Position).ToListAsync();
         for (var i = 0; i < places.Count; i++) db.Add(new PlanningSeatAssignment { PlaceId = places[i].Id, TableId = table.Id, SeatNumber = i + 1 });
         await db.SaveChangesAsync();
         var body = await Checked(store, wedding.Id, [Row()], Update(guest));
         await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION inviteme.fail_task() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'task failed'; END $$; CREATE TRIGGER fail_task BEFORE INSERT ON inviteme.planning_import_tasks FOR EACH ROW EXECUTE FUNCTION inviteme.fail_task();");
         await Assert.ThrowsAsync<DbUpdateException>(() => store.ImportAsync(wedding.Id, Guid.NewGuid(), body, wedding.OwnerUserId, default));
-        db.ChangeTracker.Clear(); Assert.Equal(4, (await db.Set<PlanningGuest>().SingleAsync()).ExpectedPeople); Assert.Equal(4, await db.Set<PlanningPlace>().CountAsync());
+        db.ChangeTracker.Clear(); Assert.Equal(4, (await db.Set<ReceptionInvitation>().SingleAsync()).ExpectedPeople); Assert.Equal(4, await db.Set<InvitationSlot>().CountAsync());
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_task ON inviteme.planning_import_tasks; DROP FUNCTION inviteme.fail_task();");
         var key = Guid.NewGuid(); var result = (await store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default)).Result!;
         Assert.Single(result.Tasks!); Assert.Equal("SEATING", result.Tasks![0].Kind);
-        Assert.Equal(4, await db.Set<PlanningSeatAssignment>().CountAsync()); Assert.Equal(6, await db.Set<PlanningPlace>().CountAsync());
-        Assert.Equal(2, await db.Set<PlanningPlace>().CountAsync(x => x.ParticipantId == null && x.Position > 4));
+        Assert.Equal(4, await db.Set<PlanningSeatAssignment>().CountAsync()); Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync());
+        Assert.Equal(2, await db.Set<InvitationSlot>().CountAsync(x => x.ParticipantId == null && x.Position > 4));
         await store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default); Assert.Single(await store.ImportTasksAsync(wedding.Id, default));
         var task = (await store.ImportTasksAsync(wedding.Id, default)).Single();
         await store.ResolveImportTaskAsync(wedding.Id, task.Id, true, default); Assert.NotNull((await store.ImportTasksAsync(wedding.Id, default)).Single().ResolvedAt);
@@ -119,7 +119,7 @@ public sealed class PlanningImportUpdateApiTests
         Assert.Equal(4, guest.ExpectedPeople); Assert.Equal("0901111111", guest.Phone);
         var side = await Checked(store, wedding.Id, [Row() with { Side = "GROOM" }], Update(guest, 2, "side"));
         var table = new PlanningTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "A", Capacity = 4 }; db.Add(table);
-        var place = await db.Set<PlanningPlace>().FirstAsync(x => x.GuestId == guest.Id);
+        var place = await db.Set<InvitationSlot>().FirstAsync(x => x.GuestId == guest.Id);
         var seat = new PlanningSeatAssignment { PlaceId = place.Id, TableId = table.Id, SeatNumber = 1 }; db.Add(seat); await db.SaveChangesAsync();
         Assert.Equal("PREVIEW_STALE", (await Assert.ThrowsAsync<ApplicationProblemException>(() => store.ImportAsync(wedding.Id, Guid.NewGuid(), side, wedding.OwnerUserId, default))).Code);
         var locked = await Checked(store, wedding.Id, [Row() with { Side = "GROOM" }], Update(guest, 2, "side"));
@@ -168,7 +168,7 @@ public sealed class PlanningImportUpdateApiTests
         var body = await Checked(store, wedding.Id, [row], new PlanningImportDecision(2, "CREATE_SEPARATE"));
         var result = await store.ImportAsync(wedding.Id, Guid.NewGuid(), body, wedding.OwnerUserId, default);
         Assert.Contains(result.Errors, x => x.Field == "phone" && x.Code == "GUEST_CONTACT_IN_USE");
-        Assert.Equal(guest.Id, (await db.Set<PlanningGuest>().SingleAsync()).Id);
+        Assert.Equal(guest.Id, (await db.Set<ReceptionInvitation>().SingleAsync()).Id);
 
         var other = await store.CreateAsync(wedding.Id, Guid.NewGuid(),
             new("Bình", Email: "binh@example.com"), wedding.OwnerUserId, default);
@@ -182,7 +182,7 @@ public sealed class PlanningImportUpdateApiTests
         var updateBody = await Checked(store, wedding.Id, [updateRow], Update(guest, 2, "email"));
         var updateResult = await store.ImportAsync(wedding.Id, Guid.NewGuid(), updateBody, wedding.OwnerUserId, default);
         Assert.Contains(updateResult.Errors, x => x.Field == "email" && x.Code == "GUEST_CONTACT_IN_USE");
-        Assert.Null((await db.Set<PlanningGuest>().SingleAsync(x => x.Id == guest.Id)).Email);
+        Assert.Null((await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest.Id)).Email);
         Assert.Equal("binh@example.com", other.Guest.Email);
 
         var edited = updateRow with { RecipientName = "An đã sửa", Phone = "0987654321", Email = "an@example.com" };
@@ -197,8 +197,8 @@ public sealed class PlanningImportUpdateApiTests
         var rejected = await store.ImportAsync(wedding.Id, Guid.NewGuid(),
             collision with { PreviewToken = collisionPreview.PreviewToken }, wedding.OwnerUserId, default);
         Assert.Null(rejected.Result);
-        Assert.Equal(2, await db.Set<PlanningGuest>().CountAsync());
-        Assert.Equal("0901111111", (await db.Set<PlanningGuest>().SingleAsync(x => x.Id == guest.Id)).Phone);
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync());
+        Assert.Equal("0901111111", (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest.Id)).Phone);
 
         var resolved = collision with { Decisions = [editedDecision, new(3, "SKIP")] };
         var resolvedPreview = await store.CheckImportAsync(wedding.Id, resolved, default);
@@ -206,7 +206,7 @@ public sealed class PlanningImportUpdateApiTests
         var saved = await store.ImportAsync(wedding.Id, Guid.NewGuid(),
             resolved with { PreviewToken = resolvedPreview.PreviewToken }, wedding.OwnerUserId, default);
         Assert.Equal(1, saved.Result!.UpdatedGuestCount);
-        var updatedGuest = await db.Set<PlanningGuest>().SingleAsync(x => x.Id == guest.Id);
+        var updatedGuest = await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest.Id);
         Assert.Equal("An đã sửa", updatedGuest.RecipientName);
         Assert.Equal("0987654321", updatedGuest.Phone);
         Assert.Equal("an@example.com", updatedGuest.Email);
@@ -214,7 +214,7 @@ public sealed class PlanningImportUpdateApiTests
 
     private sealed class Quota(InviteMeDbContext db, int max) : IWeddingEntitlements
     {
-        private Task<int> Used(Guid id, CancellationToken ct) => db.Set<PlanningGuest>().Where(x => x.WeddingId == id && x.ArchivedAt == null).SumAsync(x => x.ExpectedPeople, ct);
+        private Task<int> Used(Guid id, CancellationToken ct) => db.Set<ReceptionInvitation>().Where(x => x.WeddingId == id && x.ArchivedAt == null).SumAsync(x => x.Slots.Count(s => s.ArchivedAt == null), ct);
         public async Task<WeddingPlanDto> GetAsync(Guid id, CancellationToken ct) => new(id, "TEST", "Test", false, new PlanLimits(GuestPlaces: max), new(await Used(id, ct)), null);
         public async Task RequireQuotaAsync(Guid id, PlanQuota quota, int adding, CancellationToken ct) { if (await Used(id, ct) + adding > max) throw new ApplicationProblemException(ProblemKind.Forbidden, "PLAN_LIMIT_REACHED", "Quota"); }
         public Task<IReadOnlyList<PlanDto>> PlansAsync(CancellationToken ct) => throw new NotSupportedException();

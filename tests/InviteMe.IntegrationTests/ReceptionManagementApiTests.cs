@@ -74,7 +74,7 @@ public sealed class ReceptionManagementApiTests
         Assert.Equal(WeddingReceptionStatus.ACTIVE, (await db.Set<WeddingReception>().AsNoTracking().SingleAsync()).Status);
         Assert.Empty(await db.Set<ReceptionDeletionOperation>().ToListAsync());
         Assert.Empty(await db.Set<ReceptionDeletionOutboxMessage>().ToListAsync());
-        Assert.Equal(0, await db.Set<InviteMe.Domain.Guests.PlanningGuest>().CountAsync());
+        Assert.Equal(0, await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().CountAsync());
         Assert.True(await db.Weddings.AnyAsync(x => x.Id == wedding.Id));
     });
 

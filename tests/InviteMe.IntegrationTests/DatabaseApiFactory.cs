@@ -35,6 +35,7 @@ internal sealed class DatabaseApiFactory(
                 ["Jwt:Audience"] = "InviteMe.Tests.Web",
                 ["Jwt:SigningKey"] = Convert.ToBase64String(ApiFactory.SigningKey),
                 ["Frontend:Url"] = "http://localhost:3000",
+                ["MultiReception:Enabled"] = "false",
                 ["AccountConfirmationEmail:WorkerEnabled"] = testAsyncConfirmation ? "true" : "false",
                 ["WeddingMedia:LocalDirectory"] = mediaDirectory ?? Path.Combine(Path.GetTempPath(), "InviteMe-Test-Media", Guid.NewGuid().ToString("N"))
             };

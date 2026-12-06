@@ -15,7 +15,7 @@ public sealed class CapacityAllocationTests
     public Task ExtraPeopleArePendingUntilBothLimitsAllowApproval() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
-        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "capacity");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "capacity-partial");
         var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM", maxCapacity = 2 }), HttpStatusCode.Created);
@@ -44,7 +44,7 @@ public sealed class CapacityAllocationTests
         Assert.Equal(5, accepted.Participants.Count(p => p.AttendanceStatus == "ATTENDING"));
         Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PutAsJsonAsync(root, new UpdateReception(reception.Version, null, null, "Asia/Ho_Chi_Minh", null, null, null, 4))).StatusCode);
-        var current = await db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == guest.Id);
+        var current = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == guest.Id);
         Assert.Equal(5, current.ExpectedPeople);
     });
 
@@ -52,7 +52,7 @@ public sealed class CapacityAllocationTests
     public Task FullWeddingQuotaBlocksApprovalButNotOriginalInvitedRsvp() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
-        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "quota-extra");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "quota-extra");
         var free = await db.Set<InviteMe.Domain.Billing.Plan>().SingleAsync(p => p.Code == "FREE");
@@ -78,7 +78,7 @@ public sealed class CapacityAllocationTests
     public Task AddArchiveRestoreAndMixedImportUseTheSameAllocatedCapacity() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
-        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "mixed-capacity");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "mixed-capacity");
         var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM", maxCapacity = 3 }), HttpStatusCode.Created);

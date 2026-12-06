@@ -17,7 +17,7 @@ public sealed class SeatingArrangementApiTests
         guests[0].Side="BRIDE"; guests[1].Side="MUTUAL";
         guests[0].Group=PlanningGroupKind.RELATIVES;guests[1].Group=PlanningGroupKind.FRIENDS;
         guests[0].ExpectedPeople=3;guests[1].ExpectedPeople=2;
-        db.AddRange(new PlanningPlace{Id=Guid.NewGuid(),GuestId=guests[0].Id,Position=2},new PlanningPlace{Id=Guid.NewGuid(),GuestId=guests[0].Id,Position=3},new PlanningPlace{Id=Guid.NewGuid(),GuestId=guests[1].Id,Position=2});
+        db.AddRange(guests.SelectMany(g => g.Slots).Where(s => s.Position > 1));
         await db.SaveChangesAsync();
         var url=$"/api/weddings/{wedding.Id}/guest-planning/seating-plan";
         var created=await owner.PatchAsJsonAsync(url,new ChangePlanningSeating(0,"CREATE_TABLE",Name:"T01",Capacity:10,Side:"GROOM",Row:1,Column:1));

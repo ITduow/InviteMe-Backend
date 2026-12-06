@@ -34,8 +34,8 @@ public sealed class ReceptionWalkInApiTests
         { Content = JsonContent.Create(new PlanningImport([new(1, "Lê Văn Cường", "Anh", 2, "GROOM")])) };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
-        var cuong = await db.Set<PlanningGuest>().AsNoTracking().SingleAsync();
-        var main = await db.Set<PlanningParticipant>().AsNoTracking().SingleAsync(x => x.GuestId == cuong.Id);
+        var cuong = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync();
+        var main = await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).AsNoTracking().SingleAsync(x => x.GuestId == cuong.Id);
         using var anonymous = factory.CreateHttpsClient();
         Assert.Equal(HttpStatusCode.Created,
             (await anonymous.PostAsJsonAsync($"/api/rsvp/{cuong.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
@@ -53,7 +53,7 @@ public sealed class ReceptionWalkInApiTests
         var replay = await Read<WalkInResultDto>(await Send(owner, path, key, stranger));
         Assert.Equal(dung.GuestId, replay.GuestId);
         Assert.Equal(dung.Places.Select(x => x.PlaceId), replay.Places.Select(x => x.PlaceId));
-        Assert.Equal(1, await db.Set<PlanningGuest>().CountAsync(x => x.RecipientName == "Phạm Thị Dung"));
+        Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync(x => x.Party!.RecipientName == "Phạm Thị Dung"));
         await Problem(HttpStatusCode.Conflict, "IDEMPOTENCY_KEY_REUSED", await Send(owner, path, key, stranger with { People = 1, Names = null }));
 
         // Physical capacity is hard: an old-client override reason cannot bypass it.
@@ -78,8 +78,8 @@ public sealed class ReceptionWalkInApiTests
         await Problem(HttpStatusCode.BadRequest, "VALIDATION_FAILED", await owner.PostAsJsonAsync(path + $"/check-ins/{na}/void", new VoidCheckIn(" ")));
         var voided = await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{na}/void", new VoidCheckIn("Bấm nhầm")));
         Assert.Equal((dung.GuestId, na), (voided.GuestId, voided.PlaceId));
-        Assert.Null(voided.Seats.Single(x => x.PlaceId == na).CheckedInAt);
-        Assert.Equal("DECLINED", (await db.Set<PlanningParticipant>().AsNoTracking().SingleAsync(x => x.FullName == "Bé Na")).AttendanceStatus);
+        Assert.DoesNotContain(voided.Seats, x => x.PlaceId == na);
+        Assert.Equal("DECLINED", (await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(p => p.ParticipantId != null).AsNoTracking().SingleAsync(x => x.PersonGuest!.FullName == "Bé Na")).AttendanceStatus);
         await Problem(HttpStatusCode.NotFound, "CHECK_IN_NOT_FOUND", await owner.PostAsJsonAsync(path + $"/check-ins/{na}/void", new VoidCheckIn("Lần hai")));
 
         // Voiding an invited check-in keeps the RSVP answer, so the guest can be checked in again.
@@ -87,7 +87,7 @@ public sealed class ReceptionWalkInApiTests
         var cuongMain = lookup.Seats[0].PlaceId;
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins", new CheckInGuests(null, first, [cuongMain])));
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{cuongMain}/void", new VoidCheckIn("Nhầm người")));
-        Assert.Equal("ATTENDING", (await db.Set<PlanningParticipant>().AsNoTracking().SingleAsync(x => x.Id == main.Id)).AttendanceStatus);
+        Assert.Equal("ATTENDING", (await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).AsNoTracking().SingleAsync(x => x.Id == main.Id)).AttendanceStatus);
         Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single((await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins",
             new CheckInGuests(null, first, [cuongMain])))).Places).Result);
 
@@ -118,18 +118,18 @@ public sealed class ReceptionWalkInApiTests
         { Content = JsonContent.Create(new PlanningImport([new(1, "Hồ Văn Tâm", "Anh", 1, "GROOM")])) };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
-        var tam = await db.Set<PlanningGuest>().AsNoTracking().SingleAsync();
-        var main = await db.Set<PlanningParticipant>().AsNoTracking().SingleAsync(x => x.GuestId == tam.Id);
+        var tam = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync();
+        var main = await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).AsNoTracking().SingleAsync(x => x.GuestId == tam.Id);
         using var anonymous = factory.CreateHttpsClient();
         Assert.Equal(HttpStatusCode.Created,
             (await anonymous.PostAsJsonAsync($"/api/rsvp/{tam.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
-        var version = (await db.Set<PlanningGuest>().AsNoTracking().SingleAsync(x => x.Id == tam.Id)).Version;
+        var version = (await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.Id == tam.Id)).Version;
         Assert.True((await owner.DeleteAsync(path + $"/guests/{tam.Id}?expectedVersion={version}")).IsSuccessStatusCode);
 
         // The archived invitation takes no extra people, like check-in by guest id, and its attending person no longer
         // uses the capacity (same rule as RSVP): two walk-ins fit in a capacity of 2 without a reason.
         await Problem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(tam.Id, null, 1)));
-        Assert.Equal(1, await db.Set<PlanningPlace>().CountAsync(x => x.GuestId == tam.Id));
+        Assert.Equal(1, await db.Set<InvitationSlot>().IgnoreQueryFilters().CountAsync(x => x.GuestId == tam.Id));
         var walkIn = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(null, "Ngô Thị Hoa", 2)));
         Assert.Equal((true, false, 2), (walkIn.NewGuest, walkIn.OverCapacity, walkIn.Places.Count));
     });
@@ -162,13 +162,13 @@ public sealed class ReceptionWalkInApiTests
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
         // Simulate historical over-allocation imported before the hard allocation limit existed.
         await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 2));
-        var guests = await db.Set<PlanningGuest>().AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
+        var guests = await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
         var g1 = guests.Single(x => x.RecipientName == "Khách Một");
         var g2 = guests.Single(x => x.RecipientName == "Khách Hai");
         var g3 = guests.Single(x => x.RecipientName == "Khách Ba");
-        var g1Places = await db.Set<PlanningPlace>().AsNoTracking().Where(x => x.GuestId == g1.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
-        var g2Places = await db.Set<PlanningPlace>().AsNoTracking().Where(x => x.GuestId == g2.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
-        var g3Places = await db.Set<PlanningPlace>().AsNoTracking().Where(x => x.GuestId == g3.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
+        var g1Places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.GuestId == g1.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
+        var g2Places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.GuestId == g2.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
+        var g3Places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.GuestId == g3.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
 
         // Guest 1 RSVPs ATTENDING (1/2 committed, 0 arrived); Guest 2 & 3 have NOT RSVPed.
         using var anonymous = factory.CreateHttpsClient();
@@ -214,12 +214,12 @@ public sealed class ReceptionWalkInApiTests
         await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 5));
         var comp = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(g2.Id, null, 1)));
         var compPlaceId = Assert.Single(comp.Places).PlaceId;
-        // Voiding that InvitedCompanion turns it UNUSED on BOTH the counter and the RSVP API, and blocks re-checking it in.
+        // Explicitly voiding a counter-added companion archives its slot and blocks re-checking it in.
         var voidedComp = await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{compPlaceId}/void", new VoidCheckIn("Thêm nhầm")));
-        Assert.Equal(RsvpPlaceStatus.Unused, voidedComp.Seats.Single(x => x.PlaceId == compPlaceId).Status);
+        Assert.DoesNotContain(voidedComp.Seats, x => x.PlaceId == compPlaceId);
         var rsvpState = await Read<RsvpDto>(await owner.GetAsync($"/api/weddings/{wedding.Id}/rsvps/{g2.Id}"));
-        Assert.Equal(RsvpPlaceStatus.Unused, rsvpState.Places.Single(x => x.Id == compPlaceId).Status);
-        await Problem(HttpStatusCode.UnprocessableEntity, "RSVP_PLACE_NOT_ATTENDING",
+        Assert.DoesNotContain(rsvpState.Places, x => x.Id == compPlaceId);
+        await Problem(HttpStatusCode.UnprocessableEntity, "PLACE_NOT_IN_INVITATION",
             await owner.PostAsJsonAsync(path + "/check-ins", new CheckInGuests(null, g2.Id, [compPlaceId])));
 
         // Wedding B: single-reception wedding where first arrival is a WalkIn that gets voided STILL locks check-in policy.
@@ -252,7 +252,7 @@ public sealed class ReceptionWalkInApiTests
         { Content = JsonContent.Create(new PlanningImport([new(1, "Gia đình Lan", ExpectedPeople: 3, Side: "BRIDE")])) };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
-        var guest = await db.Set<PlanningGuest>().AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id);
+        var guest = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id);
 
         // RSVP ATTENDING 3 people, seat places 1 & 2 on Table 1, create Table 2, check in places 1 & 2.
         var rsvp = await Read<RsvpDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvps/{guest.Id}", new SubmitRsvp(0, "ATTENDING", 3, Source: "PHONE")));

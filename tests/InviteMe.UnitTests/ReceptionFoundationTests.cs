@@ -87,10 +87,10 @@ public sealed class ReceptionFoundationTests
             Assert.Equal(new[] { "WeddingId", "ReceptionId" }, receptionFk.Properties.Select(p => p.Name));
             Assert.Equal(DeleteBehavior.Restrict, receptionFk.DeleteBehavior);
         }
-        Assert.True(db.Model.FindEntityType(typeof(PlanningGuest))!.FindProperty("ReceptionId")!.IsShadowProperty());
+        Assert.True(db.Model.FindEntityType(typeof(ReceptionInvitation))!.FindProperty("ReceptionId")!.IsShadowProperty());
         foreach (var type in new[] { typeof(ReceptionDeletionOperation), typeof(InvitationDeliveryConsumption), typeof(RetiredGiftReference), typeof(RevokedInvitationToken) })
             Assert.DoesNotContain(db.Model.FindEntityType(type)!.GetForeignKeys(), f =>
-                f.PrincipalEntityType.ClrType == typeof(WeddingReception) || f.PrincipalEntityType.ClrType == typeof(PlanningGuest));
+                f.PrincipalEntityType.ClrType == typeof(WeddingReception) || f.PrincipalEntityType.ClrType == typeof(ReceptionInvitation));
     }
 
     [Fact]

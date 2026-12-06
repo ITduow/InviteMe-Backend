@@ -44,14 +44,14 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(PlanningGroupKind.FAMILY, guest.Group);
         Assert.Equal(3, guest.ExpectedPeople);
         Assert.NotNull(guest.InvitationPath);
-        Assert.Equal(3, await db.Set<PlanningPlace>().CountAsync(x => x.GuestId == guest.Id));
-        Assert.Single(await db.Set<PlanningParticipant>().Where(x => x.GuestId == guest.Id).ToListAsync());
+        Assert.Equal(3, await db.Set<InvitationSlot>().CountAsync(x => x.GuestId == guest.Id));
+        Assert.Single(await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).Where(x => x.GuestId == guest.Id).ToListAsync());
 
         var replay = await Create(input);
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.Equal(guest.Id, (await replay.Content.ReadFromJsonAsync<PlanningGuestDto>())!.Id);
         Assert.Equal(HttpStatusCode.Conflict, (await Create(input with { RecipientName = "Khách khác" })).StatusCode);
-        Assert.Equal(1, await db.Set<PlanningGuest>().CountAsync(x => x.WeddingId == wedding.Id));
+        Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding.Id));
 
         var updated = await owner.PutAsJsonAsync(path + $"/guests/{guest.Id}",
             new UpdatePlanningGuest(guest.Version, guest.RecipientName, input.Honorific, "BRIDE", PlanningGroupKind.VIP,
@@ -76,7 +76,7 @@ public sealed class GuestPlanningApiTests
         plan = await owner.GetFromJsonAsync<PlanningSeatingDto>(planPath);
         Assert.Single(plan!.Assignments);
 
-        var tokenBeforeArchive = await db.Set<PlanningGuest>().Where(x => x.Id == guest.Id)
+        var tokenBeforeArchive = await db.Set<ReceptionInvitation>().Where(x => x.Id == guest.Id)
             .Select(x => x.InvitationToken).SingleAsync();
         using var guestClient = factory.CreateHttpsClient();
         Assert.Equal(HttpStatusCode.OK, (await guestClient.GetAsync($"/api/rsvp/{tokenBeforeArchive}")).StatusCode);
@@ -85,10 +85,10 @@ public sealed class GuestPlanningApiTests
         var archived = await archive.Content.ReadFromJsonAsync<ArchivePlanningGuestResult>();
         Assert.Equal(guest.Version + 1, archived!.Version);
         Assert.NotEqual(default, archived.ArchivedAt);
-        var stored = await db.Set<PlanningGuest>().AsNoTracking().SingleAsync(x => x.Id == guest.Id);
+        var stored = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.Id == guest.Id);
         Assert.Null(stored.InvitationToken);
         Assert.NotNull(stored.ArchivedAt);
-        Assert.Equal(1, await db.Set<PlanningGuest>().CountAsync(x => x.WeddingId == wedding.Id));
+        Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding.Id));
         Assert.Empty((await owner.GetFromJsonAsync<PlanningGuestPage>(path + "/guests"))!.Items);
         Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync(path + $"/guests/{guest.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await owner.PutAsJsonAsync(path + $"/guests/{guest.Id}",
@@ -113,7 +113,7 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(archivedGuest.Version + 1, restored.Version);
         Assert.NotNull(restored.InvitationPath);
         Assert.NotEqual($"/invite/{tokenBeforeArchive}", restored.InvitationPath);
-        var newToken = await db.Set<PlanningGuest>().Where(x => x.Id == guest.Id).Select(x => x.InvitationToken).SingleAsync();
+        var newToken = await db.Set<ReceptionInvitation>().Where(x => x.Id == guest.Id).Select(x => x.InvitationToken).SingleAsync();
         Assert.NotNull(newToken);
         Assert.Equal(HttpStatusCode.OK, (await guestClient.GetAsync($"/api/rsvp/{newToken}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await guestClient.GetAsync($"/api/rsvp/{tokenBeforeArchive}")).StatusCode);
@@ -151,7 +151,7 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity, duplicate.StatusCode);
         Assert.Equal("GUEST_CONTACT_IN_USE", (await duplicate.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
         Assert.False(first.PossibleDuplicate);
-        Assert.Equal(1, await db.Set<PlanningGuest>().CountAsync(x => x.WeddingId == wedding.Id));
+        Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding.Id));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -199,7 +199,7 @@ public sealed class GuestPlanningApiTests
         Assert.Contains("GUEST_CONTACT_IN_USE", contactError);
         Assert.DoesNotContain("Thông tin riêng", contactError);
         valid = await Create(new("Trong scope", Group: assigned, Phone: "0900123457"));
-        Assert.Equal(HttpStatusCode.Created, valid.StatusCode);
+        Assert.True(valid.StatusCode == HttpStatusCode.Created, await valid.Content.ReadAsStringAsync());
         var guest = (await valid.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
         Assert.Equal(assigned, guest.Group);
         Assert.False(guest.PossibleDuplicate);
@@ -238,17 +238,17 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity, badContact.StatusCode);
         var contactErrors = (await badContact.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errors");
         Assert.Contains(contactErrors.EnumerateArray(), x => x.GetProperty("rowNumber").GetInt32() == 7 && x.GetProperty("field").GetString() == "email");
-        Assert.Equal(0, await db.Set<PlanningGuest>().CountAsync());
+        Assert.Equal(0, await db.Set<ReceptionInvitation>().CountAsync());
         var invalid = await Import(new([good, new(3, "Hoa", ExpectedPeople: 0)]), Guid.NewGuid());
         Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
-        Assert.Equal(0, await db.Set<PlanningGuest>().CountAsync());
+        Assert.Equal(0, await db.Set<ReceptionInvitation>().CountAsync());
         var key = Guid.NewGuid();
         var body = new PlanningImport([good, new(3, "Trần Thị Hoa", ExpectedPeople: 2, Group: PlanningGroupKind.VIP)]);
         var response = await Import(body, key);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var result = (await response.Content.ReadFromJsonAsync<PlanningImportResult>())!;
         Assert.Equal(2, result.CreatedGuestCount); Assert.Equal(6, result.CreatedPlaceCount);
-        var tokens = await db.Set<PlanningGuest>().AsNoTracking()
+        var tokens = await db.Set<ReceptionInvitation>().AsNoTracking()
             .OrderBy(x => x.Id).Select(x => x.InvitationToken).ToArrayAsync();
         Assert.Equal(2, tokens.Length);
         Assert.All(tokens, token => Assert.Matches("^[0-9a-f]{64}$", token!));
@@ -256,12 +256,12 @@ public sealed class GuestPlanningApiTests
         var replay = await Import(body, key);
         Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.Equal(result.ImportId, (await replay.Content.ReadFromJsonAsync<PlanningImportResult>())!.ImportId);
-        Assert.Equal(tokens, await db.Set<PlanningGuest>().AsNoTracking()
+        Assert.Equal(tokens, await db.Set<ReceptionInvitation>().AsNoTracking()
             .OrderBy(x => x.Id).Select(x => x.InvitationToken).ToArrayAsync());
-        Assert.Equal(2, await db.Set<PlanningGuest>().CountAsync());
-        Assert.Equal(2, await db.Set<PlanningParticipant>().CountAsync());
-        Assert.All(await db.Set<PlanningParticipant>().ToListAsync(), person => Assert.Equal("PENDING", person.AttendanceStatus));
-        Assert.Equal(6, await db.Set<PlanningPlace>().CountAsync());
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync());
+        Assert.Equal(2, await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).CountAsync());
+        Assert.All(await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).ToListAsync(), person => Assert.Equal("PENDING", person.AttendanceStatus));
+        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync());
         Assert.Equal(HttpStatusCode.Conflict, (await Import(new([good]), key)).StatusCode);
         var detail = await owner.GetFromJsonAsync<JsonElement>(path + "/guests/" + result.Items[0].GuestId);
         var places = detail.GetProperty("places").EnumerateArray().ToArray();
@@ -276,7 +276,7 @@ public sealed class GuestPlanningApiTests
         Assert.Equal("an@example.com", page.Items[0].Email);
         var badGroup = await Import(new([good with { Group = (PlanningGroupKind)99 }]), Guid.NewGuid());
         Assert.Equal(HttpStatusCode.UnprocessableEntity, badGroup.StatusCode);
-        Assert.Equal(2, await db.Set<PlanningGuest>().CountAsync());
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync());
         Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync(path + "/guests/" + Guid.NewGuid())).StatusCode);
         var otherId = (await CoHostPermissionTests.CreateWedding(db, owner, "planning-other")).Id;
         Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync($"/api/weddings/{otherId}/guest-planning/guests/{result.Items[0].GuestId}")).StatusCode);

@@ -7,16 +7,17 @@ namespace InviteMe.IntegrationTests;
 internal static class PlanningTestData
 {
     // Each guest gets one place filled by its primary participant.
-    internal static async Task<PlanningGuest[]> Guests(InviteMeDbContext db, Guid weddingId, string attendance, params string[] names)
+    internal static async Task<ReceptionInvitation[]> Guests(InviteMeDbContext db, Guid weddingId, string attendance, params string[] names)
     {
-        var guests = names.Select((name, i) => new PlanningGuest
+        var guests = names.Select((name, i) => new ReceptionInvitation
         {
             Id = Guid.NewGuid(), WeddingId = weddingId, RecipientName = name, ExpectedPeople = 1
         }).ToArray();
         foreach (var guest in guests)
         {
-            var person = new PlanningParticipant { Id = Guid.NewGuid(), GuestId = guest.Id, FullName = guest.RecipientName, AttendanceStatus = attendance };
-            db.AddRange(guest, person, new PlanningPlace { Id = Guid.NewGuid(), GuestId = guest.Id, Position = 1, ParticipantId = person.Id });
+            var slot = guest.Slots.Single();
+            slot.Register("PRIMARY"); slot.AttendanceStatus = attendance == "CONFIRMED" ? "ATTENDING" : attendance;
+            db.Add(guest);
         }
         await db.SaveChangesAsync();
         return guests;
