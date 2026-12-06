@@ -21,6 +21,24 @@ public sealed class WeddingReception
     public string? VenueName { get; private set; }
     public string? VenueAddress { get; private set; }
     public DateTimeOffset? RsvpDeadline { get; private set; }
+    public DateTimeOffset? RsvpOpensAt { get; private set; }
+    public bool RsvpLocked { get; private set; }
+    public string RsvpPhase(DateTimeOffset now) => Status != WeddingReceptionStatus.ACTIVE || EndsAt <= now ? "CLOSED"
+        : RsvpDeadline <= now ? "EXPIRED" : RsvpLocked ? "LOCKED"
+        : RsvpOpensAt is null || RsvpOpensAt > now ? "NOT_OPEN" : "OPEN";
+
+    public void ConfigureRsvp(DateTimeOffset? opensAt, DateTimeOffset? deadline, bool locked, DateTimeOffset now)
+    {
+        RequireActive();
+        // PostgreSQL timestamps preserve microseconds; keep API round trips stable at that precision.
+        if (opensAt is { } opening) opensAt = new DateTimeOffset(opening.UtcTicks - opening.UtcTicks % 10, TimeSpan.Zero);
+        if (EndsAt <= now) throw new InvalidOperationException("Tiệc đã kết thúc.");
+        if (RsvpOpensAt <= now && opensAt != RsvpOpensAt) throw new InvalidOperationException("RSVP đã từng mở. Hãy dùng khóa RSVP để ngừng nhận phản hồi.");
+        if (opensAt.HasValue && deadline.HasValue && opensAt >= deadline) throw new ArgumentException("Giờ mở phải trước hạn phản hồi.");
+        if (deadline.HasValue && StartsAt.HasValue && deadline > StartsAt) throw new ArgumentException("Hạn phản hồi phải trước hoặc bằng giờ bắt đầu tiệc.");
+        if (RsvpLocked && !locked && (deadline <= now || opensAt is null || opensAt > now)) throw new InvalidOperationException("Chỉ có thể mở lại khi đã đến giờ mở và chưa hết hạn RSVP. Hãy điều chỉnh lịch trước.");
+        RsvpOpensAt = opensAt?.ToUniversalTime(); RsvpDeadline = deadline?.ToUniversalTime(); RsvpLocked = locked; Advance(now);
+    }
     public int? MaxCapacity { get; private set; }
     public int DefaultPartySlots { get; private set; } = 1;
     public bool AllowExtraSlotRequests { get; private set; } = true;
@@ -60,6 +78,7 @@ public sealed class WeddingReception
         _ = TimeZoneInfo.FindSystemTimeZoneById(timezone);
         if (endsAt.HasValue && (!startsAt.HasValue || endsAt <= startsAt)) throw new ArgumentException("End must follow start.", nameof(endsAt));
         if (deadline.HasValue && startsAt.HasValue && deadline > startsAt) throw new ArgumentException("Deadline must not follow start.", nameof(deadline));
+        if (deadline.HasValue && RsvpOpensAt.HasValue && deadline <= RsvpOpensAt) throw new ArgumentException("Hạn phản hồi phải sau giờ mở RSVP.");
         if (maxCapacity is <= 0) throw new ArgumentOutOfRangeException(nameof(maxCapacity));
         if (venueName?.Trim().Length > 200 || venueAddress?.Trim().Length > 2000) throw new ArgumentException("Venue is too long.");
         if (defaultPartySlots is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(defaultPartySlots));

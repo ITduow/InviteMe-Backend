@@ -39,26 +39,6 @@ public sealed partial class GuestPlanningStore
         return await PartyRow(weddingId, partyId, ct);
     }
 
-    public async Task<WeddingGuestRowDto> PublishPartyAsync(Guid weddingId, Guid partyId, PublishParty input, Guid actorId, CancellationToken ct)
-    {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await LockWedding(db, weddingId, ct);
-        var party = await db.Set<Party>().SingleOrDefaultAsync(p => p.Id == partyId && p.WeddingId == weddingId && p.ArchivedAt == null, ct) ?? throw Missing("GUEST_NOT_FOUND");
-        if (party.Version != input.ExpectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
-        var invitations = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.WeddingId == weddingId && g.WeddingGuestId == partyId && g.ArchivedAt == null).ToListAsync(ct);
-        if (input.ReceptionId is { } recId) invitations = invitations.Where(g => db.Entry(g).Property<Guid?>("ReceptionId").CurrentValue == recId).ToList();
-        if (invitations.Count == 0) throw Rule("RECEPTION_REQUIRED", "Hãy cấp suất ở ít nhất một tiệc trước khi phát hành lời mời.");
-        foreach (var invitation in invitations)
-        {
-            if (await GuestLifecyclePersistence.Phase(db, invitation, ct) == "CLOSED") throw Rule("RECEPTION_CLOSED", "Không thể phát hành lời mời cho tiệc đã kết thúc.");
-            if (invitation.PublishedAt is null) { invitation.PublishedAt = DateTimeOffset.UtcNow; invitation.Version++; }
-        }
-        party.Version++; party.UpdatedAt = DateTimeOffset.UtcNow;
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "parties", partyId, "INVITATION_PUBLISHED", actorId, metadata: JsonSerializer.Serialize(new { input.ReceptionId })));
-        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return await PartyRow(weddingId, partyId, ct);
-    }
-
     public async Task RemovePartyMemberAsync(Guid weddingId, Guid partyId, Guid memberId, int expectedVersion, Guid actorId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);

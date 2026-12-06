@@ -45,6 +45,8 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
             throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_DELETING", "Reception is being deleted.");
         if (row.Version != input.ExpectedVersion)
             throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_CONCURRENCY_CONFLICT", "Reception changed. Reload before saving.");
+        if (row.RsvpOpensAt is { } opened && input.RsvpDeadline <= opened)
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, "RSVP_WINDOW_INVALID", "Hạn phản hồi phải sau giờ mở RSVP.");
         var guests = await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true);
         var receptionGuestIds = await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().IgnoreQueryFilters()
             .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == receptionId)
@@ -60,6 +62,20 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
         await tx.CommitAsync(ct);
         return Dto(row);
     }
+    public async Task<ReceptionDto> SetRsvpAsync(Guid weddingId, Guid receptionId, SetReceptionRsvp input, Guid actorId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(weddingId, actorId, ct);
+        var row = await db.Set<WeddingReception>().SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Id == receptionId, ct)
+            ?? throw new ApplicationProblemException(ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Không tìm thấy tiệc.");
+        if (row.Version != input.ExpectedVersion) throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_CONCURRENCY_CONFLICT", "Cài đặt tiệc đã thay đổi. Hãy tải lại trước khi lưu.");
+        try { row.ConfigureRsvp(input.OpensAt, input.Deadline, input.Locked, clock.GetUtcNow()); }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        { throw new ApplicationProblemException(ProblemKind.BusinessRule, "RSVP_WINDOW_INVALID", ex.Message); }
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RSVP_WINDOW_UPDATED", actorId));
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+        return Dto(row);
+    }
     private async Task LockWedding(Guid weddingId, Guid actorId, CancellationToken ct)
     {
         var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE")
@@ -68,6 +84,6 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
         if (!wedding.CanEdit) throw new ApplicationProblemException(ProblemKind.BusinessRule, "WEDDING_CLOSED", "Wedding cannot be edited.");
     }
     private static ApplicationProblemException Duplicate() => new(ProblemKind.Conflict, "RECEPTION_TYPE_EXISTS", "This reception type already exists.");
-    private static ReceptionDto Dto(WeddingReception row) => new(row.Id, row.WeddingId, row.Type, row.Status,
-        row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline, row.MaxCapacity, row.Version, row.DefaultPartySlots, row.AllowExtraSlotRequests);
+    private ReceptionDto Dto(WeddingReception row) => new(row.Id, row.WeddingId, row.Type, row.Status,
+        row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline, row.MaxCapacity, row.Version, row.DefaultPartySlots, row.AllowExtraSlotRequests, row.RsvpOpensAt, row.RsvpLocked, row.RsvpPhase(clock.GetUtcNow()));
 }

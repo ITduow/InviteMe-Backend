@@ -40,7 +40,6 @@ public sealed class ReceptionInvitation
             Slots.Add(new InvitationSlot { Id = Guid.NewGuid(), GuestId = Id, WeddingId = WeddingId, PartyId = WeddingGuestId, Position = ++position });
     }
     public string? InvitationToken { get; set; }
-    public DateTimeOffset? PublishedAt { get; set; }
     public string? GiftTransferCode { get; set; }
     public Guid? ThankYouIdentityId { get; set; }
     public int Version { get; set; } = 1;

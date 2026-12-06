@@ -68,7 +68,7 @@ public sealed record PlanningCapacityDto(int? Remaining, int? Limit, int Allocat
 
 public sealed record WeddingGuestReceptionStatusDto(Guid ReceptionId, string ReceptionType, Guid? PlanningGuestId,
     int ExpectedPeople, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, string? InvitationPath,
-    bool InvitationSent = false, string Phase = "UNPUBLISHED", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0);
+    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false);
 public sealed record WeddingGuestMemberDto(string Key, string FullName, string Role, IReadOnlyDictionary<Guid, string> StatusByReception);
 public sealed record WeddingGuestRowDto(Guid Id, int Version, string RecipientName, string? Honorific,
     string Side, PlanningGroupKind Group, string? Phone, string? Email, string? Note,
@@ -84,7 +84,6 @@ public sealed record SetWeddingGuestReceptions(IReadOnlyList<PlanningImportRecep
 public sealed record ToggleMemberReception(string MemberKey, Guid ReceptionId, bool Invited, string? AttendanceStatus = null, int? ExpectedVersion = null);
 
 public sealed record UpdateParty(int ExpectedVersion, string RecipientName, string? Honorific, string Side, PlanningGroupKind Group, string? Phone, string? Email, string? Note, Guid? LeaderGuestId);
-public sealed record PublishParty(int ExpectedVersion, Guid? ReceptionId = null);
 
 public interface IGuestPlanningStore
 {
@@ -114,7 +113,6 @@ public interface IGuestPlanningStore
         CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope = null) => throw new NotSupportedException();
     Task<WeddingGuestRowDto> GetPartyAsync(Guid weddingId, Guid partyId, CancellationToken ct) => throw new NotSupportedException();
     Task<WeddingGuestRowDto> UpdatePartyAsync(Guid weddingId, Guid partyId, UpdateParty input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
-    Task<WeddingGuestRowDto> PublishPartyAsync(Guid weddingId, Guid partyId, PublishParty input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
     Task RemovePartyMemberAsync(Guid weddingId, Guid partyId, Guid memberId, int expectedVersion, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
     Task<PartyMemberDto> CreatePartyMemberAsync(Guid weddingId, Guid partyId, CreatePartyMember input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
     Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize, string? search,
@@ -145,14 +143,6 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         await RequireImportAccess(weddingId, ct);
         await updates.ValidateAsync(new(input.ExpectedVersion, input.RecipientName, input.Honorific, input.Side, input.Group, input.Phone, input.Note, input.Email), ct);
         var result = await store.UpdatePartyAsync(weddingId, partyId, input, current.UserId!.Value, ct);
-        await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", partyId), ct);
-        return await VisibleParty(weddingId, result, ct);
-    }
-    public async Task<WeddingGuestRowDto> PublishPartyAsync(Guid weddingId, Guid partyId, PublishParty input, CancellationToken ct)
-    {
-        await RequireImportAccess(weddingId, ct);
-        await permissions.RequireAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
-        var result = await store.PublishPartyAsync(weddingId, partyId, input, current.UserId!.Value, ct);
         await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", partyId), ct);
         return await VisibleParty(weddingId, result, ct);
     }

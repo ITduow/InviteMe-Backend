@@ -1741,9 +1741,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
-                    b.Property<DateTimeOffset?>("PublishedAt")
-                        .HasColumnType("timestamp with time zone");
-
                     b.Property<Guid?>("ReceptionId")
                         .HasColumnType("uuid")
                         .HasColumnName("reception_id");
@@ -3962,6 +3959,12 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("RsvpDeadline")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<bool>("RsvpLocked")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTimeOffset?>("RsvpOpensAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<DateTimeOffset?>("StartsAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -4008,6 +4011,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_reception_capacity", "\"MaxCapacity\" IS NULL OR \"MaxCapacity\" > 0");
 
                             t.HasCheckConstraint("ck_reception_dates", "(\"EndsAt\" IS NULL OR (\"StartsAt\" IS NOT NULL AND \"EndsAt\" > \"StartsAt\")) AND (\"RsvpDeadline\" IS NULL OR \"StartsAt\" IS NULL OR \"RsvpDeadline\" <= \"StartsAt\")");
+
+                            t.HasCheckConstraint("ck_reception_rsvp_window", "\"RsvpOpensAt\" IS NULL OR \"RsvpDeadline\" IS NULL OR \"RsvpOpensAt\" < \"RsvpDeadline\"");
 
                             t.HasCheckConstraint("ck_reception_status", "\"Status\" IN ('ACTIVE','DELETING')");
 

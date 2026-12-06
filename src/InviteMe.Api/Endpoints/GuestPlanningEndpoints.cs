@@ -66,7 +66,6 @@ internal static class GuestPlanningEndpoints
             handler.ToggleMemberReceptionAsync(weddingId, weddingGuestId, input, ct));
         g.MapGet("/wedding-guests/{partyId:guid}", (Guid weddingId, Guid partyId, GuestPlanningHandler h, CancellationToken ct) => h.GetPartyAsync(weddingId, partyId, ct));
         g.MapPut("/wedding-guests/{partyId:guid}", (Guid weddingId, Guid partyId, UpdateParty input, GuestPlanningHandler h, CancellationToken ct) => h.UpdatePartyAsync(weddingId, partyId, input, ct));
-        g.MapPost("/wedding-guests/{partyId:guid}/publish", (Guid weddingId, Guid partyId, PublishParty input, GuestPlanningHandler h, CancellationToken ct) => h.PublishPartyAsync(weddingId, partyId, input, ct));
         g.MapDelete("/wedding-guests/{partyId:guid}/members/{memberId:guid}", async (Guid weddingId, Guid partyId, Guid memberId, int expectedVersion, GuestPlanningHandler h, CancellationToken ct) => { await h.RemovePartyMemberAsync(weddingId, partyId, memberId, expectedVersion, ct); return Results.NoContent(); });
         g.MapGet("/groups", (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct) =>
             handler.ListGroupsAsync(weddingId, ct));

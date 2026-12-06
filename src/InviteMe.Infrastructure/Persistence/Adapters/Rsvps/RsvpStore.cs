@@ -48,6 +48,9 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             || !await db.Set<Party>().AnyAsync(p => p.Id == party.Id && p.InvitationToken == token && p.ArchivedAt == null, ct)
                 && !await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AnyAsync(g => g.WeddingGuestId == party.Id && g.InvitationToken == token && g.ArchivedAt == null, ct))
             throw InvitationUnavailable();
+        var publicReceptions = await db.Set<WeddingReception>().Where(r => r.WeddingId == party.WeddingId && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(g => g.WeddingGuestId == party.Id && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == r.Id)).ToListAsync(ct);
+        if (publicReceptions.Count > 0 && publicReceptions.All(r => r.RsvpPhase(clock.GetUtcNow()) is "NOT_OPEN" or "CLOSED"))
+            throw Rule("RSVP_UNAVAILABLE", "Chưa có tiệc mở nhận phản hồi hoặc các tiệc đã kết thúc.");
         var created = new List<CreatedRsvpMemberDto>();
         foreach (var member in input.Members)
         {
@@ -237,7 +240,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var reminders = (await db.Set<PlanningRsvpReminder>().AsNoTracking().Where(x => x.WeddingId == weddingId)
             .Select(x => new { x.GuestId, x.Status, x.SentAt, x.CreatedAt }).ToListAsync(ct)).ToLookup(x => x.GuestId);
         var deadline = await Deadline(weddingId, ct);
-        var lateForAll = deadline <= clock.GetUtcNow();
+        var receptionWindow = db.CurrentReceptionId is { } windowId ? await db.Set<WeddingReception>().AsNoTracking().SingleAsync(r => r.Id == windowId && r.WeddingId == weddingId, ct) : null;
+        var lateForAll = receptionWindow is not null ? receptionWindow.RsvpPhase(clock.GetUtcNow()) != "OPEN" : deadline <= clock.GetUtcNow();
         var occupied = await Occupied(weddingId, ct, scopedIds);
         var capacity = db.CurrentReceptionId is { } selectedReception
             ? await db.Set<WeddingReception>().Where(x => x.Id == selectedReception && x.WeddingId == weddingId).Select(x => x.MaxCapacity).SingleAsync(ct)
@@ -291,7 +295,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         PlanningRsvpRequest? approved, CancellationToken ct)
     {
         if (actor is not null && approved is null) await GuestLifecyclePersistence.RequireMemberEdit(db, guest, ct, response: true);
-        if (actor is null && guest.PublishedAt is null) { guest.PublishedAt = clock.GetUtcNow(); guest.Version++; }
+        var phase = await GuestLifecyclePersistence.Phase(db, guest, ct);
+        if (actor is null && phase is "NOT_OPEN" or "CLOSED") throw Rule("RSVP_UNAVAILABLE", phase == "NOT_OPEN" ? "Tiệc chưa mở nhận phản hồi. Vui lòng quay lại khi RSVP mở." : "Tiệc đã kết thúc, không thể gửi phản hồi.");
         var now = clock.GetUtcNow();
         input = Canonical(input);
         var status = input.Attendees is { Count: 0 } ? Pending : input.Decision;
@@ -792,7 +797,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var primaryIds = people.Where(p => p.Role == Primary).Select(p => p.Id).ToList();
         var dietary = await db.Set<PlanningDietaryNote>().AsNoTracking().Where(x => primaryIds.Contains(x.ParticipantId)).Select(x => x.Note).FirstOrDefaultAsync(ct);
         var deadline = await Deadline(guest.WeddingId, ct);
-        var locked = deadline <= now || await db.Set<PlanningRsvpLock>().AnyAsync(x => x.GuestId == guest.Id, ct);
+        var phase = await GuestLifecyclePersistence.Phase(db, guest, ct);
+        var locked = phase != "OPEN";
         var pending = await db.Set<PlanningRsvpRequest>().AsNoTracking().SingleOrDefaultAsync(x => x.GuestId == guest.Id && x.Status == PlanningRsvpRequest.Pending, ct);
         var latest = await db.Set<PlanningRsvpRequest>().AsNoTracking()
             .Where(x => x.GuestId == guest.Id && x.Status != PlanningRsvpRequest.Superseded)
@@ -820,7 +826,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                 people.Any(p => p.Id == x.ParticipantId && p.AttendanceStatus == Declined)), x.ParticipantId)).ToList(),
             ordered.Select(p => new RsvpParticipantDto(p.Id, p.PersonGuest?.FullName ?? "", p.Role, p.AttendanceStatus, p.PersonGuestId)).ToList(),
             locked, deadline, pending is null ? null : ToDto(pending, guest.Party!.RecipientName), rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId, response,
-            useRequest ? latest!.RequestedAt : rsvp?.UpdatedAt, receipt, rsvp?.MaybePartySize ?? 0);
+            useRequest ? latest!.RequestedAt : rsvp?.UpdatedAt, receipt, rsvp?.MaybePartySize ?? 0, phase);
     }
 
     // Public receipts describe what was received, never the couple's approval workflow.
@@ -861,9 +867,12 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         ? db.Set<WeddingReception>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == receptionId).Select(x => x.RsvpDeadline).SingleOrDefaultAsync(ct)
         : db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.RsvpDeadline).SingleOrDefaultAsync(ct);
 
-    private async Task<string?> LockReason(Guid weddingId, Guid guestId, DateTimeOffset now, CancellationToken ct) =>
-        await Deadline(weddingId, ct) <= now ? PlanningRsvpRequest.LateReason
-        : await db.Set<PlanningRsvpLock>().AnyAsync(x => x.GuestId == guestId, ct) ? PlanningRsvpRequest.LockedReason : null;
+    private async Task<string?> LockReason(Guid weddingId, Guid guestId, DateTimeOffset now, CancellationToken ct)
+    {
+        var invitation = await db.Set<ReceptionInvitation>().SingleAsync(g => g.Id == guestId, ct);
+        return await GuestLifecyclePersistence.Phase(db, invitation, ct) switch
+        { "EXPIRED" => PlanningRsvpRequest.LateReason, "LOCKED" => PlanningRsvpRequest.LockedReason, _ => null };
+    }
 
     // Where the answer came from (committee Q6): the guest link, a host entering an answer received by phone/chat/in person,
     // or a guest request approved by a host. audit_logs.actor_guest_id points at the legacy guests table, so a guest-link

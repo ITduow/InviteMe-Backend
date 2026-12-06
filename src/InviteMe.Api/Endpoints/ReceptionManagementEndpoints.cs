@@ -20,6 +20,7 @@ internal static class ReceptionManagementEndpoints
             return Results.Created($"/api/weddings/{weddingId}/receptions/{row.Id}", row);
         });
         group.MapPut("/{receptionId:guid}", (Guid weddingId, Guid receptionId, UpdateReception input, ReceptionManagementHandler handler, CancellationToken ct) => handler.UpdateAsync(weddingId, receptionId, input, ct));
+        group.MapPut("/{receptionId:guid}/rsvp-window", (Guid weddingId, Guid receptionId, SetReceptionRsvp input, ReceptionManagementHandler handler, CancellationToken ct) => handler.SetRsvpAsync(weddingId, receptionId, input, ct));
         group.MapDelete("/{receptionId:guid}", async (Guid weddingId, Guid receptionId, ReceptionManagementHandler handler, CancellationToken ct) =>
         {
             await handler.RejectDeletionAsync(weddingId, receptionId, ct);

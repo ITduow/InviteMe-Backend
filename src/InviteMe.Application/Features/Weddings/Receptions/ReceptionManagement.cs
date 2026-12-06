@@ -9,7 +9,9 @@ namespace InviteMe.Application.Features.Weddings.Receptions;
 
 public sealed record ReceptionDto(Guid Id, Guid WeddingId, WeddingReceptionType Type, WeddingReceptionStatus Status,
     DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, string Timezone, string? VenueName, string? VenueAddress,
-    DateTimeOffset? RsvpDeadline, int? MaxCapacity, int Version, int DefaultPartySlots = 1, bool AllowExtraSlotRequests = true);
+    DateTimeOffset? RsvpDeadline, int? MaxCapacity, int Version, int DefaultPartySlots = 1, bool AllowExtraSlotRequests = true,
+    DateTimeOffset? RsvpOpensAt = null, bool RsvpLocked = false, string RsvpPhase = "NOT_OPEN");
+public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked);
 public sealed record CreateReception(WeddingReceptionType Type, DateTimeOffset? StartsAt = null,
     DateTimeOffset? EndsAt = null, string Timezone = "Asia/Ho_Chi_Minh", string? VenueName = null,
     string? VenueAddress = null, DateTimeOffset? RsvpDeadline = null, int? MaxCapacity = null, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null)
@@ -25,6 +27,7 @@ public interface IReceptionManagementStore
     Task<ReceptionDto?> GetAsync(Guid weddingId, Guid receptionId, CancellationToken ct);
     Task<ReceptionDto> CreateAsync(Guid weddingId, CreateReception input, Guid actorId, CancellationToken ct);
     Task<ReceptionDto> UpdateAsync(Guid weddingId, Guid receptionId, UpdateReception input, Guid actorId, CancellationToken ct);
+    Task<ReceptionDto> SetRsvpAsync(Guid weddingId, Guid receptionId, SetReceptionRsvp input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
 }
 
 public sealed class CreateReceptionValidator : AbstractValidator<CreateReception>
@@ -83,6 +86,12 @@ public sealed class ReceptionManagementHandler(IReceptionManagementStore store, 
         var actor = await RequireOwner(weddingId, ct);
         await updates.ValidateAsync(input, ct);
         return await store.UpdateAsync(weddingId, receptionId, input, actor, ct);
+    }
+    public async Task<ReceptionDto> SetRsvpAsync(Guid weddingId, Guid receptionId, SetReceptionRsvp input, CancellationToken ct)
+    {
+        var actor = await RequireOwner(weddingId, ct);
+        if (input.ExpectedVersion <= 0) throw new ApplicationProblemException(ProblemKind.BusinessRule, "INVALID_VERSION", "Hãy tải lại thông tin tiệc.");
+        return await store.SetRsvpAsync(weddingId, receptionId, input, actor, ct);
     }
     // No deletion admission is implemented until all downstream cleanup and recovery checks pass.
     public async Task RejectDeletionAsync(Guid weddingId, Guid receptionId, CancellationToken ct)
