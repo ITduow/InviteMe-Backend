@@ -68,7 +68,7 @@ public sealed record PlanningCapacityDto(int? Remaining, int? Limit, int Allocat
 
 public sealed record WeddingGuestReceptionStatusDto(Guid ReceptionId, string ReceptionType, Guid? PlanningGuestId,
     int ExpectedPeople, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, string? InvitationPath,
-    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false);
+    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0);
 public sealed record WeddingGuestMemberDto(string Key, string FullName, string Role, IReadOnlyDictionary<Guid, string> StatusByReception);
 public sealed record WeddingGuestRowDto(Guid Id, int Version, string RecipientName, string? Honorific,
     string Side, PlanningGroupKind Group, string? Phone, string? Email, string? Note,
@@ -77,7 +77,9 @@ public sealed record WeddingGuestRowDto(Guid Id, int Version, string RecipientNa
     IReadOnlyList<WeddingGuestMemberDto> Members,
     string? InvitationPath = null, bool Published = false, Guid? LeaderGuestId = null);
 public sealed record WeddingGuestListSummaryDto(int TotalGuests, int TotalInvitations, int TotalSlots,
-    int TotalConfirmed, int AttendingCount, int MaybeCount, int DeclinedCount, int PendingCount, int NamedGuests = 0);
+    int TotalConfirmed, int AttendingCount, int MaybeCount, int DeclinedCount, int PendingCount, int NamedGuests = 0,
+    int IncompleteRsvpParties = 0, int IncompleteRsvpSlots = 0, int UniqueAttendingGuests = 0,
+    int FilteredSlots = 0, int ArchivedParties = 0);
 public sealed record WeddingGuestListPage(WeddingGuestListSummaryDto Summary,
     IReadOnlyList<WeddingGuestRowDto> Items, int Page, int PageSize, int TotalItems);
 public sealed record SetWeddingGuestReceptions(IReadOnlyList<PlanningImportReceptionAllocation> Allocations, int? ExpectedVersion = null, IReadOnlyDictionary<Guid, int>? ReceptionVersions = null);

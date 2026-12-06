@@ -2129,6 +2129,10 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnName("next_attempt_at")
                         .HasDefaultValueSql("NOW()");
 
+                    b.Property<Guid?>("PartyId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("party_id");
+
                     b.Property<Guid?>("PlanningGuestId")
                         .HasColumnType("uuid")
                         .HasColumnName("planning_guest_id");
@@ -2203,6 +2207,11 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasFilter("provider_name = 'TEXTBEE' AND provider_message_id IS NOT NULL");
 
                     b.HasIndex("WeddingId", "ReceptionId");
+
+                    b.HasIndex("BatchId", "PartyId", "Channel")
+                        .IsUnique()
+                        .HasDatabaseName("uq_invitation_send_jobs_party_channel")
+                        .HasFilter("party_id IS NOT NULL");
 
                     b.HasIndex("BatchId", "PlanningGuestId", "Channel")
                         .IsUnique()
@@ -5208,6 +5217,11 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasForeignKey("BatchId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("InviteMe.Domain.Guests.Party", null)
+                        .WithMany()
+                        .HasForeignKey("PartyId")
+                        .OnDelete(DeleteBehavior.Cascade);
 
                     b.HasOne("InviteMe.Domain.Guests.ReceptionInvitation", null)
                         .WithMany()

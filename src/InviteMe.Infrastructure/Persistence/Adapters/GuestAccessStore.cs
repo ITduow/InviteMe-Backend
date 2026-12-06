@@ -26,7 +26,28 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             where g.InvitationToken == token && owner.Status == "ACTIVE" &&
                 (w.Status == "DRAFT" || w.Status == "PUBLISHED") && (weddingId == null || g.WeddingId == weddingId)
             select new { g.Id, g.WeddingId, wg.RecipientName, wg.Honorific, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") }).SingleOrDefaultAsync(ct);
-        if (row is null) return null;
+        if (row is null)
+        {
+            var party = await (from wg in db.Set<Party>().AsNoTracking()
+                join w in db.Weddings on wg.WeddingId equals w.Id
+                join owner in db.Users on w.OwnerUserId equals owner.Id
+                where wg.InvitationToken == token && wg.ArchivedAt == null && owner.Status == "ACTIVE" &&
+                    (w.Status == "DRAFT" || w.Status == "PUBLISHED") && (weddingId == null || wg.WeddingId == weddingId)
+                select new { wg.Id, wg.WeddingId, wg.RecipientName, wg.Honorific }).SingleOrDefaultAsync(ct);
+            if (party is null) return null;
+            if (weddingId is null && !await db.WeddingSettings.AnyAsync(x => x.WeddingId == party.WeddingId &&
+                x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED && x.InvitationPublishedSnapshotJson != null, ct))
+            {
+                var hasAnyPublishedRec = await (from g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                    join r in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(g, "ReceptionId") equals r.Id
+                    join inv in db.Set<WeddingReceptionInvitation>().AsNoTracking() on r.Id equals inv.ReceptionId
+                    where g.WeddingGuestId == party.Id && g.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE &&
+                        inv.Status == InvitationPublicationStatus.PUBLISHED && inv.PublishedSnapshotJson != null
+                    select inv.ReceptionId).AnyAsync(ct);
+                if (!hasAnyPublishedRec) return null;
+            }
+            return new(party.Id, party.WeddingId, party.RecipientName, party.Honorific);
+        }
         if ((weddingId.HasValue || db.CurrentReceptionId.HasValue) && db.CurrentReceptionId != row.ReceptionId)
         {
             if (weddingId.HasValue)
@@ -68,10 +89,18 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
     // Place status follows RsvpStore: PENDING until the party answers, then USED when the place's person attends.
     public async Task<IReadOnlyList<ReceptionSeatDto>> SeatsAsync(Guid guestId, CancellationToken ct)
     {
-        var rsvp = await db.Set<PlanningRsvp>().AsNoTracking().SingleOrDefaultAsync(x => x.GuestId == guestId, ct);
+        var guestIds = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(g => g.WeddingGuestId == guestId && g.ArchivedAt == null)
+            .Select(g => g.Id)
+            .ToArrayAsync(ct);
+        var effectiveGuestIds = guestIds.Length > 0 ? guestIds : [guestId];
+        var rsvp = await db.Set<PlanningRsvp>().IgnoreQueryFilters().AsNoTracking()
+            .Where(x => effectiveGuestIds.Contains(x.GuestId))
+            .OrderByDescending(x => x.UpdatedAt)
+            .FirstOrDefaultAsync(ct);
         var answered = rsvp is not null && rsvp.Status is PlanningRsvp.Attending or PlanningRsvp.Declined;
-        var rows = await (from place in db.Set<InvitationSlot>().AsNoTracking()
-                          where place.GuestId == guestId
+        var rows = await (from place in db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
+                          where effectiveGuestIds.Contains(place.GuestId)
                           join person in db.Set<InvitationSlot>() on place.ParticipantId equals (Guid?)person.Id into people
                           from person in people.DefaultIfEmpty()
                           join assignment in db.Set<PlanningSeatAssignment>() on place.Id equals assignment.PlaceId into assignments

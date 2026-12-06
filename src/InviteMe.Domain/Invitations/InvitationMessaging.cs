@@ -33,6 +33,7 @@ public sealed class InvitationSendJob
     public Guid BatchId { get; set; }
     public Guid WeddingId { get; set; }
     public Guid? PlanningGuestId { get; set; }
+    public Guid? PartyId { get; set; }
     public string Channel { get; set; } = "";
     public string Recipient { get; set; } = "";
     public string Subject { get; set; } = "";

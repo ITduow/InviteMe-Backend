@@ -635,7 +635,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             .OrderBy(p => p.Role == "PRIMARY" ? 0 : 1).ThenBy(p => p.Id)
             .ToListAsync(ct);
         var places = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-            .Where(pl => pgIds.Contains(pl.GuestId))
+            .Where(pl => pgIds.Contains(pl.GuestId) && pl.ArchivedAt == null)
             .OrderBy(pl => pl.Position)
             .ToListAsync(ct);
         var sentPgIds = (await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
@@ -667,12 +667,13 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 var slots = placesByPg[pg.Id].ToList();
                 var yes = slots.Count(s => s.AttendanceStatus == "ATTENDING");
                 var maybe = slots.Count(s => s.AttendanceStatus == "MAYBE");
-                var answer = yes > 0 ? "ATTENDING" : maybe > 0 ? "MAYBE" : slots.Any(s => s.AttendanceStatus == "DECLINED") ? "DECLINED" : rsvp is not null ? "PENDING" : null;
+                var declined = slots.Count(s => s.AttendanceStatus == "DECLINED");
+                var answer = yes > 0 ? "ATTENDING" : maybe > 0 ? "MAYBE" : declined > 0 ? "DECLINED" : rsvp is not null ? "PENDING" : null;
                 var phase = rec.RsvpPhase(DateTimeOffset.UtcNow, commonDeadline);
                 if (phase == "OPEN" && locks.Contains(pg.Id)) phase = "LOCKED";
                 return new WeddingGuestReceptionStatusDto(rec.Id, rec.Type.ToString(), pg.Id, pg.ExpectedPeople, answer, yes, maybe,
                     pg.InvitationToken == null ? null : "/invite/" + pg.InvitationToken, sentPgIds.Contains(pg.Id), phase, rec.RsvpDeadline ?? commonDeadline,
-                    slots.Count(s => s.PersonGuestId == null), slots.Count(s => s.PersonGuestId == null && s.AttendanceStatus == "ATTENDING"), pg.Version, locks.Contains(pg.Id));
+                    slots.Count(s => s.PersonGuestId == null), slots.Count(s => s.PersonGuestId == null && s.AttendanceStatus == "ATTENDING"), pg.Version, locks.Contains(pg.Id), declined);
             }).ToArray();
 
             // Build deduplicated member matrix across receptions, using real identities only
@@ -708,33 +709,70 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 w.InvitationToken == null ? null : "/invite/" + w.InvitationToken, archivedPublishedParties.Contains(w.Id), w.LeaderGuestId);
         }
 
+        static bool IsIncompleteRsvp(WeddingGuestReceptionStatusDto r) =>
+            r.PlanningGuestId != null && r.Phase is "OPEN" or "LOCKED" or "EXPIRED" && r.RsvpStatus is null or "PENDING";
+
         var allRows = wgs.Select(BuildRow).ToList();
-        IEnumerable<WeddingGuestRowDto> filtered = allRows;
+        IEnumerable<WeddingGuestRowDto> scopedQuery = allRows;
         if (receptionId is { } rid)
-            filtered = filtered.Where(x => x.Receptions.Any(r => r.ReceptionId == rid && r.PlanningGuestId != null));
+            scopedQuery = scopedQuery.Where(x => x.Receptions.Any(r => r.ReceptionId == rid && r.PlanningGuestId != null));
+
+        var scopedRows = scopedQuery.ToList();
+        var scopedReceptions = scopedRows.SelectMany(r => r.Receptions)
+            .Where(r => receptionId == null || r.ReceptionId == receptionId).ToList();
+        var scopedPgIds = scopedReceptions.Where(r => r.PlanningGuestId.HasValue)
+            .Select(r => r.PlanningGuestId!.Value).ToHashSet();
+        var scopedSlots = places.Where(pl => scopedPgIds.Contains(pl.GuestId)).ToList();
+        var totalSlots = scopedReceptions.Sum(r => r.ExpectedPeople);
+        var confirmedSlots = scopedSlots.Count(s => s.AttendanceStatus == "ATTENDING");
+        var maybeSlots = scopedSlots.Count(s => s.AttendanceStatus == "MAYBE");
+        var declinedSlots = scopedSlots.Count(s => s.AttendanceStatus == "DECLINED");
+        var pendingReceptions = scopedReceptions.Count(r => r.PlanningGuestId != null && r.RsvpStatus is null or "PENDING");
+        var incompleteParties = scopedRows.Count(row => row.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && IsIncompleteRsvp(r)));
+        var incompleteSlots = scopedReceptions.Where(IsIncompleteRsvp).Sum(r => r.ExpectedPeople);
+        var uniqueAttending = scopedSlots.Where(s => s.AttendanceStatus == "ATTENDING" && s.PersonGuestId.HasValue)
+            .Select(s => s.PersonGuestId!.Value).Distinct().Count();
+        var summary = new WeddingGuestListSummaryDto(scopedRows.Count, scopedReceptions.Count(r => r.PlanningGuestId != null),
+            totalSlots, confirmedSlots, confirmedSlots, maybeSlots, declinedSlots, pendingReceptions,
+            scopedRows.Sum(r => r.Members.Count), incompleteParties, incompleteSlots, uniqueAttending);
+
+        IEnumerable<WeddingGuestRowDto> filtered = scopedRows;
         if (!string.IsNullOrWhiteSpace(status))
         {
             filtered = status switch
             {
                 "UNALLOCATED" => filtered.Where(x => x.Receptions.All(r => r.PlanningGuestId == null)),
-                "PENDING" => filtered.Where(x => x.Receptions.Any(r => r.PlanningGuestId != null && r.RsvpStatus is null or "PENDING")),
-                _ => filtered.Where(x => x.Receptions.Any(r => r.RsvpStatus == status)),
+                "INCOMPLETE_RSVP" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && IsIncompleteRsvp(r))),
+                "PENDING" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.PlanningGuestId != null && r.RsvpStatus is null or "PENDING")),
+                "ATTENDING" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ConfirmedPartySize > 0)),
+                "MAYBE" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.MaybePartySize > 0)),
+                "DECLINED" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.DeclinedPartySize > 0)),
+                _ => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.RsvpStatus == status)),
             };
         }
-
-        var summaryRows = filtered.ToList();
-        var summaryReceptions = summaryRows.SelectMany(r => r.Receptions).Where(r => receptionId == null || r.ReceptionId == receptionId).ToList();
-        var summary = new WeddingGuestListSummaryDto(summaryRows.Count, summaryReceptions.Count(r => r.PlanningGuestId != null),
-            summaryReceptions.Sum(r => r.ExpectedPeople), summaryReceptions.Sum(r => r.ConfirmedPartySize),
-            summaryReceptions.Count(r => r.RsvpStatus == "ATTENDING"), summaryReceptions.Count(r => r.RsvpStatus == "MAYBE"),
-            summaryReceptions.Count(r => r.RsvpStatus == "DECLINED"), summaryReceptions.Count(r => r.PlanningGuestId != null && r.RsvpStatus is null or "PENDING"), summaryRows.Sum(r => r.Members.Count));
         if (!string.IsNullOrWhiteSpace(search))
         {
             var text = search.Trim();
-            filtered = filtered.Where(r => r.RecipientName.Contains(text, StringComparison.OrdinalIgnoreCase) || r.Members.Any(m => m.FullName.Contains(text, StringComparison.OrdinalIgnoreCase))
-                || (r.Phone?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false) || (r.Email?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false));
+            filtered = filtered.Where(r =>
+                r.RecipientName.Contains(text, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(r.Honorific) && $"{r.Honorific} {r.RecipientName}".Contains(text, StringComparison.OrdinalIgnoreCase))
+                || r.Members.Any(m => m.FullName.Contains(text, StringComparison.OrdinalIgnoreCase))
+                || (r.Phone?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (r.Email?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false));
         }
         var filteredList = filtered.ToList();
+        var filteredSlots = filteredList.Sum(row => row.Receptions
+            .Where(r => receptionId == null || r.ReceptionId == receptionId)
+            .Sum(r => r.ExpectedPeople));
+        var archivedPartiesQuery = db.Set<Party>().AsNoTracking()
+            .Where(w => w.WeddingId == weddingId && w.ArchivedAt != null);
+        if (groupScope is not null)
+        {
+            if (groupScope.Count == 0) archivedPartiesQuery = archivedPartiesQuery.Where(_ => false);
+            else { var scopedGroups = groupScope.ToArray(); archivedPartiesQuery = archivedPartiesQuery.Where(w => scopedGroups.Contains(w.Group)); }
+        }
+        var archivedParties = await archivedPartiesQuery.CountAsync(ct);
+        summary = summary with { FilteredSlots = filteredSlots, ArchivedParties = archivedParties };
         var paged = filteredList.Skip((page - 1) * pageSize).Take(pageSize).ToArray();
         return new(summary, paged, page, pageSize, filteredList.Count);
     }

@@ -701,7 +701,23 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         if (token.Length != 64 || token.Any(c => !char.IsAsciiHexDigit(c))) throw Unavailable();
         if (await PublicTokenPersistence.Retired(db, token, ct)) throw Unavailable();
-        var guest = await db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x => x.InvitationToken == token, ct) ?? throw Unavailable();
+        var guest = await db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x => x.InvitationToken == token, ct);
+        if (guest is null)
+        {
+            var partyId = await db.Set<Party>().AsNoTracking()
+                .Where(p => p.InvitationToken == token && p.ArchivedAt == null)
+                .Select(p => (Guid?)p.Id)
+                .SingleOrDefaultAsync(ct);
+            if (partyId is { } pid)
+            {
+                guest = await (from g in db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters().AsNoTracking()
+                    join r in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(g, "ReceptionId") equals r.Id
+                    where g.WeddingGuestId == pid && g.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE
+                    orderby r.Type, r.CreatedAt, g.Id
+                    select g).FirstOrDefaultAsync(ct);
+            }
+        }
+        if (guest is null) throw Unavailable();
         var wedding = await db.Weddings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == guest.WeddingId, ct);
         if (wedding is null || !wedding.CanEdit || !await db.Users.AnyAsync(u => u.Id == wedding.OwnerUserId && u.Status == "ACTIVE", ct))
             throw Unavailable();
