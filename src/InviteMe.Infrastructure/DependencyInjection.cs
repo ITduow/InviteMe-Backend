@@ -114,15 +114,24 @@ public static class DependencyInjection
             .Validate(x => x.AllowedFormats.All(f => new[] { "jpeg", "jpg", "png", "webp" }.Contains(f, StringComparer.OrdinalIgnoreCase)), "WeddingMedia:AllowedFormats may include only JPEG, PNG and WebP.")
             .ValidateOnStart();
         if (configuration["WeddingMedia:Provider"] == "Local")
+        {
             services.AddScoped<InviteMe.Application.Features.Weddings.Setup.IWeddingMediaStorage, LocalWeddingMediaStorage>();
+            services.AddScoped<InviteMe.Application.Ports.Authentication.IAvatarStorage, LocalAvatarStorage>();
+        }
         else if (configuration.GetValue<bool>("WeddingMedia:UseLocalFallbackOnS3Error"))
         {
             services.AddHttpClient<S3WeddingMediaStorage>();
             services.AddScoped<LocalWeddingMediaStorage>();
             services.AddScoped<InviteMe.Application.Features.Weddings.Setup.IWeddingMediaStorage, FallbackWeddingMediaStorage>();
+            services.AddHttpClient<S3AvatarStorage>();
+            services.AddScoped<LocalAvatarStorage>();
+            services.AddScoped<InviteMe.Application.Ports.Authentication.IAvatarStorage, FallbackAvatarStorage>();
         }
         else
+        {
             services.AddHttpClient<InviteMe.Application.Features.Weddings.Setup.IWeddingMediaStorage, S3WeddingMediaStorage>();
+            services.AddHttpClient<InviteMe.Application.Ports.Authentication.IAvatarStorage, S3AvatarStorage>();
+        }
         services.AddSingleton(sp => new InviteMe.Application.Features.Weddings.Setup.ImageUploadLimit(Math.Min(
             sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<WeddingMediaOptions>>().Value.MaximumFileSizeBytes,
             InviteMe.Domain.Weddings.UploadLimits.MaxImageBytes)));

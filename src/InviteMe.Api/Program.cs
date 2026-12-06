@@ -101,6 +101,19 @@ app.MapGet("/media/wedding-covers/{weddingId:guid}/{fileName}", async (Guid wedd
     { ".jpg" => "image/jpeg", ".png" => "image/png", _ => "image/webp" };
     return Results.File(stream, contentType, enableRangeProcessing: false);
 }).AllowAnonymous().WithTags("Wedding Media").WithName("GetWeddingCoverImage").Produces(200).Produces(404);
+app.MapGet("/media/user-avatars/{userId:guid}/{fileName}", async (Guid userId, string fileName,
+    InviteMe.Application.Features.Identity.Accounts.AccountAvatarHandler handler, HttpContext context, CancellationToken ct) =>
+{
+    if (!System.Text.RegularExpressions.Regex.IsMatch(fileName, "^[a-fA-F0-9]{48}\\.(jpg|png|webp)$", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+        return Results.NotFound();
+    var stream = await handler.OpenAsync(userId, fileName, ct);
+    if (stream is null) return Results.NotFound();
+    context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    var contentType = Path.GetExtension(fileName).ToLowerInvariant() switch
+    { ".jpg" => "image/jpeg", ".png" => "image/png", _ => "image/webp" };
+    return Results.File(stream, contentType, enableRangeProcessing: false);
+}).AllowAnonymous().WithTags("Accounts").WithName("GetUserAvatarImage").Produces(200).Produces(404);
 app.MapCoHosts();
 app.MapAuditLogs();
 app.MapRsvp();

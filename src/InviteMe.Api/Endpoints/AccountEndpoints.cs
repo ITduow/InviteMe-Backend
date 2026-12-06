@@ -1,9 +1,19 @@
 using InviteMe.Api.Authentication;
 using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Identity.Accounts;
+using InviteMe.Application.Features.Weddings.Setup;
 using InviteMe.Application.Ports.Authentication;
+using InviteMe.Domain.Weddings;
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 
 namespace InviteMe.Api.Endpoints;
+
+internal sealed class AccountAvatarUploadForm
+{
+    public IFormFile? Image { get; set; }
+}
 
 internal static class AccountEndpoints
 {
@@ -96,6 +106,36 @@ internal static class AccountEndpoints
             var account = await handler.UpdateProfileAsync(input, ct);
             return Results.Ok(account);
         }).RequireAuthorization();
+
+        const long avatarRequestLimit = UploadLimits.MaxImageRequestBytes;
+        group.MapPost("/me/avatar", async (
+            [FromForm] AccountAvatarUploadForm? form,
+            AccountAvatarHandler handler,
+            IOptions<WeddingMediaOptions> mediaOptions,
+            ImageUploadLimit limit,
+            CancellationToken ct) =>
+        {
+            var image = form?.Image;
+            if (image is null)
+            {
+                throw new ApplicationProblemException(ProblemKind.BadRequest, "AVATAR_IMAGE_REQUIRED", "An image file is required.");
+            }
+
+            await using var stream = image.OpenReadStream();
+            var account = await handler.UploadAsync(stream, image.Length, limit.Bytes, mediaOptions.Value.AllowedFormats, ct);
+            return Results.Ok(account);
+        }).RequireAuthorization().RequireRateLimiting("account-avatar-upload").DisableAntiforgery()
+            .WithMetadata(
+                new RequestSizeLimitAttribute(avatarRequestLimit),
+                new RequestFormLimitsAttribute { MultipartBodyLengthLimit = avatarRequestLimit })
+            .Produces<AccountDto>().ProducesProblem(400).ProducesProblem(401).ProducesProblem(413).ProducesProblem(429);
+
+        group.MapDelete("/me/avatar", async (AccountAvatarHandler handler, CancellationToken ct) =>
+        {
+            var account = await handler.RemoveAsync(ct);
+            return Results.Ok(account);
+        }).RequireAuthorization().RequireRateLimiting("auth")
+            .Produces<AccountDto>().ProducesProblem(401);
 
         group.MapPost("/logout", async (AccountHandler handler, HttpContext context, CancellationToken ct) =>
         {
