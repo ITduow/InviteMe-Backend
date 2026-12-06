@@ -14,6 +14,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     public const string DefaultSessionStamp = "test-session-stamp";
     private readonly ConcurrentDictionary<Guid, AccountIdentity> _profiles = new();
 
+    public string MediaDirectory { get; } = Path.Combine(Path.GetTempPath(), "InviteMe-ApiFactory-Media", Guid.NewGuid().ToString("N"));
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Development");
@@ -25,13 +27,26 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             ["Jwt:SigningKey"] = Convert.ToBase64String(SigningKey),
             ["Frontend:Url"] = "http://localhost:5173",
             ["Database:ApplyMigrationsOnStartup"] = "false",
-            ["AdminBootstrap:Enabled"] = "false"
+            ["AdminBootstrap:Enabled"] = "false",
+            ["WeddingMedia:Provider"] = "Local",
+            ["WeddingMedia:LocalDirectory"] = MediaDirectory
         }));
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<IAccountStore>();
             services.AddScoped<IAccountStore>(_ => new TestAccountStore(_profiles));
+            services.RemoveAll<IAvatarStorage>();
+            services.AddSingleton<IAvatarStorage, InviteMe.Infrastructure.Media.LocalAvatarStorage>();
         });
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();
+        if (Directory.Exists(MediaDirectory))
+        {
+            Directory.Delete(MediaDirectory, recursive: true);
+        }
     }
 
     protected override void ConfigureClient(HttpClient client)
@@ -56,6 +71,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
         public Task<AccountIdentity> UpdateProfileAsync(Guid userId, UpdateProfile input, CancellationToken ct)
         {
+            var existing = profiles.GetOrAdd(userId,
+                uid => new AccountIdentity(uid, "Test User", "test@example.com", "USER", DefaultSessionStamp, true));
+            var nextAvatarUrl = input.AvatarUrl is null
+                ? existing.AvatarUrl
+                : (string.IsNullOrWhiteSpace(input.AvatarUrl) ? null : input.AvatarUrl.Trim());
             var updated = new AccountIdentity(
                 userId,
                 input.DisplayName.Trim(),
@@ -64,9 +84,19 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
                 DefaultSessionStamp,
                 true,
                 string.IsNullOrWhiteSpace(input.Phone) ? null : input.Phone.Trim(),
-                string.IsNullOrWhiteSpace(input.AvatarUrl) ? null : input.AvatarUrl.Trim());
+                nextAvatarUrl);
             profiles[userId] = updated;
             return Task.FromResult(updated);
+        }
+
+        public Task<AvatarUpdateResult> UpdateAvatarUrlAsync(Guid userId, string? avatarUrl, CancellationToken ct)
+        {
+            var existing = profiles.GetOrAdd(userId,
+                uid => new AccountIdentity(uid, "Test User", "test@example.com", "USER", DefaultSessionStamp, true));
+            var normalized = string.IsNullOrWhiteSpace(avatarUrl) ? null : avatarUrl.Trim();
+            var updated = existing with { AvatarUrl = normalized };
+            profiles[userId] = updated;
+            return Task.FromResult(new AvatarUpdateResult(updated, existing.AvatarUrl));
         }
 
         public Task<AccountIdentity> RegisterAsync(RegisterAccount input, CancellationToken ct) => throw new NotImplementedException();

@@ -86,6 +86,10 @@ public interface IGoogleTokenValidator
     Task<GoogleUserPayload?> ValidateAsync(string idToken, CancellationToken ct);
 }
 
+public sealed record AvatarUpdateResult(
+    AccountIdentity Account,
+    string? PreviousAvatarUrl);
+
 public interface IAccountStore
 {
     Task<AccountIdentity> RegisterAsync(RegisterAccount input, CancellationToken ct);
@@ -94,6 +98,7 @@ public interface IAccountStore
     Task<AccountIdentity> LoginWithGoogleAsync(GoogleUserPayload payload, CancellationToken ct);
     Task<AccountIdentity?> GetAsync(Guid id, CancellationToken ct);
     Task<AccountIdentity> UpdateProfileAsync(Guid userId, UpdateProfile input, CancellationToken ct);
+    Task<AvatarUpdateResult> UpdateAvatarUrlAsync(Guid userId, string? avatarUrl, CancellationToken ct);
     Task RevokeSessionsAsync(Guid id, CancellationToken ct);
     Task<PasswordResetRequest?> CreatePasswordResetAsync(string email, CancellationToken ct);
     Task<Guid> ResetPasswordAsync(ResetPassword input, CancellationToken ct);

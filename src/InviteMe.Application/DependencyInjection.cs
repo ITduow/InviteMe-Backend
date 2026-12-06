@@ -17,6 +17,7 @@ public static class DependencyInjection
         services.AddScoped(typeof(RequestValidation<>));
         services.AddScoped<GetApplicationHealthHandler>();
         services.AddScoped<InviteMe.Application.Features.Identity.Accounts.AccountHandler>();
+        services.AddScoped<InviteMe.Application.Features.Identity.Accounts.AccountAvatarHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.CoHosts.CoHostHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.CoHosts.CoHostInvitationHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Setup.WeddingSetupHandler>();

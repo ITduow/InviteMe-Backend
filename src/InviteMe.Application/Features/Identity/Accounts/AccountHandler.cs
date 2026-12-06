@@ -464,7 +464,7 @@ public sealed class AccountHandler(
             refreshToken);
     }
 
-    private static AccountDto MapToDto(AccountIdentity account)
+    internal static AccountDto MapToDto(AccountIdentity account)
     {
         return new AccountDto(
             account.Id,
