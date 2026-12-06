@@ -169,7 +169,6 @@ public sealed class RsvpReminderApiTests
         var guests = await Import(db, owner, w, ("An", "an@example.test"));
         await InvitationEmailed(db, w, ownerId, guests["An"]);
         using var viewer = await SignIn(factory, "reminder-viewer"); using var outsider = await SignIn(factory, "reminder-outsider");
-        var viewerEmail = (await viewer.GetFromJsonAsync<AccountDto>("/api/auth/me"))!.Email;
         await CoHostPermissionTests.AddCoHostAsync(owner, viewer, w, "RSVP_VIEW");
         var path = $"/api/weddings/{w}/rsvps/reminders";
 
@@ -268,11 +267,11 @@ public sealed class RsvpReminderApiTests
     private static async Task<RsvpReminderRunResult> RunNow(HttpClient owner, string path, DateTimeOffset? at) =>
         await Read<RsvpReminderRunResult>(await owner.PostAsync(path + "/run-now" + (at is { } t ? "?at=" + Uri.EscapeDataString(t.ToString("O")) : ""), null));
 
-    private static Task WithApi(Func<InviteMeDbContext, WebApplicationFactory<Program>, RecordingSender, HttpClient, Guid, Task> test) =>
+    private static Task WithApi(Func<InviteMeDbContext, WebApplicationFactory<Program>, RecordingChannelSender, HttpClient, Guid, Task> test) =>
         SchemaV2MigrationTests.InDatabase(async db =>
         {
             await db.Database.MigrateAsync();
-            var sender = new RecordingSender();
+            var sender = new RecordingChannelSender();
             await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
             await using var factory = baseFactory.WithWebHostBuilder(builder =>
             {
@@ -314,19 +313,4 @@ public sealed class RsvpReminderApiTests
 
     private static async Task<T> Read<T>(HttpResponseMessage response)
     { Assert.True(response.IsSuccessStatusCode, $"{response.StatusCode}: {await response.Content.ReadAsStringAsync()}"); return (await response.Content.ReadFromJsonAsync<T>())!; }
-
-    internal sealed class RecordingSender : IInvitationChannelSender
-    {
-        public ConcurrentQueue<InvitationOutboundMessage> Messages { get; } = new();
-        public bool FailNext { get; set; }
-        public bool Available { get; set; } = true;
-        public bool IsAvailable(string channel) => Available;
-        public string ProviderNameFor(string channel) => channel == "SMS" ? "TEST_SMS" : "SMTP";
-        public Task<InvitationDeliveryReceipt> SendAsync(InvitationOutboundMessage message, CancellationToken ct)
-        {
-            if (FailNext) { FailNext = false; throw new InvalidOperationException("mail server down"); }
-            Messages.Enqueue(message);
-            return Task.FromResult(new InvitationDeliveryReceipt(null));
-        }
-    }
 }

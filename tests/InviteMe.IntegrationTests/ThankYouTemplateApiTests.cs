@@ -79,7 +79,6 @@ public sealed class ThankYouTemplateApiTests
     {
         var draft = await Generate(f);
         using var outsider = f.Client(); await SignIn(outsider, "outsider");
-        var outsiderAccount = (await outsider.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
         var foreign = await CoHostPermissionTests.CreateWedding(db, outsider, "thank-you-foreign");
         var otherGuest = (await PlanningTestData.Guests(db, foreign.Id, "PENDING", "Khách riêng"))[0];
         // Even a co-host with every existing permission is not a template owner.
@@ -175,9 +174,10 @@ public sealed class ThankYouTemplateApiTests
     private static async Task SignIn(HttpClient client, string name)
     {
         const string password = "Test-only-Pass123!";
-        var register = await client.PostAsJsonAsync("/api/auth/register", new RegisterAccount(name + "@example.test", password, name));
+        var email = $"{name}-{Guid.NewGuid():N}@example.test";
+        var register = await client.PostAsJsonAsync("/api/auth/register", new RegisterAccount(email, password, name));
         Assert.Equal(HttpStatusCode.Created, register.StatusCode);
-        var token = await Read<TokenDto>(await client.PostAsJsonAsync("/api/auth/login", new LoginAccount(name + "@example.test", password)));
+        var token = await Read<TokenDto>(await client.PostAsJsonAsync("/api/auth/login", new LoginAccount(email, password)));
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken);
     }
     private static Task WithApi(Func<InviteMeDbContext, Fixture, Task> test) => SchemaV2MigrationTests.InDatabase(async db =>

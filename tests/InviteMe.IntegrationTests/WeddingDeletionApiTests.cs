@@ -15,6 +15,7 @@ using InviteMe.Domain.Billing;
 using InviteMe.Domain.CheckIn;
 using InviteMe.Domain.Gifts;
 using InviteMe.Domain.Guests;
+using InviteMe.Domain.Invitations;
 using InviteMe.Domain.Rsvps;
 using InviteMe.Domain.Seating;
 using InviteMe.Domain.Weddings;
@@ -68,7 +69,9 @@ public sealed class WeddingDeletionApiTests
         {
             var accepted = await Delete(owner, removed, valid);
             Assert.Equal(HttpStatusCode.Accepted, accepted.StatusCode);
-            Assert.Equal((removed, "DELETION_PENDING"), ((await accepted.Content.ReadFromJsonAsync<WeddingDeletionAccepted>())!.WeddingId, "DELETION_PENDING"));
+            var body = (await accepted.Content.ReadFromJsonAsync<WeddingDeletionAccepted>())!;
+            Assert.Equal((removed, "DELETION_PENDING"), (body.WeddingId, body.Status));
+            Assert.NotEqual(default, body.RequestedAt);
         }
         Assert.Equal("ARCHIVED", await db.Weddings.Where(x => x.Id == removed).Select(x => x.Status).SingleAsync());
         Assert.False(await db.Subscriptions.AnyAsync(x => x.WeddingId == removed && x.Status == Subscription.Active));
@@ -95,6 +98,45 @@ public sealed class WeddingDeletionApiTests
         var metadata = System.Text.RegularExpressions.Regex.Unescape(string.Join('\n', all.Select(x => x.Metadata)));
         foreach (var secret in new[] { "0901234567", "helper@example.test", "0000000001", "Chúc hai bạn" })
             Assert.DoesNotContain(secret, metadata);
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task DeletionIsBlockedWhileDeliveryIsInProgressOrPlanOrderNeedsPaymentReview() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        using var owner = await CoHostPermissionTests.SignIn(factory, "delete-guard-owner");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "delete-guards");
+        var now = DateTimeOffset.UtcNow;
+
+        var guest = (await PlanningTestData.Guests(db, wedding.Id, "PENDING", "Khách Đang Gửi"))[0];
+        var batch = new InvitationSendBatch
+        {
+            Id = Guid.NewGuid(), WeddingId = wedding.Id, RequestedBy = wedding.OwnerUserId,
+            IdempotencyKey = Guid.NewGuid().ToString(), RequestHash = "guard", Subject = "Thiệp",
+            ContentTemplate = "Nội dung", Channels = "EMAIL", CreatedAt = now
+        };
+        var job = new InvitationSendJob
+        {
+            Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = wedding.Id, PlanningGuestId = guest.Id,
+            Channel = "EMAIL", Recipient = "g@example.test", Subject = "Thiệp", Content = "c", RsvpLink = "r", QrLink = "q",
+            Status = "SENDING", AttemptCount = 1, NextAttemptAt = now, LeaseId = Guid.NewGuid(), LeaseUntil = now.AddMinutes(5), CreatedAt = now
+        };
+        db.InvitationSendBatches.Add(batch);
+        db.InvitationSendJobs.Add(job);
+        await db.SaveChangesAsync();
+
+        var valid = new DeleteWeddingRequest(wedding.Slug, wedding.Version, true);
+        await Problem(HttpStatusCode.Conflict, "WEDDING_DELIVERY_IN_PROGRESS", await Delete(owner, wedding.Id, valid));
+
+        job.Status = "SENT";
+        var basic = await db.Plans.SingleAsync(p => p.Code == Plan.Basic);
+        var underpaid = PlanOrder.Create(wedding.Id, wedding.OwnerUserId, basic.Id, "IMGUARD01", 200_000, now);
+        underpaid.AddPayment(50_000, now);
+        db.Add(underpaid);
+        await db.SaveChangesAsync();
+
+        await Problem(HttpStatusCode.Conflict, "WEDDING_PLAN_PAYMENT_REVIEW_REQUIRED", await Delete(owner, wedding.Id, valid));
     });
 
     // Guests, an answer, a table, a check-in, a gift and a pending co-host invitation.
