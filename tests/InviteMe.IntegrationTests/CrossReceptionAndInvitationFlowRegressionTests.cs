@@ -488,6 +488,73 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             Assert.Equal(HttpStatusCode.Created, (await owner.SendAsync(gReq)).StatusCode);
         }
 
+        // 7b. Per-reception Gift Desk isolation: Groom desk sees only Groom walk-in ("Bác Vãng Lai") + Groom cash gift (1,000,000),
+        // while Bride desk sees only Bride cash gift (2,000,000) and zero walk-in leakage from Groom!
+        var groomDeskGifts = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDto>>(
+            await owner.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/reception"));
+        var brideDeskGifts = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDto>>(
+            await owner.GetAsync($"{basePath}/receptions/{bride.Id}/gifts/reception"));
+        Assert.Equal(2, groomDeskGifts.Count);
+        Assert.Contains(groomDeskGifts, g => g.GiverName == "Bác Vãng Lai" && g.Method == "CASH");
+        Assert.Contains(groomDeskGifts, g => g.GuestId == groomGuest.Id && g.AmountReceived == 1_000_000L);
+        Assert.Single(brideDeskGifts);
+        Assert.Equal(brideGuest.Id, brideDeskGifts[0].GuestId);
+        Assert.Equal(2_000_000L, brideDeskGifts[0].AmountReceived);
+
+        // 7c. Multi-reception guest pre-declares a physical gift item on shared partyToken: visible on BOTH desks while PENDING,
+        // and once Bride desk clicks /receive, it belongs ONLY to Bride desk (removed from Groom desk)!
+        using (var declareReq = new HttpRequestMessage(HttpMethod.Post, $"/api/gifts/{partyToken}/items")
+        { Content = JsonContent.Create(new InviteMe.Application.Features.Gifts.DeclareGuestItem("Bộ ấm trà sứ", 1, "Chúc mừng hạnh phúc", true, "Mang đến tiệc")) })
+        {
+            declareReq.Headers.Add("Idempotency-Key", "decl-item-1");
+            var declareRes = await anon.SendAsync(declareReq);
+            Assert.Equal(HttpStatusCode.Created, declareRes.StatusCode);
+            var declared = (await declareRes.Content.ReadFromJsonAsync<InviteMe.Application.Features.Gifts.GuestGiftDto>())!;
+
+            var groomBeforeReceive = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDto>>(
+                await owner.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/reception"));
+            var brideBeforeReceive = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDto>>(
+                await owner.GetAsync($"{basePath}/receptions/{bride.Id}/gifts/reception"));
+            Assert.Contains(groomBeforeReceive, g => g.Id == declared.Id && g.Status == "PENDING");
+            Assert.Contains(brideBeforeReceive, g => g.Id == declared.Id && g.Status == "PENDING");
+
+            var receiveRes = await owner.PostAsync($"{basePath}/receptions/{bride.Id}/gifts/{declared.Id}/receive", null);
+            Assert.Equal(HttpStatusCode.OK, receiveRes.StatusCode);
+
+            var groomAfterReceive = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDto>>(
+                await owner.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/reception"));
+            var brideAfterReceive = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDto>>(
+                await owner.GetAsync($"{basePath}/receptions/{bride.Id}/gifts/reception"));
+            Assert.DoesNotContain(groomAfterReceive, g => g.Id == declared.Id);
+            Assert.Contains(brideAfterReceive, g => g.Id == declared.Id && g.Status == "PAID");
+        }
+
+        // 8. Locked reception unchanged-RSVP no-op: locking Groom reception and re-submitting identical attendees returns 200 OK without queuing a bogus change request,
+        // while submitting an actual change queues 202 Accepted!
+        var savedGroomRsvp = await Read<RsvpDto>(await owner.GetAsync($"{basePath}/receptions/{groom.Id}/rsvps/{groomGuest.Id}"));
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync($"{basePath}/receptions/{groom.Id}/rsvps/locks",
+            new LockRsvps(true, [groomGuest.Id]))).StatusCode);
+
+        var unchangedAttendees = savedGroomRsvp.Response!.Attendees!
+            .Select(a => a with { FullName = null }) // mirrors FE persisted-member payload where fullName is omitted
+            .ToArray();
+        var noopLockedRes = await anon.PutAsJsonAsync($"/api/rsvp/{partyToken}/receptions/{groomGuest.Id}",
+            new SubmitRsvp(savedGroomRsvp.Version, savedGroomRsvp.Status, savedGroomRsvp.PartySize, Attendees: unchangedAttendees));
+        Assert.Equal(HttpStatusCode.OK, noopLockedRes.StatusCode);
+        var groomRequestsAfterNoop = await Read<InviteMe.Application.Common.Models.PagedResult<RsvpRequestDto>>(
+            await owner.GetAsync($"{basePath}/receptions/{groom.Id}/rsvps/requests"));
+        Assert.Empty(groomRequestsAfterNoop.Items);
+
+        var realLockedChangeRes = await anon.PutAsJsonAsync($"/api/rsvp/{partyToken}/receptions/{groomGuest.Id}",
+            new SubmitRsvp(savedGroomRsvp.Version, "DECLINED", null, Attendees:
+            [
+                unchangedAttendees[0] with { Decision = "DECLINED" }
+            ]));
+        Assert.Equal(HttpStatusCode.Accepted, realLockedChangeRes.StatusCode);
+        var groomRequestsAfterChange = await Read<InviteMe.Application.Common.Models.PagedResult<RsvpRequestDto>>(
+            await owner.GetAsync($"{basePath}/receptions/{groom.Id}/rsvps/requests"));
+        Assert.Single(groomRequestsAfterChange.Items);
+
         var thankYouRecipients = await Read<PlanningGuestPage>(await owner.GetAsync($"{basePath}/ai/thank-you-messages/recipients"));
         Assert.Equal(2, thankYouRecipients.Items.Count); // 3 ReceptionInvitations (Nam x2 + Khách Riêng x1) deduplicate to 2 Parties ("gửi chung")!
         Assert.Single(thankYouRecipients.Items, x => x.PartyId == partyId);

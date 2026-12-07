@@ -385,7 +385,11 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
         // 2. Locked (deadline passed or locked by the couple): a guest change is stored as a request for the couple.
         if (actor is null && await LockReason(wedding.Id, guest.Id, now, ct) is { } reason)
+        {
+            if (await IsLockedNoOpAsync(guest, rsvp, input, status, ct) is { } unchangedResult)
+                return unchangedResult;
             return await Queue(wedding, guest, input, reason, now, ct);
+        }
 
         if (actor is null && requestedPlaces > reserved)
         {
@@ -749,6 +753,109 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     }
 
     // The latest change wins: an older pending request of the same guest is superseded.
+    private async Task<RsvpWriteResult?> IsLockedNoOpAsync(ReceptionInvitation guest, RsvpResponse? rsvp, SubmitRsvp input, string status, CancellationToken ct)
+    {
+        var pending = await db.Set<RsvpChangeRequest>().AsNoTracking()
+            .SingleOrDefaultAsync(x => x.GuestId == guest.Id && x.Status == RsvpChangeRequest.Pending, ct);
+        if (pending is not null)
+        {
+            return SameLockedSubmission(ReadChange(pending.Payload), input)
+                ? new(guest.WeddingId, await State(guest, ct), Queued: true)
+                : null;
+        }
+        if (rsvp is null) return null;
+        var (confirm, maybe) = Headcount(input);
+        if (rsvp.Status != status || rsvp.ConfirmedPartySize != confirm || rsvp.MaybePartySize != maybe)
+            return null;
+
+        var slots = await db.Set<InvitationSlot>().Include(s => s.Guest).AsNoTracking()
+            .Where(x => x.InvitationId == guest.Id && x.ArchivedAt == null)
+            .OrderBy(x => x.Position).ToListAsync(ct);
+        var wantedNote = input.Note is null ? rsvp.Note : Normalize(input.Note);
+        var primaryIds = slots.Where(p => p.ParticipantId != null && p.Role == Primary).Select(p => p.Id).ToList();
+        var currentDietary = primaryIds.Count == 0
+            ? null
+            : await db.Set<SlotDietaryNote>().AsNoTracking().Where(x => primaryIds.Contains(x.ParticipantId)).Select(x => x.Note).FirstOrDefaultAsync(ct);
+        var wantedDietary = input.DietaryNote is null ? currentDietary : Normalize(input.DietaryNote);
+        if (wantedNote != rsvp.Note || wantedDietary != currentDietary)
+            return null;
+
+        if (input.Attendees is { } attendees)
+        {
+            if (rsvp.ResponsePayload is { } savedPayload && ReadChange(savedPayload).Attendees is { } savedAttendees)
+            {
+                if (!SameAttendeeList(savedAttendees, attendees)) return null;
+            }
+            else
+            {
+                var registered = slots.Where(p => p.ParticipantId != null).ToList();
+                if (registered.Count != attendees.Count) return null;
+                var usedSlots = new HashSet<Guid>();
+                foreach (var attendee in attendees)
+                {
+                    var match = registered.FirstOrDefault(s => !usedSlots.Contains(s.Id)
+                        && ((attendee.ParticipantId.HasValue && s.Id == attendee.ParticipantId.Value)
+                            || (!attendee.ParticipantId.HasValue && attendee.GuestId.HasValue && s.GuestId == attendee.GuestId.Value)));
+                    if (match is null || match.AttendanceStatus != attendee.Decision) return null;
+                    if (!attendee.GuestId.HasValue && Normalize(attendee.FullName) != Normalize(match.Guest?.FullName)) return null;
+                    usedSlots.Add(match.Id);
+                }
+            }
+        }
+        else if (input.People is { } people)
+        {
+            var registered = slots.Where(p => p.ParticipantId != null && (status == RsvpResponse.Maybe ? p.AttendanceStatus == RsvpResponse.Maybe : p.AttendanceStatus == Attending)).ToList();
+            if (registered.Count != people.Count) return null;
+            var usedSlots = new HashSet<Guid>();
+            foreach (var person in people)
+            {
+                var match = person.ParticipantId.HasValue
+                    ? registered.FirstOrDefault(s => !usedSlots.Contains(s.Id) && s.Id == person.ParticipantId.Value)
+                    : registered.FirstOrDefault(s => !usedSlots.Contains(s.Id) && Normalize(s.FullName) == Normalize(person.FullName));
+                if (match is null || Normalize(match.FullName) != Normalize(person.FullName)) return null;
+                usedSlots.Add(match.Id);
+            }
+        }
+        else if (rsvp.ResponsePayload is not null)
+        {
+            return null;
+        }
+
+        return new(guest.WeddingId, await State(guest, ct), Queued: false);
+    }
+
+    private static bool SameLockedSubmission(SubmitRsvp saved, SubmitRsvp incoming)
+    {
+        saved = Canonical(saved);
+        incoming = Canonical(incoming);
+        if (saved.Decision != incoming.Decision || saved.PartySize != incoming.PartySize
+            || Normalize(saved.Note) != Normalize(incoming.Note)
+            || Normalize(saved.DietaryNote) != Normalize(incoming.DietaryNote))
+            return false;
+        if (saved.Attendees is not null || incoming.Attendees is not null)
+            return saved.Attendees is not null && incoming.Attendees is not null && SameAttendeeList(saved.Attendees, incoming.Attendees);
+        if (saved.People is not null || incoming.People is not null)
+            return saved.People is not null && incoming.People is not null && saved.People.Count == incoming.People.Count
+                && saved.People.Zip(incoming.People).All(pair => pair.First.ParticipantId == pair.Second.ParticipantId
+                    && Normalize(pair.First.FullName) == Normalize(pair.Second.FullName));
+        return true;
+    }
+
+    private static bool SameAttendeeList(IReadOnlyList<RsvpAttendee> saved, IReadOnlyList<RsvpAttendee> incoming)
+    {
+        if (saved.Count != incoming.Count) return false;
+        for (var i = 0; i < saved.Count; i++)
+        {
+            var s = saved[i];
+            var a = incoming[i];
+            if (s.Decision != a.Decision || s.GuestId != a.GuestId || s.ParticipantId != a.ParticipantId)
+                return false;
+            if (a.GuestId is null && Normalize(a.FullName) != Normalize(s.FullName))
+                return false;
+        }
+        return true;
+    }
+
     private async Task<RsvpWriteResult> Queue(Wedding wedding, ReceptionInvitation guest, SubmitRsvp input, string reason, DateTimeOffset now, CancellationToken ct)
     {
         now = clock.GetUtcNow();

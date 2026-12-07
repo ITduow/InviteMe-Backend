@@ -63,6 +63,7 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
         b.HasKey(x => x.Id);
         b.Property(x => x.Id).HasColumnName("id");
         b.Property(x => x.WeddingId).HasColumnName("wedding_id");
+        b.Property(x => x.ReceptionId).HasColumnName("reception_id");
         b.Property(x => x.GuestId).HasColumnName("guest_id");
         b.Property(x => x.SourceGuestId).HasColumnName("source_guest_id");
         b.Property(x => x.SourceParticipantId).HasColumnName("source_participant_id");
@@ -96,9 +97,11 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
         b.HasIndex(x => new { x.WeddingId, x.IdempotencyKey }).IsUnique().HasFilter("idempotency_key IS NOT NULL")
             .HasDatabaseName("uq_planning_gifts_idempotency");
         b.HasIndex(x => new { x.WeddingId, x.CreatedAt }).HasDatabaseName("ix_planning_gifts_wedding");
+        b.HasIndex(x => new { x.WeddingId, x.ReceptionId }).HasDatabaseName("ix_planning_gifts_wedding_reception");
         b.HasIndex(x => x.GuestId).HasDatabaseName("ix_planning_gifts_guest");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_gifts_wedding");
-        // A guest or account removed later must not delete the money record: the gift keeps its giver name and amount.
+        // A reception, guest or account removed later must not delete the money record: the gift keeps its giver name and amount.
+        b.HasOne<WeddingReception>().WithMany().HasForeignKey(x => x.ReceptionId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_reception");
         b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_guest");
         b.HasOne<GiftBankAccount>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_account");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.RecordedBy).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_user");

@@ -75,9 +75,16 @@ public sealed class Gift
 
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
+    public Guid? ReceptionId { get; private set; }
     public Guid? GuestId { get; private set; }
     public Guid? SourceGuestId { get; private set; }
     public Guid? SourceParticipantId { get; private set; }
+    public Gift RecordedAtReception(Guid? receptionId)
+    {
+        ReceptionId = receptionId;
+        return this;
+    }
+    public void RetireReception() => ReceptionId = null;
     public void RetireRecipient(string name)
     {
         SourceGuestId ??= GuestId; SourceParticipantId ??= ParticipantId;
