@@ -31,10 +31,15 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "BRIDE" }));
         await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "JOINT" }));
         string Root(Guid r) => $"/api/weddings/{wedding.Id}/receptions/{r}";
-        async Task<PlanningGuestDto> Guest(Guid r) => await Read<PlanningGuestDto>(await Post(owner, Root(r) + "/guest-planning/guests",
+        var g = await Read<PlanningGuestDto>(await Post(owner, Root(groom.Id) + "/guest-planning/guests",
             new CreatePlanningGuest("Same invited family", ExpectedPeople: 4, Phone: "0901234567", Email: "family@example.test")));
-        var g = await Guest(groom.Id); var b = await Guest(bride.Id);
-        Assert.NotEqual(g.Id, b.Id); Assert.NotEqual(g.InvitationPath, b.InvitationPath);
+        var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == g.Id);
+        await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}/receptions",
+            new SetWeddingGuestReceptions([new(groom.Id, 4), new(bride.Id, 4)])));
+        var bId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.PartyId == invitation.PartyId && EF.Property<Guid?>(x, "ReceptionId") == bride.Id).Select(x => x.Id).SingleAsync();
+        var b = (await owner.GetFromJsonAsync<PlanningGuestDto>(Root(bride.Id) + $"/guest-planning/guests/{bId}"))!;
+        Assert.NotEqual(g.Id, b.Id);
+        Assert.Equal(1, await db.Set<Party>().CountAsync(x => x.WeddingId == wedding.Id));
         Assert.Equal(8, await Usage());
         output.WriteLine("01: Wedding + GROOM/BRIDE/JOINT; same family independently reserves 4+4=8 commercial places.");
 
@@ -53,11 +58,13 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var designPath = Root(groom.Id) + "/invitation-design";
         var draft = await Read<InvitationDesignDto>(await owner.PutAsJsonAsync(designPath, new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Audit family"))));
         await Read<InvitationDesignDto>(await owner.PostAsJsonAsync(designPath + "/publish", new PublishInvitationDesign(draft.Version, 0)));
+        await ReceptionRsvpFixture.Open(owner, wedding.Id, groom.Id);
+        await ReceptionRsvpFixture.Open(owner, wedding.Id, bride.Id);
         using var guest = factory.CreateHttpsClient();
         var token = g.InvitationPath!.Split('/').Last();
         Assert.Equal(HttpStatusCode.OK, (await guest.GetAsync($"/api/guest-invitations/{token}")).StatusCode);
         var answer = await Read<RsvpDto>(await guest.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 4)));
-        var brideToken = b.InvitationPath!.Split('/').Last();
+        var brideToken = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.Id == b.Id).Select(x => x.InvitationToken).SingleAsync();
         await Read<RsvpDto>(await guest.PostAsJsonAsync($"/api/rsvp/{brideToken}", new SubmitRsvp(0, "DECLINED")));
         Assert.Equal(11, await Usage());
         output.WriteLine("03: Published GROOM link opens; family YES4 to GROOM / NO to BRIDE; reserved usage remains 11.");
@@ -76,12 +83,12 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync(Root(bride.Id) + "/guest-planning/check-ins", new CheckInGuests(null, g.Id, places))).StatusCode);
         output.WriteLine("04: Seat4; partial arrival2; two counters submit remaining2; actual arrivals4, no cross-reception check-in.");
 
-        await Read<RsvpDto>(await guest.PutAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(answer.Version, "DECLINED")));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await guest.PutAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(answer.Version, "DECLINED"))).StatusCode);
         Assert.Equal(4, await Arrivals());
         Assert.Equal(4, await db.Set<SeatAssignment>().CountAsync(x => places.Contains(x.PlaceId)));
         Assert.Equal(11, await Usage());
-        Assert.Equal(2, await db.Set<RsvpResponseHistory>().CountAsync(x => x.RsvpId == answer.RsvpId));
-        output.WriteLine("05: Post-arrival cancellation retains actual4, seats4, reserved11, and two immutable RSVP history rows.");
+        Assert.Equal(1, await db.Set<RsvpResponseHistory>().CountAsync(x => x.RsvpId == answer.RsvpId));
+        output.WriteLine("05: Post-arrival cancellation is rejected (422) and retains actual4, seats4, reserved11, and the original RSVP history row.");
         output.WriteLine("06: Delivery/reminders are covered by separate stubbed worker tests. Completion cannot be simulated: no completion API/state.");
         async Task<int> Usage() => (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces;
         Task<int> Arrivals() => db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id);
@@ -107,7 +114,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var response = await Post(owner, root + "/guest-planning/imports", input with { PreviewToken = preview.PreviewToken });
         output.WriteLine($"Shrink import HTTP {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         var actual = await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id);
-        output.WriteLine($"Actual attendance before=1; after={actual}; remaining places={await db.Set<InvitationSlot>().CountAsync(x => x.GuestId == g.Id)}");
+        output.WriteLine($"Actual attendance before=1; after={actual}; remaining places={await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == g.Id)}");
         // Either reject the shrink or preserve checked-in places; never silently erase a real arrival.
         Assert.Equal(1, actual);
     });
@@ -169,18 +176,22 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         await db.SaveChangesAsync();
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
         var g = await Read<PlanningGuestDto>(await Post(owner, root + "/guest-planning/guests", new CreatePlanningGuest("Full-quota family", ExpectedPeople: 2)));
+        await ReceptionRsvpFixture.Open(owner, wedding.Id, reception.Id);
         var token = g.InvitationPath!.Split('/').Last();
         using var guest = factory.CreateHttpsClient();
-        var answer = await Read<RsvpDto>(await guest.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 6)));
-        Assert.Equal(6, answer.PartySize);
-        Assert.True(answer.OverLimit);
+        var rsvpResponse = await guest.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 6));
+        Assert.Equal(HttpStatusCode.Accepted, rsvpResponse.StatusCode);
+        var answer = await Read<RsvpDto>(rsvpResponse);
+        Assert.Equal(2, answer.PartySize);
+        Assert.False(answer.OverLimit);
+        Assert.Equal("EXTRA_PEOPLE", answer.PendingRequest?.Reason);
         Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
-        Assert.Equal(2, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.Id == g.Id).Select(x => x.ExpectedPeople).SingleAsync());
-        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == g.Id));
+        Assert.Equal(2, await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == g.Id));
+        Assert.Equal(2, await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == g.Id));
         var addition = await Post(owner, root + "/guest-planning/walk-ins", new AddWalkIn(g.Id, null, 1));
         Assert.Equal(HttpStatusCode.Forbidden, addition.StatusCode);
         Assert.Equal(0, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id));
-        output.WriteLine("Quota limit2/usage2; RSVP ATTENDING6 saved with over-limit warning, reserved usage2 and places6; explicit extra arrival rejected403 with actual0.");
+        output.WriteLine("Quota limit2/usage2; RSVP ATTENDING6 capped at 2 with EXTRA_PEOPLE request, reserved usage2 and places2; explicit extra arrival rejected403 with actual0.");
     });
 
     private static DatabaseApiFactory Factory(string connection) => new(connection, additionalConfiguration: new Dictionary<string, string?>

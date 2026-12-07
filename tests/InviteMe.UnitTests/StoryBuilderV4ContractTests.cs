@@ -74,7 +74,6 @@ public sealed class StoryBuilderV4ContractTests
         doc["pages"]![0]!["sections"]![0]!["bindings"]![0]!["mode"] = "static";
         StoryBuilderV4Contract.ResolveBindings(doc, setup, "dynamic");
         Assert.Null(doc["pages"]![0]!["sections"]![0]!["content"]?["imageUrl"]);
-        doc["pages"]![0]!["sections"]![0]!["bindings"]![0]!["mode"] = "static";
         StoryBuilderV4Contract.ResolveBindings(doc, setup, "static");
         Assert.Equal("/media/covers/wedding.jpg", doc["pages"]![0]!["sections"]![0]!["content"]!["imageUrl"]!.GetValue<string>());
     }

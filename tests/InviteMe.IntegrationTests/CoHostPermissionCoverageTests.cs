@@ -20,8 +20,12 @@ public sealed class CoHostPermissionCoverageTests
 
         await AssertStatus(HttpStatusCode.Unauthorized, anonymous.GetAsync(root), "GET list");
         await AssertStatus(HttpStatusCode.Unauthorized, anonymous.GetAsync($"{root}/{someUser}"), "GET by id");
+        await AssertStatus(HttpStatusCode.Unauthorized, anonymous.GetAsync(InvitationsRoot(wedding.Id)), "GET invitations");
         await AssertStatus(HttpStatusCode.Unauthorized, anonymous.PostAsJsonAsync(InvitationsRoot(wedding.Id),
             new CreateCoHostInvitationInput("x@example.test", [new("GUEST_VIEW", [], true)])), "POST invitation");
+        await AssertStatus(HttpStatusCode.Unauthorized, anonymous.DeleteAsync($"{InvitationsRoot(wedding.Id)}/{someUser}"), "DELETE invitation");
+        await AssertStatus(HttpStatusCode.Unauthorized, anonymous.PostAsJsonAsync("/api/co-host-invitations/preview", new { token = "fake" }), "POST preview");
+        await AssertStatus(HttpStatusCode.Unauthorized, anonymous.PostAsJsonAsync("/api/co-host-invitations/accept", new { token = "fake" }), "POST accept");
         await AssertStatus(HttpStatusCode.Unauthorized, SetPermissions(anonymous, wedding.Id, someUser, "GUEST_VIEW"), "PUT");
         await AssertStatus(HttpStatusCode.Unauthorized, anonymous.DeleteAsync($"{root}/{someUser}"), "DELETE");
         Assert.Equal(0, await db.AuditLogs.CountAsync(x => x.EntityType == "wedding_members"));
@@ -46,6 +50,11 @@ public sealed class CoHostPermissionCoverageTests
         }
 
         var real = Root(wedding.Id);
+        await AssertStatus(HttpStatusCode.Forbidden, outsider.GetAsync(real), "outsider GET list");
+        await AssertStatus(HttpStatusCode.Forbidden, outsider.GetAsync($"{real}/{someUser}"), "outsider GET by id");
+        await AssertStatus(HttpStatusCode.Forbidden, outsider.DeleteAsync($"{real}/{someUser}"), "outsider DELETE member");
+        await AssertStatus(HttpStatusCode.Forbidden, outsider.GetAsync(InvitationsRoot(wedding.Id)), "outsider GET invitations");
+        await AssertStatus(HttpStatusCode.Forbidden, outsider.DeleteAsync($"{InvitationsRoot(wedding.Id)}/{someUser}"), "outsider DELETE invitation");
         await AssertStatus(HttpStatusCode.Forbidden, outsider.PostAsJsonAsync(InvitationsRoot(wedding.Id),
             new CreateCoHostInvitationInput("not-an-email", [new("BOGUS", [], true)])), "outsider invalid POST must hit authorization first");
         await AssertStatus(HttpStatusCode.Forbidden, SetPermissions(outsider, wedding.Id, someUser, "BOGUS"), "outsider invalid PUT must hit authorization first");
@@ -283,6 +292,57 @@ public sealed class CoHostPermissionCoverageTests
         Assert.All(responses.Skip(1), r => Assert.True(r.StatusCode is HttpStatusCode.OK or HttpStatusCode.Conflict, $"unexpected {(int)r.StatusCode}"));
         Assert.Equal("REVOKED", (await db.WeddingMembers.AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id)).Status);
         Assert.Equal(0, await db.WeddingMemberPermissions.CountAsync());
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task CoHostInvitationListPreviewRevokeAndGroupScopedGrantLifecycle() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    {
+        using var owner = await CoHostPermissionTests.SignIn(factory, "invite-flow-owner");
+        using var cohost = await CoHostPermissionTests.SignIn(factory, "invite-flow-cohost");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "coh-invite-flow");
+        var cohostAccount = await Me(cohost);
+        var invitationsUrl = InvitationsRoot(wedding.Id);
+
+        using var import = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/guest-planning/imports")
+        {
+            Content = JsonContent.Create(new InviteMe.Application.Features.Guests.Planning.PlanningImport([
+                new(2, "Khách Họ Hàng", Group: InviteMe.Domain.Guests.GuestGroupKind.RELATIVES),
+                new(3, "Khách Bạn Bè", Group: InviteMe.Domain.Guests.GuestGroupKind.FRIENDS)
+            ]))
+        };
+        import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        await AssertStatus(HttpStatusCode.Created, owner.SendCheckedImportAsync(import), "seed guests");
+
+        var scopedGrant = new CreateCoHostInvitationInput(cohostAccount.Email, [
+            new("GUEST_VIEW", [InviteMe.Domain.Guests.GuestGroupKind.RELATIVES], WeddingWide: false)
+        ]);
+        var createdResp = await owner.PostAsJsonAsync(invitationsUrl, scopedGrant);
+        Assert.Equal(HttpStatusCode.Accepted, createdResp.StatusCode);
+        var created = (await createdResp.Content.ReadFromJsonAsync<CoHostInvitationCreated>())!;
+        var token = DatabaseApiFactory.GetInvitationToken(cohostAccount.Email);
+
+        var listed = (await owner.GetFromJsonAsync<List<CoHostInvitationDto>>(invitationsUrl))!;
+        var item = Assert.Single(listed);
+        Assert.Equal(created.Id, item.Id);
+        Assert.False(Assert.Single(item.Grants).WeddingWide);
+        Assert.Equal([InviteMe.Domain.Guests.GuestGroupKind.RELATIVES], item.Grants[0].GroupIds);
+
+        var previewResp = await cohost.PostAsJsonAsync("/api/co-host-invitations/preview", new { Token = token });
+        Assert.Equal(HttpStatusCode.OK, previewResp.StatusCode);
+        var preview = (await previewResp.Content.ReadFromJsonAsync<CoHostInvitationDto>())!;
+        Assert.Equal(wedding.Title, preview.WeddingTitle);
+
+        await AssertStatus(HttpStatusCode.NoContent, owner.DeleteAsync($"{invitationsUrl}/{created.Id}"), "revoke invitation");
+        await AssertStatus(HttpStatusCode.NotFound, cohost.PostAsJsonAsync("/api/co-host-invitations/accept", new { Token = token }), "accept revoked");
+
+        var reinvite = await owner.PostAsJsonAsync(invitationsUrl, scopedGrant);
+        Assert.Equal(HttpStatusCode.Accepted, reinvite.StatusCode);
+        var freshToken = DatabaseApiFactory.GetInvitationToken(cohostAccount.Email);
+        await AssertStatus(HttpStatusCode.NoContent, cohost.PostAsJsonAsync("/api/co-host-invitations/accept", new { Token = freshToken }), "accept fresh");
+
+        var visibleGuests = (await cohost.GetFromJsonAsync<InviteMe.Application.Features.Guests.Planning.PlanningGuestPage>(
+            $"/api/weddings/{wedding.Id}/guest-planning/guests"))!;
+        Assert.Equal("Khách Họ Hàng", Assert.Single(visibleGuests.Items).RecipientName);
     });
 
     private static string Root(Guid weddingId) => $"/api/weddings/{weddingId}/co-hosts";

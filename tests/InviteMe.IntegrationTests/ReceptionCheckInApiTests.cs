@@ -119,7 +119,7 @@ public sealed class ReceptionCheckInApiTests
         answer.Submit("ATTENDING", 1, DateTimeOffset.UtcNow);
         db.Add(answer); archived.ArchivedAt = DateTimeOffset.UtcNow; await db.SaveChangesAsync();
 
-        // Summary: 1 confirmed place expected; 4 arrived = 1 confirmed + 1 without RSVP + 2 exceptions.
+        // Summary: 3 confirmed places expected; 4 arrived = 3 confirmed + 1 without RSVP, no exceptions.
         var summary = await Read<CheckInSummaryDto>(await owner.GetAsync(path + "/check-ins/summary"));
         Assert.Equal((3, 4, 3, 1, 0), (summary.ExpectedPlaces, summary.CheckedIn, summary.CheckedInConfirmed, summary.CheckedInWithoutRsvp,
             summary.CheckedInExceptions));

@@ -51,12 +51,13 @@ public sealed class FourTableGuestModelTests
         Assert.Equal(2, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(p => p.WeddingId == wedding.Id));
         Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(p => p.WeddingId == wedding.Id));
         // Each delta fits alone, but their sum exceeds the physical reception capacity.
-        var mixed = new PlanningImport([new(2, "An", ExpectedPeople: 3), new(3, "Binh", ExpectedPeople: 1)], DefaultReceptionIds: [bride.Id]);
+        var mixed = new PlanningImport([new(2, "An", ExpectedPeople: 3), new(3, "Binh", ExpectedPeople: 2)], DefaultReceptionIds: [bride.Id]);
         preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(path + "/check", mixed));
         target = Assert.Single(preview.Rows.Single(r => r.RowNumber == 2).Matches).GuestId;
         mixed = mixed with { Decisions = [new(2, "ALLOCATE_EXISTING", target), new(3, "CREATE_SEPARATE")] };
         preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(path + "/check", mixed));
-        Assert.Equal(1, Assert.Single(preview.Updates!).ReceptionDeltas![bride.Id]);
+        // Reusing an existing invitation preserves its allocation; only the new party adds capacity.
+        Assert.Equal(0, Assert.Single(preview.Updates!).ReceptionDeltas![bride.Id]);
         var rejected = await Commit(mixed with { PreviewToken = preview.PreviewToken }, Guid.NewGuid());
         Assert.Equal(HttpStatusCode.UnprocessableEntity, rejected.StatusCode);
         Assert.Contains("RECEPTION_CAPACITY_EXCEEDED", await rejected.Content.ReadAsStringAsync());
@@ -69,11 +70,11 @@ public sealed class FourTableGuestModelTests
             new CreatePartyMember(Guid.NewGuid(), "Nhi")));
         var ceremony = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "JOINT", name = "Ceremony", maxCapacity = 1 }));
         await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(memberPath + "/member-reception",
-            new ToggleMemberReception(companion.Id.ToString(), ceremony.Id, true, "MAYBE")));
+            new ToggleMemberReception(companion.Id.ToString(), ceremony.Id, true, "PENDING")));
         var companionOnly = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
             .SingleAsync(p => p.WeddingId == wedding.Id && p.ReceptionId == ceremony.Id && p.ArchivedAt == null);
         Assert.Equal(companion.Id, companionOnly.GuestId);
-        Assert.Equal("MAYBE", companionOnly.AttendanceStatus);
+        Assert.Equal("PENDING", companionOnly.AttendanceStatus);
     });
 
     [PostgreSqlFact]
@@ -139,7 +140,7 @@ public sealed class FourTableGuestModelTests
         Assert.Equal(participant, slot.LegacyParticipantId);
         Assert.Equal(slot.Id, slot.ParticipantId);
         Assert.Equal(migrated.Party.LeaderGuestId, slot.GuestId);
-        var binding = await db.Database.SqlQuery<Guid>($"SELECT \"ParticipantId\" AS \"Value\" FROM inviteme.planning_check_ins WHERE \"Id\"={checkIn}").SingleAsync();
+        var binding = await db.Database.SqlQuery<Guid>($"SELECT \"ParticipantId\" AS \"Value\" FROM inviteme.guest_check_ins WHERE \"Id\"={checkIn}").SingleAsync();
         Assert.Equal(place, binding);
         Assert.Equal(1, await db.Set<Guest>().CountAsync());
         Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM information_schema.columns WHERE table_schema='inviteme' AND table_name='reception_invitations' AND column_name='ExpectedPeople'").SingleAsync());
@@ -165,6 +166,9 @@ public sealed class FourTableGuestModelTests
         Assert.Equal(1, await db.Set<Guest>().CountAsync(g => g.PartyId == invitation.PartyId));
         await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}/receptions",
             new SetWeddingGuestReceptions([new(groom.Id, 3), new(bride.Id, 3)])));
+        foreach (var reception in new[] { groom, bride })
+            await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{reception.Id}/rsvp-window",
+                new { expectedVersion = reception.Version, opensAt = DateTimeOffset.UtcNow.AddMinutes(-1), locked = false }));
         var party = await db.Set<Party>().AsNoTracking().SingleAsync(p => p.Id == invitation.PartyId);
         using var guest = factory.CreateClient();
         var tokenPath = $"/api/rsvp/{party.InvitationToken}";
@@ -223,7 +227,7 @@ public sealed class FourTableGuestModelTests
             $"UPDATE inviteme.invitation_slots SET \"ReceptionId\"={Guid.NewGuid()} WHERE \"Id\"={occupied.Id}"));
         Assert.Equal("23503", invalidScope.SqlState);
         var duplicatePerson = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE inviteme.invitation_slots SET \"GuestId\"={nhi.Id} WHERE \"Id\"={occupied.Id}"));
+            $"UPDATE inviteme.invitation_slots SET \"PersonGuestId\"={nhi.Id} WHERE \"Id\"={occupied.Id}"));
         Assert.Equal("23505", duplicatePerson.SqlState);
     });
 

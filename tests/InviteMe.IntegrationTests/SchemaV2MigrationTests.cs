@@ -25,11 +25,14 @@ public sealed class SchemaV2MigrationTests
         Assert.Equal(1L, await Scalar<long>(db, "SELECT count(*) FROM inviteme.wedding_settings WHERE wedding_id='00000000-0000-0000-0000-000000000002'"));
         Assert.Equal(0L, await Scalar<long>(db, """
             SELECT count(*) FROM information_schema.tables WHERE table_schema='inviteme' AND table_name IN
-            ('guests','guest_groups','guest_participants','invitations','invitation_deliveries','rsvps','rsvp_history',
+            ('guest_groups','guest_participants','invitations','invitation_deliveries','rsvps','rsvp_history',
              'waitlist_entries','tables','seats','seating_assignments','seating_change_logs','table_status_history',
-             'check_ins','walk_ins','gifts','gift_messages','ai_generations','love_stories','template_sections',
+             'check_ins','walk_ins','gift_messages','ai_generations','love_stories','template_sections',
              'venues','wedding_media','wedding_slug_history')
             """));
+        // The four-table guest model and gift rename deliberately reuse these names for new schemas.
+        Assert.Equal(1L, await Scalar<long>(db, "SELECT count(*) FROM information_schema.columns WHERE table_schema='inviteme' AND table_name='guests' AND column_name='PartyId'"));
+        Assert.Equal(1L, await Scalar<long>(db, "SELECT count(*) FROM information_schema.tables WHERE table_schema='inviteme' AND table_name='gifts'"));
         // The later shared-event feature recreates wedding_events with event_key, independently of the retired V1 table.
         Assert.Equal(1L, await Scalar<long>(db, "SELECT count(*) FROM information_schema.columns WHERE table_schema='inviteme' AND table_name='wedding_events' AND column_name='event_key'"));
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());
@@ -174,25 +177,31 @@ public sealed class SchemaV2MigrationTests
         ) signatures
         """;
 
+    // One PostgreSQL 17 server for the whole test run; every test still gets its own empty database below.
+    // A container per test overloaded Docker when xUnit ran classes in parallel (connection timeouts during MigrateAsync).
+    // Testcontainers' resource reaper removes the container when the test process ends.
+    private static readonly Lazy<Task<string>> SharedServer = new(async () =>
+    {
+        var container = new PostgreSqlBuilder("postgres:17").WithCommand("-c", "max_connections=500").Build();
+        await container.StartAsync();
+        return container.GetConnectionString();
+    });
+
     internal static async Task InDatabase(Func<InviteMeDbContext, Task> test)
     {
-        PostgreSqlContainer? container = null;
         var source = Environment.GetEnvironmentVariable("INVITEME_TEST_CONNECTION_STRING");
-        if (string.IsNullOrWhiteSpace(source))
-        {
-            container = new PostgreSqlBuilder("postgres:17").Build();
-            await container.StartAsync();
-            source = container.GetConnectionString();
-        }
+        if (string.IsNullOrWhiteSpace(source)) source = await SharedServer.Value;
         var name = "inviteme_v2_test_" + Guid.NewGuid().ToString("N");
         var adminSettings = new NpgsqlConnectionStringBuilder(source) { Database = "postgres", Pooling = false };
+        // Pooled: without a pool every query opened a new TCP connection and a full run used up the client ports
+        // ("Only one usage of each socket address"). The pool is cleared before the database is dropped.
+        var settings = new NpgsqlConnectionStringBuilder(source) { Database = name, Pooling = true };
         await using var admin = new NpgsqlConnection(adminSettings.ConnectionString);
         try
         {
             await admin.OpenAsync();
             await using (var create = new NpgsqlCommand($"CREATE DATABASE {name}", admin))
                 await create.ExecuteNonQueryAsync();
-            var settings = new NpgsqlConnectionStringBuilder(source) { Database = name, Pooling = false };
             await using var db = new InviteMeDbContext(new DbContextOptionsBuilder<InviteMeDbContext>()
                 .UseNpgsql(settings.ConnectionString, o => o.MigrationsHistoryTable("__EFMigrationsHistory", "inviteme"))
                 .Options);
@@ -200,12 +209,12 @@ public sealed class SchemaV2MigrationTests
         }
         finally
         {
+            await using (var pooled = new NpgsqlConnection(settings.ConnectionString)) NpgsqlConnection.ClearPool(pooled);
             if (admin.State == System.Data.ConnectionState.Open)
             {
                 await using var drop = new NpgsqlCommand($"DROP DATABASE IF EXISTS {name} WITH (FORCE)", admin);
                 await drop.ExecuteNonQueryAsync();
             }
-            if (container is not null) await container.DisposeAsync();
         }
     }
 

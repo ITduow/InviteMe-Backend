@@ -30,6 +30,8 @@ public sealed class PublicRsvpRosterTests
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == created.Id);
         await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}/receptions",
             new SetWeddingGuestReceptions([new(groom.Id, 3), new(bride.Id, 3)])));
+        await ReceptionRsvpFixture.Open(owner, wedding.Id, groom.Id);
+        await ReceptionRsvpFixture.Open(owner, wedding.Id, bride.Id);
         var party = await db.Set<Party>().AsNoTracking().SingleAsync(x => x.Id == invitation.PartyId);
         using var guest = factory.CreateHttpsClient();
         var path = $"/api/rsvp/{party.InvitationToken}";

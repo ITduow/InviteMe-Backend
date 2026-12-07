@@ -19,9 +19,9 @@ public sealed partial class ReceptionDeletionStore
         await Owned<ReceptionArrivalRecord>(w, r).ExecuteDeleteAsync(ct);
         var guests = await Owned<ReceptionInvitation>(w, r).Include(g => g.Party).AsNoTracking().ToListAsync(ct);
         var ids = guests.Select(g => g.Id).ToArray(); var names = guests.ToDictionary(g => g.Id, g => g.Party!.RecipientName);
-        var participants = await db.Set<InvitationSlot>().AsNoTracking().Where(p => ids.Contains(p.InvitationId)).ToListAsync(ct);
+        var participants = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking().Where(p => ids.Contains(p.InvitationId)).ToListAsync(ct);
         var participantIds = participants.Select(p => p.Id).ToArray();
-        var placeIds = await db.Set<InvitationSlot>().Where(p => ids.Contains(p.InvitationId)).Select(p => p.Id).ToListAsync(ct);
+        var placeIds = await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(p => ids.Contains(p.InvitationId)).Select(p => p.Id).ToListAsync(ct);
         var tableIds = await Owned<SeatingTable>(w, r).Select(t => t.Id).ToListAsync(ct);
         var rsvpIds = await Owned<RsvpResponse>(w, r).Select(x => x.Id).ToListAsync(ct);
         var assignments = await db.Set<SeatAssignment>().AsNoTracking().Where(a => placeIds.Contains(a.PlaceId) || tableIds.Contains(a.TableId)).ToListAsync(ct);
@@ -78,7 +78,7 @@ public sealed partial class ReceptionDeletionStore
         await Owned<RsvpResponse>(w, r).ExecuteDeleteAsync(ct);
         await Owned<WeddingRsvpSettings>(w, r).ExecuteDeleteAsync(ct);
         await db.Set<SlotDietaryNote>().Where(n => participantIds.Contains(n.ParticipantId)).ExecuteDeleteAsync(ct);
-        await db.Set<InvitationSlot>().Where(p => ids.Contains(p.InvitationId)).ExecuteDeleteAsync(ct);
+        await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(p => ids.Contains(p.InvitationId)).ExecuteDeleteAsync(ct);
         await Owned<InvitationSendJob>(w, r).ExecuteDeleteAsync(ct);
         await Owned<InvitationSendBatch>(w, r).ExecuteDeleteAsync(ct);
         await Owned<InvitationDraft>(w, r).ExecuteDeleteAsync(ct);

@@ -35,6 +35,8 @@ public sealed class CoHostInvitationValidationTests
     [InlineData("GIFT_RECORD")]
     public void ReceptionPermissionsAreNeverLimitedToAGuestGroup(string permission)
     {
+        Assert.False(validator.Validate(new CreateCoHostInvitationInput("cohost@example.com", [new(permission, [GuestGroupKind.RELATIVES])])).IsValid);
+        Assert.True(validator.Validate(new CreateCoHostInvitationInput("cohost@example.com", [new(permission, [], WeddingWide: true)])).IsValid);
         Assert.False(updateValidator.Validate(new UpdateCoHostScopesInput([new(permission, [GuestGroupKind.RELATIVES])])).IsValid);
         Assert.True(updateValidator.Validate(new UpdateCoHostScopesInput([new(permission, [], WeddingWide: true)])).IsValid);
     }
@@ -49,7 +51,6 @@ public sealed class CoHostInvitationValidationTests
 
         Assert.False(validator.Validate(input).IsValid);
     }
-
     [Fact]
     public void CheckInPermissionMustBeWeddingWideOnInvitationAndScopeUpdate()
     {

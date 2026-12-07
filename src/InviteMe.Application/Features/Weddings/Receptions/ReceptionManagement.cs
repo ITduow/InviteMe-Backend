@@ -68,11 +68,15 @@ public sealed class ReceptionManagementHandler(IReceptionManagementStore store, 
     public async Task<IReadOnlyList<ReceptionDto>> ListAsync(Guid weddingId, CancellationToken ct)
     {
         await permissions.RequireAsync(weddingId, WeddingPermission.WEDDING_VIEW, ct);
-        return await store.ListAsync(weddingId, ct);
+        var grant = await access.FindAsync(weddingId, current.UserId!.Value, ct);
+        var receptions = await store.ListAsync(weddingId, ct);
+        return grant?.ReceptionIds is null ? receptions : receptions.Where(r => grant.AllowsReception(r.Id)).ToArray();
     }
     public async Task<ReceptionDto> GetAsync(Guid weddingId, Guid receptionId, CancellationToken ct)
     {
         await permissions.RequireAsync(weddingId, WeddingPermission.WEDDING_VIEW, ct);
+        var grant = await access.FindAsync(weddingId, current.UserId!.Value, ct);
+        if (grant is null || !grant.AllowsReception(receptionId)) throw Missing();
         return await store.GetAsync(weddingId, receptionId, ct) ?? throw Missing();
     }
     public async Task<ReceptionDto> CreateAsync(Guid weddingId, CreateReception input, CancellationToken ct)

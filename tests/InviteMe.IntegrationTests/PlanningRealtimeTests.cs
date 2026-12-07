@@ -6,8 +6,6 @@ using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using InviteMe.Infrastructure.Persistence.Adapters;
-using InviteMe.Infrastructure.Persistence;
-using Microsoft.EntityFrameworkCore;
 
 namespace InviteMe.IntegrationTests;
 

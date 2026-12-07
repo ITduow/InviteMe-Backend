@@ -32,27 +32,28 @@ public sealed class ReceptionExpansionTests
         var before = await Scalar<string>(db, $"SELECT (to_jsonb(g)-'reception_id')::text FROM inviteme.planning_guests g WHERE \"Id\"='{guest}'");
         var settings = await Scalar<string>(db, $"SELECT to_jsonb(s)::text FROM inviteme.wedding_settings s WHERE wedding_id='{wedding}'");
         var keys = await Keys(db);
-        await db.Database.MigrateAsync();
-        // Later additive migrations may append nullable guest columns; the legacy data itself must be unchanged.
-        Assert.Equal(before, await Scalar<string>(db, $"SELECT (to_jsonb(g)-'reception_id'-'thank_you_identity_id')::text FROM inviteme.reception_invitations g WHERE \"Id\"='{guest}'"));
-        Assert.True(await Scalar<bool>(db, $"SELECT thank_you_identity_id IS NULL FROM inviteme.reception_invitations WHERE \"Id\"='{guest}'"));
+        // Verify the expansion contract at its own migration boundary first.
+        await db.GetService<IMigrator>().MigrateAsync("20261129162407_ExpandReceptionFoundation");
+        Assert.Equal(before, await Scalar<string>(db, $"SELECT (to_jsonb(g)-'reception_id')::text FROM inviteme.planning_guests g WHERE \"Id\"='{guest}'"));
         Assert.Equal(settings, await Scalar<string>(db, $"SELECT to_jsonb(s)::text FROM inviteme.wedding_settings s WHERE wedding_id='{wedding}'"));
         var afterKeys = await Keys(db);
-        foreach (var (name, definition) in keys)
-            if (name.EndsWith(":PK_planning_seating_plans", StringComparison.Ordinal)) Assert.Equal("PRIMARY KEY (\"Id\")", afterKeys[name]);
-            else Assert.Equal(definition, afterKeys[name]);
-        Assert.Equal(0L, await db.Set<WeddingReception>().LongCountAsync()); // No implicit backfill.
-        Assert.Null(db.Entry(await db.Set<ReceptionInvitation>().SingleAsync()).Property<Guid?>("ReceptionId").CurrentValue);
-        // Simulate an old writer omitting reception_id after expansion.
+        foreach (var (name, definition) in keys) Assert.Equal(definition, afterKeys[name]);
+        Assert.Equal(0L, await Scalar<long>(db, "SELECT count(*) FROM inviteme.wedding_receptions"));
+        Assert.True(await Scalar<bool>(db, $"SELECT reception_id IS NULL FROM inviteme.planning_guests WHERE \"Id\"='{guest}'"));
+        // A writer at the expansion version can still omit reception_id.
         var next = Guid.NewGuid();
-        var nextParty = Guid.NewGuid();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
-            INSERT INTO inviteme.parties("Id","WeddingId","RecipientName","Side","Group","Version")
-            VALUES ({nextParty},{wedding},'Old writer','GROOM','OTHER',1);
-            INSERT INTO inviteme.reception_invitations("Id","WeddingId","WeddingGuestId","Side","Group","Version")
-            VALUES ({next},{wedding},{nextParty},'GROOM','OTHER',1);
+            INSERT INTO inviteme.planning_guests("Id","WeddingId","RecipientName","ExpectedPeople","Side","Group","Version")
+            VALUES ({next},{wedding},'Old writer',2,'GROOM','OTHER',1);
             """);
-        Assert.Equal(5, await db.Set<ReceptionInvitation>().SumAsync(x => x.ExpectedPeople));
+        Assert.Equal(5L, await Scalar<long>(db, $"SELECT sum(\"ExpectedPeople\") FROM inviteme.planning_guests WHERE \"WeddingId\"='{wedding}'"));
+        Assert.Equal(7, await Scalar<int>(db, $"SELECT \"Version\" FROM inviteme.planning_seating_plans WHERE \"WeddingId\"='{wedding}'"));
+        // Both historical writers must also survive the complete upgrade to the final schema.
+        await db.Database.MigrateAsync();
+        Assert.Equal(5, await db.Set<InvitationSlot>().CountAsync(x => x.WeddingId == wedding));
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding));
+        Assert.Equal("Legacy guest", (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest)).Party!.RecipientName);
+        Assert.Equal(token, (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest)).InvitationToken);
         Assert.Equal(7, await Scalar<int>(db, $"SELECT \"Version\" FROM inviteme.seating_plans WHERE \"WeddingId\"='{wedding}'"));
     });
 

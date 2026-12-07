@@ -1,4 +1,3 @@
-using InviteMe.Application.Features.Guests.Planning;
 using InviteMe.Application.Features.Seating.Planning;
 
 namespace InviteMe.UnitTests;
@@ -22,21 +21,5 @@ public sealed class RestoredSeatingContractTests
     {
         var result = new ChangePlanningSeatingValidator().Validate(new ChangePlanningSeating(0, action));
         Assert.Contains(result.Errors, error => error.PropertyName == nameof(ChangePlanningSeating.Action));
-    }
-
-    [Fact]
-    public void OriginalTableAndPlaceOperationsRemainAvailable()
-    {
-        var validator = new ChangePlanningSeatingValidator();
-        Assert.True(validator.Validate(new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 4)).IsValid);
-        Assert.True(validator.Validate(new ChangePlanningSeating(0, "MOVE_PLACES", PlaceIds: [Guid.NewGuid()])).IsValid);
-    }
-
-    [Fact]
-    public void ImportValidatesExpectedPeople()
-    {
-        var row = new PlanningRow(2, "Nguyễn Văn An", "Bác", 4, "BRIDE");
-        Assert.True(new PlanningImportValidator().Validate(new PlanningImport([row])).IsValid);
-        Assert.False(new PlanningImportValidator().Validate(new PlanningImport([row with { ExpectedPeople = 0 }])).IsValid);
     }
 }

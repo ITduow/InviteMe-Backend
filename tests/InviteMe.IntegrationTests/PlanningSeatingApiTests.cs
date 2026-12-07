@@ -1,10 +1,7 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using InviteMe.Application.Features.Guests.Planning;
 using InviteMe.Application.Features.Seating.Planning;
-using InviteMe.Application.Features.Weddings.CoHosts;
-using InviteMe.Application.Ports.Authentication;
 using InviteMe.Application.Features.Identity.Accounts;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -18,16 +15,9 @@ public sealed class PlanningSeatingApiTests
     {
         await db.Database.MigrateAsync();
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
-        async Task<HttpClient> Account(string name)
-        {
-            var client = factory.CreateHttpsClient();
-            const string password = "Test-only-Pass123!";
-            Assert.Equal(HttpStatusCode.Created, (await client.PostAsJsonAsync("/api/auth/register", new RegisterAccount(name + "@example.test", password, name))).StatusCode);
-            var login = await client.PostAsJsonAsync("/api/auth/login", new LoginAccount(name + "@example.test", password));
-            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await login.Content.ReadFromJsonAsync<TokenDto>())!.AccessToken);
-            return client;
-        }
-        using var a = await Account("seat-owner"); using var b = await Account("seat-editor"); using var viewer = await Account("seat-viewer");
+        using var a = await CoHostPermissionTests.SignIn(factory, "seat-owner");
+        using var b = await CoHostPermissionTests.SignIn(factory, "seat-editor");
+        using var viewer = await CoHostPermissionTests.SignIn(factory, "seat-viewer");
         var wedding = await CoHostPermissionTests.CreateWedding(db, a, "seating-test");
         await CoHostPermissionTests.AddCoHostAsync(a, b, wedding.Id, "SEATING_VIEW", "SEATING_EDIT");
         await CoHostPermissionTests.AddCoHostAsync(a, viewer, wedding.Id, "SEATING_VIEW");
@@ -102,5 +92,89 @@ public sealed class PlanningSeatingApiTests
         Assert.Equal(HttpStatusCode.Conflict, (await a.PatchAsJsonAsync(url,
             new ChangePlanningSeating(deleteVersion, "DELETE_TABLE", table1))).StatusCode);
         Assert.Single(plan.Tables);
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task CreationFillsSlotsWithoutMovingExistingTables() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    {
+        using var owner = await CoHostPermissionTests.SignIn(factory, "slot-owner");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "slot-creation");
+        var url = $"/api/weddings/{wedding.Id}/guest-planning/seating-plan";
+        var response = await owner.PatchAsJsonAsync(url, new ChangePlanningSeating(0, "CREATE_TABLE", Name: "First", Capacity: 10, Side: "GROOM", Row: 1, Column: 2));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var first = (await response.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
+        var original = Assert.Single(first.Tables);
+        Assert.Equal(("GROOM", 1, 2), (original.Side, original.Row, original.Column));
+
+        response = await owner.PatchAsJsonAsync(url, new ChangePlanningSeating(first.Version, "CREATE_TABLES", Capacity: 10, TableCount: 2, Side: "GROOM"));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var plan = (await response.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
+        Assert.Equal(3, plan.Tables.Count);
+        Assert.Equal(original, plan.Tables.Single(t => t.Id == original.Id));
+        Assert.Contains(plan.Tables, t => t.Side == "GROOM" && t.Row == 1 && t.Column == 1);
+        Assert.Contains(plan.Tables, t => t.Side == "GROOM" && t.Row == 2 && t.Column == 1);
+
+        response = await owner.PatchAsJsonAsync(url, new ChangePlanningSeating(plan.Version, "CREATE_TABLE", Name: "Collision", Capacity: 10, Side: "GROOM", Row: 1, Column: 2));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        response = await owner.PatchAsJsonAsync(url, new ChangePlanningSeating(plan.Version, "CREATE_TABLE", Name: "Outside", Capacity: 10, Side: "GROOM", Row: 1, Column: 3));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
+        var unchanged = (await owner.GetFromJsonAsync<PlanningSeatingDto>(url))!;
+        Assert.Equal(plan.Version, unchanged.Version);
+        Assert.Equal(3, unchanged.Tables.Count);
+        Assert.Empty(unchanged.Assignments);
+
+        response = await owner.PatchAsJsonAsync(url, new ChangePlanningSeating(plan.Version, "CREATE_TABLE", Name: "Bride", Capacity: 10, Side: "BRIDE", Row: 1, Column: 2));
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task PartyFollowsAnchorSkipsOccupiedSeatsAndWrapsWithoutPartialWrites() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    {
+        using var owner = await CoHostPermissionTests.SignIn(factory, "party-anchor-owner");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "party-anchor");
+        var root = $"/api/weddings/{wedding.Id}/guest-planning";
+        using var import = new HttpRequestMessage(HttpMethod.Post, root + "/imports")
+        {
+            Content = JsonContent.Create(new PlanningImport([new(2, "Party", ExpectedPeople: 2), new(3, "Other", ExpectedPeople: 1)]))
+        };
+        import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
+        var url = root + "/seating-plan";
+        var plan = (await owner.GetFromJsonAsync<PlanningSeatingDto>(url))!;
+        async Task Change(ChangePlanningSeating change)
+        {
+            var response = await owner.PatchAsJsonAsync(url, change);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            plan = (await response.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
+        }
+        await Change(new(plan.Version, "CREATE_TABLE", Name: "Table", Capacity: 10));
+        var table = Assert.Single(plan.Tables).Id;
+        var guest = plan.Guests.Single(g => g.RecipientName == "Party").Id;
+        var party = plan.Places.Where(p => p.GuestId == guest).OrderBy(p => p.Position).Select(p => p.Id).ToArray();
+        var other = plan.Places.Single(p => p.GuestId != guest).Id;
+        await Change(new(plan.Version, "MOVE_PLACES", table, PlaceIds: [other], SeatNumber: 5));
+        foreach (var (anchor, expected) in new[] { (4, new[] { 4, 6 }), (7, new[] { 7, 8 }), (10, new[] { 10, 1 }) })
+        {
+            await Change(new(plan.Version, "MOVE_PLACES", table, PlaceIds: party, SeatNumber: anchor));
+            Assert.Equal(expected, party.Select(id => plan.Assignments.Single(a => a.PlaceId == id).SeatNumber).ToArray());
+            Assert.Equal(5, plan.Assignments.Single(a => a.PlaceId == other).SeatNumber);
+            var reopened = (await owner.GetFromJsonAsync<PlanningSeatingDto>(url))!;
+            Assert.Equal(expected, party.Select(id => reopened.Assignments.Single(a => a.PlaceId == id).SeatNumber).ToArray());
+        }
+        var before = plan;
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PatchAsJsonAsync(url,
+            new ChangePlanningSeating(plan.Version, "MOVE_PLACES", table, PlaceIds: party, SeatNumber: 5))).StatusCode);
+        plan = (await owner.GetFromJsonAsync<PlanningSeatingDto>(url))!;
+        Assert.Equal(before.Version, plan.Version);
+        Assert.Equal(before.Assignments.OrderBy(a => a.PlaceId), plan.Assignments.OrderBy(a => a.PlaceId));
+        await Change(new(plan.Version, "CREATE_TABLE", Name: "Small", Capacity: 2));
+        var small = plan.Tables.Single(t => t.Name == "Small").Id;
+        await Change(new(plan.Version, "MOVE_PLACES", small, PlaceIds: [other]));
+        before = plan;
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PatchAsJsonAsync(url,
+            new ChangePlanningSeating(plan.Version, "MOVE_PLACES", small, PlaceIds: party, SeatNumber: 2))).StatusCode);
+        plan = (await owner.GetFromJsonAsync<PlanningSeatingDto>(url))!;
+        Assert.Equal(before.Version, plan.Version);
+        Assert.Equal(before.Assignments.OrderBy(a => a.PlaceId), plan.Assignments.OrderBy(a => a.PlaceId));
     });
 }

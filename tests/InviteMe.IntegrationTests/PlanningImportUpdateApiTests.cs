@@ -12,6 +12,31 @@ using Microsoft.EntityFrameworkCore;
 namespace InviteMe.IntegrationTests;
 public sealed class PlanningImportUpdateApiTests
 {
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task ShrinkingInvitationUsesInvitationIdAndPreservesAnUnnamedSeatedSlot() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    {
+        using var owner = await CoHostPermissionTests.SignIn(factory, "merge-import-slot-owner");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "merge-import-slot");
+        var store = Store(db);
+        var invitation = await Seed(db, store, wedding.Id, wedding.OwnerUserId);
+        var slots = await db.Set<InvitationSlot>().Where(s => s.InvitationId == invitation.Id).OrderBy(s => s.Position).ToListAsync();
+        var protectedSlot = slots.Last();
+        Assert.Null(protectedSlot.GuestId);
+        var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Protected unnamed seat", Capacity = 4 };
+        db.Add(table);
+        db.Add(new SeatAssignment { PlaceId = protectedSlot.Id, TableId = table.Id, SeatNumber = 1 });
+        db.Add(InvitationRsvpLock.Create(wedding.Id, invitation.Id, wedding.OwnerUserId, DateTimeOffset.UtcNow));
+        await db.SaveChangesAsync();
+        var row = Row(size: 3) with { Phone = invitation.Phone, Note = invitation.Note };
+        var input = await Checked(store, wedding.Id, [row], Update(invitation, 2, "expectedPeople"));
+        var outcome = await store.ImportAsync(wedding.Id, Guid.NewGuid(), input, wedding.OwnerUserId, default);
+        Assert.Empty(outcome.Errors);
+        Assert.Equal(1, outcome.Result!.UpdatedGuestCount);
+        db.ChangeTracker.Clear();
+        Assert.Equal(3, await db.Set<InvitationSlot>().CountAsync(s => s.InvitationId == invitation.Id));
+        Assert.True(await db.Set<InvitationSlot>().AnyAsync(s => s.Id == protectedSlot.Id));
+        Assert.True(await db.Set<SeatAssignment>().AnyAsync(s => s.PlaceId == protectedSlot.Id));
+    });
     private static GuestPlanningStore Store(InviteMeDbContext db, int max = 50) => new(db, new Quota(db, max), new EphemeralDataProtectionProvider());
     private static async Task<ReceptionInvitation> Seed(InviteMeDbContext db, GuestPlanningStore store, Guid wedding, Guid actor)
     {

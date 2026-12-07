@@ -10,6 +10,7 @@ public sealed class WeddingMediaOptions
 {
     public const string SectionName = "WeddingMedia";
     public string Provider { get; set; } = "S3";
+    public bool UseLocalFallbackOnS3Error { get; set; }
     public string LocalDirectory { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "InviteMe", "WeddingMedia");
     public string PublicBaseUrl { get; set; } = "";

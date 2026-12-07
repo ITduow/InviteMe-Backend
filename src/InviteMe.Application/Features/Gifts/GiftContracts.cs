@@ -77,6 +77,8 @@ public sealed record RecordGift(string Method, long? Amount = null, Guid? GuestI
 /// <summary>A transfer photo uploaded at the reception desk, to put in RecordGift.ProofId.</summary>
 public sealed record GiftProofDto(Guid Id);
 
+public sealed record GiftDeskGuestSearchDto(Guid GuestId, string RecipientName, string? Honorific, string Side);
+
 public sealed record GiftProofFile(byte[] Content, string ContentType);
 
 /// <summary>Where a stored transfer photo is (the image itself is in object storage).</summary>

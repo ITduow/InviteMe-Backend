@@ -2,6 +2,7 @@ namespace InviteMe.Domain.Weddings;
 
 public sealed class CoHostInvitation
 {
+    public string? ReceptionGrantsJson { get; set; }
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }
     public string Email { get; set; } = "";

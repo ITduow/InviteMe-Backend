@@ -66,6 +66,17 @@ internal static class GiftEndpoints
             .WithName("WithdrawMyGiftItem").Produces<GuestGiftDto>().ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
 
+        var desk = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}/gifts")
+            .RequireAuthorization().AddEndpointFilter<ReceptionScopeFilter>().WithTags("Reception Gifts");
+        desk.MapGet("/reception", (Guid weddingId, GiftHostHandler h, CancellationToken ct) => h.ReceptionAsync(weddingId, ct));
+        desk.MapPost("", async (Guid weddingId, RecordGift input,
+            [Microsoft.AspNetCore.Mvc.FromHeader(Name = "Idempotency-Key")] string? key, GiftHostHandler h, CancellationToken ct) =>
+            Results.Json(await h.RecordAsync(weddingId, input with { FromDesk = true }, key, ct), statusCode: 201));
+        desk.MapPost("/{giftId:guid}/receive", (Guid weddingId, Guid giftId, GiftHostHandler h, CancellationToken ct) =>
+            h.ReceiveAsync(weddingId, giftId, ct));
+        desk.MapGet("/guests/search", (Guid weddingId, string? q, GiftHostHandler h, CancellationToken ct) =>
+            h.SearchDeskGuestsAsync(weddingId, q, ct));
+
         // Wedding owner (GIFT_VIEW / GIFT_EDIT, wedding-wide).
         var host = endpoints.MapGroup("/api/weddings/{weddingId:guid}/gifts").RequireAuthorization().WithTags("Gifts (Host)");
         host.MapGet("/banks", (GiftHostHandler h, CancellationToken ct) => h.BanksAsync(ct)).WithName("ListGiftBanks").Produces<IReadOnlyList<GiftBanks.Bank>>();

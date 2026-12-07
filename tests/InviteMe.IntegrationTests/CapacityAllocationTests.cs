@@ -21,6 +21,7 @@ public sealed class CapacityAllocationTests
         var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM", maxCapacity = 2 }), HttpStatusCode.Created);
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
         var guest = await Create(owner, root, "Anh An", 2);
+        reception = await ReceptionRsvpFixture.Open(owner, wedding.Id, reception.Id);
         using var anon = factory.CreateHttpsClient();
         var token = guest.InvitationPath!.Split('/').Last();
         var saved = await Read<RsvpDto>(await anon.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 5)), HttpStatusCode.Accepted);
@@ -62,6 +63,7 @@ public sealed class CapacityAllocationTests
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
         var guest = await Create(owner, root, "Anh An", 2);
         foreach (var n in new[] { 10, 10, 10, 10, 8 }) await Create(owner, root, "Filler " + Guid.NewGuid().ToString("N"), n);
+        reception = await ReceptionRsvpFixture.Open(owner, wedding.Id, reception.Id);
         using var anon = factory.CreateHttpsClient();
         var token = guest.InvitationPath!.Split('/').Last();
         var saved = await Read<RsvpDto>(await anon.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 2)), HttpStatusCode.Created);

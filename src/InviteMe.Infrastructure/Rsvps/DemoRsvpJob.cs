@@ -19,32 +19,17 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace InviteMe.Infrastructure.Rsvps;
-
-public sealed class DemoRsvpOptions
-{
-    public bool Enabled { get; set; }
-    public Guid[] AllowedWeddingIds { get; set; } = [];
-}
-
-public sealed record StartDemoRsvp(double DelaySeconds = 0.02, bool RecordGifts = true,
-    Dictionary<GuestGroupKind, long>? GiftAmounts = null, long DefaultGiftAmount = 500_000,
-    double GiftRate = 0.6);
-
-public sealed record DemoRsvpProgress(Guid WeddingId, Guid ReceptionId, string Status, int Total,
-    int DeclinedTarget, int Processed, int Failed, string? ErrorCode = null, long? ElapsedMilliseconds = null,
-    int MaybeTarget = 0, int RsvpSucceeded = 0, int GiftTarget = 0, int GiftSucceeded = 0, int PartialFailures = 0);
 
 internal sealed record DemoGuest(Guid Id, string Token, string Decision, int PartySize, string? DietaryNote,
     bool SendGift, long Amount, bool AlreadyResponded, bool AlreadyGifted);
 internal sealed record DemoRun(Guid WeddingId, Guid ReceptionId, Guid Actor, StartDemoRsvp Input, DemoGuest[] Guests);
 
-/// <summary>Explicitly enabled demo runner. Queue/progress are process-local; persisted RSVP markers and gift keys allow safe reruns.</summary>
-public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOptions> options,
-    ILogger<DemoRsvpJob> logger) : BackgroundService
+/// <summary>Owner-operated demo runner. Queue/progress are process-local; persisted RSVP markers and gift keys allow safe reruns.</summary>
+public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
+    ILogger<DemoRsvpJob> logger) : BackgroundService, IDemoRsvpRunner
 {
     public const string Marker = "[DEMO_RSVP_V1]";
     private readonly Channel<DemoRun> queue = Channel.CreateBounded<DemoRun>(new BoundedChannelOptions(20)
@@ -79,19 +64,36 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
 
     public static string GiftKey(Guid receptionId, Guid guestId) => $"demo-rsvp-v1:{receptionId:N}:{guestId:N}";
 
-    public void RequireEnabled(Guid weddingId)
-    {
-        if (!options.Value.Enabled || !options.Value.AllowedWeddingIds.Contains(weddingId))
-            throw Problem("DEMO_NOT_ENABLED", "This wedding is not enabled for demo jobs.", ProblemKind.Forbidden);
-    }
-
     public DemoRsvpProgress Get(Guid weddingId, Guid receptionId) => progress.GetValueOrDefault((weddingId, receptionId))
         ?? new(weddingId, receptionId, "NOT_STARTED", 0, 0, 0, 0);
+
+    public async Task<DemoRsvpProgress> StartAsOwnerAsync(Guid weddingId, Guid receptionId, Guid? userId, StartDemoRsvp input, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ReceptionExecutionContext>().Bind(weddingId, receptionId);
+        var db = scope.ServiceProvider.GetRequiredService<InviteMeDbContext>();
+        await RequireOwnerAsync(db, userId, weddingId, ct);
+        var rsvps = scope.ServiceProvider.GetRequiredService<RsvpHandler>();
+        return await StartAsync(weddingId, receptionId, userId!.Value, input, db, rsvps, ct);
+    }
+
+    public async Task<DemoRsvpProgress> GetAsOwnerAsync(Guid weddingId, Guid receptionId, Guid? userId, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<InviteMeDbContext>();
+        await RequireOwnerAsync(db, userId, weddingId, ct);
+        return Get(weddingId, receptionId);
+    }
+
+    private static async Task RequireOwnerAsync(InviteMeDbContext db, Guid? userId, Guid weddingId, CancellationToken ct)
+    {
+        if (userId is null || !await db.Weddings.AnyAsync(x => x.Id == weddingId && x.OwnerUserId == userId && x.Status != "DELETING", ct))
+            throw new ApplicationProblemException(ProblemKind.Forbidden, "DEMO_OWNER_REQUIRED", "Only the wedding owner can run or inspect this demo.");
+    }
 
     public async Task<DemoRsvpProgress> StartAsync(Guid weddingId, Guid receptionId, Guid actor, StartDemoRsvp input,
         InviteMeDbContext db, RsvpHandler rsvps, CancellationToken ct)
     {
-        RequireEnabled(weddingId);
         if (!double.IsFinite(input.DelaySeconds) || input.DelaySeconds is < 0 or > 60
             || !double.IsFinite(input.GiftRate) || input.GiftRate is < 0 or > 1
             || input.DefaultGiftAmount is < Gift.MinAmount or > Gift.MaxAmount
@@ -113,7 +115,7 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
             // Validate the selected list in batches, so clicking Run does not issue hundreds of guest GETs.
             var ids = guests.Select(x => x.Id).ToArray();
             var settings = await rsvps.SettingsAsync(weddingId, ct);
-            if (settings.RsvpDeadline <= DateTimeOffset.UtcNow || guests.Any(x => x.ExpectedPeople < 1)
+            if (reception.RsvpPhase(DateTimeOffset.UtcNow, settings.RsvpDeadline) != "OPEN" || guests.Any(x => x.ExpectedPeople < 1)
                 || await db.Set<InvitationRsvpLock>().AnyAsync(x => x.WeddingId == weddingId && ids.Contains(x.GuestId), ct)
                 || await db.Set<RsvpChangeRequest>().AnyAsync(x => x.WeddingId == weddingId && ids.Contains(x.GuestId) && x.Status == RsvpChangeRequest.Pending, ct))
                 throw Problem("DEMO_RSVP_NOT_OPEN", "All guests must have allocated places and open RSVP without pending requests.");
@@ -221,7 +223,6 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes, IOptions<DemoRsvpOp
                 var rsvpOk = false;
                 try
                 {
-                    RequireEnabled(run.WeddingId);
                     await using var scope = scopes.CreateAsyncScope();
                     scope.ServiceProvider.GetRequiredService<ReceptionExecutionContext>().Bind(run.WeddingId, run.ReceptionId);
                     var db = scope.ServiceProvider.GetRequiredService<InviteMeDbContext>();

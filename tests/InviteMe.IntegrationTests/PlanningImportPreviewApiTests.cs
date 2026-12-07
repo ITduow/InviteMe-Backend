@@ -154,6 +154,8 @@ public sealed class PlanningImportPreviewApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "import-rollback");
         var old = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, RecipientName = "Archived", ExpectedPeople = 1, ArchivedAt = DateTimeOffset.UtcNow };
         var bad = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, RecipientName = "Old", ExpectedPeople = 1, Phone = "invalid old" };
+        // Archive the group as well: archiving one reception invitation no longer retires shared identity.
+        old.Party!.ArchivedAt = old.ArchivedAt;
         db.AddRange(old, bad); await db.SaveChangesAsync();
         var existingSlots = await db.Set<InvitationSlot>().IgnoreQueryFilters().Select(s => s.Id).OrderBy(id => id).ToArrayAsync();
         var store = new GuestPlanningStore(db, new TestQuota(db, 100), new EphemeralDataProtectionProvider());

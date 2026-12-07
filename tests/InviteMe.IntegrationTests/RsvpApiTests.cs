@@ -169,7 +169,8 @@ public sealed class RsvpApiTests
         Assert.Equal(3, all.Count); Assert.Equal(("ATTENDING", 1, "DECLINED", 0), (all[2].OldStatus, all[2].OldConfirmedPartySize!.Value, all[2].NewStatus, all[2].NewConfirmedPartySize));
         Assert.StartsWith(frozen, await HistoryFingerprint(db)); // earlier rows unchanged
 
-        // Couple route: answer on the guest's behalf by planning guest id, recorded with a USER actor. The companion is reused.
+        Assert.True((await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/locks", new LockRsvps(true, [a.GuestId]))).IsSuccessStatusCode);
+        // Couple route: answer on the guest's behalf by invitation id, recorded with a USER actor. The companion is reused.
         await Read<RsvpDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/{a.GuestId}", new SubmitRsvp(declined.Version, "ATTENDING", 2)));
         var host = (await History(db)).Last();
         Assert.Equal(("USER", ownerId), (host.ActorType, host.ChangedBy!.Value));
@@ -187,7 +188,7 @@ public sealed class RsvpApiTests
         Assert.Equal((3, 3, 4), (first.PartySize, first.Participants.Count, first.Places.Count));
         Assert.Equal(new[] { "USED", "USED", "USED", "UNUSED" }, first.Places.Select(p => p.Status).ToArray());
         Assert.Null(first.Places[3].ParticipantId);
-        Assert.Equal(3, await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).CountAsync(x => x.GuestId == an.GuestId));
+        Assert.Equal(3, await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).CountAsync(x => x.InvitationId == an.GuestId));
         var detail = await owner.GetFromJsonAsync<JsonElement>($"/api/weddings/{w}/guest-planning/guests/{an.GuestId}");
         Assert.Equal(JsonValueKind.Null, detail.GetProperty("places")[3].GetProperty("person").ValueKind); // nothing written on Guest Planning data
 
@@ -260,8 +261,6 @@ public sealed class RsvpApiTests
         db.Add(policy);
         await db.SaveChangesAsync();
         var a = await Party(db, owner, w, "A", people: 2);
-        // The policy above was saved once (Version 1): the API expects that version back.
-        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(policy.Version, 0, AllowWalkIns: true)));
         using var walkIn = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{w}/guest-planning/walk-ins")
         { Content = JsonContent.Create(new InviteMe.Application.Features.Guests.Reception.AddWalkIn(null, "Khách vãng lai", 2)) };
         walkIn.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
@@ -284,6 +283,7 @@ public sealed class RsvpApiTests
         await Created(await c.PostAsJsonAsync(a.Url, new SubmitRsvp(0, "ATTENDING", 2)));
         await Created(await c.PostAsJsonAsync(b.Url, new SubmitRsvp(0, "ATTENDING", 2)));
         var rz = await Created(await c.PostAsJsonAsync(z.Url, new SubmitRsvp(0, "ATTENDING", 1)));
+        Assert.True((await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/locks", new LockRsvps(true, [z.GuestId]))).IsSuccessStatusCode);
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "RECEPTION_CAPACITY_EXCEEDED", await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/{z.GuestId}",
             new SubmitRsvp(rz.Version, "ATTENDING", 2, Source: RsvpSource.Phone)));
         Assert.Equal(5, await Confirmed(db, w));
@@ -379,7 +379,7 @@ public sealed class RsvpApiTests
         await AssertProblem(HttpStatusCode.NotFound, "RSVP_NOT_FOUND", await c.PutAsJsonAsync(a.Url, new SubmitRsvp(0, "DECLINED")));
         await AssertProblem(HttpStatusCode.Conflict, "CONCURRENCY_CONFLICT", await c.PostAsJsonAsync(a.Url, new SubmitRsvp(1, "ATTENDING", 1)));
         Assert.Equal(0, await db.Set<RsvpResponse>().CountAsync()); Assert.Equal(0, await db.Set<RsvpResponseHistory>().CountAsync());
-        Assert.Equal(1, await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).CountAsync(x => x.GuestId == a.GuestId));
+        Assert.Equal(1, await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).CountAsync(x => x.InvitationId == a.GuestId));
 
         // A closed wedding gives the same 404 as an unknown token (same rule as GET /api/guest-invitations/{token}).
         var closed = await Wedding(db, ownerId, "rsvp-closed", 10); var z = await Party(db, owner, closed, "Z");
@@ -436,6 +436,13 @@ public sealed class RsvpApiTests
                 "CREATE TRIGGER trg_test_fail BEFORE INSERT ON inviteme." + table + " FOR EACH ROW EXECUTE FUNCTION inviteme.test_fail();";
             var remove = "DROP TRIGGER trg_test_fail ON inviteme." + table + "; DROP FUNCTION inviteme.test_fail();";
             await db.Database.ExecuteSqlRawAsync(install);
+            if (table == "invitation_slots")
+            {
+                foreach (var id in new[] { a.GuestId, d.GuestId })
+                    if (!await db.Set<InvitationRsvpLock>().AnyAsync(x => x.GuestId == id))
+                        db.Add(InvitationRsvpLock.Create(w, id, ownerId, DateTimeOffset.UtcNow));
+                await db.SaveChangesAsync();
+            }
             var failed = await call();
             await db.Database.ExecuteSqlRawAsync(remove);
             Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
@@ -497,6 +504,7 @@ public sealed class RsvpApiTests
         using var c = factory.CreateHttpsClient();
         await AssertProblem(HttpStatusCode.BadRequest, "VALIDATION_FAILED", await c.PostAsJsonAsync(a.Url, new SubmitRsvp(0, "ATTENDING", 1, Source: RsvpSource.Phone)));
         await Created(await c.PostAsJsonAsync(a.Url, new SubmitRsvp(0, "ATTENDING", 1)));
+        Assert.True((await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/locks", new LockRsvps(true, [b.GuestId]))).IsSuccessStatusCode);
         var host = $"/api/weddings/{w}/rsvps/{b.GuestId}";
         await AssertProblem(HttpStatusCode.BadRequest, "VALIDATION_FAILED", await owner.PutAsJsonAsync(host, new SubmitRsvp(0, "ATTENDING", 1, Source: "FAX")));
         await Read<RsvpDto>(await owner.PutAsJsonAsync(host, new SubmitRsvp(0, "ATTENDING", 1, Source: RsvpSource.Phone)));
@@ -705,9 +713,11 @@ public sealed class RsvpApiTests
         Assert.Equal("Trần Thị Bình", edited.Participants[1].FullName);
         Assert.Equal("Gia đình Anh An", edited.RecipientName);
         Assert.Equal("Trần Thị Bình", (await guest.GetFromJsonAsync<RsvpDto>(party.Url))!.Participants[1].FullName);
+        Assert.True((await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/locks", new LockRsvps(true, [party.GuestId]))).IsSuccessStatusCode);
         edited = await Read<RsvpDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/{party.GuestId}",
             new SubmitRsvp(edited.Version, "ATTENDING", 3, Source: RsvpSource.Phone, People: renamed)));
         Assert.Equal("Trần Bình", edited.Participants[1].FullName);
+        Assert.True((await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/locks", new LockRsvps(false, [party.GuestId]))).IsSuccessStatusCode);
         var foreign = renamed.ToArray(); foreign[0] = foreign[0] with { ParticipantId = Guid.NewGuid() };
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await guest.PutAsJsonAsync(party.Url,
             new SubmitRsvp(edited.Version, "ATTENDING", 3, People: foreign))).StatusCode);
@@ -758,7 +768,7 @@ public sealed class RsvpApiTests
         var foreign = detail.ToArray(); foreign[1] = foreign[1] with { ParticipantId = Guid.NewGuid() };
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await guest.PutAsJsonAsync(party.Url,
             new SubmitRsvp(mixed.Version, "ATTENDING", Attendees: foreign))).StatusCode);
-        Assert.Equal(5, await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).CountAsync(p => p.GuestId == party.GuestId));
+        Assert.Equal(5, await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).CountAsync(p => p.InvitationId == party.GuestId));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -797,7 +807,7 @@ public sealed class RsvpApiTests
         Assert.Equal(1, late.PartySize); // actual accepted attendance unchanged
         Assert.Equal("DECLINED", late.Response!.Attendees![0].Decision); // public receipt shows what they sent
         Assert.DoesNotContain("duyệt", late.Message!, StringComparison.OrdinalIgnoreCase);
-        Assert.Equal(2, await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).CountAsync(p => p.GuestId == party.GuestId));
+        Assert.Equal(2, await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).CountAsync(p => p.InvitationId == party.GuestId));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -831,7 +841,7 @@ public sealed class RsvpApiTests
             await guest.PutAsJsonAsync(party.Url, new SubmitRsvp(approved.Version, "ATTENDING", Attendees: change)));
         var latest = (await guest.GetFromJsonAsync<RsvpDto>(party.Url))!;
         Assert.Equal(2, latest.PartySize);
-        Assert.Equal(3, await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).CountAsync(p => p.GuestId == party.GuestId));
+        Assert.Equal(3, await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).CountAsync(p => p.InvitationId == party.GuestId));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

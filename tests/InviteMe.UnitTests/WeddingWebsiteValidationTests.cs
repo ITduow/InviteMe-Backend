@@ -1,7 +1,6 @@
 using System.Text.Json;
 using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Guests.Planning;
-using InviteMe.Application.Features.Weddings.CoHosts;
 using InviteMe.Application.Features.Weddings.Setup;
 using InviteMe.Application.Features.Weddings.Website;
 using InviteMe.Application.Ports.Authentication;
@@ -234,6 +233,15 @@ public sealed class WeddingWebsiteValidationTests
         public Task<PublicStoryTemplateDto?> GetPublishedForStoryAsync(string key, CancellationToken ct) => throw new NotImplementedException();
     }
 
+    private sealed class Catalog(bool registered) : IWeddingMediaCatalog
+    {
+        public Task<bool> ContainsAsync(Guid id, string key, CancellationToken ct) => Task.FromResult(registered && key == "known.png");
+        public Task<UploadedWeddingMedia> AddAsync(Guid id, StoredWeddingImage image, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<UploadedWeddingMedia>> ListAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
+        public Task<WeddingMediaDeleteResult> DeleteAsync(Guid weddingId, Guid mediaId,
+            Func<string, CancellationToken, Task> deleteStorage, CancellationToken ct) => throw new NotSupportedException();
+    }
+
     private sealed class Access(bool isOwner) : IWeddingAccessReader
     {
         public Task<WeddingAccess?> FindAsync(Guid weddingId, Guid userId, CancellationToken ct) =>
@@ -261,15 +269,6 @@ public sealed class WeddingWebsiteValidationTests
             fileName = "known.png";
             return reference == $"/media/wedding-covers/{id:N}/known.png";
         }
-    }
-
-    private sealed class Catalog(bool registered) : IWeddingMediaCatalog
-    {
-        public Task<bool> ContainsAsync(Guid id, string key, CancellationToken ct) => Task.FromResult(registered && key == "known.png");
-        public Task<UploadedWeddingMedia> AddAsync(Guid id, StoredWeddingImage image, CancellationToken ct) => throw new NotSupportedException();
-        public Task<IReadOnlyList<UploadedWeddingMedia>> ListAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
-        public Task<WeddingMediaDeleteResult> DeleteAsync(Guid weddingId, Guid mediaId,
-            Func<string, CancellationToken, Task> deleteStorage, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class Store : IWeddingWebsiteStore

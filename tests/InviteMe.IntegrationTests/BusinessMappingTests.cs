@@ -32,10 +32,44 @@ public sealed class BusinessMappingTests
         await using (var reader = await command.ExecuteReaderAsync())
             while (await reader.ReadAsync()) indexes[reader.GetString(0) + "." + reader.GetString(1)] = reader.GetString(2);
 
+        // Compare key structure: PostgreSQL preserves/truncates old identifiers on table rename.
+        command.CommandText = """
+            SELECT t.relname || '|' || c.contype::text || '|' ||
+                (SELECT string_agg(a.attname, ',' ORDER BY k.ordinality)
+                 FROM unnest(c.conkey) WITH ORDINALITY k(num, ordinality)
+                 JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=k.num) ||
+                CASE WHEN c.contype='f' THEN '|' || rt.relname || '|' ||
+                    (SELECT string_agg(a.attname, ',' ORDER BY k.ordinality)
+                     FROM unnest(c.confkey) WITH ORDINALITY k(num, ordinality)
+                     JOIN pg_attribute a ON a.attrelid=c.confrelid AND a.attnum=k.num)
+                ELSE '' END
+            FROM pg_constraint c JOIN pg_class t ON t.oid=c.conrelid
+            JOIN pg_namespace n ON n.oid=t.relnamespace
+            LEFT JOIN pg_class rt ON rt.oid=c.confrelid
+            WHERE n.nspname='inviteme' AND c.contype IN ('p','u','f')
+            """;
+        var keyShapes = new HashSet<string>();
+        await using (var reader = await command.ExecuteReaderAsync())
+            while (await reader.ReadAsync()) keyShapes.Add(reader.GetString(0));
+
+        command.CommandText = """
+            SELECT t.relname || '|' || i.indisunique::text || '|' ||
+                string_agg(a.attname, ',' ORDER BY k.ordinality)
+            FROM pg_index i JOIN pg_class t ON t.oid=i.indrelid
+            JOIN pg_namespace n ON n.oid=t.relnamespace
+            CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(num, ordinality)
+            JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=k.num
+            WHERE n.nspname='inviteme' AND k.ordinality<=i.indnkeyatts
+            GROUP BY t.relname,i.indexrelid,i.indisunique
+            """;
+        var indexShapes = new HashSet<string>();
+        await using (var reader = await command.ExecuteReaderAsync())
+            while (await reader.ReadAsync()) indexShapes.Add(reader.GetString(0));
+
         var legacyTables = new[]
         {
             "ai_generations", "check_ins", "gift_messages", "guest_groups", "guest_notes", "guest_participants",
-            "guests", "invitation_deliveries", "invitations", "love_stories", "rsvp_history", "rsvps",
+            "invitation_deliveries", "invitations", "love_stories", "rsvp_history", "rsvps",
             "seating_assignments", "seating_change_logs", "seats", "table_status_history", "tables",
             "template_sections", "waitlist_entries", "walk_ins", "wedding_media", "wedding_slug_history", "venues"
         };
@@ -61,13 +95,21 @@ public sealed class BusinessMappingTests
             }
             if (view is null)
             {
-                foreach (var key in entity.GetKeys()) Assert.Contains(table + "." + key.GetName(), constraints);
-                foreach (var fk in entity.GetForeignKeys()) Assert.Contains(table + "." + fk.GetConstraintName(), constraints);
+                foreach (var key in entity.GetKeys())
+                    Assert.Contains(table + "|" + (key.IsPrimaryKey() ? "p" : "u") + "|" + string.Join(",", key.Properties.Select(p => p.GetColumnName(store))), keyShapes);
+                foreach (var fk in entity.GetForeignKeys())
+                {
+                    var principal = StoreObjectIdentifier.Table(fk.PrincipalEntityType.GetTableName()!, "inviteme");
+                    Assert.Contains(table + "|f|" + string.Join(",", fk.Properties.Select(p => p.GetColumnName(store))) + "|" + principal.Name + "|" +
+                        string.Join(",", fk.PrincipalKey.Properties.Select(p => p.GetColumnName(principal))), keyShapes);
+                }
                 foreach (var index in entity.GetIndexes())
                 {
-                    Assert.True(indexes.TryGetValue(table + "." + index.GetDatabaseName(), out var definition),
-                        table + "." + index.GetDatabaseName());
-                    Assert.Equal(index.IsUnique, definition!.StartsWith("CREATE UNIQUE INDEX", StringComparison.Ordinal));
+                    if (indexes.TryGetValue(table + "." + index.GetDatabaseName(), out var definition))
+                        Assert.Equal(index.IsUnique, definition.StartsWith("CREATE UNIQUE INDEX", StringComparison.Ordinal));
+                    else
+                        Assert.Contains(table + "|" + index.IsUnique.ToString().ToLowerInvariant() + "|" +
+                            string.Join(",", index.Properties.Select(p => p.GetColumnName(store))), indexShapes);
                 }
             }
             var read = typeof(BusinessMappingTests).GetMethod(nameof(ReadOne), BindingFlags.Static | BindingFlags.NonPublic)!

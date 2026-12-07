@@ -124,12 +124,15 @@ public sealed class ReceptionWalkInApiTests
         Assert.Equal(HttpStatusCode.Created,
             (await anonymous.PostAsJsonAsync($"/api/rsvp/{tam.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
         var version = (await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.Id == tam.Id)).Version;
-        Assert.True((await owner.DeleteAsync(path + $"/guests/{tam.Id}?expectedVersion={version}")).IsSuccessStatusCode);
+        // Public responses protect identity: the host cannot archive this invitation through the UI.
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.DeleteAsync(path + $"/guests/{tam.Id}?expectedVersion={version}")).StatusCode);
+        // Historical archived invitations remain readable for regression coverage of capacity reclamation.
+        await db.Set<ReceptionInvitation>().Where(x => x.Id == tam.Id).ExecuteUpdateAsync(x => x.SetProperty(g => g.ArchivedAt, DateTimeOffset.UtcNow));
 
         // The archived invitation takes no extra people, like check-in by guest id, and its attending person no longer
         // uses the capacity (same rule as RSVP): two walk-ins fit in a capacity of 2 without a reason.
         await Problem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(tam.Id, null, 1)));
-        Assert.Equal(1, await db.Set<InvitationSlot>().IgnoreQueryFilters().CountAsync(x => x.GuestId == tam.Id));
+        Assert.Equal(1, await db.Set<InvitationSlot>().IgnoreQueryFilters().CountAsync(x => x.InvitationId == tam.Id));
         var walkIn = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(null, "Ngô Thị Hoa", 2)));
         Assert.Equal((true, false, 2), (walkIn.NewGuest, walkIn.OverCapacity, walkIn.Places.Count));
     });
@@ -254,6 +257,7 @@ public sealed class ReceptionWalkInApiTests
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
         var guest = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id);
 
+        Assert.True((await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvps/locks", new LockRsvps(true, [guest.Id]))).IsSuccessStatusCode);
         // RSVP ATTENDING 3 people, seat places 1 & 2 on Table 1, create Table 2, check in places 1 & 2.
         var rsvp = await Read<RsvpDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvps/{guest.Id}", new SubmitRsvp(0, "ATTENDING", 3, Source: "PHONE")));
         var plan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(path + "/seating-plan", new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 6)));
@@ -281,6 +285,7 @@ public sealed class ReceptionWalkInApiTests
         Assert.Equal("RSVP_ALREADY_CHECKED_IN", hostDeclineBody.GetProperty("code").GetString());
         Assert.Contains("quầy lễ tân", hostDeclineBody.GetProperty("detail").GetString());
 
+        Assert.True((await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvps/locks", new LockRsvps(false, [guest.Id]))).IsSuccessStatusCode);
         using var anonymous = factory.CreateHttpsClient();
         var guestDeclineResp = await anonymous.PutAsJsonAsync($"/api/rsvp/{guest.InvitationToken}", new SubmitRsvp(rsvp.Version, "DECLINED"));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, guestDeclineResp.StatusCode);
@@ -289,6 +294,7 @@ public sealed class ReceptionWalkInApiTests
         Assert.Contains("cô dâu chú rể", guestDeclineBody.GetProperty("detail").GetString());
         Assert.DoesNotContain("Hãy hủy check-in", guestDeclineBody.GetProperty("detail").GetString());
 
+        Assert.True((await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvps/locks", new LockRsvps(true, [guest.Id]))).IsSuccessStatusCode);
         await Problem(HttpStatusCode.UnprocessableEntity, "RSVP_ALREADY_CHECKED_IN",
             await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvps/{guest.Id}", new SubmitRsvp(rsvp.Version, "MAYBE", 2, Source: "PHONE")));
         await Problem(HttpStatusCode.UnprocessableEntity, "RSVP_ALREADY_CHECKED_IN",
@@ -300,6 +306,49 @@ public sealed class ReceptionWalkInApiTests
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{places[1]}/void", new VoidCheckIn("Không đi")));
         rsvp = await Read<RsvpDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvps/{guest.Id}", new SubmitRsvp(rsvp.Version, "ATTENDING", 1, Source: "PHONE")));
         Assert.Equal(1, rsvp.PartySize);
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task WalkInsRespectPolicyToggleDuplicateGuardAndWalkInManagePermission() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        using var owner = await CoHostPermissionTests.SignIn(factory, "walkin-rules-owner");
+        using var cohost = await CoHostPermissionTests.SignIn(factory, "walkin-rules-cohost");
+        var account = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
+        var wedding = Wedding.Create(account.Id, "Walk-in Rules", "walk-in-rules", 10);
+        db.Weddings.Add(wedding);
+        var policy = WeddingRsvpSettings.Create(wedding.Id);
+        policy.Update(0, WeddingRsvpSettings.CheckInRequired, allowWalkIns: false);
+        db.Add(policy);
+        await db.SaveChangesAsync();
+        await PlanApiTests.UseBasicPlan(db, wedding.Id);
+        var path = $"/api/weddings/{wedding.Id}/guest-planning";
+
+        await Problem(HttpStatusCode.UnprocessableEntity, "WALK_INS_DISABLED",
+            await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(null, "Nguyễn Minh Khôi", 1)));
+
+        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvp-settings",
+            new SaveRsvpSettings(policy.Version, 0, WeddingRsvpSettings.CheckInRequired, AllowWalkIns: true)));
+
+        // CHECKIN_MANAGE alone cannot create walk-ins; WALK_IN_MANAGE opens the endpoint.
+        var cohostAccount = (await cohost.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
+        await CoHostPermissionTests.AddCoHostAsync(owner, cohost, wedding.Id, "CHECKIN_MANAGE");
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await Send(cohost, path, Guid.NewGuid().ToString(), new AddWalkIn(null, "Nguyễn Minh Khôi", 1))).StatusCode);
+
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/co-hosts/{cohostAccount.Id}/scopes",
+            new InviteMe.Application.Features.Weddings.CoHosts.UpdateCoHostScopesInput([
+                new("CHECKIN_MANAGE", [], WeddingWide: true),
+                new("WALK_IN_MANAGE", [], WeddingWide: true)
+            ]))).StatusCode);
+
+        var added = await Read<WalkInResultDto>(await Send(cohost, path, Guid.NewGuid().ToString(), new AddWalkIn(null, "Nguyễn Minh Khôi", 1)));
+        Assert.True(added.NewGuest);
+
+        // Creating a second walk-in with the same normalized name is refused instead of duplicating the guest.
+        await Problem(HttpStatusCode.UnprocessableEntity, "WALK_IN_DUPLICATE_GUEST",
+            await Send(cohost, path, Guid.NewGuid().ToString(), new AddWalkIn(null, "  nguyễn   minh khôi ", 1)));
     });
 
     private static Task<HttpResponseMessage> Send(HttpClient client, string path, string key, AddWalkIn input)

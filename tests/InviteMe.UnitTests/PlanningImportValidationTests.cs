@@ -74,13 +74,15 @@ public sealed class PlanningImportValidationTests
         var errors = Validate(new([
             new(2, "An", ExpectedPeople: 0, Side: "Nhà gái"),
             new(2, "Hoa", Group: (GuestGroupKind)99),
-            new(4, "Nam", Group: GuestGroupKind.FRIENDS), null
+            new(4, "Nam", Group: GuestGroupKind.FRIENDS),
+            new(5, "Linh", Group: GuestGroupKind.OTHER), null
         ]));
         Assert.Contains(errors, x => x.Field == "expectedPeople");
         Assert.Contains(errors, x => x.Field == "side");
         Assert.Contains(errors, x => x.Field == "rowNumber");
         Assert.Contains(errors, x => x.Code == "INVALID_GROUP");
         Assert.Contains(errors, x => x.Code == "INVALID_ROW");
+        Assert.DoesNotContain(errors, x => x.RowNumber == 5);
     }
 
     [Fact]

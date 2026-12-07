@@ -8,10 +8,13 @@ public static class WeddingCoverImage
 {
     public const long MaxBytes = InviteMe.Domain.Weddings.UploadLimits.MaxImageBytes;
 
-    public static async Task<DetectedWeddingImage> DetectAsync(Stream content, CancellationToken ct)
+    public static Task<DetectedWeddingImage> DetectAsync(Stream content, CancellationToken ct) =>
+        DetectAsync(content, "WEDDING_COVER_INVALID", "WEDDING_COVER_UNSUPPORTED", ct);
+
+    public static async Task<DetectedWeddingImage> DetectAsync(Stream content, string invalidCode, string unsupportedCode, CancellationToken ct)
     {
         if (!content.CanSeek)
-            throw new ApplicationProblemException(ProblemKind.BadRequest, "WEDDING_COVER_INVALID", "The image content could not be validated.");
+            throw new ApplicationProblemException(ProblemKind.BadRequest, invalidCode, "The image content could not be validated.");
         var start = content.Position;
         var header = new byte[12];
         var read = 0;
@@ -28,7 +31,7 @@ public static class WeddingCoverImage
             : read >= 12 && header.AsSpan(0, 4).SequenceEqual("RIFF"u8) && header.AsSpan(8, 4).SequenceEqual("WEBP"u8) ? ".webp"
             : null;
         if (extension is null)
-            throw new ApplicationProblemException(ProblemKind.BadRequest, "WEDDING_COVER_UNSUPPORTED", "Only valid JPEG, PNG and WebP images are supported.");
+            throw new ApplicationProblemException(ProblemKind.BadRequest, unsupportedCode, "Only valid JPEG, PNG and WebP images are supported.");
         return new(content, extension);
     }
 }

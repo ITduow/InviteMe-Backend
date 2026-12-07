@@ -241,6 +241,33 @@ public sealed class AccountStore(
     {
         ct.ThrowIfCancellationRequested();
 
+        var user = await FindActiveUserForProfileAsync(userId);
+
+        user.FullName = input.DisplayName.Trim();
+        user.PhoneNumber = string.IsNullOrWhiteSpace(input.Phone) ? null : input.Phone.Trim();
+        if (input.AvatarUrl is not null)
+        {
+            user.AvatarUrl = string.IsNullOrWhiteSpace(input.AvatarUrl) ? null : input.AvatarUrl.Trim();
+        }
+        EnsureSuccess(await users.UpdateAsync(user));
+
+        return await DescribeAsync(user);
+    }
+
+    public async Task<AvatarUpdateResult> UpdateAvatarUrlAsync(Guid userId, string? avatarUrl, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        var user = await FindActiveUserForProfileAsync(userId);
+        var previousAvatarUrl = user.AvatarUrl;
+        user.AvatarUrl = string.IsNullOrWhiteSpace(avatarUrl) ? null : avatarUrl.Trim();
+        EnsureSuccess(await users.UpdateAsync(user));
+
+        return new AvatarUpdateResult(await DescribeAsync(user), previousAvatarUrl);
+    }
+
+    private async Task<ApplicationUser> FindActiveUserForProfileAsync(Guid userId)
+    {
         var user = await users.FindByIdAsync(userId.ToString());
         if (user is not { Status: "ACTIVE" } || await users.IsLockedOutAsync(user))
         {
@@ -250,12 +277,7 @@ public sealed class AccountStore(
                 "Sign in again.");
         }
 
-        user.FullName = input.DisplayName.Trim();
-        user.PhoneNumber = string.IsNullOrWhiteSpace(input.Phone) ? null : input.Phone.Trim();
-        user.AvatarUrl = string.IsNullOrWhiteSpace(input.AvatarUrl) ? null : input.AvatarUrl.Trim();
-        EnsureSuccess(await users.UpdateAsync(user));
-
-        return await DescribeAsync(user);
+        return user;
     }
 
     public async Task RevokeSessionsAsync(Guid id, CancellationToken ct)
@@ -441,7 +463,7 @@ public sealed class AccountStore(
             if (!await users.CheckPasswordAsync(user, input.Password))
             {
                 EnsureSuccess(await users.AccessFailedAsync(user));
-                throw InvalidLogin();
+                throw InvalidCurrentPassword();
             }
         }
         else
@@ -459,7 +481,8 @@ public sealed class AccountStore(
             var googleLogin = logins.FirstOrDefault(l => l.LoginProvider == "Google");
             if (googleLogin is null || googleLogin.ProviderKey != googlePayload.Subject)
             {
-                throw InvalidLogin();
+                throw new ApplicationProblemException(ProblemKind.BusinessRule,
+                    "REAUTHENTICATION_FAILED", "Use the Google account linked to this account.");
             }
         }
 
@@ -558,9 +581,12 @@ public sealed class AccountStore(
         await transaction.CommitAsync(ct);
     }
 
-    private static ValidationException InvalidCurrentPassword()
+    private static ApplicationProblemException InvalidCurrentPassword()
     {
-        return new ValidationException([new ValidationFailure("CurrentPassword", "Current password is incorrect.")]);
+        return new ApplicationProblemException(
+            ProblemKind.BusinessRule,
+            "REAUTHENTICATION_FAILED",
+            "Current password is incorrect.");
     }
 
     private async Task<AccountIdentity> DescribeAsync(ApplicationUser user)

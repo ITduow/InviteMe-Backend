@@ -114,6 +114,13 @@ public sealed class ReceptionGuestRsvpApiTests
         Assert.Equal(0, await db.Set<InviteMe.Domain.Rsvps.WeddingRsvpSettings>().CountAsync());
         var tokens = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id)
             .ToDictionaryAsync(x => x.Id, x => x.InvitationToken!);
+        foreach (var reception in new[] { groom, bride })
+        {
+            var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
+            var current = (await owner.GetFromJsonAsync<ReceptionDto>(root))!;
+            await Read<ReceptionDto>(await owner.PutAsJsonAsync(root + "/rsvp-window",
+                new { expectedVersion = current.Version, opensAt = now.AddDays(-2), deadline = current.RsvpDeadline, locked = false }), HttpStatusCode.OK);
+        }
         using var anonymous = factory.CreateHttpsClient();
         var queued = await Read<RsvpDto>(await anonymous.PostAsJsonAsync($"/api/rsvp/{tokens[a.Id]}", new SubmitRsvp(0, "ATTENDING", 2)), HttpStatusCode.Accepted);
         Assert.Equal(groom.Id, queued.ReceptionId);

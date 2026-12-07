@@ -77,6 +77,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => ids.Contains(x.InvitationId)).OrderBy(x => x.Id).ToListAsync(ct);
         var placeIds = places.Select(x => x.Id).ToArray();
         var seats = await db.Set<SeatAssignment>().AsNoTracking().Where(x => placeIds.Contains(x.PlaceId)).OrderBy(x => x.PlaceId).ToListAsync(ct);
+        var checkIns = (await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters().AsNoTracking().Where(x => placeIds.Contains(x.PlaceId)).OrderBy(x => x.PlaceId).Select(x => x.PlaceId).ToListAsync(ct)).ToHashSet();
         var people = await db.Set<InvitationSlot>().AsNoTracking().Where(x => ids.Contains(x.InvitationId) && x.ParticipantId != null).OrderBy(x => x.Id).ToListAsync(ct);
         var rsvps = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(x => ids.Contains(x.GuestId)).OrderBy(x => x.Id).ToListAsync(ct);
         var jobs = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ReceptionInvitationId != null).OrderBy(x => x.Id).ToListAsync(ct);
@@ -133,7 +134,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var snapshots = guests.Select(g => {
             var gp = places.Where(x => x.InvitationId == g.Id).ToArray(); var pp = people.Where(x => x.InvitationId == g.Id).ToArray();
             var sp = seats.Where(x => gp.Any(p => p.Id == x.PlaceId)).ToArray(); var rsvp = rsvps.SingleOrDefault(x => x.GuestId == g.Id);
-            var protectedPlaces = gp.Count(x => x.ParticipantId != null || sp.Any(y => y.PlaceId == x.Id));
+            var cp = gp.Where(x => checkIns.Contains(x.Id)).Select(x => x.Id).ToArray();
+            var protectedPlaces = gp.Count(x => x.ParticipantId != null || sp.Any(y => y.PlaceId == x.Id) || checkIns.Contains(x.Id));
             var gj = jobs.Where(x => x.ReceptionInvitationId == g.Id).ToArray();
             var members = partyMembers.GetValueOrDefault(g.PartyId, []);
             var existingRecs = partyReceptions.GetValueOrDefault(g.PartyId, []);
@@ -142,7 +144,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 g.Party.Side, g.Party.Group, g.Party.Phone, g.Party.Email, g.Party.Note, g.Version, sp.Length > 0,
                 gj.Any(x => x.SentAt != null || x.ProviderAcceptedAt != null || x.Status is "PENDING" or "SENDING"), rsvp != null,
                 Math.Max(rsvp?.ConfirmedPartySize ?? 0, pp.Count(x => x.AttendanceStatus == "ATTENDING")), protectedPlaces,
-                PlanningImportChecks.Hash(new { gp, pp, sp, rsvp, partyHash = partyHashes.GetValueOrDefault(g.PartyId), jobs = gj.Select(x => new { x.Id, x.Status, x.SentAt, x.ProviderAcceptedAt }) }),
+                PlanningImportChecks.Hash(new { gp, pp, sp, cp, rsvp, partyHash = partyHashes.GetValueOrDefault(g.PartyId), jobs = gj.Select(x => new { x.Id, x.Status, x.SentAt, x.ProviderAcceptedAt }) }),
                 members, existingRecs, memberDetails);
         }).ToList();
         if (weddingWide && db.ReceptionContext?.Enabled == true)

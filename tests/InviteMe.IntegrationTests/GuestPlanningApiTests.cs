@@ -165,7 +165,6 @@ public sealed class GuestPlanningApiTests
         await CoHostPermissionTests.AddCoHostAsync(owner, cohost, wedding.Id, "GUEST_VIEW", "GUEST_EDIT");
         var cohostAccount = (await cohost.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
         var scope = new UpdateCoHostScopesInput([
-            new("GUEST_VIEW", [assigned]),
             new("GUEST_EDIT", [assigned])
         ]);
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(
@@ -203,6 +202,8 @@ public sealed class GuestPlanningApiTests
         var guest = (await valid.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
         Assert.Equal(assigned, guest.Group);
         Assert.False(guest.PossibleDuplicate);
+        var visible = await cohost.GetFromJsonAsync<PlanningGuestPage>(path + "/guests");
+        Assert.Equal(guest.Id, Assert.Single(visible!.Items).Id);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

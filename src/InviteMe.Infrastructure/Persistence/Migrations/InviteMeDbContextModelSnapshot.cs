@@ -3197,6 +3197,10 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("character varying(256)");
 
+                    b.Property<string>("ReceptionGrantsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("reception_grants");
+
                     b.Property<DateTimeOffset?>("RevokedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -3844,6 +3848,10 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(30)")
                         .HasDefaultValue("CO_HOST")
                         .HasColumnName("member_role");
+
+                    b.Property<string>("ReceptionGrantsJson")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("reception_grants");
 
                     b.Property<string>("Status")
                         .IsRequired()

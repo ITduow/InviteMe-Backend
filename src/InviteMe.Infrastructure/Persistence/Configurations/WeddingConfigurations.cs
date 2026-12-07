@@ -52,6 +52,7 @@ public sealed class WeddingMemberConfiguration : IEntityTypeConfiguration<Weddin
         builder.Property(x => x.UserId).HasColumnName("user_id");
         builder.Property(x => x.MemberRole).HasColumnName("member_role").HasMaxLength(30).HasDefaultValue("CO_HOST").IsRequired();
         builder.Property(x => x.Status).HasColumnName("status").HasMaxLength(20).HasDefaultValue("ACTIVE").IsRequired();
+        builder.Property(x => x.ReceptionGrantsJson).HasColumnName("reception_grants").HasColumnType("jsonb");
         builder.Property(x => x.JoinedAt).HasColumnName("joined_at");
         builder.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("NOW()");
         var updated = builder.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("NOW()").ValueGeneratedOnAddOrUpdate();

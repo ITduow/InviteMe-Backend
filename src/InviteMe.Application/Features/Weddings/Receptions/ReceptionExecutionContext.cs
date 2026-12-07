@@ -6,6 +6,8 @@ public sealed class ReceptionExecutionContext(bool enabled)
     public bool Enabled { get; } = enabled;
     public Guid? WeddingId { get; private set; }
     public Guid? ReceptionId { get; private set; }
+    public bool IsRestrictedCoHost { get; private set; }
+    public void RestrictCoHost() => IsRestrictedCoHost = true;
     public void Bind(Guid weddingId, Guid receptionId)
     {
         if (!Enabled || weddingId == Guid.Empty || receptionId == Guid.Empty)

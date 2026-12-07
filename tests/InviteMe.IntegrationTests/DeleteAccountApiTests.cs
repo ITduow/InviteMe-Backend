@@ -90,16 +90,27 @@ public sealed class DeleteAccountApiTests
         });
         Assert.Equal(HttpStatusCode.BadRequest, emptyBodyRes.StatusCode);
 
-        // 2. Wrong password -> 401
+        // A wrong confirmation password is not an expired bearer token.
         var wrongPassRes = await authed.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/auth/account")
         {
             Content = JsonContent.Create(new DeleteAccount(Password: "WrongPassword999!"))
         });
-        Assert.Equal(HttpStatusCode.Unauthorized, wrongPassRes.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, wrongPassRes.StatusCode);
+        using var problem = JsonDocument.Parse(await wrongPassRes.Content.ReadAsStringAsync());
+        Assert.Equal("REAUTHENTICATION_FAILED", problem.RootElement.GetProperty("code").GetString());
 
         // Account still ACTIVE
         var user = await db.Set<ApplicationUser>().SingleAsync(u => u.Email == email);
         Assert.Equal("ACTIVE", user.Status);
+        Assert.Equal(1, user.AccessFailedCount);
+        Assert.Equal(HttpStatusCode.OK, (await authed.GetAsync("/api/auth/me")).StatusCode);
+
+        var invalidGoogle = await authed.SendAsync(new HttpRequestMessage(HttpMethod.Delete, "/api/auth/account")
+        {
+            Content = JsonContent.Create(new DeleteAccount(GoogleIdToken: "invalid-reauth-token"))
+        });
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, invalidGoogle.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await authed.GetAsync("/api/auth/me")).StatusCode);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -342,9 +353,9 @@ public sealed class DeleteAccountApiTests
         var results = await Task.WhenAll(task1, task2);
         var statusCodes = results.Select(r => r.StatusCode).ToList();
 
-        // Exactly one should succeed with 204, and the other gets rejected (401 or conflict), NO 500 error!
-        Assert.Contains(HttpStatusCode.NoContent, statusCodes);
-        Assert.DoesNotContain(HttpStatusCode.InternalServerError, statusCodes);
+        // Exactly one request deletes the account (204); the other is refused with a client error, never a 500.
+        Assert.Single(statusCodes, code => code == HttpStatusCode.NoContent);
+        Assert.All(statusCodes.Where(code => code != HttpStatusCode.NoContent), code => Assert.InRange((int)code, 400, 499));
     });
 
     private static Task WithApi(Func<TestGoogleTokenValidator, HttpClient, InviteMeDbContext, Task> action) => SchemaV2MigrationTests.InDatabase(async db =>

@@ -14,6 +14,9 @@ public sealed class SignalRPlanningChangePublisher(
             // The mutation is committed; request cancellation must not suppress its notification.
             await hub.Clients.Group(WeddingHub.GroupName(weddingId))
                 .SendAsync("weddingChanged", change, CancellationToken.None);
+            if (reception?.WeddingId == weddingId && reception.ReceptionId is { } receptionId)
+                await hub.Clients.Group(WeddingHub.ReceptionUpdatesGroup(weddingId, receptionId))
+                    .SendAsync("receptionDataChanged", receptionId, CancellationToken.None);
         }
         catch (Exception exception)
         {

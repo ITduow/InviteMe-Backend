@@ -1,6 +1,6 @@
 using System.Reflection;
 using InviteMe.Application.Ports.Authorization;
-using InviteMe.Domain.Guests;
+using InviteMe.Domain.Weddings;
 using InviteMe.Infrastructure.Persistence.Adapters;
 
 namespace InviteMe.IntegrationTests;
@@ -10,7 +10,7 @@ public sealed class ArchitectureBoundaryTests
     [Fact]
     public void DomainAndApplicationHaveNoPersistenceOrProviderDependency()
     {
-        var domain = typeof(Party).Assembly;
+        var domain = typeof(InviteMe.Domain.Guests.Party).Assembly;
         Assert.All(domain.GetReferencedAssemblies(), reference =>
             Assert.True(reference.Name!.StartsWith("System", StringComparison.Ordinal) || reference.Name == "netstandard",
                 $"Domain must remain framework-independent: {reference.Name}"));

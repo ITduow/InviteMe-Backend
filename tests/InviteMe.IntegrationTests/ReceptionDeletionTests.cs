@@ -45,6 +45,15 @@ public sealed class ReceptionDeletionTests
     }
     private static string Root(Guid w, Guid r) => $"/api/weddings/{w}/receptions/{r}";
     private static async Task<ReceptionDto> Reception(HttpClient owner, Guid w, string type) => await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w}/receptions", new { type }));
+    // Deletion fixtures record attendance as a host: explicitly open and lock the reception first.
+    private static async Task RecordAttendance(HttpClient owner, Guid weddingId, Guid receptionId, Guid invitationId)
+    {
+        var root = Root(weddingId, receptionId);
+        var rec = await Read<ReceptionDto>(await owner.GetAsync(root));
+        await Read<ReceptionDto>(await owner.PutAsJsonAsync(root + "/rsvp-window", new SetReceptionRsvp(rec.Version,
+            rec.RsvpOpensAt ?? DateTimeOffset.UtcNow.AddMinutes(-1), rec.UsesWeddingRsvpDeadline ? null : rec.RsvpDeadline, true)));
+        await Read<RsvpDto>(await owner.PutAsJsonAsync(root + $"/rsvps/{invitationId}", new SubmitRsvp(0, "ATTENDING", 1)));
+    }
     private static async Task<HttpResponseMessage> Submit(HttpClient owner, Guid w, Guid r, ReceptionDeletionImpact impact, string key)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, Root(w, r) + "/deletions")
@@ -110,7 +119,7 @@ public sealed class ReceptionDeletionTests
         var keep = await Reception(owner, other.Id, "JOINT");
         var guest = await Guest(owner, w.Id, a.Id, "Whole target");
         await Guest(owner, w.Id, b.Id, "Bride target"); await Guest(owner, other.Id, keep.Id, "Retained other");
-        await Read<RsvpDto>(await owner.PutAsJsonAsync(Root(w.Id, a.Id) + $"/rsvps/{guest.Id}", new SubmitRsvp(0, "ATTENDING", 1)));
+        await RecordAttendance(owner, w.Id, a.Id, guest.Id);
         // Include completed deletion evidence as well as live Reception roots.
         var deletion = await Delete(owner, w.Id, b.Id, "whole-child"); await Pump(factory, deletion.Id);
         await using var scope = factory.Services.CreateAsyncScope();
@@ -197,7 +206,14 @@ public sealed class ReceptionDeletionTests
         {
             var r = await Reception(owner, w.Id, "GROOM"); var root = Root(w.Id, r.Id);
             var guest = await Guest(owner, w.Id, r.Id, "Target " + mode);
-            await Read<RsvpDto>(await owner.PutAsJsonAsync(root + $"/rsvps/{guest.Id}", new SubmitRsvp(0, "ATTENDING", 1)));
+            PlanningGuestDto? archivedFixture = null;
+            ArchivePlanningGuestResult? archivedResult = null;
+            if (mode == "RESTORE")
+            {
+                archivedFixture = await Guest(owner, w.Id, r.Id, "Archived recipient");
+                archivedResult = await Read<ArchivePlanningGuestResult>(await owner.DeleteAsync(root + $"/guest-planning/guests/{archivedFixture.Id}?expectedVersion={archivedFixture.Version}"));
+            }
+            await RecordAttendance(owner, w.Id, r.Id, guest.Id);
             var place = await db.Set<InvitationSlot>().Where(p => p.InvitationId == guest.Id).OrderBy(p => p.Position).Select(p => p.Id).FirstAsync();
             HttpRequestMessage change;
             if (mode == "IMPORT")
@@ -209,9 +225,7 @@ public sealed class ReceptionDeletionTests
             }
             else if (mode == "RESTORE")
             {
-                var archived = await Guest(owner, w.Id, r.Id, "Archived recipient");
-                var result = await Read<ArchivePlanningGuestResult>(await owner.DeleteAsync(root + $"/guest-planning/guests/{archived.Id}?expectedVersion={archived.Version}"));
-                change = new(HttpMethod.Post, root + $"/guest-planning/guests/{archived.Id}/restore?expectedVersion={result.Version}");
+                change = new(HttpMethod.Post, root + $"/guest-planning/guests/{archivedFixture!.Id}/restore?expectedVersion={archivedResult!.Version}");
             }
             else if (mode == "RSVP") change = new(HttpMethod.Put, root + $"/rsvps/{guest.Id}") { Content = JsonContent.Create(new SubmitRsvp(1, "DECLINED", 0)) };
             else if (mode == "APPROVE")
@@ -267,7 +281,7 @@ public sealed class ReceptionDeletionTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "anomaly-owner"); var w = await CoHostPermissionTests.CreateWedding(db, owner, "anomaly");
         var a = await Reception(owner, w.Id, "GROOM"); var b = await Reception(owner, w.Id, "BRIDE");
         var ga = await Guest(owner, w.Id, a.Id, "Target anomaly"); var gb = await Guest(owner, w.Id, b.Id, "Other anomaly");
-        await Read<RsvpDto>(await owner.PutAsJsonAsync(Root(w.Id, a.Id) + $"/rsvps/{ga.Id}", new SubmitRsvp(0, "ATTENDING", 1)));
+        await RecordAttendance(owner, w.Id, a.Id, ga.Id);
         var answer = await db.Set<RsvpResponse>().IgnoreQueryFilters().SingleAsync(x => x.GuestId == ga.Id);
         var anomaly = RsvpResponseHistory.Record(answer.Id, "ATTENDING", 1, "ATTENDING", 1, "{}", "{}", null, gb.Id, "Synthetic cross-reference", DateTimeOffset.UtcNow);
         db.Add(anomaly); await db.SaveChangesAsync();
@@ -418,8 +432,14 @@ public sealed class ReceptionDeletionTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "rollback-owner"); var w = await CoHostPermissionTests.CreateWedding(db, owner, "rollback");
         var a = await Reception(owner, w.Id, "GROOM"); var b = await Reception(owner, w.Id, "BRIDE");
         var ga = await Guest(owner, w.Id, a.Id, "Groom history"); var gb = await Guest(owner, w.Id, b.Id, "Bride history");
-        await Read<RsvpDto>(await owner.PutAsJsonAsync(Root(w.Id, a.Id) + $"/rsvps/{ga.Id}", new SubmitRsvp(0, "ATTENDING", 1)));
-        await Read<RsvpDto>(await owner.PutAsJsonAsync(Root(w.Id, b.Id) + $"/rsvps/{gb.Id}", new SubmitRsvp(0, "ATTENDING", 1)));
+        await RecordAttendance(owner, w.Id, a.Id, ga.Id);
+        await RecordAttendance(owner, w.Id, b.Id, gb.Id);
+        // Purging a reception must also remove its retired slots, whose query filter hides them.
+        var gaEntity = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == ga.Id);
+        var retiredSlot = new InvitationSlot { Id = Guid.NewGuid(), InvitationId = ga.Id, WeddingId = w.Id,
+            PartyId = gaEntity.PartyId, Position = 2, ArchivedAt = DateTimeOffset.UtcNow };
+        db.Add(retiredSlot);
+        await db.SaveChangesAsync();
         var operation = await Delete(owner, w.Id, a.Id, "rollback-key");
         await using (var tx = await db.Database.BeginTransactionAsync())
         {
@@ -430,7 +450,7 @@ public sealed class ReceptionDeletionTests
         }
         await db.Database.ExecuteSqlRawAsync("""
             CREATE FUNCTION inviteme.synthetic_purge_fault() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'synthetic purge fault'; END; $$;
-            CREATE TRIGGER synthetic_purge_fault BEFORE DELETE ON inviteme.planning_guests FOR EACH ROW EXECUTE FUNCTION inviteme.synthetic_purge_fault();
+            CREATE TRIGGER synthetic_purge_fault BEFORE DELETE ON inviteme.reception_invitations FOR EACH ROW EXECUTE FUNCTION inviteme.synthetic_purge_fault();
             """);
         await Pump(factory, operation.Id);
         var status = await Read<ReceptionDeletionStatus>(await owner.GetAsync($"/api/weddings/{w.Id}/receptions/deletion-operations/{operation.Id}"));
@@ -441,9 +461,10 @@ public sealed class ReceptionDeletionTests
         status = await Read<ReceptionDeletionStatus>(await owner.GetAsync($"/api/weddings/{w.Id}/receptions/deletion-operations/{operation.Id}"));
         Assert.Equal("NEEDS_REVIEW", status.Stage); Assert.Null(status.NextAttemptAt); Assert.Null(status.CompletedAt); Assert.Equal(5, status.AttemptCount);
         Assert.Equal(2, await db.Set<RsvpResponseHistory>().CountAsync()); Assert.Empty(await db.Set<RevokedInvitationToken>().ToListAsync());
-        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER synthetic_purge_fault ON inviteme.planning_guests; DROP FUNCTION inviteme.synthetic_purge_fault();");
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER synthetic_purge_fault ON inviteme.reception_invitations; DROP FUNCTION inviteme.synthetic_purge_fault();");
         await Read<ReceptionDeletionStatus>(await owner.PostAsync(Root(w.Id, a.Id) + $"/deletion-operations/{operation.Id}/retry", null)); await Pump(factory, operation.Id);
         Assert.Equal("COMPLETED", (await Read<ReceptionDeletionStatus>(await owner.GetAsync($"/api/weddings/{w.Id}/receptions/deletion-operations/{operation.Id}"))).Stage);
+        Assert.False(await db.Set<InvitationSlot>().IgnoreQueryFilters().AnyAsync(x => x.Id == retiredSlot.Id));
         Assert.Equal(1, await db.Set<RsvpResponseHistory>().CountAsync()); Assert.True(await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AnyAsync(g => g.Id == gb.Id));
         await using var guard = await db.Database.BeginTransactionAsync();
         await Assert.ThrowsAnyAsync<Exception>(() => db.Database.ExecuteSqlRawAsync("TRUNCATE inviteme.rsvp_response_history")); await guard.RollbackAsync();
@@ -483,7 +504,7 @@ public sealed class ReceptionDeletionTests
         await db.SaveChangesAsync();
         var keep = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().FirstAsync(g => EF.Property<Guid?>(g, "ReceptionId") == groom.Id);
         var token = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == target.Id).Select(g => g.InvitationToken).SingleAsync();
-        await Read<RsvpDto>(await owner.PutAsJsonAsync(Root(w, bride.Id) + $"/rsvps/{target.Id}", new SubmitRsvp(0, "ATTENDING", 1)));
+        await RecordAttendance(owner, w, bride.Id, target.Id);
         async Task<PlanningSeatingDto> Table(Guid r) => await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(Root(w, r) + "/guest-planning/seating-plan", new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Table", Capacity: 10)));
         var targetPlan = await Table(bride.Id); await Table(groom.Id);
         var position = targetPlan.Places.First(p => p.GuestId == target.Id).Id;

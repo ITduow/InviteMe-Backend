@@ -424,15 +424,15 @@ public sealed class AccountHandler(
         {
             googlePayload = await googleValidator.ValidateAsync(input.GoogleIdToken, ct)
                 ?? throw new ApplicationProblemException(
-                    ProblemKind.Unauthenticated,
-                    "INVALID_GOOGLE_TOKEN",
+                    ProblemKind.BusinessRule,
+                    "REAUTHENTICATION_FAILED",
                     "Google authentication token is invalid or expired.");
 
             if (!googlePayload.EmailVerified || string.IsNullOrWhiteSpace(googlePayload.Email))
             {
                 throw new ApplicationProblemException(
-                    ProblemKind.Unauthenticated,
-                    "UNVERIFIED_GOOGLE_EMAIL",
+                    ProblemKind.BusinessRule,
+                    "REAUTHENTICATION_FAILED",
                     "Google email is not verified.");
             }
         }
@@ -464,7 +464,7 @@ public sealed class AccountHandler(
             refreshToken);
     }
 
-    private static AccountDto MapToDto(AccountIdentity account)
+    internal static AccountDto MapToDto(AccountIdentity account)
     {
         return new AccountDto(
             account.Id,

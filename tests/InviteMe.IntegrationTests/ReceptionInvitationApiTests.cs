@@ -28,11 +28,10 @@ public sealed class ReceptionInvitationApiTests
         {
             foreach (var row in services.Where(x => x.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService) &&
                 x.ImplementationType == typeof(InviteMe.Infrastructure.Notifications.InvitationDeliveryWorker)).ToArray()) services.Remove(row);
-            services.RemoveAll<IInvitationChannelSender>(); services.AddSingleton<IInvitationChannelSender, FakeSender>();
             services.RemoveAll<InvitationMessagingLinks>(); services.AddSingleton(new InvitationMessagingLinks("http://localhost:3000", "https://api.example.test"));
         }));
-        using var owner = await SignIn(factory, "reception-invitation-owner");
-        using var outsider = await SignIn(factory, "reception-invitation-outsider");
+        using var owner = await CoHostPermissionTests.SignIn(factory, "reception-invitation-owner");
+        using var outsider = await CoHostPermissionTests.SignIn(factory, "reception-invitation-outsider");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception-invitations");
         var legacy = WeddingSettings.Create(wedding.Id);
         legacy.SaveInvitationDraft(PublicationLifecycleTests.Design("Legacy retained").GetRawText());
@@ -101,6 +100,8 @@ public sealed class ReceptionInvitationApiTests
         Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsync(Root(bride.Id) + $"/invitation-messages/preview/{g.Id}", null)).StatusCode);
         var preview = await Read<InvitationPreviewDto>(await owner.PostAsync(Root(bride.Id) + $"/invitation-messages/preview/{b.Id}", null));
         Assert.Contains("Bride hall", preview.EmailPlainText); Assert.DoesNotContain("Groom hall", preview.EmailPlainText);
+        Assert.Equal("Tiệc nhà gái", preview.SmsTemplateValues!.ReceptionName);
+        Assert.Contains("tiệc nhà gái", preview.SmsContent, StringComparison.OrdinalIgnoreCase);
         async Task<InvitationSendBatchDto> Queue(Guid reception, Guid guest, string key, string channel = "EMAIL")
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, Root(reception) + "/invitation-messages/send") { Content = JsonContent.Create(new QueueInvitationBatch([guest], null, [channel])) };
@@ -170,27 +171,9 @@ public sealed class ReceptionInvitationApiTests
         Assert.Empty(await db.InvitationDrafts.ToListAsync()); Assert.Empty(await db.Set<InvitationWordingSettings>().ToListAsync());
     });
 
-    private static async Task<HttpClient> SignIn(Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory, string name)
-    {
-        var client = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
-        var email = name + "@example.test";
-        await Read<System.Text.Json.JsonElement>(await client.PostAsJsonAsync("/api/auth/register",
-            new InviteMe.Application.Ports.Authentication.RegisterAccount(email, "Test-only-Pass123!", name)));
-        var token = await Read<InviteMe.Application.Features.Identity.Accounts.TokenDto>(await client.PostAsJsonAsync("/api/auth/login",
-            new InviteMe.Application.Ports.Authentication.LoginAccount(email, "Test-only-Pass123!")));
-        client.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token.AccessToken);
-        return client;
-    }
-
     private static async Task<T> Read<T>(HttpResponseMessage response)
     {
         Assert.True(response.IsSuccessStatusCode, $"HTTP {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         return (await response.Content.ReadFromJsonAsync<T>())!;
-    }
-    private sealed class FakeSender : IInvitationChannelSender
-    {
-        public bool IsAvailable(string channel) => true;
-        public string ProviderNameFor(string channel) => "MOCK";
-        public Task<InvitationDeliveryReceipt> SendAsync(InvitationOutboundMessage message, CancellationToken ct) => Task.FromResult(new InvitationDeliveryReceipt("synthetic"));
     }
 }

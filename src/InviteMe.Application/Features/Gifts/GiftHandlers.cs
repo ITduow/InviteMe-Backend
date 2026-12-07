@@ -259,6 +259,14 @@ public sealed class GiftHostHandler(IGiftStore store, IWeddingPermissionService 
         return owner ? gift : ForDesk(gift);
     }
 
+    public async Task<IReadOnlyList<GiftDeskGuestSearchDto>> SearchDeskGuestsAsync(Guid weddingId, string? q, CancellationToken ct)
+    {
+        await Require(weddingId, WeddingPermission.GIFT_RECORD, ct);
+        var query = q?.Trim() ?? "";
+        if (query.Length is < 2 or > 150) return [];
+        return await store.SearchDeskGuestsAsync(weddingId, query, ct);
+    }
+
     public async Task<IReadOnlyList<GiftTransactionDto>> TransactionsAsync(Guid weddingId, string? status, CancellationToken ct)
     {
         await Require(weddingId, WeddingPermission.GIFT_VIEW, ct);

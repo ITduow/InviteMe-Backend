@@ -26,7 +26,24 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
         {
             throw new HubException("WEDDING_ACCESS_DENIED");
         }
-        await Groups.AddToGroupAsync(Context.ConnectionId, GroupName(weddingId), Context.ConnectionAborted);
+        var grant = await access.FindAsync(weddingId, UserId, Context.ConnectionAborted);
+        if (grant is null || !grant.Allows(UserId, WeddingPermission.WEDDING_VIEW))
+            throw new HubException("WEDDING_ACCESS_DENIED");
+        if (grant.ReceptionIds is not null)
+        {
+            receptionRegistry?.Track(weddingId, UserId, Context.ConnectionId, GroupName(weddingId));
+            foreach (var receptionId in grant.ReceptionIds)
+            {
+                var group = ReceptionUpdatesGroup(weddingId, receptionId);
+                receptionRegistry?.Track(weddingId, UserId, Context.ConnectionId, group);
+                await Groups.AddToGroupAsync(Context.ConnectionId, group, Context.ConnectionAborted);
+                var latest = await access.FindAsync(weddingId, UserId, Context.ConnectionAborted);
+                if (latest is null || !latest.IsActiveCohost(UserId) || !latest.AllowsReception(receptionId))
+                    await Groups.RemoveFromGroupAsync(Context.ConnectionId, group, CancellationToken.None);
+            }
+            return;
+        }
+        await JoinCoHostGroup(weddingId, GroupName(weddingId), WeddingPermission.WEDDING_VIEW, weddingWideEvents: true);
     }
 
     public async Task LeaveWedding(Guid weddingId)
@@ -94,8 +111,11 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
     private async Task<SeatingDragSnapshot> GetSeatingDragsCore(Guid weddingId, Guid? receptionId)
     {
         await RequireSeating(weddingId, false, receptionId);
+        var grant = await access.FindAsync(weddingId, UserId, Context.ConnectionAborted);
+        if (grant?.ReceptionIds is not null && !grant.IsWeddingWide(UserId, WeddingPermission.SEATING_VIEW))
+            return new(weddingId, 0, [], receptionId);
         if (receptionRegistry?.Join(SeatingGroupName(weddingId, receptionId), Context.ConnectionId) == false) throw new HubException("RECEPTION_UNAVAILABLE");
-        await Groups.AddToGroupAsync(Context.ConnectionId, SeatingGroupName(weddingId, receptionId), Context.ConnectionAborted);
+        await JoinCoHostGroup(weddingId, SeatingGroupName(weddingId, receptionId), WeddingPermission.SEATING_VIEW);
         if (receptionRegistry?.IsClosed(SeatingGroupName(weddingId, receptionId)) == true)
         {
             await Groups.RemoveFromGroupAsync(Context.ConnectionId, SeatingGroupName(weddingId, receptionId), Context.ConnectionAborted);
@@ -194,15 +214,20 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
     }
 
     private Guid UserId => Guid.Parse(Context.User!.FindFirst("sub")!.Value);
+    private async Task JoinCoHostGroup(Guid weddingId, string group, WeddingPermission permission, bool weddingWideEvents = false)
+    {
+        receptionRegistry?.Track(weddingId, UserId, Context.ConnectionId, group);
+        await Groups.AddToGroupAsync(Context.ConnectionId, group, Context.ConnectionAborted);
+        var grant = await access.FindAsync(weddingId, UserId, Context.ConnectionAborted);
+        if (grant is not null && grant.Allows(UserId, permission) &&
+            (grant.ReceptionIds is null || (!weddingWideEvents && grant.IsWeddingWide(UserId, permission))))
+            return;
+        await Groups.RemoveFromGroupAsync(Context.ConnectionId, group, CancellationToken.None);
+        throw new HubException("WEDDING_ACCESS_DENIED");
+    }
+
     private async Task RequireSeating(Guid weddingId, bool edit, Guid? receptionId = null)
     {
-        try
-        {
-            await permissions.RequireAsync(weddingId, WeddingPermission.WEDDING_VIEW, Context.ConnectionAborted);
-            await permissions.RequireAsync(weddingId, WeddingPermission.SEATING_VIEW, Context.ConnectionAborted);
-            if (edit) await permissions.RequireAsync(weddingId, WeddingPermission.SEATING_EDIT, Context.ConnectionAborted);
-        }
-        catch (ApplicationProblemException) { throw new HubException("SEATING_ACCESS_DENIED"); }
         if (receptionId is { } rid)
         {
             if (receptionContext is not { Enabled: true } || db is null) throw new HubException("RECEPTION_NOT_FOUND");
@@ -212,6 +237,12 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
             if (!active) throw new HubException("RECEPTION_NOT_FOUND");
             receptionContext.Bind(weddingId, rid);
         }
+        try
+        {
+            await permissions.RequireAsync(weddingId, WeddingPermission.SEATING_VIEW, Context.ConnectionAborted);
+            if (edit) await permissions.RequireAsync(weddingId, WeddingPermission.SEATING_EDIT, Context.ConnectionAborted);
+        }
+        catch (ApplicationProblemException) { throw new HubException("SEATING_ACCESS_DENIED"); }
     }
 
     private async Task RequireBuilderOwner(Guid weddingId)
@@ -255,6 +286,7 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
     }
 
     internal static string GroupName(Guid weddingId) => $"wedding:{weddingId:D}";
+    internal static string ReceptionUpdatesGroup(Guid weddingId, Guid receptionId) => $"wedding:{weddingId:D}:reception:{receptionId:D}:updates";
     internal static string SeatingGroupName(Guid weddingId, Guid? receptionId = null) =>
         receptionId is { } rid ? $"seating:{weddingId:D}:{rid:D}" : $"seating:{weddingId:D}";
 }

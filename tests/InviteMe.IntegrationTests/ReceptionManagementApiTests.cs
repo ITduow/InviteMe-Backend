@@ -93,8 +93,12 @@ public sealed class ReceptionManagementApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ReceptionManagementIsEnabledWithoutRolloutConfiguration() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task ReceptionManagementIsEnabledWithoutRolloutConfiguration() => SchemaV2MigrationTests.InDatabase(async db =>
     {
+        await db.Database.MigrateAsync();
+        // Null removes the factory's legacy-scope false override and exercises the production default.
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration:
+            new Dictionary<string, string?> { ["MultiReception:Enabled"] = null });
         using var owner = await CoHostPermissionTests.SignIn(factory, "reception-default-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception-default");
         var path = $"/api/weddings/{wedding.Id}/receptions";

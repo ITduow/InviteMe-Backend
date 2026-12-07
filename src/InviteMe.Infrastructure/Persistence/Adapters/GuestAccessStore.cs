@@ -50,6 +50,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         }
         if ((weddingId.HasValue || db.CurrentReceptionId.HasValue) && db.CurrentReceptionId != row.ReceptionId)
         {
+            if (db.ReceptionContext?.IsRestrictedCoHost == true) return null;
             if (weddingId.HasValue)
             {
                 WeddingReceptionType? actualType = null;
@@ -100,7 +101,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             .FirstOrDefaultAsync(ct);
         var answered = rsvp is not null && rsvp.Status is RsvpResponse.Attending or RsvpResponse.Declined;
         var rows = await (from place in db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                          where effectiveGuestIds.Contains(place.InvitationId)
+                          where effectiveGuestIds.Contains(place.InvitationId) && place.ArchivedAt == null
                           join person in db.Set<InvitationSlot>() on place.ParticipantId equals (Guid?)person.Id into people
                           from person in people.DefaultIfEmpty()
                           join assignment in db.Set<SeatAssignment>() on place.Id equals assignment.PlaceId into assignments

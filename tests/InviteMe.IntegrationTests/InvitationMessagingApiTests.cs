@@ -27,7 +27,7 @@ public sealed class InvitationMessagingApiTests
     public Task GeneratesPreviewsQueuesIdempotentlyAndTestSendsToAccountEmail() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
-        var sender = new RecordingInvitationSender();
+        var sender = new RecordingChannelSender();
         var ai = new InvitationAi();
         await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         await using var factory = baseFactory.WithWebHostBuilder(builder =>
@@ -371,6 +371,105 @@ public sealed class InvitationMessagingApiTests
         Assert.Equal(HttpStatusCode.NotFound, revokedGuestPreview.StatusCode);
     });
 
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task SmsPreflightReportsMissingPhoneAndOverSixSegmentLimitAndGeneratesWithoutExistingDraft() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        var ai = new InvitationAi
+        {
+            SmsText = System.Text.Json.JsonSerializer.Serialize(new
+            {
+                template = "Thân mời {{GuestName}} dự cưới {{CoupleNames}} vào {{EventDateTime}} tại {{VenueName}}. {{RsvpButton: Xác nhận}}"
+            })
+        };
+        await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        await using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["InvitationMessaging:WorkerEnabled"] = "false",
+                ["InvitationMessaging:PublicApiUrl"] = "https://api.inviteme.asia"
+            }));
+            builder.ConfigureTestServices(services =>
+            {
+                foreach (var registration in services.Where(x =>
+                    x.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService) &&
+                    x.ImplementationType == typeof(InviteMe.Infrastructure.Notifications.InvitationDeliveryWorker)).ToArray())
+                    services.Remove(registration);
+                services.RemoveAll<IAiTextGenerator>();
+                services.AddSingleton<IAiTextGenerator>(ai);
+                services.RemoveAll<InvitationMessagingLinks>();
+                services.AddSingleton(new InvitationMessagingLinks("http://localhost:3000", "https://api.inviteme.asia"));
+            });
+        });
+        using var owner = await CoHostPermissionTests.SignIn(factory, "sms-preflight-owner");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "sms-preflight");
+        var settings = WeddingSettings.Create(wedding.Id);
+        settings.SetMainEvent(new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.FromHours(7)), "Nhà hàng Hoa Sen", null);
+        db.WeddingSettings.Add(settings);
+        await db.SaveChangesAsync();
+
+        var guestsPath = $"/api/weddings/{wedding.Id}/guest-planning";
+        using var importRequest = new HttpRequestMessage(HttpMethod.Post, guestsPath + "/imports")
+        {
+            Content = JsonContent.Create(new PlanningImport([
+                new PlanningRow(1, "Nguyễn Văn An", Phone: "0900123456", Email: "an@example.test"),
+                new PlanningRow(2, "Trần Không Số", Email: "nophone@example.test")
+            ]))
+        };
+        importRequest.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var importResult = (await (await owner.SendCheckedImportAsync(importRequest)).Content.ReadFromJsonAsync<PlanningImportResult>())!;
+        var withPhone = importResult.Items.Single(x => x.RowNumber == 1).GuestId;
+        var withoutPhone = importResult.Items.Single(x => x.RowNumber == 2).GuestId;
+        var path = $"/api/weddings/{wedding.Id}/invitation-messages";
+
+        // Generating SMS when no draft exists yet (ExpectedVersion = 0) creates the initial draft.
+        var generated = await owner.PostAsJsonAsync(path + "/draft/generate-sms", new GenerateInvitationSmsDraft(0));
+        Assert.Equal(HttpStatusCode.OK, generated.StatusCode);
+        var draft = (await generated.Content.ReadFromJsonAsync<InvitationDraftDto>())!;
+        Assert.Equal(1, draft.Version);
+        Assert.Contains("{{GuestName}}", draft.SmsContent);
+        Assert.EndsWith("{{RsvpButton: Xác nhận}}", draft.SmsContent);
+
+        var preflightResp = await owner.PostAsJsonAsync(path + "/sms-preflight",
+            new PreviewInvitationSmsRecipients([withPhone, withoutPhone]));
+        Assert.Equal(HttpStatusCode.OK, preflightResp.StatusCode);
+        var preflight = (await preflightResp.Content.ReadFromJsonAsync<InvitationSmsPreflightDto>())!;
+        Assert.Equal(2, preflight.RecipientCount);
+        Assert.Equal(1, preflight.UnsendableCount);
+        Assert.Equal(0, preflight.ShortenedCount);
+        Assert.InRange(preflight.MaximumSegments, 1, 6);
+        var missingPhoneIssue = Assert.Single(preflight.Issues);
+        Assert.Equal((withoutPhone, "SMS_CONTACT_REQUIRED"), (missingPhoneIssue.GuestId, missingPhoneIssue.Code));
+
+        // Saving a template whose rendered UCS-2 message exceeds 6 segments (402 UTF-16 units) is flagged by preflight and rejected on send.
+        var oversizeTemplate = "Thân mời {{GuestName}} " + new string('ế', 340) + " {{RsvpButton: Xác nhận}}";
+        var savedResp = await owner.PutAsJsonAsync(path + "/draft",
+            new SaveInvitationDraft("Thiệp mời", draft.Content, draft.Version, oversizeTemplate));
+        Assert.Equal(HttpStatusCode.OK, savedResp.StatusCode);
+
+        var oversizePreflight = (await (await owner.PostAsJsonAsync(path + "/sms-preflight",
+            new PreviewInvitationSmsRecipients([withPhone]))).Content.ReadFromJsonAsync<InvitationSmsPreflightDto>())!;
+        Assert.True(oversizePreflight.MaximumSegments > 6);
+        Assert.Equal(1, oversizePreflight.ShortenedCount);
+        Assert.Equal(1, oversizePreflight.UnsendableCount);
+        Assert.Equal("SMS_COPY_WILL_BE_SHORTENED", Assert.Single(oversizePreflight.Issues).Code);
+
+        var designPath = $"/api/weddings/{wedding.Id}/invitation-design";
+        Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(designPath,
+            new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Preflight")))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsJsonAsync(designPath + "/publish", new PublishInvitationDesign(1, 0))).StatusCode);
+        using var sendTooLong = new HttpRequestMessage(HttpMethod.Post, path + "/send")
+        {
+            Content = JsonContent.Create(new QueueInvitationBatch([withPhone], null, ["SMS"]))
+        };
+        sendTooLong.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString("N"));
+        var sendResp = await owner.SendAsync(sendTooLong);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, sendResp.StatusCode);
+        using var err = System.Text.Json.JsonDocument.Parse(await sendResp.Content.ReadAsStringAsync());
+        Assert.Equal("SMS_CONTENT_TOO_LONG", err.RootElement.GetProperty("code").GetString());
+    });
+
     private sealed class InvitationAi : IAiTextGenerator
     {
         public AiTextRequest? LastRequest { get; private set; }
@@ -386,18 +485,6 @@ public sealed class InvitationMessagingApiTests
                 "WEDDING_INVITATION_SMS" => SmsText,
                 _ => Text
             }, "test-model"));
-        }
-    }
-
-    private sealed class RecordingInvitationSender : IInvitationChannelSender
-    {
-        public List<InvitationOutboundMessage> Messages { get; } = [];
-        public bool IsAvailable(string channel) => channel is "EMAIL" or "SMS";
-        public string ProviderNameFor(string channel) => channel == "SMS" ? "TEST_SMS" : "SMTP";
-        public Task<InvitationDeliveryReceipt> SendAsync(InvitationOutboundMessage message, CancellationToken ct)
-        {
-            Messages.Add(message);
-            return Task.FromResult(new InvitationDeliveryReceipt("test-message-id"));
         }
     }
 }
