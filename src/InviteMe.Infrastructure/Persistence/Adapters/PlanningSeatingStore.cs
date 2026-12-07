@@ -121,7 +121,9 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             var width = ColumnsFor(table.Side);
             if (input.TargetColumn > width || input.TargetColumn is null || input.TargetRow is null || input.TargetRow < 1)
                 throw Rule("INVALID_TABLE_SLOT", "Slot outside layout.");
-            var other = tables.SingleOrDefault(t => (singleReception || t.Side == table.Side) && t.Row == input.TargetRow && t.Column == input.TargetColumn);
+            var other = allTables.SingleOrDefault(t => (singleReception || t.Side == table.Side) && t.Row == input.TargetRow && t.Column == input.TargetColumn);
+            if (other is not null && other.Id != table.Id && scopeIds is not null && (other.Group is null || !scopeIds.Contains(other.Group.Value)))
+                throw Rule("TABLE_SLOT_OCCUPIED", "Vị trí này đang có bàn thuộc nhóm khác.");
             var row = table.Row; var column = table.Column; var sourceSide = table.Side;
             table.Side = null; table.Row = null; table.Column = null;
             await db.SaveChangesAsync(ct);
@@ -130,6 +132,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         }
         else if (input.Action == "UPDATE_LAYOUT")
         {
+            if (scopeIds is not null) throw Rule("SEATING_LAYOUT_REQUIRES_WEDDING_SCOPE", "Layout requires wedding-wide access.");
             var originalSides = tables.ToDictionary(t => t.Id, t => t.Side);
             foreach (var t in tables) { t.Side = null; t.Row = null; t.Column = null; }
             await db.SaveChangesAsync(ct);
@@ -147,7 +150,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             var count = input.TableCount!.Value;
             await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.SeatingTables, count, ct);
             if (allTables.Count + count > 100) throw Rule("TABLE_LIMIT", "Tối đa 100 bàn; giảm số bàn cần thêm.");
-            var names = tables.Select(t => t.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var names = allTables.Select(t => t.Name.Trim()).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var number = 1;
             for (var i = 0; i < count; i++)
             {
@@ -356,9 +359,11 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             from answer in answers.DefaultIfEmpty() orderby p.InvitationId, p.Position
             select new PlanningSeatingPlace(p.Id, p.InvitationId, p.Position, person == null ? null : new PlanningPersonDto(person.Id, (person.Guest == null ? (person.DisplayLabel == "" ? "Khách đi cùng" : person.DisplayLabel) : person.Guest.FullName), person.Role,
                 person.AttendanceStatus))).ToListAsync(ct);
-        var assignments = await (from a in db.Set<SeatAssignment>().AsNoTracking()
+        var visiblePlaceIds = scopeIds is null ? null : places.Select(p => p.Id).ToHashSet();
+        var rawAssignments = await (from a in db.Set<SeatAssignment>().AsNoTracking()
             join t in db.Set<SeatingTable>() on a.TableId equals t.Id where t.WeddingId == weddingId && (scopeIds == null || t.Group != null && scopeIds.Contains(t.Group.Value))
             select new PlanningAssignmentDto(a.PlaceId, a.TableId, a.SeatNumber)).ToListAsync(ct);
+        var assignments = visiblePlaceIds is null ? rawAssignments : rawAssignments.Where(a => visiblePlaceIds.Contains(a.PlaceId)).ToList();
         var layout = await db.Set<SeatingPlan>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         return new(weddingId, version, tables, guests, places, assignments, layout?.BrideTablesPerRow ?? 2, layout?.GroomTablesPerRow ?? 2, layout?.PositionPriority ?? SeatingPlanner.DefaultPositionPriority, groupScope is null ? ReadCanvas(layout) : null);
     }

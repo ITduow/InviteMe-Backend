@@ -108,9 +108,10 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
                 .SingleOrDefaultAsync(x => x.Id == receptionId && x.WeddingId == weddingId, ct);
             if (reception is null || reception.Status != WeddingReceptionStatus.ACTIVE)
                 throw Problem("DEMO_RECEPTION_INVALID", "An active reception is required.");
-            var guests = await db.Set<ReceptionInvitation>().Include(x => x.Party).AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
+            var guests = await db.Set<ReceptionInvitation>().Include(x => x.Party).AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Party!.ArchivedAt == null)
                 .OrderBy(x => x.Id).ToListAsync(ct);
-            if (guests.Count == 0 || guests.Any(x => string.IsNullOrWhiteSpace(x.InvitationToken)))
+            if (guests.Count == 0 || guests.Any(x => string.IsNullOrWhiteSpace(x.InvitationToken ?? x.Party?.InvitationToken)))
                 throw Problem("DEMO_GUESTS_INVALID", "Import guests with valid invitation tokens first.");
             // Validate the selected list in batches, so clicking Run does not issue hundreds of guest GETs.
             var ids = guests.Select(x => x.Id).ToArray();
@@ -150,7 +151,7 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
                     RsvpResponse.Maybe => 1,
                     _ => i % 3 == 0 ? Math.Min(2, guest.ExpectedPeople) : 1
                 };
-                manifest.Add(new(guest.Id, guest.InvitationToken!, decision, partySize,
+                manifest.Add(new(guest.Id, (guest.InvitationToken ?? guest.Party!.InvitationToken)!, decision, partySize,
                     decision == RsvpResponse.Attending && i % 10 == 0 ? "Ăn chay (dữ liệu demo)" : null,
                     giftSlots.Contains(i),
                     input.GiftAmounts?.GetValueOrDefault(guest.Party?.Group ?? GuestGroupKind.OTHER, input.DefaultGiftAmount) ?? input.DefaultGiftAmount,
@@ -199,7 +200,7 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
         var connectionString = lockScope.ServiceProvider.GetRequiredService<InviteMeDbContext>().Database.GetConnectionString();
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(ct);
-        var lockKey = BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes($"demo-rsvp:{run.WeddingId}")), 0);
+        var lockKey = BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes($"demo-rsvp:{run.WeddingId}:{run.ReceptionId}")), 0);
         await using var command = new NpgsqlCommand("SELECT pg_try_advisory_lock(@key)", connection);
         command.Parameters.AddWithValue("key", lockKey);
         if (await command.ExecuteScalarAsync(ct) is not true)
@@ -229,7 +230,7 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
                     if (!await (from g in db.Set<ReceptionInvitation>()
                         join w in db.Weddings on g.WeddingId equals w.Id
                         join r in db.Set<WeddingReception>() on w.Id equals r.WeddingId
-                        where g.Id == guest.Id && g.ArchivedAt == null && w.Id == run.WeddingId
+                        where g.Id == guest.Id && g.ArchivedAt == null && g.Party!.ArchivedAt == null && w.Id == run.WeddingId
                             && w.OwnerUserId == run.Actor && w.Status != "DELETING" && r.Id == run.ReceptionId
                             && r.Status == WeddingReceptionStatus.ACTIVE
                         select g.Id).AnyAsync(itemCt))

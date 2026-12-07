@@ -57,8 +57,10 @@ public sealed class AdminStore(
         var drafts = await db.Weddings.AsNoTracking().LongCountAsync(x => x.Status == "DRAFT", ct);
         var published = await db.Weddings.AsNoTracking().LongCountAsync(x => x.Status == "PUBLISHED", ct);
         var closed = await db.Weddings.AsNoTracking().LongCountAsync(x => x.Status == "CLOSED", ct);
-        var guests = await db.Set<ReceptionInvitation>().AsNoTracking().LongCountAsync(x => x.ArchivedAt == null, ct);
-        var sent = await db.InvitationSendJobs.AsNoTracking().LongCountAsync(x => x.Status == "SENT", ct);
+        var guests = await db.Set<Party>().AsNoTracking()
+            .LongCountAsync(x => x.ArchivedAt == null && db.Weddings.Any(w => w.Id == x.WeddingId && w.Status != "ARCHIVED"), ct);
+        var sent = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
+            .LongCountAsync(x => x.Status == "SENT" || x.Status == "DELIVERED", ct);
         return new(totalAccounts, activeAccounts, suspendedAccounts, totalWeddings, drafts, published, closed, guests, sent);
     }
 
@@ -124,9 +126,9 @@ public sealed class AdminStore(
             .ToArray();
 
         var rsvpRows = await (
-            from guest in db.Set<ReceptionInvitation>().AsNoTracking()
+            from guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             join wedding in db.Weddings.AsNoTracking() on guest.WeddingId equals wedding.Id
-            join rsvp in db.Set<RsvpResponse>().AsNoTracking() on guest.Id equals rsvp.GuestId into guestRsvps
+            join rsvp in db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking() on guest.Id equals rsvp.GuestId into guestRsvps
             from rsvp in guestRsvps.DefaultIfEmpty()
             where guest.ArchivedAt == null && wedding.Status != "ARCHIVED"
             group rsvp by rsvp == null ? "NO_RESPONSE" : rsvp.Status into statusGroup
@@ -143,10 +145,10 @@ public sealed class AdminStore(
             .LongCountAsync(x => x.WebsiteStatus == WebsitePublicationStatus.PUBLISHED &&
                 db.Weddings.Any(w => w.Id == x.WeddingId && w.Status != "ARCHIVED"), ct);
 
-        var failedInvitations = await db.InvitationSendJobs.AsNoTracking()
+        var failedInvitations = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
             .LongCountAsync(x => x.Status == "FAILED" && x.CreatedAt >= fromUtc && x.CreatedAt < toUtc, ct);
         var delayCutoff = clock.GetUtcNow().AddMinutes(-30);
-        var delayedInvitations = await db.InvitationSendJobs.AsNoTracking().LongCountAsync(x =>
+        var delayedInvitations = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking().LongCountAsync(x =>
             (x.Status == "PENDING" && x.NextAttemptAt <= delayCutoff) ||
             (x.Status == "SENDING" && x.LeaseUntil != null && x.LeaseUntil < delayCutoff), ct);
 
@@ -322,14 +324,14 @@ public sealed class AdminStore(
             row.Wedding.Title, row.Wedding.Slug, row.Wedding.Status, row.Wedding.MaxCapacity, row.Wedding.CreatedAt);
         var plan = await entitlements.GetAsync(weddingId, ct);
         var settings = await db.WeddingSettings.AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
-        var activeGuests = await db.Set<ReceptionInvitation>().AsNoTracking()
+        var activeGuests = await db.Set<Party>().AsNoTracking()
             .CountAsync(x => x.WeddingId == weddingId && x.ArchivedAt == null, ct);
-        var jobs = await db.InvitationSendJobs.AsNoTracking().Where(x => x.WeddingId == weddingId)
+        var jobs = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId)
             .GroupBy(_ => 1)
             .Select(group => new
             {
-                EmailSent = group.Count(x => x.Channel == "EMAIL" && x.Status == "SENT"),
-                SmsSent = group.Count(x => x.Channel == "SMS" && x.Status == "SENT"),
+                EmailSent = group.Count(x => x.Channel == "EMAIL" && (x.Status == "SENT" || x.Status == "DELIVERED")),
+                SmsSent = group.Count(x => x.Channel == "SMS" && (x.Status == "SENT" || x.Status == "DELIVERED")),
                 Failed = group.Count(x => x.Status == "FAILED"),
                 Pending = group.Count(x => x.Status == "PENDING")
             }).SingleOrDefaultAsync(ct);

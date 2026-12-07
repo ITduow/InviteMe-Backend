@@ -69,10 +69,17 @@ public interface IInvitationMessagingStore
     Task<InvitationWeddingContext?> WeddingContextAsync(Guid weddingId, CancellationToken ct);
     Task<InvitationRecipient?> FindRecipientAsync(Guid weddingId, Guid guestId, CancellationToken ct);
     Task<IReadOnlyList<InvitationRecipient>> FindRecipientsAsync(Guid weddingId, IReadOnlyList<Guid> guestIds, CancellationToken ct);
+        Task<InvitationBatchWriteResult> QueueAsync(Guid weddingId, Guid actorId, string idempotencyKey,
+        QueueInvitationBatch input, InvitationDraftDto draft, string frontendUrl, string publicApiUrl, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null) => QueueAsync(weddingId, actorId, idempotencyKey, input, draft, frontendUrl, publicApiUrl, ct);
     Task<InvitationBatchWriteResult> QueueAsync(Guid weddingId, Guid actorId, string idempotencyKey,
         QueueInvitationBatch input, InvitationDraftDto draft, string frontendUrl, string publicApiUrl, CancellationToken ct);
     Task<InvitationSendBatchDto> BatchAsync(Guid weddingId, Guid batchId, CancellationToken ct);
+    Task<InvitationSendBatchDto> BatchAsync(Guid weddingId, Guid batchId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope) => BatchAsync(weddingId, batchId, ct);
     Task<int> RetryFailedAsync(Guid weddingId, Guid batchId, Guid actorId, CancellationToken ct);
+    Task<int> RetryFailedAsync(Guid weddingId, Guid batchId, Guid actorId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope) => RetryFailedAsync(weddingId, batchId, actorId, ct);
     Task RecordTestSendAsync(Guid weddingId, Guid guestId, Guid actorId, CancellationToken ct);
     Task<IReadOnlyList<InvitationOutboundMessage>> ClaimDueAsync(Guid leaseId, int limit, CancellationToken ct,
         bool smsEnabled = true, string? smsProviderName = null);
@@ -884,14 +891,18 @@ public sealed class InvitationMessagingHandler(
 
     public async Task<InvitationPreviewDto> PreviewAsync(Guid weddingId, Guid guestId, CancellationToken ct)
     {
-        await permissions.RequireAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         var draft = await store.GetDraftAsync(weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_DRAFT_NOT_FOUND", "Save or generate a draft first.");
         var guest = await store.FindRecipientAsync(weddingId, guestId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
+        if (!scope.IsWeddingWide && (guest.Group is null || !scope.GroupIds.Contains(guest.Group.Value)))
+            throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
+        if (guest.Token is not { Length: 64 })
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, "GUEST_INVITATION_TOKEN_REQUIRED", "Every selected guest must have an invitation link before sending.");
         var weddingContext = await store.WeddingContextAsync(weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding setup is unavailable.");
-        var (rsvp, qr) = Links(guest.Token!);
+        var (rsvp, qr) = Links(guest.Token);
         var subject = InvitationMessageTemplate.PersonalizeSubject(draft.Subject, guest.RecipientName, weddingContext.CoupleNames);
         var email = InvitationEmailRenderer.Render(weddingId, weddingContext.CoupleNames, guest.RecipientName, draft.Content,
             weddingContext.EventDateTime, weddingContext.VenueName, weddingContext.VenueAddress, weddingContext.TimeZoneId,
@@ -922,9 +933,11 @@ public sealed class InvitationMessagingHandler(
 
     public async Task<InvitationSendBatchDto> QueueAsync(Guid weddingId, string? idempotencyKey, QueueInvitationBatch input, CancellationToken ct)
     {
-        await permissions.RequireAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await RequirePublished(weddingId, ct);
         await batchValidation.ValidateAsync(input, ct);
+        if (!scope.IsWeddingWide && input.Group is { } requestedGroup && !scope.GroupIds.Contains(requestedGroup))
+            throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Wedding permission is required for this guest group.");
         var unavailable = input.Channels.FirstOrDefault(channel => !channels.IsAvailable(channel));
         if (unavailable is not null)
             throw new ApplicationProblemException(ProblemKind.Unavailable, "INVITATION_CHANNEL_NOT_CONFIGURED", $"The {unavailable} delivery provider is not configured.");
@@ -933,26 +946,26 @@ public sealed class InvitationMessagingHandler(
         var draft = await store.GetDraftAsync(weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_DRAFT_NOT_FOUND", "Save or generate a draft first.");
         var written = await store.QueueAsync(weddingId, Actor, idempotencyKey.Trim(), input, draft,
-            links.FrontendUrl.TrimEnd('/'), links.PublicApiUrl.TrimEnd('/'), ct);
-        return await store.BatchAsync(weddingId, written.BatchId, ct);
+            links.FrontendUrl.TrimEnd('/'), links.PublicApiUrl.TrimEnd('/'), ct, scope.IsWeddingWide ? null : scope.GroupIds);
+        return await store.BatchAsync(weddingId, written.BatchId, ct, scope.IsWeddingWide ? null : scope.GroupIds);
     }
 
     public async Task<InvitationSendBatchDto> BatchAsync(Guid weddingId, Guid batchId, CancellationToken ct)
     {
-        await permissions.RequireAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
-        return await store.BatchAsync(weddingId, batchId, ct);
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
+        return await store.BatchAsync(weddingId, batchId, ct, scope.IsWeddingWide ? null : scope.GroupIds);
     }
 
     public async Task<int> RetryFailedAsync(Guid weddingId, Guid batchId, CancellationToken ct)
     {
-        await permissions.RequireAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
-        return await store.RetryFailedAsync(weddingId, batchId, Actor, ct);
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
+        return await store.RetryFailedAsync(weddingId, batchId, Actor, ct, scope.IsWeddingWide ? null : scope.GroupIds);
     }
 
     public async Task SendTestAsync(Guid weddingId, Guid guestId, CancellationToken ct)
     {
         var actor = Actor;
-        await permissions.RequireAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await RequirePublished(weddingId, ct);
         if (!channels.IsAvailable("EMAIL"))
             throw new ApplicationProblemException(ProblemKind.Unavailable, "INVITATION_CHANNEL_NOT_CONFIGURED", "The EMAIL delivery provider is not configured.");
@@ -962,7 +975,11 @@ public sealed class InvitationMessagingHandler(
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_DRAFT_NOT_FOUND", "Save or generate a draft first.");
         var guest = await store.FindRecipientAsync(weddingId, guestId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
-        var (rsvp, qr) = Links(guest.Token!);
+        if (!scope.IsWeddingWide && (guest.Group is null || !scope.GroupIds.Contains(guest.Group.Value)))
+            throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
+        if (guest.Token is not { Length: 64 })
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, "GUEST_INVITATION_TOKEN_REQUIRED", "Every selected guest must have an invitation link before sending.");
+        var (rsvp, qr) = Links(guest.Token);
         var weddingContext = await store.WeddingContextAsync(weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding setup is unavailable.");
         var subject = InvitationMessageTemplate.PersonalizeSubject(draft.Subject, guest.RecipientName, weddingContext.CoupleNames);

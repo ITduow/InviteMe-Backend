@@ -51,6 +51,11 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
         leases.Disconnect(Context.ConnectionId, weddingId);
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, GroupName(weddingId), Context.ConnectionAborted);
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, SeatingGroupName(weddingId), Context.ConnectionAborted);
+        if (receptionRegistry is not null)
+        {
+            foreach (var group in receptionRegistry.RemoveConnection(weddingId, Context.ConnectionId))
+                await Groups.RemoveFromGroupAsync(Context.ConnectionId, group, Context.ConnectionAborted);
+        }
     }
 
     public async Task<IReadOnlyList<BuilderPresenceDto>> JoinBuilder(Guid weddingId, Guid sessionId, string? displayName,
@@ -112,7 +117,7 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
     {
         await RequireSeating(weddingId, false, receptionId);
         var grant = await access.FindAsync(weddingId, UserId, Context.ConnectionAborted);
-        if (grant?.ReceptionIds is not null && !grant.IsWeddingWide(UserId, WeddingPermission.SEATING_VIEW))
+        if (grant is not null && !grant.IsWeddingWide(UserId, WeddingPermission.SEATING_VIEW))
             return new(weddingId, 0, [], receptionId);
         if (receptionRegistry?.Join(SeatingGroupName(weddingId, receptionId), Context.ConnectionId) == false) throw new HubException("RECEPTION_UNAVAILABLE");
         await JoinCoHostGroup(weddingId, SeatingGroupName(weddingId, receptionId), WeddingPermission.SEATING_VIEW);
@@ -220,7 +225,7 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
         await Groups.AddToGroupAsync(Context.ConnectionId, group, Context.ConnectionAborted);
         var grant = await access.FindAsync(weddingId, UserId, Context.ConnectionAborted);
         if (grant is not null && grant.Allows(UserId, permission) &&
-            (grant.ReceptionIds is null || (!weddingWideEvents && grant.IsWeddingWide(UserId, permission))))
+            ((weddingWideEvents && grant.ReceptionIds is null) || (!weddingWideEvents && grant.IsWeddingWide(UserId, permission))))
             return;
         await Groups.RemoveFromGroupAsync(Context.ConnectionId, group, CancellationToken.None);
         throw new HubException("WEDDING_ACCESS_DENIED");

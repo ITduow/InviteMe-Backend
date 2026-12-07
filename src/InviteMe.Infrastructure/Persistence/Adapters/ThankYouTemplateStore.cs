@@ -27,10 +27,14 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
             .Where(x => x.Id == weddingGuestId && x.WeddingId == weddingId && x.ArchivedAt == null);
         if (receptionId.HasValue) query = query.Where(x => EF.Property<Guid?>(x, "ReceptionId") == receptionId);
         var guest = await query
-            .Select(x => new { x.Party!.RecipientName }).SingleOrDefaultAsync(ct);
+            .Select(x => new { x.PartyId, x.ThankYouIdentityId, x.Party!.RecipientName }).SingleOrDefaultAsync(ct);
         if (guest is null) return null;
+        var siblingIds = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && (x.PartyId == guest.PartyId || (guest.ThankYouIdentityId.HasValue && x.ThankYouIdentityId == guest.ThankYouIdentityId)))
+            .Select(x => x.Id)
+            .ToArrayAsync(ct);
         var paid = await db.Set<Gift>().IgnoreQueryFilters().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.GuestId == weddingGuestId && x.Status == Gift.Paid)
+            .Where(x => x.WeddingId == weddingId && x.GuestId != null && siblingIds.Contains(x.GuestId.Value) && x.Status == Gift.Paid)
             .SumAsync(x => (long?)(x.AmountReceived ?? 0), ct);
         return new ThankYouGuestPreview(guest.RecipientName, paid is > 0 ? paid : null);
     }

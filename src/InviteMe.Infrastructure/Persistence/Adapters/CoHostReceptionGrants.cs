@@ -26,4 +26,11 @@ internal static class CoHostReceptionGrants
 
         return JsonSerializer.Serialize(grants, Json);
     }
+
+    public static string? WithoutReception(string? json, Guid receptionId)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        var remaining = Read(json).Where(g => g.ReceptionId != receptionId).ToArray();
+        return remaining.Length == 0 ? null : JsonSerializer.Serialize(remaining, Json);
+    }
 }

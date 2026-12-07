@@ -23,7 +23,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             join wg in db.Set<Party>().AsNoTracking() on g.PartyId equals wg.Id
             join w in db.Weddings on g.WeddingId equals w.Id
             join owner in db.Users on w.OwnerUserId equals owner.Id
-            where g.InvitationToken == token && owner.Status == "ACTIVE" &&
+            where g.InvitationToken == token && g.ArchivedAt == null && wg.ArchivedAt == null && owner.Status == "ACTIVE" &&
                 (w.Status == "DRAFT" || w.Status == "PUBLISHED") && (weddingId == null || g.WeddingId == weddingId)
             select new { g.Id, g.WeddingId, wg.RecipientName, wg.Honorific, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") }).SingleOrDefaultAsync(ct);
         if (row is null)
@@ -35,7 +35,55 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                     (w.Status == "DRAFT" || w.Status == "PUBLISHED") && (weddingId == null || wg.WeddingId == weddingId)
                 select new { wg.Id, wg.WeddingId, wg.RecipientName, wg.Honorific }).SingleOrDefaultAsync(ct);
             if (party is null) return null;
-            if (weddingId is null && !await db.WeddingSettings.AnyAsync(x => x.WeddingId == party.WeddingId &&
+            if (weddingId.HasValue)
+            {
+                var partyInvitations = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                    .Where(g => g.WeddingId == party.WeddingId && g.PartyId == party.Id && g.ArchivedAt == null)
+                    .Select(g => new { g.Id, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") })
+                    .ToListAsync(ct);
+                var matching = partyInvitations.FirstOrDefault(g => g.ReceptionId == db.CurrentReceptionId);
+                if (matching is not null)
+                {
+                    if (matching.ReceptionId is { } recId && !await db.Set<WeddingReception>().AnyAsync(r =>
+                        r.WeddingId == party.WeddingId && r.Id == recId && r.Status == WeddingReceptionStatus.ACTIVE, ct))
+                        return null;
+                    return new(matching.Id, party.WeddingId, party.RecipientName, party.Honorific);
+                }
+                if (db.ReceptionContext?.IsRestrictedCoHost == true) return null;
+                var otherRecIds = partyInvitations.Where(g => g.ReceptionId.HasValue).Select(g => g.ReceptionId!.Value).ToArray();
+                if (otherRecIds.Length > 0)
+                {
+                    var otherRec = await db.Set<WeddingReception>().AsNoTracking()
+                        .Where(r => r.WeddingId == party.WeddingId && r.Status == WeddingReceptionStatus.ACTIVE && otherRecIds.Contains(r.Id))
+                        .OrderBy(r => r.Type).ThenBy(r => r.CreatedAt)
+                        .Select(r => new { r.Id, r.Type })
+                        .FirstOrDefaultAsync(ct);
+                    if (otherRec is not null)
+                        throw new ApplicationProblemException(ProblemKind.Conflict, "WRONG_RECEPTION",
+                            "This invitation belongs to a different reception of this wedding.")
+                        {
+                            Extensions = new Dictionary<string, object?>
+                            {
+                                ["receptionId"] = otherRec.Id,
+                                ["receptionType"] = otherRec.Type.ToString()
+                            }
+                        };
+                }
+                else if (db.CurrentReceptionId.HasValue && partyInvitations.Any(g => g.ReceptionId == null))
+                {
+                    throw new ApplicationProblemException(ProblemKind.Conflict, "WRONG_RECEPTION",
+                        "This invitation belongs to a different reception of this wedding.")
+                    {
+                        Extensions = new Dictionary<string, object?>
+                        {
+                            ["receptionId"] = null,
+                            ["receptionType"] = null
+                        }
+                    };
+                }
+                return null;
+            }
+            if (!await db.WeddingSettings.AnyAsync(x => x.WeddingId == party.WeddingId &&
                 x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED && x.InvitationPublishedSnapshotJson != null, ct))
             {
                 var hasAnyPublishedRec = await (from g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
@@ -78,13 +126,80 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         {
             if (db.ReceptionContext is not { Enabled: true } scope || !await db.Set<WeddingReception>().AnyAsync(r =>
                 r.WeddingId == row.WeddingId && r.Id == receptionId && r.Status == WeddingReceptionStatus.ACTIVE, ct)) return null;
-            if (weddingId is null && !await db.Set<ReceptionInvitationDesign>().AnyAsync(i => i.WeddingId == row.WeddingId &&
-                i.ReceptionId == receptionId && i.Status == InvitationPublicationStatus.PUBLISHED && i.PublishedSnapshotJson != null, ct)) return null;
+            if (weddingId is null)
+            {
+                var recDesign = await db.Set<ReceptionInvitationDesign>().AsNoTracking()
+                    .Where(i => i.WeddingId == row.WeddingId && i.ReceptionId == receptionId)
+                    .Select(i => new { i.Status, HasPublished = i.PublishedSnapshotJson != null, HasDraft = i.DraftDocumentJson != null })
+                    .SingleOrDefaultAsync(ct);
+                var recPublished = recDesign is { Status: InvitationPublicationStatus.PUBLISHED, HasPublished: true };
+                var inheritsWeddingPublished = (recDesign is null || !recDesign.HasDraft) &&
+                    await db.WeddingSettings.AnyAsync(x => x.WeddingId == row.WeddingId &&
+                        x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED && x.InvitationPublishedSnapshotJson != null, ct);
+                if (!recPublished && !inheritsWeddingPublished) return null;
+            }
             scope.Bind(row.WeddingId, receptionId);
         }
         else if (weddingId is null && !await db.WeddingSettings.AnyAsync(x => x.WeddingId == row.WeddingId &&
             x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED && x.InvitationPublishedSnapshotJson != null, ct)) return null;
         return new(row.Id, row.WeddingId, row.RecipientName, row.Honorific);
+    }
+
+    public async Task<(bool Published, IReadOnlyList<ReceptionSeatDto> Seats)> PublicSeatsForTargetAsync(GuestAccessTarget target, CancellationToken ct)
+    {
+        if (db.CurrentReceptionId.HasValue)
+        {
+            var published = (await PublicationAsync(target.WeddingId, ct)).Published;
+            return published ? (true, await SeatsAsync(target.GuestId, ct)) : (false, []);
+        }
+
+        var partyReceptionInvitations = await (from g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            join r in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(g, "ReceptionId") equals r.Id
+            where g.WeddingId == target.WeddingId && g.PartyId == target.GuestId && g.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE
+            orderby r.Type, r.CreatedAt
+            select new { g.Id, ReceptionId = r.Id, r.Type }).ToListAsync(ct);
+
+        if (partyReceptionInvitations.Count > 0)
+        {
+            var recIds = partyReceptionInvitations.Select(x => x.ReceptionId).ToArray();
+            var weddingDesignPublished = await db.WeddingSettings.AsNoTracking()
+                .AnyAsync(s => s.WeddingId == target.WeddingId && s.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED
+                    && s.InvitationPublishedSnapshotJson != null, ct);
+            var receptionDesignRecIds = weddingDesignPublished
+                ? recIds.ToHashSet()
+                : (await db.Set<InviteMe.Domain.Invitations.ReceptionInvitationDesign>().AsNoTracking()
+                    .Where(d => d.WeddingId == target.WeddingId && recIds.Contains(d.ReceptionId)
+                        && d.Status == InvitationPublicationStatus.PUBLISHED && d.PublishedSnapshotJson != null)
+                    .Select(d => d.ReceptionId)
+                    .ToListAsync(ct)).ToHashSet();
+            var publishedRecIds = (await db.Set<SeatingPlan>().IgnoreQueryFilters().AsNoTracking()
+                .Where(p => p.WeddingId == target.WeddingId && p.PublishedAt != null
+                    && EF.Property<Guid?>(p, "ReceptionId") != null
+                    && recIds.Contains(EF.Property<Guid?>(p, "ReceptionId")!.Value))
+                .Select(p => EF.Property<Guid?>(p, "ReceptionId")!.Value)
+                .ToListAsync(ct))
+                .Where(receptionDesignRecIds.Contains)
+                .ToHashSet();
+
+            if (publishedRecIds.Count == 0) return (false, []);
+
+            var publishedInvitations = partyReceptionInvitations.Where(x => publishedRecIds.Contains(x.ReceptionId)).ToArray();
+            var labelByInvitation = partyReceptionInvitations.Count > 1
+                ? publishedInvitations.ToDictionary(x => x.Id, x => x.Type switch
+                {
+                    WeddingReceptionType.GROOM => "Tiệc nhà trai",
+                    WeddingReceptionType.BRIDE => "Tiệc nhà gái",
+                    WeddingReceptionType.JOINT => "Tiệc chung",
+                    _ => "Tiệc"
+                })
+                : null;
+
+            var seats = await LoadSeatsForInvitationsAsync(publishedInvitations.Select(x => x.Id).ToArray(), labelByInvitation, ct);
+            return (true, seats);
+        }
+
+        var legacyPublished = (await PublicationAsync(target.WeddingId, ct)).Published;
+        return legacyPublished ? (true, await SeatsAsync(target.GuestId, ct)) : (false, []);
     }
 
     // Place status follows RsvpStore: PENDING until the party answers, then USED when the place's person attends.
@@ -95,25 +210,32 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             .Select(g => g.Id)
             .ToArrayAsync(ct);
         var effectiveGuestIds = guestIds.Length > 0 ? guestIds : [guestId];
-        var rsvp = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
+        return await LoadSeatsForInvitationsAsync(effectiveGuestIds, null, ct);
+    }
+
+    private async Task<IReadOnlyList<ReceptionSeatDto>> LoadSeatsForInvitationsAsync(
+        Guid[] effectiveGuestIds,
+        IReadOnlyDictionary<Guid, string>? receptionLabelByInvitation,
+        CancellationToken ct)
+    {
+        var rsvpsByInvitation = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => effectiveGuestIds.Contains(x.GuestId))
-            .OrderByDescending(x => x.UpdatedAt)
-            .FirstOrDefaultAsync(ct);
-        var answered = rsvp is not null && rsvp.Status is RsvpResponse.Attending or RsvpResponse.Declined;
+            .ToDictionaryAsync(x => x.GuestId, ct);
         var rows = await (from place in db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
                           where effectiveGuestIds.Contains(place.InvitationId) && place.ArchivedAt == null
-                          join person in db.Set<InvitationSlot>() on place.ParticipantId equals (Guid?)person.Id into people
+                          join person in db.Set<InvitationSlot>().IgnoreQueryFilters() on place.ParticipantId equals (Guid?)person.Id into people
                           from person in people.DefaultIfEmpty()
-                          join assignment in db.Set<SeatAssignment>() on place.Id equals assignment.PlaceId into assignments
+                          join assignment in db.Set<SeatAssignment>().IgnoreQueryFilters() on place.Id equals assignment.PlaceId into assignments
                           from assignment in assignments.DefaultIfEmpty()
-                          join table in db.Set<SeatingTable>() on assignment.TableId equals table.Id into tables
+                          join table in db.Set<SeatingTable>().IgnoreQueryFilters() on assignment.TableId equals table.Id into tables
                           from table in tables.DefaultIfEmpty()
-                          join checkIn in db.Set<GuestCheckIn>() on place.Id equals checkIn.PlaceId into checkIns
+                          join checkIn in db.Set<GuestCheckIn>().IgnoreQueryFilters() on place.Id equals checkIn.PlaceId into checkIns
                           from checkIn in checkIns.DefaultIfEmpty()
-                          orderby place.Position
+                          orderby place.InvitationId, place.Position
                           select new
                           {
-                              place.Id, place.Position, place.ParticipantId, PersonName = person == null ? null : (person.Guest == null ? (person.DisplayLabel == "" ? "Khách đi cùng" : person.DisplayLabel) : person.Guest!.FullName),
+                              place.InvitationId, place.Id, place.Position, place.ParticipantId,
+                              PersonName = person == null ? null : (person.Guest == null ? (person.DisplayLabel == "" ? "Khách đi cùng" : person.DisplayLabel) : person.Guest!.FullName),
                               Attending = person != null && person.AttendanceStatus == "ATTENDING",
                               Declined = person != null && person.AttendanceStatus == "DECLINED",
                               Undecided = person != null && (person.AttendanceStatus == "PENDING" || person.AttendanceStatus == "MAYBE"),
@@ -123,12 +245,20 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                               CheckInMethod = checkIn == null ? null : checkIn.CheckInMethod,
                               CheckInRsvpStatus = checkIn == null ? null : checkIn.OriginalRsvpStatus
                           }).ToListAsync(ct);
-        return rows.Select(x => new ReceptionSeatDto(x.Id, x.Position, x.ParticipantId, x.PersonName,
-            x.CheckInKind is CheckInKind.WalkIn or CheckInKind.InvitedCompanion
-                ? RsvpPlaceStatus.Used
-                : RsvpPlaceStatus.Of(answered && !x.Undecided, x.Attending, x.Declined),
-            x.Table, x.SeatNumber, x.CheckedInAt, x.CheckInKind, x.CheckInMethod,
-            x.CheckInKind == CheckInKind.WalkIn ? null : x.CheckInRsvpStatus ?? rsvp?.Status ?? "NOT_RESPONDED")).ToList();
+        return rows.Select(x =>
+        {
+            rsvpsByInvitation.TryGetValue(x.InvitationId, out var rsvp);
+            var answered = rsvp is not null && rsvp.Status is RsvpResponse.Attending or RsvpResponse.Declined;
+            var tableName = x.Table is not null && receptionLabelByInvitation is not null && receptionLabelByInvitation.TryGetValue(x.InvitationId, out var label)
+                ? $"{label} · {x.Table}"
+                : x.Table;
+            return new ReceptionSeatDto(x.Id, x.Position, x.ParticipantId, x.PersonName,
+                x.CheckInKind is CheckInKind.WalkIn or CheckInKind.InvitedCompanion
+                    ? RsvpPlaceStatus.Used
+                    : RsvpPlaceStatus.Of(answered && !x.Undecided, x.Attending, x.Declined),
+                tableName, x.SeatNumber, x.CheckedInAt, x.CheckInKind, x.CheckInMethod,
+                x.CheckInKind == CheckInKind.WalkIn ? null : x.CheckInRsvpStatus ?? rsvp?.Status ?? "NOT_RESPONDED");
+        }).ToList();
     }
 
     public async Task<ReceptionPolicyDto> CheckInPolicyAsync(Guid weddingId, CancellationToken ct)

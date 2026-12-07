@@ -77,7 +77,7 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
         if (InvitationWording.ConfigurationError(presets.Cast<WordingPreset?>().ToArray()) is { } error)
             throw Rule("INVITATION_WORDING_INVALID", error);
         var music = await InvitationMusicPersistence.Resolve(db, JsonSerializer.Deserialize<JsonElement>(settings.InvitationDraftDocumentJson),
-            ct, lockTrack: true, retainedTrack: InvitationMusicPersistence.TrackId(settings.InvitationDraftDocumentJson));
+            ct, lockTrack: true, retainedTrack: InvitationMusicPersistence.PublishedTrackId(settings.InvitationPublishedSnapshotJson));
         if (settings.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED &&
             !await PublicationJson.InvitationChanged(db, id, ct))
         { await tx.CommitAsync(ct); return await GetAsync(id, ct); }
@@ -112,10 +112,31 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
         if (count != ids.Length) throw Rule("INVITATION_GIFT_ACCOUNT_NOT_LINKED", "Tài khoản nhận mừng phải thuộc đám cưới này và đã liên kết ngân hàng thành công. Vui lòng liên kết hoặc chọn QR có sẵn.");
     }
 
-    public Task<bool> IsPublishedAsync(Guid id, CancellationToken ct) => db.CurrentReceptionId.HasValue
-        ? db.Set<ReceptionInvitationDesign>().AnyAsync(x => x.WeddingId == id && x.ReceptionId == db.CurrentReceptionId && x.Status == InvitationPublicationStatus.PUBLISHED && x.PublishedSnapshotJson != null, ct)
-        : db.WeddingSettings.AsNoTracking()
-        .AnyAsync(x => x.WeddingId == id && x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED && x.InvitationPublishedSnapshotJson != null, ct);
+    public async Task<bool> IsPublishedAsync(Guid id, CancellationToken ct)
+    {
+        if (db.CurrentReceptionId.HasValue)
+        {
+            return await db.Set<ReceptionInvitationDesign>().AsNoTracking().AnyAsync(x =>
+                x.WeddingId == id && x.ReceptionId == db.CurrentReceptionId &&
+                x.Status == InvitationPublicationStatus.PUBLISHED && x.PublishedSnapshotJson != null, ct)
+                || await db.WeddingSettings.AsNoTracking().AnyAsync(x =>
+                    x.WeddingId == id && x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED &&
+                    x.InvitationPublishedSnapshotJson != null, ct);
+        }
+
+        if (await db.WeddingSettings.AsNoTracking().AnyAsync(x =>
+            x.WeddingId == id && x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED &&
+            x.InvitationPublishedSnapshotJson != null, ct))
+            return true;
+
+        return await (from r in db.Set<WeddingReception>().AsNoTracking()
+                      join d in db.Set<ReceptionInvitationDesign>().AsNoTracking() on r.Id equals d.ReceptionId
+                      where r.WeddingId == id && d.WeddingId == id &&
+                            r.Status == WeddingReceptionStatus.ACTIVE &&
+                            d.Status == InvitationPublicationStatus.PUBLISHED &&
+                            d.PublishedSnapshotJson != null
+                      select d.ReceptionId).AnyAsync(ct);
+    }
     public async Task<PublicInvitationDto?> FindPublicAsync(string token, CancellationToken ct)
     {
         if (await PublicTokenPersistence.Retired(db, token, ct)) return null;
@@ -158,7 +179,7 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
             join wedding in db.Weddings on guest.WeddingId equals wedding.Id
             join owner in db.Users on wedding.OwnerUserId equals owner.Id
             join settings in db.WeddingSettings on wedding.Id equals settings.WeddingId
-            where guest.InvitationToken == token && owner.Status == "ACTIVE" &&
+            where guest.InvitationToken == token && guest.ArchivedAt == null && wg.ArchivedAt == null && owner.Status == "ACTIVE" &&
                 (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED") &&
                 settings.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED
             select new { guest.Id, wg.RecipientName, wg.Honorific, settings.InvitationPublishedSnapshotJson }).SingleOrDefaultAsync(ct);

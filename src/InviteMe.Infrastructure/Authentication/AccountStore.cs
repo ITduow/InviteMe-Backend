@@ -14,7 +14,8 @@ namespace InviteMe.Infrastructure.Authentication;
 
 public sealed class AccountStore(
     UserManager<ApplicationUser> users,
-    InviteMeDbContext db) : IAccountStore
+    InviteMeDbContext db,
+    IAvatarStorage? avatarStorage = null) : IAccountStore
 {
 
     public async Task<AccountIdentity> RegisterAsync(RegisterAccount input, CancellationToken ct)
@@ -507,17 +508,20 @@ public sealed class AccountStore(
             throw InvalidLogin();
         }
 
-        var hasActiveWeddings = await db.Weddings.AnyAsync(
-            w => w.OwnerUserId == user.Id && (w.Status == "DRAFT" || w.Status == "PUBLISHED"),
+        var hasOwnedWeddings = await db.Weddings.AnyAsync(
+            w => w.OwnerUserId == user.Id && (w.Status == "DRAFT" || w.Status == "PUBLISHED" || w.Status == "CANCELLED"),
             ct);
 
-        if (hasActiveWeddings)
+        if (hasOwnedWeddings)
         {
             throw new ApplicationProblemException(
                 ProblemKind.Conflict,
                 "ACTIVE_WEDDING_OWNED",
-                "Cannot delete account while owning active weddings (DRAFT or PUBLISHED). Please close or transfer your weddings first.");
+                "Cannot delete account while owning weddings (DRAFT, PUBLISHED, or CANCELLED). Please delete or transfer your weddings first.");
         }
+
+        var previousAvatarUrl = user.AvatarUrl;
+        var previousNormalizedEmail = user.NormalizedEmail;
 
         db.AuditLogs.Add(AuditLog.ForPlatform(user.Id, "users", user.Id, "ACCOUNT_DELETED"));
 
@@ -529,11 +533,17 @@ public sealed class AccountStore(
         foreach (var member in memberships)
         {
             member.Revoke();
+            member.ReceptionGrantsJson = null;
 
             var memberPermissions = await db.WeddingMemberPermissions
                 .Where(p => p.MemberId == member.Id)
                 .ToListAsync(ct);
             db.WeddingMemberPermissions.RemoveRange(memberPermissions);
+
+            var memberGroupPermissions = await db.WeddingMemberGroupPermissions
+                .Where(p => p.MemberId == member.Id)
+                .ToListAsync(ct);
+            db.WeddingMemberGroupPermissions.RemoveRange(memberGroupPermissions);
 
             db.AuditLogs.Add(AuditLog.ForEntity(
                 member.WeddingId,
@@ -542,6 +552,19 @@ public sealed class AccountStore(
                 "COHOST_REVOKED",
                 actorUserId: user.Id,
                 metadata: "{\"reason\":\"USER_ACCOUNT_DELETED\"}"));
+        }
+
+        if (!string.IsNullOrWhiteSpace(previousNormalizedEmail))
+        {
+            var pendingInvites = await db.Set<InviteMe.Domain.Weddings.CoHostInvitation>()
+                .Where(i => i.NormalizedEmail == previousNormalizedEmail && (i.Status == "PENDING" || i.Status == "SENT"))
+                .ToListAsync(ct);
+            var revokedAt = DateTimeOffset.UtcNow;
+            foreach (var invite in pendingInvites)
+            {
+                invite.Status = "REVOKED";
+                invite.RevokedAt = revokedAt;
+            }
         }
 
         // Xóa logins & tokens
@@ -579,6 +602,12 @@ public sealed class AccountStore(
 
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
+
+        if (avatarStorage is not null && avatarStorage.TryGetOwnedFileName(user.Id, previousAvatarUrl, out var oldAvatarKey))
+        {
+            try { await avatarStorage.DeleteAsync(user.Id, oldAvatarKey, CancellationToken.None); }
+            catch { /* Best-effort avatar file removal after account deletion commits. */ }
+        }
     }
 
     private static ApplicationProblemException InvalidCurrentPassword()

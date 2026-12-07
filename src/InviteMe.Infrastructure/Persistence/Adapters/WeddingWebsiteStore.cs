@@ -351,10 +351,12 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
         // An old address of a wedding opens its current website; the response carries the current slug.
         if (!await db.Weddings.AsNoTracking().AnyAsync(x => x.Slug == slug, ct))
         {
-            var history = await db.WeddingSettings.AsNoTracking()
-                .Select(x => new { x.WeddingId, x.PreviousSlugsJson }).ToListAsync(ct);
-            var weddingId = history.Where(x => HasPreviousSlug(x.PreviousSlugsJson, slug.ToLowerInvariant()))
-                .Select(x => (Guid?)x.WeddingId).SingleOrDefault();
+            var weddingId = await db.Database.SqlQuery<Guid?>($"""
+                SELECT wedding_id AS "Value"
+                FROM inviteme.wedding_settings
+                WHERE previous_slugs_json @> jsonb_build_array(jsonb_build_object('slug', {slug}))
+                LIMIT 1
+                """).SingleOrDefaultAsync(ct);
             if (weddingId is { } id && await db.Weddings.AsNoTracking().Where(x => x.Id == id)
                     .Select(x => x.Slug).SingleOrDefaultAsync(ct) is { } current)
                 slug = current;

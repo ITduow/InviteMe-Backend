@@ -41,6 +41,11 @@ public interface IGuestAccessStore
     Task<ReceptionPolicyDto> CheckInPolicyAsync(Guid weddingId, CancellationToken ct);
     Task<SeatingPublicationDto> PublicationAsync(Guid weddingId, CancellationToken ct);
     Task<SeatingPublicationDto> SetPublishedAsync(Guid weddingId, Guid? actor, bool published, CancellationToken ct);
+    async Task<(bool Published, IReadOnlyList<ReceptionSeatDto> Seats)> PublicSeatsForTargetAsync(GuestAccessTarget target, CancellationToken ct)
+    {
+        var published = (await PublicationAsync(target.WeddingId, ct)).Published;
+        return published ? (true, await SeatsAsync(target.GuestId, ct)) : (false, []);
+    }
 }
 
 public sealed class PersonalQrQueryValidator : AbstractValidator<PersonalQrQuery>
@@ -78,9 +83,8 @@ public sealed partial class GuestAccessHandler(IGuestAccessStore store, IQrCodeR
     public async Task<GuestSeatsDto> PublicSeatsAsync(string token, CancellationToken ct)
     {
         var guest = await Find(token, null, ct);
-        var published = (await store.PublicationAsync(guest.WeddingId, ct)).Published;
+        var (published, seats) = await store.PublicSeatsForTargetAsync(guest, ct);
         if (!published) return new(guest.RecipientName, guest.Honorific, false, []);
-        var seats = await store.SeatsAsync(guest.GuestId, ct);
         return new(guest.RecipientName, guest.Honorific, true, seats.Select(x => x.Status == RsvpPlaceStatus.Unused
             ? new GuestSeatDto(x.Position, x.PersonName, x.Status, null, null)
             : new GuestSeatDto(x.Position, x.PersonName, x.Status, x.Table, x.SeatNumber)).ToList());

@@ -28,9 +28,19 @@ public sealed class PublicWeddingHub(InviteMeDbContext db, ReceptionRealtimeRegi
         var id = await (from guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             join wedding in db.Weddings on guest.WeddingId equals wedding.Id
             join owner in db.Users on wedding.OwnerUserId equals owner.Id
-            where guest.InvitationToken == token && owner.Status == "ACTIVE" && (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED")
+            where guest.InvitationToken == token && guest.ArchivedAt == null && owner.Status == "ACTIVE" && (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED")
             select new { wedding.Id, ReceptionId = EF.Property<Guid?>(guest, "ReceptionId") }).SingleOrDefaultAsync(Context.ConnectionAborted);
-        if (id is null) throw new HubException("INVITATION_UNAVAILABLE");
+        if (id is null)
+        {
+            var partyWeddingId = await (from party in db.Set<Party>().AsNoTracking()
+                join wedding in db.Weddings on party.WeddingId equals wedding.Id
+                join owner in db.Users on wedding.OwnerUserId equals owner.Id
+                where party.InvitationToken == token && party.ArchivedAt == null && owner.Status == "ACTIVE" && (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED")
+                select (Guid?)wedding.Id).SingleOrDefaultAsync(Context.ConnectionAborted);
+            if (partyWeddingId is null) throw new HubException("INVITATION_UNAVAILABLE");
+            await Join(InvitationGroup(partyWeddingId.Value, null));
+            return;
+        }
         if (id.ReceptionId is { } rid && (db.ReceptionContext is not { Enabled: true } || !await db.Set<WeddingReception>().AnyAsync(r => r.Id == rid && r.WeddingId == id.Id && r.Status == WeddingReceptionStatus.ACTIVE, Context.ConnectionAborted)))
             throw new HubException("INVITATION_UNAVAILABLE");
         await Join(InvitationGroup(id.Id, id.ReceptionId));

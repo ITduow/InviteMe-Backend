@@ -48,8 +48,11 @@ public sealed class WeddingListReader(InviteMeDbContext db) : IWeddingListReader
                             where subscription.WeddingId == wedding.Id && subscription.Status == Subscription.Active
                             select plan.Name).FirstOrDefault(),
                        // Confirmed people of active Guest Planning v2 invitations (walk-ins included), the same count RSVP uses for capacity.
-                       ParticipantCount = db.Set<InvitationSlot>().LongCount(participant => participant.AttendanceStatus == "ATTENDING" &&
-                           db.Set<ReceptionInvitation>().Any(guest => guest.Id == participant.InvitationId && guest.WeddingId == wedding.Id && guest.ArchivedAt == null))
+                       ParticipantCount = db.Set<InvitationSlot>().IgnoreQueryFilters().LongCount(participant =>
+                           participant.ArchivedAt == null && participant.AttendanceStatus == "ATTENDING" &&
+                           db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(guest =>
+                               guest.Id == participant.InvitationId && guest.WeddingId == wedding.Id && guest.ArchivedAt == null &&
+                               !db.Set<WeddingReception>().Any(r => r.Id == EF.Property<Guid?>(guest, "ReceptionId") && r.Status != WeddingReceptionStatus.ACTIVE)))
                    };
 
         var ordered = query.Sort switch

@@ -10,9 +10,12 @@ namespace InviteMe.Infrastructure.Persistence.Adapters;
 
 public sealed partial class GuestPlanningStore
 {
-    public Task<WeddingGuestRowDto> GetPartyAsync(Guid weddingId, Guid partyId, CancellationToken ct) => PartyRow(weddingId, partyId, ct);
-    private async Task<WeddingGuestRowDto> PartyRow(Guid weddingId, Guid partyId, CancellationToken ct)
-        => (await ListWeddingGuestsAsync(weddingId, 1, int.MaxValue, null, null, null, null, null, ct)).Items.SingleOrDefault(p => p.Id == partyId) ?? throw Missing("GUEST_NOT_FOUND");
+    public Task<WeddingGuestRowDto> GetPartyAsync(Guid weddingId, Guid partyId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) =>
+        PartyRow(weddingId, partyId, ct, groupScope, receptionScope);
+    private async Task<WeddingGuestRowDto> PartyRow(Guid weddingId, Guid partyId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null)
+        => (await ListWeddingGuestsAsync(weddingId, 1, int.MaxValue, null, null, null, null, null, ct, groupScope, receptionScope)).Items.SingleOrDefault(p => p.Id == partyId) ?? throw Missing("GUEST_NOT_FOUND");
 
     public async Task<WeddingGuestRowDto> UpdatePartyAsync(Guid weddingId, Guid partyId, UpdateParty input, Guid actorId, CancellationToken ct)
     {
@@ -20,7 +23,9 @@ public sealed partial class GuestPlanningStore
         await LockWedding(db, weddingId, ct);
         var party = await db.Set<Party>().SingleOrDefaultAsync(p => p.Id == partyId && p.WeddingId == weddingId && p.ArchivedAt == null, ct) ?? throw Missing("GUEST_NOT_FOUND");
         if (party.Version != input.ExpectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
-        var identityChanged = party.LeaderGuestId != input.LeaderGuestId || party.RecipientName != input.RecipientName.Trim() || party.Honorific != Optional(input.Honorific);
+        var cleanedName = PlanningText.Clean(input.RecipientName);
+        var oldName = party.RecipientName;
+        var identityChanged = party.LeaderGuestId != input.LeaderGuestId || party.RecipientName != cleanedName || party.Honorific != Optional(input.Honorific);
         if (identityChanged && await GuestLifecyclePersistence.Published(db, weddingId, partyId, ct)) throw GuestLifecyclePersistence.IdentityLocked();
         if (input.LeaderGuestId is null || !await db.Set<Guest>().AnyAsync(g => g.Id == input.LeaderGuestId && g.PartyId == partyId && g.WeddingId == weddingId && g.ArchivedAt == null, ct)) throw Missing("PARTICIPANT_NOT_FOUND");
         if (party.Side != input.Side && await (from seat in db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters()
@@ -28,9 +33,10 @@ public sealed partial class GuestPlanningStore
             throw Rule("SEATED_SIDE_LOCKED", "Nhóm đã được xếp bàn. Hãy kiểm tra và gỡ các chỗ đã xếp trước khi đổi phía khách mời.");
         await RequireUniqueContacts(weddingId, PlanningImportMatching.PhoneKey(input.Phone) != PlanningImportMatching.PhoneKey(party.Phone) ? input.Phone : null,
             PlanningImportMatching.EmailKey(input.Email) != PlanningImportMatching.EmailKey(party.Email) ? input.Email : null, party.Id, ct);
-        party.RecipientName = input.RecipientName.Trim(); party.Honorific = Optional(input.Honorific); party.Side = input.Side; party.Group = input.Group;
+        party.RecipientName = cleanedName; party.Honorific = Optional(input.Honorific); party.Side = input.Side; party.Group = input.Group;
         party.Phone = Optional(input.Phone); party.Email = Optional(input.Email); party.Note = Optional(input.Note); party.LeaderGuestId = input.LeaderGuestId;
         party.Version++; party.UpdatedAt = DateTimeOffset.UtcNow;
+        await SyncLeaderIdentityAsync(party, oldName, ct);
         if (identityChanged)
             foreach (var slot in await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(s => s.PartyId == partyId && s.WeddingId == weddingId && s.ArchivedAt == null && s.GuestId != null).ToListAsync(ct))
                 slot.Role = slot.GuestId == party.LeaderGuestId ? "PRIMARY" : "COMPANION";

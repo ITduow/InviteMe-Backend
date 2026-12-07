@@ -57,7 +57,7 @@ public sealed class WeddingPermissionService(
         var access = await reader.FindAsync(weddingId, userId.Value, cancellationToken);
         if (access is null || !access.Allows(userId.Value, permission))
             throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Wedding permission is required.");
-        return new(access.IsWeddingWide(userId.Value, permission), access.GroupsFor(permission));
+        return new(access.IsWeddingWide(userId.Value, permission), access.GroupsFor(permission), access.ReceptionsFor(permission));
     }
 
     public async Task RequireGuestAsync(Guid weddingId, WeddingPermission permission, Guid guestId, CancellationToken cancellationToken)

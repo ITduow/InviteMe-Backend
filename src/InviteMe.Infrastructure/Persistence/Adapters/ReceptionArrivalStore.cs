@@ -100,7 +100,9 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         {
             if (guestId is null) throw Rule("ARRIVAL_GUEST_REQUIRED", "Chọn lời mời hiện có trước khi check-in.");
             places = await db.Set<InvitationSlot>().Where(p => p.InvitationId == guestId && !db.Set<GuestCheckIn>().Any(c => c.PlaceId == p.Id))
-                .OrderBy(p => p.Position).Select(p => p.Id).Take(row.PeopleCount).ToArrayAsync(ct);
+                .OrderBy(p => p.AttendanceStatus == "ATTENDING" ? 0 : p.AttendanceStatus == "MAYBE" ? 1 : p.AttendanceStatus == "PENDING" ? 2 : 3)
+                .ThenBy(p => p.Position)
+                .Select(p => p.Id).Take(row.PeopleCount).ToArrayAsync(ct);
             if (places.Length != row.PeopleCount) throw Rule("ARRIVAL_NOT_ENOUGH_PLACES", "Lời mời không còn đủ suất chưa check-in. Chỉ chọn số người thực sự đến hoặc dùng tiếp nhận người đi kèm phát sinh.");
             await reception.CheckInAsync(weddingId, guestId.Value, places, actor, ct);
         }
@@ -122,6 +124,8 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var wedding = await LockWedding(weddingId, ct);
         var row = await Row(weddingId, id, ct); Version(row, version);
+        if (row.Status == ReceptionArrivalRecord.Official && await Official(weddingId).AnyAsync(c => row.OfficialPlaceIds.Contains(c.PlaceId), ct))
+            throw Rule("ARRIVAL_ALREADY_OFFICIAL", "Bản ghi đã tiếp nhận chính thức. Hãy hủy check-in trước khi xóa bản ghi đón tiếp.");
         if (row.Status == ReceptionArrivalRecord.ExceptionEntry && wedding.OwnerUserId != actor)
             throw new ApplicationProblemException(ProblemKind.Forbidden, "ARRIVAL_OWNER_REQUIRED", "Chỉ chủ tiệc được hủy ngoại lệ đã xác nhận.");
         row.DeletedAt = clock.GetUtcNow(); row.Version++;
@@ -133,6 +137,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={id} FOR UPDATE").SingleOrDefaultAsync(ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding not found.");
         if (!wedding.CanEdit) throw Rule("WEDDING_CLOSED", "Wedding is closed.");
+        await db.RequireActiveReceptionAsync(id, ct);
         return wedding;
     }
     private async Task<ReceptionArrivalRecord> Row(Guid weddingId, Guid id, CancellationToken ct) =>

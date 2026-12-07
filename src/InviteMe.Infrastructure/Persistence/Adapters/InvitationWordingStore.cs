@@ -46,22 +46,38 @@ public sealed class InvitationWordingStore(InviteMeDbContext db) : IInvitationWo
         await tx.CommitAsync(ct);
         return Dto(settings);
     }
-    public async Task<WordingRecipient?> FindGuestAsync(Guid weddingId, Guid guestId, CancellationToken ct)
+    public Task<WordingRecipient?> FindGuestAsync(Guid weddingId, Guid guestId, CancellationToken ct) =>
+        FindGuestAsync(weddingId, guestId, ct, null);
+
+    public async Task<WordingRecipient?> FindGuestAsync(Guid weddingId, Guid guestId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope)
     {
-        var receptionMatch = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.Id == guestId)
-            .Select(x => new { x.ArchivedAt, Recipient = new WordingRecipient(x.Id, x.Party!.RecipientName, x.Party.Honorific) })
-            .SingleOrDefaultAsync(ct);
-        if (receptionMatch is not null)
-            return receptionMatch.ArchivedAt is null ? receptionMatch.Recipient : null;
-        if (!db.CurrentReceptionId.HasValue)
+        var scopeIds = groupScope?.ToArray();
+        if (db.CurrentReceptionId.HasValue)
         {
-            return await db.Set<Party>().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null)
-                .Select(x => new WordingRecipient(x.Id, x.RecipientName, x.Honorific))
+            return await db.Set<ReceptionInvitation>().AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null && x.Party!.ArchivedAt == null
+                    && (scopeIds == null || scopeIds.Contains(x.Party.Group)))
+                .Select(x => new WordingRecipient(x.Id, x.Party!.RecipientName, x.Party.Honorific))
                 .SingleOrDefaultAsync(ct);
         }
-        return null;
+
+        if (db.ReceptionContext?.IsRestrictedCoHost == true)
+            return null;
+
+        var receptionMatch = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null && x.Party!.ArchivedAt == null
+                && (scopeIds == null || scopeIds.Contains(x.Party.Group)))
+            .Select(x => new WordingRecipient(x.Id, x.Party!.RecipientName, x.Party.Honorific))
+            .SingleOrDefaultAsync(ct);
+        if (receptionMatch is not null)
+            return receptionMatch;
+
+        return await db.Set<Party>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null
+                && (scopeIds == null || scopeIds.Contains(x.Group)))
+            .Select(x => new WordingRecipient(x.Id, x.RecipientName, x.Honorific))
+            .SingleOrDefaultAsync(ct);
     }
 
     private static WordingSettingsDto Dto(InvitationWordingSettings settings) =>

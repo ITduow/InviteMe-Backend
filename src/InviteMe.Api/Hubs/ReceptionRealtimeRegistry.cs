@@ -28,6 +28,32 @@ public sealed class ReceptionRealtimeRegistry
             return groups;
         }
     }
+
+    public IReadOnlyList<(Guid WeddingId, string ConnectionId, string Group)> RemoveUser(Guid userId)
+    {
+        lock (gate)
+        {
+            var keys = coHostGroups.Keys.Where(k => k.UserId == userId).ToArray();
+            var groups = keys.SelectMany(k => coHostGroups[k].Select(g => (k.WeddingId, k.ConnectionId, g))).ToArray();
+            foreach (var key in keys) coHostGroups.Remove(key);
+            foreach (var (_, connectionId, group) in groups)
+                if (members.TryGetValue(group, out var set)) set.Remove(connectionId);
+            return groups;
+        }
+    }
+
+    public IReadOnlyList<string> RemoveConnection(Guid weddingId, string connectionId)
+    {
+        lock (gate)
+        {
+            var keys = coHostGroups.Keys.Where(k => k.WeddingId == weddingId && k.ConnectionId == connectionId).ToArray();
+            var groups = keys.SelectMany(k => coHostGroups[k]).Distinct().ToArray();
+            foreach (var key in keys) coHostGroups.Remove(key);
+            foreach (var group in groups)
+                if (members.TryGetValue(group, out var set)) set.Remove(connectionId);
+            return groups;
+        }
+    }
     public bool Join(string group, string connection)
     {
         lock (gate)

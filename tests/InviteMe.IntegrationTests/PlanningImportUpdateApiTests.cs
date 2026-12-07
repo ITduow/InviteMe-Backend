@@ -78,7 +78,7 @@ public sealed class PlanningImportUpdateApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "update-blocked");
         var store = Store(db); var guest = await Seed(db, store, wedding.Id, wedding.OwnerUserId);
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "A", Capacity = 8 };
-        db.Add(table); var place = await db.Set<InvitationSlot>().FirstAsync(x => x.GuestId == guest.Id);
+        db.Add(table); var place = await db.Set<InvitationSlot>().FirstAsync(x => x.InvitationId == guest.Id);
         db.Add(new SeatAssignment { PlaceId = place.Id, TableId = table.Id, SeatNumber = 1 }); await db.SaveChangesAsync();
         var body = await Checked(store, wedding.Id, [Row() with { Side = "GROOM" }, new(3, "Hoa", ExpectedPeople: 2)], Update(guest, 2, "side"), new(3, "CREATE_SEPARATE"));
         var failed = await store.ImportAsync(wedding.Id, Guid.NewGuid(), body, wedding.OwnerUserId, default);

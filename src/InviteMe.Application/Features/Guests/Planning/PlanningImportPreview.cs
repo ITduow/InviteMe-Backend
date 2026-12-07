@@ -24,7 +24,10 @@ public sealed record ImportGuestSnapshot(Guid? Id, int? RowNumber, string Recipi
     int Version = 1, bool Seated = false, bool InvitationSent = false, bool HasRsvp = false,
     int ConfirmedPeople = 0, int ProtectedPlaces = 0, string RelatedHash = "",
     IReadOnlyList<string>? MemberNames = null, IReadOnlyList<ImportGuestReceptionSummary>? ExistingReceptions = null,
-    IReadOnlyList<ImportGuestMemberSummary>? MemberDetails = null);
+    IReadOnlyList<ImportGuestMemberSummary>? MemberDetails = null,
+    [property: global::System.Text.Json.Serialization.JsonIgnore] Guid? PartyId = null,
+    [property: global::System.Text.Json.Serialization.JsonIgnore] bool InCurrentReception = true,
+    [property: global::System.Text.Json.Serialization.JsonIgnore] bool IsUnallocatedParty = false);
 
 public static class PlanningImportChecks
 {
