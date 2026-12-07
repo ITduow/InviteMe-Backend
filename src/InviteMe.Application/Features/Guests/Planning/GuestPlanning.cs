@@ -8,18 +8,21 @@ using InviteMe.Domain.Guests;
 
 namespace InviteMe.Application.Features.Guests.Planning;
 
-public sealed record PlanningImportReceptionAllocation(Guid ReceptionId, int ExpectedPeople);
+public sealed record PlanningImportReceptionAllocation(Guid ReceptionId, int ExpectedPeople, IReadOnlyList<int>? MemberRowNumbers = null);
+public sealed record PlanningImportMember(int RowNumber, string FullName, string? Phone = null, string? Email = null);
 public sealed record PlanningRow(int RowNumber, string? RecipientName, string? Honorific = null,
     int? ExpectedPeople = null, string? Side = null,
     GuestGroupKind? Group = null, string? Phone = null, string? Note = null, string? Email = null,
-    IReadOnlyList<PlanningImportReceptionAllocation>? ReceptionAllocations = null);
+    IReadOnlyList<PlanningImportReceptionAllocation>? ReceptionAllocations = null,
+    IReadOnlyList<PlanningImportMember>? Members = null);
 public sealed record PlanningImport(IReadOnlyList<PlanningRow?>? Rows, string? PreviewToken = null,
     IReadOnlyList<PlanningImportDecision>? Decisions = null,
     IReadOnlyList<Guid>? DefaultReceptionIds = null);
 public sealed record PlanningImportDecision(int RowNumber, string Action, Guid? TargetGuestId = null,
     int? ExpectedVersion = null, IReadOnlyList<string>? SelectedFields = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    PlanningRow? UpdateValues = null);
+    PlanningRow? UpdateValues = null, bool AllowSharedContact = false, bool AddMissingMembers = false, Guid? TargetMemberId = null,
+    IReadOnlyList<int>? AddMissingMemberRowNumbers = null);
 public sealed record PlanningSkippedRow(int RowNumber, string Action = "SKIP");
 public sealed record ImportIssue(int RowNumber, string Field, string Code, string Message);
 public sealed record PlanningImportedRow(int RowNumber, Guid GuestId, int ExpectedPeople, string Action = "CREATE_SEPARATE");

@@ -14,12 +14,15 @@ public sealed record PlanningImportUpdateCheck(int RowNumber, Guid GuestId, stri
 public sealed record PlanningImportRowCheck(int RowNumber, string Status, string[] Reasons,
     IReadOnlyList<PlanningImportCandidate> Matches, int MatchCount);
 public sealed record PlanningImportCandidate(Guid? GuestId, int? SourceRowNumber, string RecipientName,
-    IReadOnlyList<PlanningImportDifference> Differences, ImportGuestSnapshot? Guest = null);
+    IReadOnlyList<PlanningImportDifference> Differences, ImportGuestSnapshot? Guest = null,
+    Guid? MatchedMemberId = null);
 public sealed record PlanningImportDifference(string Field, string? Existing, string? Incoming);
+public sealed record ImportGuestReceptionSummary(Guid ReceptionId, string ReceptionType, int ExpectedPeople);
 public sealed record ImportGuestSnapshot(Guid? Id, int? RowNumber, string RecipientName, string? Honorific,
     int ExpectedPeople, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
     int Version = 1, bool Seated = false, bool InvitationSent = false, bool HasRsvp = false,
-    int ConfirmedPeople = 0, int ProtectedPlaces = 0, string RelatedHash = "");
+    int ConfirmedPeople = 0, int ProtectedPlaces = 0, string RelatedHash = "",
+    IReadOnlyList<string>? MemberNames = null, IReadOnlyList<ImportGuestReceptionSummary>? ExistingReceptions = null);
 
 public static class PlanningImportChecks
 {
@@ -32,7 +35,7 @@ public static class PlanningImportChecks
     // Exclude ReceptionAllocations / DefaultReceptionIds from RowsHash so Couple can adjust per-reception ticks in Preview without invalidating PreviewToken.
     public static string RowsHash(PlanningImport input) => Hash(input.Rows?.Select(r => r is null ? null : new
     {
-        r.RowNumber, r.RecipientName, r.Honorific, r.ExpectedPeople, r.Side, r.Group, r.Phone, r.Note, r.Email
+        r.RowNumber, r.RecipientName, r.Honorific, r.ExpectedPeople, r.Side, r.Group, r.Phone, r.Note, r.Email, r.Members
     }).ToArray());
     public static string SnapshotHash(IEnumerable<ImportGuestSnapshot> guests, int? remaining) =>
         Hash(new { guests = guests.OrderBy(x => x.Id).ToArray(), remaining });

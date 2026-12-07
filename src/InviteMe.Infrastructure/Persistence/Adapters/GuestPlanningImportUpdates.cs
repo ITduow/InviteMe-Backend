@@ -39,7 +39,9 @@ public sealed partial class GuestPlanningStore
     {
         var creates = (input.Decisions ?? []).Where(x => x.Action == "CREATE_SEPARATE")
             .Select(x => x.RowNumber).ToHashSet();
-        var newRows = input.Rows!.OfType<PlanningRow>().Where(x => creates.Contains(x.RowNumber)).ToArray();
+        var confirmedShared = (input.Decisions ?? []).Where(x => x.Action == "CREATE_SEPARATE" && x.AllowSharedContact)
+            .Select(x => x.RowNumber).ToHashSet();
+        var newRows = input.Rows!.OfType<PlanningRow>().Where(x => creates.Contains(x.RowNumber) && !confirmedShared.Contains(x.RowNumber)).ToArray();
         var validUpdates = updates.Plans.Where(x => x.Plan.Errors.Count == 0)
             .GroupBy(x => x.Plan.Before.Id!.Value).ToDictionary(x => x.Key, x => x.First());
         var finalKeys = guests.SelectMany(guest =>
