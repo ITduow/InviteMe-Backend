@@ -1,15 +1,15 @@
 namespace InviteMe.Domain.Rsvps;
 
 /// <summary>
-/// RSVP of one Guest Planning v2 party (planning_guests row). Attendance of each person lives on
-/// planning_participants.AttendanceStatus so the planning guest list and seating read the same answer.
+/// Response metadata and summaries for one ReceptionInvitation. Current attendance lives on
+/// InvitationSlot so the guest list, seating and check-in read the same answer.
 /// Status = the guest's answer: ATTENDING (Có), MAYBE (Phân vân), DECLINED (Không).
 /// ConfirmedPartySize = people coming ("đăng ký bao nhiêu tính bấy nhiêu": every person of an ATTENDING answer counts);
 /// MaybePartySize = people a MAYBE guest expects to bring (shown, never counted).
 /// AcceptedPartySize = the number of people the couple has already seen and accepted for this invitation
 /// (a host entering the answer, or "Đã xem" on an over-threshold invitation). Null = never accepted.
 /// </summary>
-public sealed class PlanningRsvp
+public sealed class RsvpResponse
 {
     public const string Attending = "ATTENDING", Maybe = "MAYBE", Declined = "DECLINED";
     public Guid Id { get; private set; }
@@ -26,7 +26,7 @@ public sealed class PlanningRsvp
     public DateTimeOffset SubmittedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
 
-    public static PlanningRsvp Create(Guid weddingId, Guid guestId, DateTimeOffset now) => new()
+    public static RsvpResponse Create(Guid weddingId, Guid guestId, DateTimeOffset now) => new()
     { Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, SubmittedAt = now, UpdatedAt = now };
 
     public void Submit(string status, int confirmed, int maybe, DateTimeOffset now)
@@ -35,7 +35,7 @@ public sealed class PlanningRsvp
         {
             Attending => confirmed >= 0 && maybe >= 0,
             Maybe => confirmed == 0 && maybe >= 1,
-            Declined => confirmed == 0 && maybe == 0,
+            Declined or "PENDING" => confirmed == 0 && maybe == 0,
             _ => false
         };
         if (!valid) throw new ArgumentException("Invalid RSVP state/headcount.");
@@ -61,7 +61,7 @@ public sealed class PlanningRsvp
 }
 
 /// <summary>Append-only (DB trigger). Snapshots hold ids and attendance only: no names, notes or tokens.</summary>
-public sealed class PlanningRsvpHistory
+public sealed class RsvpResponseHistory
 {
     public Guid Id { get; private set; }
     public Guid RsvpId { get; private set; }
@@ -77,7 +77,7 @@ public sealed class PlanningRsvpHistory
     public string Reason { get; private set; } = "";
     public DateTimeOffset ChangedAt { get; private set; }
 
-    public static PlanningRsvpHistory Record(Guid rsvpId, string? oldStatus, int? oldSize, string newStatus, int newSize,
+    public static RsvpResponseHistory Record(Guid rsvpId, string? oldStatus, int? oldSize, string newStatus, int newSize,
         string? oldSnapshot, string newSnapshot, Guid? userId, Guid? guestId, string reason, DateTimeOffset now) => new()
     {
         Id = Guid.NewGuid(), RsvpId = rsvpId, OldStatus = oldStatus, OldConfirmedPartySize = oldSize, NewStatus = newStatus,
@@ -88,11 +88,11 @@ public sealed class PlanningRsvpHistory
 }
 
 /// <summary>Dietary note of the RSVP form, stored on the invitation's main person.</summary>
-public sealed class PlanningDietaryNote
+public sealed class SlotDietaryNote
 {
     public Guid ParticipantId { get; private set; }
     public string Note { get; private set; } = "";
-    public static PlanningDietaryNote Create(Guid participantId, string note) => new() { ParticipantId = participantId, Note = note };
+    public static SlotDietaryNote Create(Guid participantId, string note) => new() { ParticipantId = participantId, Note = note };
     public void Rewrite(string note) => Note = note;
 }
 
@@ -100,7 +100,7 @@ public sealed class PlanningDietaryNote
 /// A guest's RSVP change received while the RSVP is locked (deadline passed or the hosts locked the guest/group).
 /// It does not change any number until a host approves it (committee Q4, Couple06 lock rule).
 /// </summary>
-public sealed class PlanningRsvpRequest
+public sealed class RsvpChangeRequest
 {
     public const string Pending = "PENDING", Approved = "APPROVED", Rejected = "REJECTED", Superseded = "SUPERSEDED";
     public const string LateReason = "DEADLINE_PASSED", LockedReason = "LOCKED", ExtraPeopleReason = "EXTRA_PEOPLE";
@@ -115,7 +115,7 @@ public sealed class PlanningRsvpRequest
     public DateTimeOffset? ResolvedAt { get; private set; }
     public Guid? ResolvedBy { get; private set; }
 
-    public static PlanningRsvpRequest Create(Guid weddingId, Guid guestId, string payload, string reason, DateTimeOffset now) => new()
+    public static RsvpChangeRequest Create(Guid weddingId, Guid guestId, string payload, string reason, DateTimeOffset now) => new()
     { Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, Payload = payload, Reason = reason, RequestedAt = now };
 
     public void Resolve(string status, Guid? actor, DateTimeOffset now)
@@ -127,13 +127,13 @@ public sealed class PlanningRsvpRequest
 }
 
 /// <summary>Hosts lock one guest (or every guest of a group): afterwards the guest can only send a change request.</summary>
-public sealed class PlanningRsvpLock
+public sealed class InvitationRsvpLock
 {
     public Guid GuestId { get; private set; }
     public Guid WeddingId { get; private set; }
     public Guid LockedBy { get; private set; }
     public DateTimeOffset LockedAt { get; private set; }
-    public static PlanningRsvpLock Create(Guid weddingId, Guid guestId, Guid actor, DateTimeOffset now) => new()
+    public static InvitationRsvpLock Create(Guid weddingId, Guid guestId, Guid actor, DateTimeOffset now) => new()
     { WeddingId = weddingId, GuestId = guestId, LockedBy = actor, LockedAt = now };
 }
 
@@ -141,7 +141,7 @@ public sealed class PlanningRsvpLock
 /// Wedding-wide RSVP rule set at wedding setup. PlusOneLimit = how many extra people an invitation may bring beyond the people
 /// invited on it before the couple is warned (1 = a one-person invitation may come as two, a family of 4 as five).
 /// </summary>
-public sealed class PlanningRsvpSettings
+public sealed class WeddingRsvpSettings
 {
     public const int MaxPlusOneLimit = 20, MaxPartySize = 50;
     public const string CheckInRequired = "REQUIRED", CheckInOptional = "OPTIONAL";
@@ -152,7 +152,7 @@ public sealed class PlanningRsvpSettings
     public bool AutoRemindersEnabled { get; private set; } = true;
     public string RsvpCheckInPolicy { get; private set; } = CheckInRequired;
     public bool AllowWalkIns { get; private set; }
-    public static PlanningRsvpSettings Create(Guid weddingId) => new() { WeddingId = weddingId };
+    public static WeddingRsvpSettings Create(Guid weddingId) => new() { WeddingId = weddingId };
     public void SetAutoReminders(bool enabled) => AutoRemindersEnabled = enabled;
     public void Update(int plusOneLimit, string rsvpCheckInPolicy, bool allowWalkIns)
     {

@@ -8,11 +8,11 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace InviteMe.Infrastructure.Persistence.Configurations;
 
 /// <summary>Guest05 reminder log. The unique (guest_id, kind) index is what keeps a guest at three reminders at most.</summary>
-public sealed class PlanningRsvpReminderConfiguration : IEntityTypeConfiguration<PlanningRsvpReminder>
+public sealed class PlanningRsvpReminderConfiguration : IEntityTypeConfiguration<RsvpReminder>
 {
-    public void Configure(EntityTypeBuilder<PlanningRsvpReminder> b)
+    public void Configure(EntityTypeBuilder<RsvpReminder> b)
     {
-        b.ToTable("planning_rsvp_reminders", t =>
+        b.ToTable("rsvp_reminders", t =>
         {
             t.HasCheckConstraint("ck_planning_rsvp_reminders_kind", "kind IN ('AUTO_3D','AUTO_1D','MANUAL')");
             t.HasCheckConstraint("ck_planning_rsvp_reminders_status", "status IN ('PENDING','SENDING','SENT','FAILED','CANCELLED')");
@@ -40,7 +40,7 @@ public sealed class PlanningRsvpReminderConfiguration : IEntityTypeConfiguration
         b.HasIndex(x => new { x.Status, x.NextAttemptAt }).HasDatabaseName("ix_planning_rsvp_reminders_due");
         b.HasIndex(x => new { x.WeddingId, x.CreatedAt }).HasDatabaseName("ix_planning_rsvp_reminders_wedding");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_reminders_wedding");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_reminders_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_reminders_guest");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.RequestedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_reminders_user");
     }
 }

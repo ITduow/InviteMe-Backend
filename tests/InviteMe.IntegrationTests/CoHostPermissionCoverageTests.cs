@@ -306,15 +306,15 @@ public sealed class CoHostPermissionCoverageTests
         using var import = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/guest-planning/imports")
         {
             Content = JsonContent.Create(new InviteMe.Application.Features.Guests.Planning.PlanningImport([
-                new(2, "Khách Họ Hàng", Group: InviteMe.Domain.Guests.PlanningGroupKind.RELATIVES),
-                new(3, "Khách Bạn Bè", Group: InviteMe.Domain.Guests.PlanningGroupKind.FRIENDS)
+                new(2, "Khách Họ Hàng", Group: InviteMe.Domain.Guests.GuestGroupKind.RELATIVES),
+                new(3, "Khách Bạn Bè", Group: InviteMe.Domain.Guests.GuestGroupKind.FRIENDS)
             ]))
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         await AssertStatus(HttpStatusCode.Created, owner.SendCheckedImportAsync(import), "seed guests");
 
         var scopedGrant = new CreateCoHostInvitationInput(cohostAccount.Email, [
-            new("GUEST_VIEW", [InviteMe.Domain.Guests.PlanningGroupKind.RELATIVES], WeddingWide: false)
+            new("GUEST_VIEW", [InviteMe.Domain.Guests.GuestGroupKind.RELATIVES], WeddingWide: false)
         ]);
         var createdResp = await owner.PostAsJsonAsync(invitationsUrl, scopedGrant);
         Assert.Equal(HttpStatusCode.Accepted, createdResp.StatusCode);
@@ -325,7 +325,7 @@ public sealed class CoHostPermissionCoverageTests
         var item = Assert.Single(listed);
         Assert.Equal(created.Id, item.Id);
         Assert.False(Assert.Single(item.Grants).WeddingWide);
-        Assert.Equal([InviteMe.Domain.Guests.PlanningGroupKind.RELATIVES], item.Grants[0].GroupIds);
+        Assert.Equal([InviteMe.Domain.Guests.GuestGroupKind.RELATIVES], item.Grants[0].GroupIds);
 
         var previewResp = await cohost.PostAsJsonAsync("/api/co-host-invitations/preview", new { Token = token });
         Assert.Equal(HttpStatusCode.OK, previewResp.StatusCode);

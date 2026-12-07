@@ -74,7 +74,7 @@ public sealed class ReceptionManagementApiTests
         Assert.Equal(WeddingReceptionStatus.ACTIVE, (await db.Set<WeddingReception>().AsNoTracking().SingleAsync()).Status);
         Assert.Empty(await db.Set<ReceptionDeletionOperation>().ToListAsync());
         Assert.Empty(await db.Set<ReceptionDeletionOutboxMessage>().ToListAsync());
-        Assert.Equal(0, await db.Set<InviteMe.Domain.Guests.PlanningGuest>().CountAsync());
+        Assert.Equal(0, await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().CountAsync());
         Assert.True(await db.Weddings.AnyAsync(x => x.Id == wedding.Id));
     });
 
@@ -93,8 +93,12 @@ public sealed class ReceptionManagementApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ReceptionManagementIsEnabledWithoutRolloutConfiguration() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task ReceptionManagementIsEnabledWithoutRolloutConfiguration() => SchemaV2MigrationTests.InDatabase(async db =>
     {
+        await db.Database.MigrateAsync();
+        // Null removes the factory's legacy-scope false override and exercises the production default.
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration:
+            new Dictionary<string, string?> { ["MultiReception:Enabled"] = null });
         using var owner = await CoHostPermissionTests.SignIn(factory, "reception-default-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception-default");
         var path = $"/api/weddings/{wedding.Id}/receptions";

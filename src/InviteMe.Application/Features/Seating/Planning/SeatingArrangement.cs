@@ -14,7 +14,7 @@ public sealed record SeatingArrangementPreview(int SourceVersion, string SourceF
 public static class SeatingArranger
 {
     public const string AlgorithmVersion = "existing-party-pack-v2";
-    private sealed record Party(Guid Id, PlanningGroupKind Group, string GroupKey, PlanningSeatingPlace[] Pending, Guid? PinnedTable);
+    private sealed record Party(Guid Id, GuestGroupKind Group, string GroupKey, PlanningSeatingPlace[] Pending, Guid? PinnedTable);
 
     public static SeatingArrangementPreview Preview(PlanningSeatingDto source, ArrangeSeating input, int nodeLimit = 100000)
     {
@@ -26,7 +26,7 @@ public static class SeatingArranger
         var places = source.Places.ToDictionary(p => p.Id);
         var fixedPlaces = source.Assignments.Select(a => a.PlaceId).ToHashSet();
         string Key(Guid placeId) => places.TryGetValue(placeId, out var place) && guests.TryGetValue(place.GuestId, out var guest)
-            ? guest.Group == PlanningGroupKind.OTHER ? $"unknown:{guest.Id}" : guest.Group.ToString()
+            ? guest.Group == GuestGroupKind.OTHER ? $"unknown:{guest.Id}" : guest.Group.ToString()
             : $"unknown:{placeId}";
         var priority = source.PositionPriority ?? SeatingPlanner.DefaultPositionPriority;
         var ranks = priority.Select((group, rank) => (group, rank)).ToDictionary(x => x.group, x => x.rank);

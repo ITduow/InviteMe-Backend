@@ -31,9 +31,9 @@ public sealed class RsvpReminderTests
     {
         var deadline = Local(30, 12);
         Assert.Null(RsvpReminderRules.DueAutoKind(Local(27, 11, 59), deadline));
-        Assert.Equal(PlanningRsvpReminder.Auto3Days, RsvpReminderRules.DueAutoKind(Local(27, 12), deadline));
-        Assert.Equal(PlanningRsvpReminder.Auto3Days, RsvpReminderRules.DueAutoKind(Local(29, 11), deadline));
-        Assert.Equal(PlanningRsvpReminder.Auto1Day, RsvpReminderRules.DueAutoKind(Local(29, 12), deadline));
+        Assert.Equal(RsvpReminder.Auto3Days, RsvpReminderRules.DueAutoKind(Local(27, 12), deadline));
+        Assert.Equal(RsvpReminder.Auto3Days, RsvpReminderRules.DueAutoKind(Local(29, 11), deadline));
+        Assert.Equal(RsvpReminder.Auto1Day, RsvpReminderRules.DueAutoKind(Local(29, 12), deadline));
         Assert.Null(RsvpReminderRules.DueAutoKind(Local(30, 12), deadline));
         Assert.Null(RsvpReminderRules.DueAutoKind(Local(29, 12), null)); // no deadline → no automatic reminder
     }
@@ -41,7 +41,7 @@ public sealed class RsvpReminderTests
     [Fact]
     public void OnlyGuestsWhoGotTheInvitationAndHaveNotAnsweredAreReminded()
     {
-        var at = Local(28, 10); var deadline = Local(30, 12); const string kind = PlanningRsvpReminder.Auto3Days;
+        var at = Local(28, 10); var deadline = Local(30, 12); const string kind = RsvpReminder.Auto3Days;
         Assert.Null(RsvpReminderRules.Blocker(Guest(), kind, at, deadline));
         Assert.Equal(RsvpReminderRules.Responded, RsvpReminderRules.Blocker(Guest(responded: true), kind, at, deadline));
         Assert.Equal(RsvpReminderRules.Locked, RsvpReminderRules.Blocker(Guest(locked: true), kind, at, deadline));
@@ -55,24 +55,24 @@ public sealed class RsvpReminderTests
     public void EachKindOnceAndTwoRemindersAtLeastADayApart()
     {
         var deadline = Local(30, 12);
-        var manual = new RsvpReminderMark(PlanningRsvpReminder.Manual, PlanningRsvpReminder.Sent, Local(27, 20));
+        var manual = new RsvpReminderMark(RsvpReminder.Manual, RsvpReminder.Sent, Local(27, 20));
         var guest = Guest(reminders: manual);
-        Assert.Equal(RsvpReminderRules.ManualUsed, RsvpReminderRules.Blocker(guest, PlanningRsvpReminder.Manual, Local(29, 9), deadline));
-        Assert.Equal(RsvpReminderRules.RecentlyReminded, RsvpReminderRules.Blocker(guest, PlanningRsvpReminder.Auto3Days, Local(28, 19), deadline));
-        Assert.Null(RsvpReminderRules.Blocker(guest, PlanningRsvpReminder.Auto3Days, Local(28, 20), deadline));
+        Assert.Equal(RsvpReminderRules.ManualUsed, RsvpReminderRules.Blocker(guest, RsvpReminder.Manual, Local(29, 9), deadline));
+        Assert.Equal(RsvpReminderRules.RecentlyReminded, RsvpReminderRules.Blocker(guest, RsvpReminder.Auto3Days, Local(28, 19), deadline));
+        Assert.Null(RsvpReminderRules.Blocker(guest, RsvpReminder.Auto3Days, Local(28, 20), deadline));
         // A manual reminder waiting for 08:00 also keeps the automatic one away.
-        var waiting = Guest(reminders: new RsvpReminderMark(PlanningRsvpReminder.Manual, PlanningRsvpReminder.Pending, Local(28, 8)));
-        Assert.Equal(RsvpReminderRules.RecentlyReminded, RsvpReminderRules.Blocker(waiting, PlanningRsvpReminder.Auto3Days, Local(27, 23), deadline));
+        var waiting = Guest(reminders: new RsvpReminderMark(RsvpReminder.Manual, RsvpReminder.Pending, Local(28, 8)));
+        Assert.Equal(RsvpReminderRules.RecentlyReminded, RsvpReminderRules.Blocker(waiting, RsvpReminder.Auto3Days, Local(27, 23), deadline));
         // A failed or cancelled e-mail never reached the guest, so it does not delay the next one.
-        var failed = Guest(reminders: new RsvpReminderMark(PlanningRsvpReminder.Auto3Days, PlanningRsvpReminder.Failed, Local(28, 9)));
-        Assert.Null(RsvpReminderRules.Blocker(failed, PlanningRsvpReminder.Manual, Local(28, 10), deadline));
-        Assert.Equal(RsvpReminderRules.AlreadyScheduled, RsvpReminderRules.Blocker(failed, PlanningRsvpReminder.Auto3Days, Local(28, 10), deadline));
+        var failed = Guest(reminders: new RsvpReminderMark(RsvpReminder.Auto3Days, RsvpReminder.Failed, Local(28, 9)));
+        Assert.Null(RsvpReminderRules.Blocker(failed, RsvpReminder.Manual, Local(28, 10), deadline));
+        Assert.Equal(RsvpReminderRules.AlreadyScheduled, RsvpReminderRules.Blocker(failed, RsvpReminder.Auto3Days, Local(28, 10), deadline));
 
         var full = Guest(reminders: [
-            new(PlanningRsvpReminder.Auto3Days, PlanningRsvpReminder.Sent, Local(27, 12)),
-            new(PlanningRsvpReminder.Manual, PlanningRsvpReminder.Sent, Local(28, 13)),
-            new(PlanningRsvpReminder.Auto1Day, PlanningRsvpReminder.Sent, Local(29, 14))]);
-        Assert.All(PlanningRsvpReminder.Kinds, kind => Assert.NotNull(RsvpReminderRules.Blocker(full, kind, Local(29, 20), deadline)));
+            new(RsvpReminder.Auto3Days, RsvpReminder.Sent, Local(27, 12)),
+            new(RsvpReminder.Manual, RsvpReminder.Sent, Local(28, 13)),
+            new(RsvpReminder.Auto1Day, RsvpReminder.Sent, Local(29, 14))]);
+        Assert.All(RsvpReminder.Kinds, kind => Assert.NotNull(RsvpReminderRules.Blocker(full, kind, Local(29, 20), deadline)));
         Assert.Equal(RsvpReminderRules.MaxPerGuest, RsvpReminderRules.SentCount(full));
     }
 
@@ -80,23 +80,23 @@ public sealed class RsvpReminderTests
     public void ReminderRetriesTransientErrorsThreeTimesAndWaitingForMorningCostsNoAttempt()
     {
         var now = Local(28, 10);
-        var r = PlanningRsvpReminder.Create(Guid.NewGuid(), Guid.NewGuid(), PlanningRsvpReminder.Auto3Days, " an@example.test ", now, null, now);
-        Assert.Equal(("an@example.test", PlanningRsvpReminder.Pending, 0), (r.Recipient, r.Status, r.AttemptCount));
+        var r = RsvpReminder.Create(Guid.NewGuid(), Guid.NewGuid(), RsvpReminder.Auto3Days, " an@example.test ", now, null, now);
+        Assert.Equal(("an@example.test", RsvpReminder.Pending, 0), (r.Recipient, r.Status, r.AttemptCount));
         r.Claim(Guid.NewGuid(), now.AddMinutes(5)); r.Postpone(Local(29, 8));
-        Assert.Equal((PlanningRsvpReminder.Pending, 0, Local(29, 8)), (r.Status, r.AttemptCount, r.NextAttemptAt));
+        Assert.Equal((RsvpReminder.Pending, 0, Local(29, 8)), (r.Status, r.AttemptCount, r.NextAttemptAt));
         for (var attempt = 1; attempt <= 2; attempt++)
         {
             r.Claim(Guid.NewGuid(), now.AddMinutes(5)); r.MarkFailed("SMTP_DELIVERY_FAILED", transient: true, now);
-            Assert.Equal((PlanningRsvpReminder.Pending, attempt), (r.Status, r.AttemptCount));
+            Assert.Equal((RsvpReminder.Pending, attempt), (r.Status, r.AttemptCount));
         }
         r.Claim(Guid.NewGuid(), now.AddMinutes(5)); r.MarkFailed("SMTP_DELIVERY_FAILED", transient: true, now);
-        Assert.Equal((PlanningRsvpReminder.Failed, 3, "SMTP_DELIVERY_FAILED"), (r.Status, r.AttemptCount, r.LastErrorCode));
+        Assert.Equal((RsvpReminder.Failed, 3, "SMTP_DELIVERY_FAILED"), (r.Status, r.AttemptCount, r.LastErrorCode));
 
-        var permanent = PlanningRsvpReminder.Create(Guid.NewGuid(), Guid.NewGuid(), PlanningRsvpReminder.Manual, "b@example.test", now, Guid.NewGuid(), now);
+        var permanent = RsvpReminder.Create(Guid.NewGuid(), Guid.NewGuid(), RsvpReminder.Manual, "b@example.test", now, Guid.NewGuid(), now);
         permanent.Claim(Guid.NewGuid(), now); permanent.MarkFailed("CHANNEL_NOT_CONFIGURED", transient: false, now);
-        Assert.Equal(PlanningRsvpReminder.Failed, permanent.Status);
-        Assert.Throws<ArgumentException>(() => PlanningRsvpReminder.Create(Guid.NewGuid(), Guid.NewGuid(), PlanningRsvpReminder.Manual, "c@x.y", now, null, now));
-        Assert.Throws<ArgumentException>(() => PlanningRsvpReminder.Create(Guid.NewGuid(), Guid.NewGuid(), PlanningRsvpReminder.Auto1Day, "c@x.y", now, Guid.NewGuid(), now));
+        Assert.Equal(RsvpReminder.Failed, permanent.Status);
+        Assert.Throws<ArgumentException>(() => RsvpReminder.Create(Guid.NewGuid(), Guid.NewGuid(), RsvpReminder.Manual, "c@x.y", now, null, now));
+        Assert.Throws<ArgumentException>(() => RsvpReminder.Create(Guid.NewGuid(), Guid.NewGuid(), RsvpReminder.Auto1Day, "c@x.y", now, Guid.NewGuid(), now));
     }
 
     [Fact]
@@ -110,9 +110,9 @@ public sealed class RsvpReminderTests
         var context = new RsvpReminderContext(Guid.NewGuid(), "W", true, Local(30, 23), "Asia/Ho_Chi_Minh", true, [Guest(), Guest(responded: true)]);
         var summary = RsvpReminderHandler.Summary(context, Local(28, 10));
         Assert.Equal((1, 1), (summary.NotResponded, summary.CanRemindNow));
-        Assert.Equal(new RsvpReminderRoundDto(PlanningRsvpReminder.Auto3Days, Local(28, 8), "STARTED"), summary.AutoRounds[0]);
+        Assert.Equal(new RsvpReminderRoundDto(RsvpReminder.Auto3Days, Local(28, 8), "STARTED"), summary.AutoRounds[0]);
         // 1 day before 23:00 is 23:00 the evening before → sent at 08:00 the next morning.
-        Assert.Equal(new RsvpReminderRoundDto(PlanningRsvpReminder.Auto1Day, Local(30, 8), "UPCOMING"), summary.AutoRounds[1]);
+        Assert.Equal(new RsvpReminderRoundDto(RsvpReminder.Auto1Day, Local(30, 8), "UPCOMING"), summary.AutoRounds[1]);
         Assert.All(RsvpReminderHandler.Summary(context with { AutoEnabled = false }, Local(28, 10)).AutoRounds, r => Assert.Equal("OFF", r.State));
     }
 
@@ -124,6 +124,6 @@ public sealed class RsvpReminderTests
         Assert.Contains("Phân vân", maybe.Content);
         Assert.Contains("chưa xác nhận", silent.Content);
         Assert.Equal(maybe.Subject, silent.Subject);
-        Assert.Null(RsvpReminderRules.Blocker(Guest() with { Maybe = true }, PlanningRsvpReminder.Auto3Days, Local(27, 12), Local(30, 12)));
+        Assert.Null(RsvpReminderRules.Blocker(Guest() with { Maybe = true }, RsvpReminder.Auto3Days, Local(27, 12), Local(30, 12)));
     }
 }

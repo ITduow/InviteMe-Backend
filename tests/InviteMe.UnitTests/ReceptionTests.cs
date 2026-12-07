@@ -78,7 +78,7 @@ public sealed class ReceptionTests
         var result = await Handler(store, events: events).CheckInAsync(Wedding, new(Token, null, [store.Place]), default);
         var place = Assert.Single(result.Places);
         Assert.Equal(("Nguyễn Văn Đức", "Bác"), (result.RecipientName, result.Honorific));
-        Assert.Equal(("Nguyễn Văn Đức", "Bàn 1", 1, CheckInOutcome.CheckedIn, PlanningCheckInKind.Invited, PlanningCheckInMethod.Normal, "ATTENDING"),
+        Assert.Equal(("Nguyễn Văn Đức", "Bàn 1", 1, CheckInOutcome.CheckedIn, CheckInKind.Invited, CheckInMethod.Normal, "ATTENDING"),
             (place.PersonName, place.Table, place.SeatNumber, place.Result, place.Kind, place.CheckInMethod, place.OriginalRsvpStatus));
         Assert.Equal(["GuestCheckedIn"], events.Types);
         Assert.Equal(User, store.Actor);
@@ -97,9 +97,9 @@ public sealed class ReceptionTests
     [Fact] // UTCID03
     public async Task AGuestWithoutAnAnswerAdmittedByTheOptionalPolicyIsCounterVerified()
     {
-        var store = new Store { Status = RsvpPlaceStatus.Pending, Table = null, Method = PlanningCheckInMethod.CounterVerified, Original = "NOT_RESPONDED" };
+        var store = new Store { Status = RsvpPlaceStatus.Pending, Table = null, Method = CheckInMethod.CounterVerified, Original = "NOT_RESPONDED" };
         var place = Assert.Single((await Handler(store).CheckInAsync(Wedding, new(null, Duc, [store.Place]), default)).Places);
-        Assert.Equal((CheckInOutcome.CheckedIn, RsvpPlaceStatus.Pending, (string?)null, PlanningCheckInMethod.CounterVerified, "NOT_RESPONDED"),
+        Assert.Equal((CheckInOutcome.CheckedIn, RsvpPlaceStatus.Pending, (string?)null, CheckInMethod.CounterVerified, "NOT_RESPONDED"),
             (place.Result, place.Status, place.Table, place.CheckInMethod, place.OriginalRsvpStatus));
     }
 
@@ -180,12 +180,12 @@ public sealed class ReceptionTests
     [Fact] // UTCID01
     public async Task AnUninvitedGuestIsAddedAndCheckedIn()
     {
-        var store = new Store { Kind = PlanningCheckInKind.WalkIn };
+        var store = new Store { Kind = CheckInKind.WalkIn };
         var events = new RecordingChanges();
         var result = await Handler(store, [WeddingPermission.WALK_IN_MANAGE], events)
             .WalkInAsync(Wedding, Key, new(null, "Phạm Thị Dung", 1, "Chị", "BRIDE"), default);
         Assert.True(result.NewGuest);
-        Assert.Equal((CheckInOutcome.CheckedIn, PlanningCheckInKind.WalkIn), (Assert.Single(result.Places).Result, result.Places[0].Kind));
+        Assert.Equal((CheckInOutcome.CheckedIn, CheckInKind.WalkIn), (Assert.Single(result.Places).Result, result.Places[0].Kind));
         Assert.Equal(["PlanningWalkInAdded", "GuestCheckedIn"], events.Types);
     }
 
@@ -312,15 +312,15 @@ public sealed class ReceptionTests
 
     private static CheckInPlaceStats Stat(string side, string status, bool checkedIn, string? kind = null, string? method = null,
         string? original = null, bool assigned = true, bool legacyReason = false) =>
-        new(side, status, checkedIn, kind == PlanningCheckInKind.WalkIn, kind, method, original, assigned, legacyReason);
+        new(side, status, checkedIn, kind == CheckInKind.WalkIn, kind, method, original, assigned, legacyReason);
 
     private static readonly IReadOnlyList<CheckInPlaceStats> Mixed =
     [
-        Stat("BRIDE", RsvpPlaceStatus.Used, true, PlanningCheckInKind.Invited, PlanningCheckInMethod.Normal, "ATTENDING"),
+        Stat("BRIDE", RsvpPlaceStatus.Used, true, CheckInKind.Invited, CheckInMethod.Normal, "ATTENDING"),
         Stat("BRIDE", RsvpPlaceStatus.Used, false),
-        Stat("BRIDE", RsvpPlaceStatus.Unused, true, PlanningCheckInKind.Invited, legacyReason: true), // recorded before check-in v2
-        Stat("GROOM", RsvpPlaceStatus.Pending, true, PlanningCheckInKind.Invited, PlanningCheckInMethod.CounterVerified, "NOT_RESPONDED", assigned: false),
-        Stat("UNSPECIFIED", RsvpPlaceStatus.Used, true, PlanningCheckInKind.WalkIn, PlanningCheckInMethod.Normal, assigned: false)
+        Stat("BRIDE", RsvpPlaceStatus.Unused, true, CheckInKind.Invited, legacyReason: true), // recorded before check-in v2
+        Stat("GROOM", RsvpPlaceStatus.Pending, true, CheckInKind.Invited, CheckInMethod.CounterVerified, "NOT_RESPONDED", assigned: false),
+        Stat("UNSPECIFIED", RsvpPlaceStatus.Used, true, CheckInKind.WalkIn, CheckInMethod.Normal, assigned: false)
     ];
 
     [Fact] // UTCID01
@@ -337,8 +337,8 @@ public sealed class ReceptionTests
     public async Task AGroupScopedRsvpViewerCountsOnlyThatGroup()
     {
         var store = new Store { Stats = Mixed };
-        await Handler(store, [WeddingPermission.RSVP_VIEW], group: PlanningGroupKind.RELATIVES).SummaryAsync(Wedding, default);
-        Assert.Equal([PlanningGroupKind.RELATIVES], store.AskedGroups!);
+        await Handler(store, [WeddingPermission.RSVP_VIEW], group: GuestGroupKind.RELATIVES).SummaryAsync(Wedding, default);
+        Assert.Equal([GuestGroupKind.RELATIVES], store.AskedGroups!);
     }
 
     [Fact] // UTCID03
@@ -363,7 +363,7 @@ public sealed class ReceptionTests
     [Fact] // UTCID06
     public async Task AnAnswerChangedAfterArrivalDoesNotMoveTheGuestToAnotherGroup()
     {
-        var s = await Handler(new Store { Stats = [Stat("BRIDE", RsvpPlaceStatus.Unused, true, PlanningCheckInKind.Invited, PlanningCheckInMethod.Normal, "ATTENDING")] })
+        var s = await Handler(new Store { Stats = [Stat("BRIDE", RsvpPlaceStatus.Unused, true, CheckInKind.Invited, CheckInMethod.Normal, "ATTENDING")] })
             .SummaryAsync(Wedding, default);
         Assert.Equal((1, 0, 0), (s.CheckedInConfirmed, s.CheckedInWithoutRsvp, s.CheckedInExceptions));
     }
@@ -373,10 +373,10 @@ public sealed class ReceptionTests
     private static ReceptionCandidate Candidate(Guid id, string name) => new(id, name, null, "UNSPECIFIED", null, [name], 1, 0, []);
 
     private static ReceptionHandler Handler(Store store, WeddingPermission[]? granted = null, RecordingChanges? events = null,
-        PlanningGroupKind? group = null, IWeddingEntitlements? plans = null) => Handler(store, User, granted, events, group, plans);
+        GuestGroupKind? group = null, IWeddingEntitlements? plans = null) => Handler(store, User, granted, events, group, plans);
 
     private static ReceptionHandler Handler(Store store, Guid? user, WeddingPermission[]? granted = null, RecordingChanges? events = null,
-        PlanningGroupKind? group = null, IWeddingEntitlements? plans = null) =>
+        GuestGroupKind? group = null, IWeddingEntitlements? plans = null) =>
         new(store, store, new GrantedPermissions(granted ?? [WeddingPermission.CHECKIN_MANAGE], group), new TestUser(user), events ?? new(),
             new([new ReceptionSearchQueryValidator()]), new([new CheckInGuestsValidator()]), new([new AddWalkInValidator()]),
             new([new VoidCheckInValidator()]), plans ?? new AllowAllEntitlements());
@@ -398,8 +398,8 @@ public sealed class ReceptionTests
         public string? Refusal { get; init; }
         public string Status { get; init; } = RsvpPlaceStatus.Used;
         public string? Table { get; init; } = "Bàn 1";
-        public string Kind { get; init; } = PlanningCheckInKind.Invited;
-        public string Method { get; init; } = PlanningCheckInMethod.Normal;
+        public string Kind { get; init; } = CheckInKind.Invited;
+        public string Method { get; init; } = CheckInMethod.Normal;
         public string Original { get; init; } = "ATTENDING";
         public IReadOnlyList<CheckInPlaceStats> Stats { get; init; } = [];
         public IReadOnlyList<ReceptionCandidate> Candidates { get; init; } =
@@ -410,7 +410,7 @@ public sealed class ReceptionTests
         public Guid? Actor { get; private set; }
         public string? Reason { get; private set; }
         public int VoidCalls { get; private set; }
-        public IReadOnlySet<PlanningGroupKind>? AskedGroups { get; private set; }
+        public IReadOnlySet<GuestGroupKind>? AskedGroups { get; private set; }
 
         private void Write(Guid actor)
         {
@@ -427,7 +427,7 @@ public sealed class ReceptionTests
             return Task.FromResult<IReadOnlyCollection<Guid>>(Inserted ? placeIds.ToList() : []);
         }
         public Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsAsync(Guid weddingId, CancellationToken ct) => Task.FromResult(Stats);
-        public Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<PlanningGroupKind>? groupScope)
+        public Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope)
         {
             AskedGroups = groupScope;
             return Task.FromResult(Stats);

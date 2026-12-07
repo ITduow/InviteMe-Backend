@@ -25,8 +25,8 @@ public sealed class ReceptionCheckInApiTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "reception-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception");
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
-        var policy = PlanningRsvpSettings.Create(wedding.Id);
-        policy.Update(0, PlanningRsvpSettings.CheckInOptional, false);
+        var policy = WeddingRsvpSettings.Create(wedding.Id);
+        policy.Update(0, WeddingRsvpSettings.CheckInOptional, false);
         db.Add(policy);
         await db.SaveChangesAsync();
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
@@ -37,7 +37,7 @@ public sealed class ReceptionCheckInApiTests
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
-        var guests = await db.Set<PlanningGuest>().AsNoTracking().ToListAsync();
+        var guests = await db.Set<ReceptionInvitation>().AsNoTracking().ToListAsync();
         var duc = guests.Single(x => x.RecipientName == "Nguyễn Văn Đức");
         var binh = guests.Single(x => x.RecipientName == "Trần Thị Bình");
         using var anonymous = factory.CreateHttpsClient();
@@ -57,7 +57,7 @@ public sealed class ReceptionCheckInApiTests
         Assert.Equal(ducPlaces, lookup.Seats.Select(x => x.PlaceId));
         Assert.Equal(new[] { RsvpPlaceStatus.Used, RsvpPlaceStatus.Unused, RsvpPlaceStatus.Unused }, lookup.Seats.Select(x => x.Status));
         Assert.All(lookup.Seats, x => Assert.Null(x.CheckedInAt));
-        Assert.Equal(0, await db.Set<PlanningCheckIn>().CountAsync());
+        Assert.Equal(0, await db.Set<GuestCheckIn>().CountAsync());
 
         // Scan and confirm the representative; a repeated scan counts nothing twice.
         var first = await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins", new CheckInGuests(link, null, [ducPlaces[0]])));
@@ -66,7 +66,7 @@ public sealed class ReceptionCheckInApiTests
         var again = Assert.Single((await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins",
             new CheckInGuests(duc.InvitationToken, null, [ducPlaces[0]])))).Places);
         Assert.Equal((CheckInOutcome.AlreadyCheckedIn, seat.CheckedInAt), (again.Result, again.CheckedInAt));
-        Assert.Equal(1, await db.Set<PlanningCheckIn>().CountAsync());
+        Assert.Equal(1, await db.Set<GuestCheckIn>().CountAsync());
 
         // Unused places are refused; a legacy reason cannot bypass the current RSVP policy.
         await Problem(HttpStatusCode.UnprocessableEntity, "RSVP_PLACE_NOT_ATTENDING",
@@ -79,7 +79,7 @@ public sealed class ReceptionCheckInApiTests
         await Problem(HttpStatusCode.UnprocessableEntity, "RSVP_PLACE_NOT_ATTENDING",
             await owner.PostAsJsonAsync(path + "/check-ins", new
             { code = link, placeIds = new[] { ducPlaces[1] }, exceptionReason = "Đổi ý, đến cùng gia đình" }));
-        Assert.False(await db.Set<PlanningCheckIn>().AnyAsync(x => x.PlaceId == ducPlaces[1]));
+        Assert.False(await db.Set<GuestCheckIn>().AnyAsync(x => x.PlaceId == ducPlaces[1]));
         // A host must update the RSVP first; no check-in reason can substitute for attendance.
         await Read<RsvpDto>(await anonymous.PutAsJsonAsync($"/api/rsvp/{duc.InvitationToken}",
             new SubmitRsvp(1, "ATTENDING", 3)));
@@ -91,8 +91,8 @@ public sealed class ReceptionCheckInApiTests
             new CheckInGuests(duc.InvitationToken, null, [ducPlaces[2]]))));
         var outcomes = await Task.WhenAll(racing.Select(async r => Assert.Single((await Read<CheckInResultDto>(r)).Places).Result));
         Assert.Equal(new[] { CheckInOutcome.AlreadyCheckedIn, CheckInOutcome.CheckedIn }, outcomes.Order());
-        Assert.Equal(1, await db.Set<PlanningCheckIn>().CountAsync(x => x.PlaceId == ducPlaces[2]));
-        var audits = await db.AuditLogs.AsNoTracking().Where(x => x.EntityType == "planning_check_ins").ToListAsync();
+        Assert.Equal(1, await db.Set<GuestCheckIn>().CountAsync(x => x.PlaceId == ducPlaces[2]));
+        var audits = await db.AuditLogs.AsNoTracking().Where(x => x.EntityType == "guest_check_ins").ToListAsync();
         Assert.Equal(3, audits.Count);
         Assert.All(audits, x => Assert.DoesNotContain(duc.InvitationToken!, x.Metadata ?? ""));
 
@@ -115,7 +115,7 @@ public sealed class ReceptionCheckInApiTests
 
         // An archived invitation is no longer expected, even with an ATTENDING answer.
         var archived = (await PlanningTestData.Guests(db, wedding.Id, "ATTENDING", "Archived Guest"))[0];
-        var answer = PlanningRsvp.Create(wedding.Id, archived.Id, DateTimeOffset.UtcNow);
+        var answer = RsvpResponse.Create(wedding.Id, archived.Id, DateTimeOffset.UtcNow);
         answer.Submit("ATTENDING", 1, DateTimeOffset.UtcNow);
         db.Add(answer); archived.ArchivedAt = DateTimeOffset.UtcNow; await db.SaveChangesAsync();
 

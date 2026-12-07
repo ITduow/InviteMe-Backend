@@ -4,13 +4,17 @@ using InviteMe.Application.Features.Rsvps;
 namespace InviteMe.Application.Ports.Rsvps;
 
 /// <summary>
-/// RSVP persistence over Guest Planning v2 parties (planning_guests). Every write runs in one transaction that locks the
-/// wedding row, then the planning guest row.
+/// RSVP persistence over ReceptionInvitation and InvitationSlot. Each write locks
+/// the wedding row, then the invitation row in one transaction.
 /// </summary>
 public interface IRsvpStore
 {
     Task<RsvpDto> PublicGetAsync(string token, CancellationToken ct);
     Task<RsvpWriteResult> PublicSubmitAsync(string token, SubmitRsvp input, RsvpWriteMode mode, CancellationToken ct);
+    Task<IReadOnlyList<CreatedRsvpMemberDto>> PublicCreateMembersAsync(string token, CreateRsvpMembers input, CancellationToken ct);
+    Task<RsvpMemberDto> PublicCreateMemberAsync(string token, CreateRsvpMember input, CancellationToken ct);
+    Task<RsvpHubDto> PublicHubGetAsync(string token, CancellationToken ct);
+    Task<RsvpWriteResult> PublicHubSubmitAsync(string token, Guid receptionInvitationId, SubmitRsvp input, RsvpWriteMode mode, CancellationToken ct);
     Task<RsvpDto> GetAsync(Guid weddingId, Guid guestId, CancellationToken ct);
     Task<RsvpWriteResult> SubmitAsync(Guid weddingId, Guid guestId, Guid actor, SubmitRsvp input, CancellationToken ct);
     /// <summary>"Đã xem": the couple accepts the current number of people of an over-threshold invitation (warning off).</summary>
@@ -24,5 +28,5 @@ public interface IRsvpStore
     /// Read model for the Couple06 dashboard: every planning guest with its RSVP and people. groupScope = the groups a
     /// group-limited co-host may see; null = the whole wedding.
     /// </summary>
-    Task<RsvpDashboardData> DashboardAsync(Guid weddingId, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope, CancellationToken ct);
+    Task<RsvpDashboardData> DashboardAsync(Guid weddingId, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope, CancellationToken ct);
 }

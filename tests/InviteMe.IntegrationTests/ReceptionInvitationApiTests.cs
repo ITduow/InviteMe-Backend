@@ -69,7 +69,7 @@ public sealed class ReceptionInvitationApiTests
         Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(brideDesign + "/copy", new CopyReceptionInvitation(groom.Id, bd.Version))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync(brideDesign + "/copy", new CopyReceptionInvitation(Guid.NewGuid(), copied.Version))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync(brideDesign + "/copy", new CopyReceptionInvitation(foreignReception.Id, copied.Version))).StatusCode);
-        var tokens = await db.Set<PlanningGuest>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id).ToDictionaryAsync(x => x.Id, x => x.InvitationToken);
+        var tokens = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id).ToDictionaryAsync(x => x.Id, x => x.InvitationToken);
         using var anonymous = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
         var publicBefore = await Read<PublicInvitationDto>(await anonymous.GetAsync($"/api/guest-invitations/{tokens[g.Id]}"));
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync($"/api/guest-invitations/{tokens[b.Id]}")).StatusCode);

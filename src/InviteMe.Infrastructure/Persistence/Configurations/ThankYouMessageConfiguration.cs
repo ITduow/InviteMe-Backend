@@ -36,7 +36,7 @@ public sealed class ThankYouMessageConfiguration : IEntityTypeConfiguration<Than
         b.Ignore(x => x.IsDraft);
         b.HasIndex(x => new { x.WeddingId, x.GuestId, x.CreatedAt }).HasDatabaseName("ix_thank_you_messages_guest_created");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_thank_you_messages_wedding");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_messages_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_messages_guest");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_messages_created_by");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.ApprovedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_messages_approved_by");
     }
@@ -95,6 +95,6 @@ public sealed class ThankYouMessageConfiguration : IEntityTypeConfiguration<Than
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_thank_you_send_jobs_wedding");
         b.HasOne<ThankYouMessage>().WithMany().HasForeignKey(x => x.MessageId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_send_jobs_message");
         b.HasOne<ThankYouTemplate>().WithMany().HasForeignKey(x => x.TemplateId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_send_jobs_template");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_send_jobs_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_send_jobs_guest");
     }
 }

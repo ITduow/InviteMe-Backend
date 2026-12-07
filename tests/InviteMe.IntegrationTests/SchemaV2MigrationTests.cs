@@ -25,11 +25,14 @@ public sealed class SchemaV2MigrationTests
         Assert.Equal(1L, await Scalar<long>(db, "SELECT count(*) FROM inviteme.wedding_settings WHERE wedding_id='00000000-0000-0000-0000-000000000002'"));
         Assert.Equal(0L, await Scalar<long>(db, """
             SELECT count(*) FROM information_schema.tables WHERE table_schema='inviteme' AND table_name IN
-            ('guests','guest_groups','guest_participants','invitations','invitation_deliveries','rsvps','rsvp_history',
+            ('guest_groups','guest_participants','invitations','invitation_deliveries','rsvps','rsvp_history',
              'waitlist_entries','tables','seats','seating_assignments','seating_change_logs','table_status_history',
-             'check_ins','walk_ins','gifts','gift_messages','ai_generations','love_stories','template_sections',
+             'check_ins','walk_ins','gift_messages','ai_generations','love_stories','template_sections',
              'venues','wedding_media','wedding_slug_history')
             """));
+        // The four-table guest model and gift rename deliberately reuse these names for new schemas.
+        Assert.Equal(1L, await Scalar<long>(db, "SELECT count(*) FROM information_schema.columns WHERE table_schema='inviteme' AND table_name='guests' AND column_name='PartyId'"));
+        Assert.Equal(1L, await Scalar<long>(db, "SELECT count(*) FROM information_schema.tables WHERE table_schema='inviteme' AND table_name='gifts'"));
         // The later shared-event feature recreates wedding_events with event_key, independently of the retired V1 table.
         Assert.Equal(1L, await Scalar<long>(db, "SELECT count(*) FROM information_schema.columns WHERE table_schema='inviteme' AND table_name='wedding_events' AND column_name='event_key'"));
         Assert.Empty(await db.Database.GetPendingMigrationsAsync());

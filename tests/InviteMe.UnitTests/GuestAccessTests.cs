@@ -169,7 +169,7 @@ public sealed class GuestAccessTests
         var store = new Store();
         var events = new RecordingChanges();
         await Problem(ProblemKind.Forbidden, "WEDDING_SCOPE_REQUIRED", () => Handler(store, WeddingPermission.SEATING_EDIT, events: events,
-            group: PlanningGroupKind.RELATIVES).SetPublishedAsync(Wedding, true, default));
+            group: GuestGroupKind.RELATIVES).SetPublishedAsync(Wedding, true, default));
         Assert.Equal((0, 0), (store.PublishCalls, events.Types.Count));
     }
 
@@ -201,7 +201,7 @@ public sealed class GuestAccessTests
         new(Guid.NewGuid(), position, null, null, status, table, seat, null);
 
     private static GuestAccessHandler Handler(Store store, WeddingPermission? permission = null, RecordingChanges? events = null,
-        PlanningGroupKind? group = null, IWeddingEntitlements? plans = null) =>
+        GuestGroupKind? group = null, IWeddingEntitlements? plans = null) =>
         new(store, new LinkRenderer(), new("http://localhost:3000/"), new GrantedPermissions(permission is { } p ? [p] : [], group),
             new TestUser(User), events ?? new(), new([new PersonalQrQueryValidator()]), new([new SeatLookupQueryValidator()]),
             plans ?? new AllowAllEntitlements());

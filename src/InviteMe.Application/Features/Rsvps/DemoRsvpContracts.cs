@@ -3,7 +3,7 @@ using InviteMe.Domain.Guests;
 namespace InviteMe.Application.Features.Rsvps;
 
 public sealed record StartDemoRsvp(double DelaySeconds = 0.02, bool RecordGifts = true,
-    Dictionary<PlanningGroupKind, long>? GiftAmounts = null, long DefaultGiftAmount = 500_000,
+    Dictionary<GuestGroupKind, long>? GiftAmounts = null, long DefaultGiftAmount = 500_000,
     double GiftRate = 0.6);
 
 public sealed record DemoRsvpProgress(Guid WeddingId, Guid ReceptionId, string Status, int Total,

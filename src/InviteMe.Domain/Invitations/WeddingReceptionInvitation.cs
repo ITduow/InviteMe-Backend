@@ -3,7 +3,7 @@ using InviteMe.Domain.Weddings;
 namespace InviteMe.Domain.Invitations;
 
 // Side-by-side storage; legacy WeddingSettings and its data remain unchanged.
-public sealed class WeddingReceptionInvitation
+public sealed class ReceptionInvitationDesign
 {
     public Guid ReceptionId { get; set; }
     public Guid WeddingId { get; set; }

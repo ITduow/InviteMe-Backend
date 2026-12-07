@@ -43,10 +43,9 @@ public sealed class WeddingAccessReader(InviteMeDbContext db) : IWeddingAccessRe
                                select new { permission.Code, grant.Group }).ToListAsync(cancellationToken);
         var groupPermissions = groupRows.Where(x => PermissionMap.ContainsKey(x.Code))
             .GroupBy(x => PermissionMap[x.Code])
-            .ToDictionary(x => x.Key, x => (IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>)x.Select(row => row.Group).ToHashSet());
+            .ToDictionary(x => x.Key, x => (IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>)x.Select(row => row.Group).ToHashSet());
 
         IncludeGuestView(weddingPermissions, groupPermissions);
-
         var allPermissions = weddingPermissions.Concat(groupPermissions.Keys).ToHashSet();
 
         return new WeddingAccess(
@@ -58,13 +57,13 @@ public sealed class WeddingAccessReader(InviteMeDbContext db) : IWeddingAccessRe
     }
 
     private static void IncludeGuestView(HashSet<WeddingPermission> wide,
-        Dictionary<WeddingPermission, IReadOnlySet<PlanningGroupKind>> groups)
+        Dictionary<WeddingPermission, IReadOnlySet<GuestGroupKind>> groups)
     {
         if (wide.Contains(WeddingPermission.GUEST_EDIT))
             wide.Add(WeddingPermission.GUEST_VIEW);
         if (groups.TryGetValue(WeddingPermission.GUEST_EDIT, out var editableGroups))
             groups[WeddingPermission.GUEST_VIEW] = groups
-                .GetValueOrDefault(WeddingPermission.GUEST_VIEW, new HashSet<PlanningGroupKind>())
+                .GetValueOrDefault(WeddingPermission.GUEST_VIEW, new HashSet<GuestGroupKind>())
                 .Concat(editableGroups).ToHashSet();
     }
 
@@ -76,19 +75,19 @@ public sealed class WeddingAccessReader(InviteMeDbContext db) : IWeddingAccessRe
             g.ReceptionId == db.CurrentReceptionId).ToArray();
         var wide = current.Where(g => g.WeddingWide).Select(g => g.Permission).ToHashSet();
         var groups = current.Where(g => !g.WeddingWide).ToDictionary(g => g.Permission,
-            g => (IReadOnlySet<PlanningGroupKind>)g.GroupIds.ToHashSet());
+            g => (IReadOnlySet<GuestGroupKind>)g.GroupIds.ToHashSet());
         IncludeGuestView(wide, groups);
         return new WeddingAccess(ownerId, true, wide.Concat(groups.Keys).ToHashSet(), wide, groups, receptionIds);
     }
 
-    public Task<IReadOnlyDictionary<InviteMe.Domain.Guests.PlanningGroupKind, string>> FindGroupNamesAsync(Guid weddingId, IReadOnlyCollection<InviteMe.Domain.Guests.PlanningGroupKind> groupIds,
-        CancellationToken cancellationToken) => Task.FromResult<IReadOnlyDictionary<InviteMe.Domain.Guests.PlanningGroupKind, string>>(
+    public Task<IReadOnlyDictionary<InviteMe.Domain.Guests.GuestGroupKind, string>> FindGroupNamesAsync(Guid weddingId, IReadOnlyCollection<InviteMe.Domain.Guests.GuestGroupKind> groupIds,
+        CancellationToken cancellationToken) => Task.FromResult<IReadOnlyDictionary<InviteMe.Domain.Guests.GuestGroupKind, string>>(
             groupIds.ToDictionary(x => x, x => x.Vietnamese()));
 
-    public Task<InviteMe.Domain.Guests.PlanningGroupKind?> FindGuestGroupIdAsync(Guid weddingId, Guid guestId, CancellationToken cancellationToken) =>
-        db.Set<InviteMe.Domain.Guests.PlanningGuest>().AsNoTracking()
+    public Task<InviteMe.Domain.Guests.GuestGroupKind?> FindGuestGroupIdAsync(Guid weddingId, Guid guestId, CancellationToken cancellationToken) =>
+        db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.Id == guestId)
-            .Select(x => x.Group).SingleOrDefaultAsync(cancellationToken);
+            .Select(x => (InviteMe.Domain.Guests.GuestGroupKind?)x.Party!.Group).SingleOrDefaultAsync(cancellationToken);
 
     internal IQueryable<WeddingAccessRow> BuildQuery(Guid weddingId, Guid userId)
     {

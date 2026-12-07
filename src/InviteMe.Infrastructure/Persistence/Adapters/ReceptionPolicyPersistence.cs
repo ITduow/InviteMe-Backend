@@ -11,10 +11,10 @@ internal static class ReceptionPolicyPersistence
         if (db.CurrentReceptionId is { } receptionId)
         {
             var policy = await db.Set<ReceptionRsvpPolicy>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.ReceptionId == receptionId, ct);
-            return new(policy?.RsvpCheckInPolicy ?? PlanningRsvpSettings.CheckInRequired, policy?.AllowWalkIns ?? false);
+            return new(policy?.RsvpCheckInPolicy ?? WeddingRsvpSettings.CheckInRequired, policy?.AllowWalkIns ?? false);
         }
-        var legacy = await db.Set<PlanningRsvpSettings>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
-        return new(legacy?.RsvpCheckInPolicy ?? PlanningRsvpSettings.CheckInRequired, legacy?.AllowWalkIns ?? false);
+        var legacy = await db.Set<WeddingRsvpSettings>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+        return new(legacy?.RsvpCheckInPolicy ?? WeddingRsvpSettings.CheckInRequired, legacy?.AllowWalkIns ?? false);
     }
 
     public static async Task Lock(InviteMeDbContext db, Guid weddingId, CancellationToken ct)

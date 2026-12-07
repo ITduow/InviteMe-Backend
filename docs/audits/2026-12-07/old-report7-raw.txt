@@ -1,0 +1,360 @@
+01
+users
+Stores user accounts, profile details, password hashes, account status, email verification, and sign-in lock information.
+- Primary keys: id
+- Foreign keys: None
+02
+roles
+Stores application roles used to control access.
+- Primary keys: id
+- Foreign keys: None
+03
+user_roles
+Associates users with application roles.
+- Primary keys: user_id, role_id
+- Foreign keys: (role_id) → roles (id); (user_id) → users (id)
+04
+user_claims
+Stores identity claims assigned directly to users.
+- Primary keys: Id
+- Foreign keys: (user_id) → users (id)
+05
+role_claims
+Stores identity claims assigned to roles.
+- Primary keys: Id
+- Foreign keys: (role_id) → roles (id)
+06
+user_logins
+Stores external sign-in provider identifiers linked to user accounts.
+- Primary keys: login_provider, provider_key
+- Foreign keys: (user_id) → users (id)
+07
+user_tokens
+Stores authentication tokens associated with users and sign-in providers.
+- Primary keys: user_id, login_provider, name
+- Foreign keys: (user_id) → users (id)
+08
+refresh_tokens
+Stores refresh tokens and their expiry, revocation, and replacement information.
+- Primary keys: id
+- Foreign keys: (user_id) → users (id)
+09
+permissions
+Defines the permissions available in the application.
+- Primary keys: id
+- Foreign keys: None
+10
+role_permissions
+Associates application roles with permissions.
+- Primary keys: role_id, permission_id
+- Foreign keys: (permission_id) → permissions (id); (role_id) → roles (id)
+11
+weddings
+Stores weddings, ownership, identifying information, and lifecycle status.
+- Primary keys: id
+- Foreign keys: (owner_user_id) → users (id)
+12
+wedding_settings
+Stores wedding configuration, Website Builder documents, and website publication settings.
+- Primary keys: wedding_id
+- Foreign keys: (wedding_id) → weddings (id)
+13
+wedding_members
+Stores users who participate in managing a wedding and their membership status.
+- Primary keys: id
+- Foreign keys: (user_id) → users (id); (wedding_id) → weddings (id)
+14
+wedding_member_permissions
+Assigns wedding-specific permissions to wedding members.
+- Primary keys: member_id, permission_id
+- Foreign keys: (member_id) → wedding_members (id); (permission_id) → permissions (id)
+15
+wedding_member_group_permissions
+Scopes wedding member permissions to guest groups within a wedding.
+- Primary keys: Id
+- Foreign keys: (MemberId) → wedding_members (id); (PermissionId) → permissions (id); (WeddingId) → weddings (id)
+16
+cohost_invitations
+Stores invitations for co-hosts to join and help manage a wedding.
+- Primary keys: Id
+- Foreign keys: (AcceptedUserId) → users (id); (InvitedBy) → users (id); (WeddingId) → weddings (id)
+17
+cohost_invitation_grants
+Stores permission grants included in co-host invitations.
+- Primary keys: Id
+- Foreign keys: (InvitationId) → cohost_invitations (Id); (PermissionId) → permissions (id)
+18
+wedding_receptions
+Stores individual wedding receptions, including reception type, schedule, time zone, venue, and capacity.
+- Primary keys: Id
+- Foreign keys: (WeddingId) → weddings (id)
+19
+reception_rsvp_policies
+Stores reception-specific RSVP and attendance policy configuration.
+- Primary keys: ReceptionId
+- Foreign keys: (WeddingId, ReceptionId) → wedding_receptions (WeddingId, Id)
+20
+wedding_reception_invitations
+Stores reception-specific invitation configuration and publication data.
+- Primary keys: ReceptionId
+- Foreign keys: (WeddingId, ReceptionId) → wedding_receptions (WeddingId, Id)
+21
+planning_guests
+Stores guest invitation records, contact information, invitation tokens, and reception associations.
+- Primary keys: Id
+- Foreign keys: (WeddingId) → weddings (id); (WeddingId, reception_id) → wedding_receptions (WeddingId, Id)
+22
+planning_participants
+Stores individual attendees belonging to a guest invitation, including accompanying guests.
+- Primary keys: Id
+- Foreign keys: (GuestId) → planning_guests (Id)
+23
+planning_places
+Stores invitation places used to track attendance eligibility, seating, and check-in for individual attendees.
+- Primary keys: Id
+- Foreign keys: (GuestId) → planning_guests (Id); (ParticipantId) → planning_participants (Id)
+24
+planning_request_receipts
+Stores request receipts and results used to make planning operations safe to retry.
+- Primary keys: Id
+- Foreign keys: (WeddingId) → weddings (id); (WeddingId, reception_id) → wedding_receptions (WeddingId, Id)
+25
+planning_import_tasks
+Stores guest import task records associated with import receipts and guest records.
+- Primary keys: Id
+- Foreign keys: (GuestId) → planning_guests (Id); (ImportId) → planning_request_receipts (Id); (WeddingId, reception_id) → wedding_receptions (WeddingId, Id)
+26
+planning_rsvps
+Stores guest RSVP responses and attendance decisions for the associated wedding and reception.
+- Primary keys: id
+- Foreign keys: (guest_id) → planning_guests (Id); (wedding_id) → weddings (id); (wedding_id, reception_id) → wedding_receptions (WeddingId, Id)
+27
+planning_rsvp_history
+Stores the history of RSVP changes and the actors responsible for those changes.
+- Primary keys: id
+- Foreign keys: (actor_guest_id) → planning_guests (Id); (changed_by) → users (id); (rsvp_id) → planning_rsvps (id)
+28
+planning_dietary_notes
+Stores participant dietary requirements and notes.
+- Primary keys: participant_id
+- Foreign keys: (participant_id) → planning_participants (Id)
+29
+planning_rsvp_requests
+Stores RSVP-related requests and their resolution details.
+- Primary keys: id
+- Foreign keys: (guest_id) → planning_guests (Id); (resolved_by) → users (id); (wedding_id) → weddings (id); (wedding_id, reception_id) → wedding_receptions (WeddingId, Id)
+30
+planning_rsvp_locks
+Stores RSVP locks and the users responsible for locking responses.
+- Primary keys: guest_id
+- Foreign keys: (guest_id) → planning_guests (Id); (locked_by) → users (id); (wedding_id) → weddings (id); (wedding_id, reception_id) → wedding_receptions (WeddingId, Id)
+31
+planning_rsvp_settings
+Stores RSVP configuration and restrictions for a wedding and its reception context.
+- Primary keys: wedding_id
+- Foreign keys: (wedding_id) → weddings (id); (wedding_id, reception_id) → wedding_receptions (WeddingId, Id)
+32
+planning_rsvp_reminders
+Stores RSVP reminder requests, delivery information, and requesting users.
+- Primary keys: id
+- Foreign keys: (guest_id) → planning_guests (Id); (requested_by) → users (id); (wedding_id) → weddings (id); (wedding_id, reception_id) → wedding_receptions (WeddingId, Id)
+33
+planning_seating_plans
+Stores seating plan configuration and layout data for weddings and receptions.
+- Primary keys: Id
+- Foreign keys: (WeddingId) → weddings (id); (WeddingId, reception_id) → wedding_receptions (WeddingId, Id)
+34
+planning_tables
+Stores reception tables, their capacities, and layout information.
+- Primary keys: Id
+- Foreign keys: (WeddingId) → weddings (id); (WeddingId, reception_id) → wedding_receptions (WeddingId, Id)
+35
+planning_seat_assignments
+Assigns individual invitation places to reception tables.
+- Primary keys: PlaceId
+- Foreign keys: (PlaceId) → planning_places (Id); (TableId) → planning_tables (Id)
+36
+planning_check_ins
+Stores attendance check-ins, attendee references, recording users, and check-in processing details.
+- Primary keys: Id
+- Foreign keys: (CheckedInBy) → users (id); (GuestId) → planning_guests (Id); (ParticipantId) → planning_participants (Id); (PlaceId) → planning_places (Id); (WeddingId) → weddings (id); (WeddingId, reception_id) → wedding_receptions (WeddingId, Id)
+37
+story_templates
+Stores reusable wedding website templates and their design configuration.
+- Primary keys: id
+- Foreign keys: None
+38
+wedding_events
+Stores wedding website events, including schedules, venues, and display order.
+- Primary keys: id
+- Foreign keys: (wedding_id) → weddings (id)
+39
+wedding_website_versions
+Stores saved website document versions for history and restoration.
+- Primary keys: id
+- Foreign keys: (wedding_id) → wedding_settings (wedding_id)
+40
+StoryWishes
+Stores wishes submitted by visitors on public wedding websites.
+- Primary keys: Id
+- Foreign keys: (WeddingId) → weddings (id)
+41
+StoryWishInteractions
+Stores comments and heart interactions associated with website wishes.
+- Primary keys: Id
+- Foreign keys: (StoryWishId) → StoryWishes (Id)
+42
+templates
+Stores reusable invitation design templates and their design configuration.
+- Primary keys: id
+- Foreign keys: None
+43
+music_tracks
+Stores music catalog entries supported by invitation designs.
+- Primary keys: id
+- Foreign keys: None
+44
+invitation_wording_settings
+Stores invitation wording preferences and message configuration for a wedding and reception context.
+- Primary keys: WeddingId
+- Foreign keys: (WeddingId) → weddings (id); (WeddingId, reception_id) → wedding_receptions (WeddingId, Id)
+45
+invitation_drafts
+Stores editable invitation message drafts, versions, and updating users.
+- Primary keys: wedding_id
+- Foreign keys: (updated_by) → users (id); (wedding_id) → weddings (id); (wedding_id, reception_id) → wedding_receptions (WeddingId, Id)
+46
+invitation_send_batches
+Stores bulk invitation sending batches, selected channels, request metadata, and aggregate processing status.
+- Primary keys: id
+- Foreign keys: (requested_by) → users (id); (wedding_id) → weddings (id); (wedding_id, reception_id) → wedding_receptions (WeddingId, Id)
+47
+invitation_send_jobs
+Stores individual invitation delivery jobs, recipient references, retry information, and delivery status.
+- Primary keys: id
+- Foreign keys: (batch_id) → invitation_send_batches (id); (planning_guest_id) → planning_guests (Id); (wedding_id) → weddings (id); (wedding_id, reception_id) → wedding_receptions (WeddingId, Id)
+48
+thank_you_templates
+Stores reusable thank-you templates, their content, and creation and approval information.
+- Primary keys: id
+- Foreign keys: (approved_by) → users (id); (created_by) → users (id); (wedding_id) → weddings (id)
+49
+thank_you_messages
+Stores thank-you message content and its guest, creation, and approval references.
+- Primary keys: id
+- Foreign keys: (approved_by) → users (id); (created_by) → users (id); (guest_id) → planning_guests (Id); (wedding_id) → weddings (id)
+50
+thank_you_send_batches
+Stores bulk thank-you sending batches and their processing information.
+- Primary keys: id
+- Foreign keys: (wedding_id) → weddings (id)
+51
+thank_you_send_jobs
+Stores individual thank-you delivery jobs, recipient and content references, and processing status.
+- Primary keys: id
+- Foreign keys: (batch_id) → thank_you_send_batches (id); (guest_id) → planning_guests (Id); (message_id) → thank_you_messages (id); (template_id) → thank_you_templates (id); (wedding_id) → weddings (id)
+52
+bank_directory_cache
+Caches bank directory data used when configuring gift receiving accounts.
+- Primary keys: key
+- Foreign keys: None
+53
+planning_gift_bank_hubs
+Stores wedding-level bank hub connection configuration for gift payments.
+- Primary keys: wedding_id
+- Foreign keys: (wedding_id) → weddings (id)
+54
+planning_gift_accounts
+Stores bank accounts configured to receive wedding gifts.
+- Primary keys: id
+- Foreign keys: (wedding_id) → weddings (id)
+55
+planning_gifts
+Stores wedding gift records, amounts, recipients, payment account references, and recording information.
+- Primary keys: id
+- Foreign keys: (account_id) → planning_gift_accounts (id); (guest_id) → planning_guests (Id); (participant_id) → planning_participants (Id); (proof_id) → planning_gift_proofs (id); (recorded_by) → users (id); (wedding_id) → weddings (id)
+56
+planning_gift_proofs
+Stores uploaded gift payment proofs and their uploader and guest references.
+- Primary keys: id
+- Foreign keys: (guest_id) → planning_guests (Id); (uploaded_by) → users (id); (wedding_id) → weddings (id)
+57
+planning_gift_transactions
+Stores bank transaction records and their gift matching and resolution information.
+- Primary keys: id
+- Foreign keys: (gift_id) → planning_gifts (id); (resolved_by) → users (id); (wedding_id) → weddings (id)
+58
+plans
+Defines service plans, pricing, and available features and limits.
+- Primary keys: id
+- Foreign keys: None
+59
+subscriptions
+Stores service subscriptions associated with users, weddings, plans, and orders.
+- Primary keys: id
+- Foreign keys: (order_id) → plan_orders (id); (plan_id) → plans (id); (user_id) → users (id); (wedding_id) → weddings (id)
+60
+plan_orders
+Stores service plan orders, payment amounts, upgrade context, and administrative resolution information.
+- Primary keys: id
+- Foreign keys: (base_plan_id) → plans (id); (plan_id) → plans (id); (resolved_by) → users (id); (user_id) → users (id); (wedding_id) → weddings (id)
+61
+plan_payments
+Stores payment records associated with service plan orders.
+- Primary keys: id
+- Foreign keys: (order_id) → plan_orders (id)
+62
+notifications
+Stores notifications addressed to users, optionally associated with a wedding.
+- Primary keys: id
+- Foreign keys: (recipient_user_id) → users (id); (wedding_id) → weddings (id)
+63
+account_confirmation_email_jobs
+Stores queued account confirmation email jobs and their processing information.
+- Primary keys: Id
+- Foreign keys: (UserId) → users (id)
+64
+audit_logs
+Stores audit events, actors, affected weddings, and operation details.
+- Primary keys: id
+- Foreign keys: (actor_user_id) → users (id); (wedding_id) → weddings (id)
+65
+reception_dispatches
+Tracks reception dispatch work by job and dispatch kind.
+- Primary keys: JobId, Kind
+- Foreign keys: (WeddingId) → weddings (id)
+66
+reception_dispatch_receipts
+Stores dispatch attempt receipts used to reconcile reception delivery processing.
+- Primary keys: AttemptId
+- Foreign keys: (WeddingId) → weddings (id)
+67
+retained_reminder_rounds
+Preserves reminder round information for reception lifecycle processing.
+- Primary keys: WeddingId, CreatedAt
+- Foreign keys: (WeddingId) → weddings (id)
+68
+reception_deletion_operations
+Tracks reception deletion operations and their processing state.
+- Primary keys: Id
+- Foreign keys: (WeddingId) → weddings (id)
+69
+reception_deletion_outbox
+Stores outbox work associated with reception deletion operations.
+- Primary keys: Id
+- Foreign keys: (OperationId) → reception_deletion_operations (Id)
+70
+invitation_delivery_consumption
+Records invitation delivery consumption by job to support consistent usage accounting.
+- Primary keys: JobId
+- Foreign keys: (WeddingId) → weddings (id)
+71
+revoked_invitation_tokens
+Stores digests of revoked invitation tokens so revoked links remain invalid.
+- Primary keys: TokenDigest
+- Foreign keys: None
+72
+retired_gift_references
+Preserves retired gift reference codes and their wedding associations.
+- Primary keys: Code
+- Foreign keys: (WeddingId) → weddings (id)

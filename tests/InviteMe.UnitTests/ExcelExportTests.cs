@@ -14,23 +14,23 @@ public sealed class ExcelExportTests
     public void GiftExcelExportProducesThreeSheetsAccurateTotalsFormulaProtectionAndHandlesEmptyData()
     {
         var now = new DateTimeOffset(2026, 12, 4, 10, 0, 0, TimeSpan.Zero);
-        var paidCash = new GiftDto(Guid.NewGuid(), null, "=SUM(A1)", PlanningGift.Cash, PlanningGift.Paid, PlanningGift.Manual,
+        var paidCash = new GiftDto(Guid.NewGuid(), null, "=SUM(A1)", Gift.Cash, Gift.Paid, Gift.Manual,
             null, null, 1_000_000, false, "Chúc hạnh phúc", true, null, now, null, now);
-        var paidQr = new GiftDto(Guid.NewGuid(), null, "Chị Lan", PlanningGift.Qr, PlanningGift.Paid, PlanningGift.Auto,
+        var paidQr = new GiftDto(Guid.NewGuid(), null, "Chị Lan", Gift.Qr, Gift.Paid, Gift.Auto,
             "MC12345678", 500_000, 500_000, false, "Mừng cưới", false, null, now, null, now);
-        var paidTransfer = new GiftDto(Guid.NewGuid(), null, "Anh Minh", PlanningGift.Transfer, PlanningGift.Paid, PlanningGift.Manual,
+        var paidTransfer = new GiftDto(Guid.NewGuid(), null, "Anh Minh", Gift.Transfer, Gift.Paid, Gift.Manual,
             null, null, 2_000_000, false, null, false, null, now, null, now);
-        var paidItem = new GiftDto(Guid.NewGuid(), null, "Cô Hoa", PlanningGift.Item, PlanningGift.Paid, PlanningGift.Manual,
+        var paidItem = new GiftDto(Guid.NewGuid(), null, "Cô Hoa", Gift.Item, Gift.Paid, Gift.Manual,
             null, null, null, false, "Bộ ấm trà", false, null, now, null, now, ItemName: "Bộ ấm trà", ItemQuantity: 2);
-        var claimed = new GiftDto(Guid.NewGuid(), null, "Bạn Tuấn", PlanningGift.Qr, PlanningGift.Claimed, null,
+        var claimed = new GiftDto(Guid.NewGuid(), null, "Bạn Tuấn", Gift.Qr, Gift.Claimed, null,
             "MC87654321", 300_000, null, false, null, false, null, now, now, null);
 
         var gifts = new[] { paidCash, paidQr, paidTransfer, paidItem, claimed };
         var txs = new[]
         {
-            new GiftTransactionDto(Guid.NewGuid(), PlanningGiftTransaction.Matched, 500_000, "MC12345678", "MC12345678", "Vietcombank", "0123456789", "REF1", now, now, paidQr.Id),
-            new GiftTransactionDto(Guid.NewGuid(), PlanningGiftTransaction.Unmatched, 9_000_000, null, "CHUYEN KHOAN", "MBBank", "987654321", "REF2", now, now, null),
-            new GiftTransactionDto(Guid.NewGuid(), PlanningGiftTransaction.Duplicate, 500_000, "MC12345678", "DUP", "Vietcombank", "0123456789", "REF3", now, now, null),
+            new GiftTransactionDto(Guid.NewGuid(), GiftTransaction.Matched, 500_000, "MC12345678", "MC12345678", "Vietcombank", "0123456789", "REF1", now, now, paidQr.Id),
+            new GiftTransactionDto(Guid.NewGuid(), GiftTransaction.Unmatched, 9_000_000, null, "CHUYEN KHOAN", "MBBank", "987654321", "REF2", now, now, null),
+            new GiftTransactionDto(Guid.NewGuid(), GiftTransaction.Duplicate, 500_000, "MC12345678", "DUP", "Vietcombank", "0123456789", "REF3", now, now, null),
         };
 
         var bytes = GiftExcelExport.Build(gifts, gifts, txs, needsReview: 2, accountCount: 1, "Asia/Ho_Chi_Minh", isFiltered: false);
@@ -72,14 +72,14 @@ public sealed class ExcelExportTests
             "Nhà trai — Riverside",
             "Asia/Ho_Chi_Minh",
             [
-                new(Guid.NewGuid(), "Nguyễn Văn A", "Anh", "GROOM", PlanningGroupKind.FAMILY, 3, PlanningRsvp.Attending, 3, 2, ["Bàn 1"], false),
-                new(Guid.NewGuid(), "Trần Thị B", "Chị", "BRIDE", PlanningGroupKind.FRIENDS, 2, PlanningRsvp.Attending, 2, 0, ["Bàn 2"], false),
-                new(Guid.NewGuid(), "Khách vãng lai C", null, "GROOM", PlanningGroupKind.OTHER, 1, null, 0, 1, [], true),
+                new(Guid.NewGuid(), "Nguyễn Văn A", "Anh", "GROOM", GuestGroupKind.FAMILY, 3, RsvpResponse.Attending, 3, 2, ["Bàn 1"], false),
+                new(Guid.NewGuid(), "Trần Thị B", "Chị", "BRIDE", GuestGroupKind.FRIENDS, 2, RsvpResponse.Attending, 2, 0, ["Bàn 2"], false),
+                new(Guid.NewGuid(), "Khách vãng lai C", null, "GROOM", GuestGroupKind.OTHER, 1, null, 0, 1, [], true),
             ],
             [
-                new("Anh Nguyễn Văn A", "Nguyễn Văn A", PlanningCheckInKind.Invited, PlanningCheckInMethod.Normal, now, "Staff 1", "Bàn 1", 1, PlanningRsvp.Attending, null),
-                new("Anh Nguyễn Văn A", "Đi cùng 1", PlanningCheckInKind.Invited, PlanningCheckInMethod.Normal, now, "Staff 1", "Bàn 1", 2, PlanningRsvp.Attending, null),
-                new("Khách vãng lai C", "Khách vãng lai C", PlanningCheckInKind.WalkIn, PlanningCheckInMethod.Normal, now, "Staff 1", null, null, null, null),
+                new("Anh Nguyễn Văn A", "Nguyễn Văn A", CheckInKind.Invited, CheckInMethod.Normal, now, "Staff 1", "Bàn 1", 1, RsvpResponse.Attending, null),
+                new("Anh Nguyễn Văn A", "Đi cùng 1", CheckInKind.Invited, CheckInMethod.Normal, now, "Staff 1", "Bàn 1", 2, RsvpResponse.Attending, null),
+                new("Khách vãng lai C", "Khách vãng lai C", CheckInKind.WalkIn, CheckInMethod.Normal, now, "Staff 1", null, null, null, null),
             ],
             [
                 new("Khách chờ D", 2, ReceptionArrivalRecord.Waiting, now, "Staff 2", "Đợi xác minh"),

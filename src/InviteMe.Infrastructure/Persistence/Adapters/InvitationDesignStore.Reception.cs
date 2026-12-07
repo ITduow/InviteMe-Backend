@@ -18,7 +18,7 @@ public sealed partial class InvitationDesignStore
         await LockWedding(db, id, ct);
         if (db.CurrentReceptionId is not { } target || target == input.SourceReceptionId)
             throw Rule("INVITATION_COPY_SOURCE_INVALID", "Choose another active reception in this wedding.");
-        var source = await db.Set<WeddingReceptionInvitation>().AsNoTracking().SingleOrDefaultAsync(x =>
+        var source = await db.Set<ReceptionInvitationDesign>().AsNoTracking().SingleOrDefaultAsync(x =>
             x.WeddingId == id && x.ReceptionId == input.SourceReceptionId && db.Set<WeddingReception>().Any(r =>
                 r.Id == x.ReceptionId && r.WeddingId == id && r.Status == WeddingReceptionStatus.ACTIVE), ct);
         if (source?.DraftDocumentJson is null)
@@ -75,10 +75,10 @@ public sealed partial class InvitationDesignStore
         await db.SaveChangesAsync(ct);
     }
 
-    private static WordingPreset[] Presets(WeddingReceptionInvitation row) => row.WordingPresetsJson is null
+    private static WordingPreset[] Presets(ReceptionInvitationDesign row) => row.WordingPresetsJson is null
         ? InvitationWording.Defaults().ToArray() : JsonSerializer.Deserialize<WordingPreset[]>(row.WordingPresetsJson)!;
 
-    private async Task<bool> ReceptionChanged(WeddingReceptionInvitation row, CancellationToken ct)
+    private async Task<bool> ReceptionChanged(ReceptionInvitationDesign row, CancellationToken ct)
     {
         if (row.DraftDocumentJson is null) return false;
         if (row.PublishedSnapshotJson is null) return true;
@@ -91,15 +91,16 @@ public sealed partial class InvitationDesignStore
     private async Task<PublicInvitationDto?> FindReceptionPublicAsync(string token, CancellationToken ct)
     {
         if (db.ReceptionContext is not { Enabled: true }) return null;
-        var row = await (from guest in db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking()
+        var row = await (from guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            join wg in db.Set<Party>().AsNoTracking() on guest.PartyId equals wg.Id
             join reception in db.Set<WeddingReception>() on EF.Property<Guid?>(guest, "ReceptionId") equals reception.Id
-            join invitation in db.Set<WeddingReceptionInvitation>() on reception.Id equals invitation.ReceptionId
+            join invitation in db.Set<ReceptionInvitationDesign>() on reception.Id equals invitation.ReceptionId
             join wedding in db.Weddings on guest.WeddingId equals wedding.Id
             join owner in db.Users on wedding.OwnerUserId equals owner.Id
             where guest.InvitationToken == token && reception.WeddingId == wedding.Id &&
                 reception.Status == WeddingReceptionStatus.ACTIVE && owner.Status == "ACTIVE" &&
                 (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED") && invitation.Status == InvitationPublicationStatus.PUBLISHED
-            select new { guest.Id, guest.RecipientName, guest.Honorific, invitation.PublishedSnapshotJson }).SingleOrDefaultAsync(ct);
+            select new { guest.Id, wg.RecipientName, wg.Honorific, invitation.PublishedSnapshotJson }).SingleOrDefaultAsync(ct);
         if (row?.PublishedSnapshotJson is null) return null;
         var snapshot = JsonSerializer.Deserialize<JsonElement>(row.PublishedSnapshotJson);
         var wording = InvitationWording.Render(snapshot.GetProperty("wording").Deserialize<WordingPreset[]>()!, new(row.Id, row.RecipientName, row.Honorific));

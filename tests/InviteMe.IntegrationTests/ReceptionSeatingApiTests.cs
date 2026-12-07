@@ -30,9 +30,9 @@ public sealed class ReceptionSeatingApiTests
 
         // Side remains independent of Reception type: BRIDE-side guest in GROOM reception is valid.
         var groomGuest = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, groom.Id,
-            new CreatePlanningGuest("Khách nhà trai", ExpectedPeople: 1, Side: "BRIDE", Group: PlanningGroupKind.FRIENDS)), HttpStatusCode.Created);
+            new CreatePlanningGuest("Khách nhà trai", ExpectedPeople: 1, Side: "BRIDE", Group: GuestGroupKind.FRIENDS)), HttpStatusCode.Created);
         var brideGuest = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, bride.Id,
-            new CreatePlanningGuest("Khách nhà gái", ExpectedPeople: 1, Side: "GROOM", Group: PlanningGroupKind.FAMILY)), HttpStatusCode.Created);
+            new CreatePlanningGuest("Khách nhà gái", ExpectedPeople: 1, Side: "GROOM", Group: GuestGroupKind.FAMILY)), HttpStatusCode.Created);
 
         var groomSeating = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/seating-plan";
         var brideSeating = $"/api/weddings/{wedding.Id}/receptions/{bride.Id}/guest-planning/seating-plan";

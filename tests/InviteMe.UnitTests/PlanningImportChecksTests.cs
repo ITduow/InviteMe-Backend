@@ -5,7 +5,7 @@ namespace InviteMe.UnitTests;
 
 public sealed class PlanningImportChecksTests
 {
-    private static PlanningRow Row(int number = 2) => new(number, "Nguyễn Văn An", "Bác", 4, "BRIDE", PlanningGroupKind.RELATIVES,
+    private static PlanningRow Row(int number = 2) => new(number, "Nguyễn Văn An", "Bác", 4, "BRIDE", GuestGroupKind.RELATIVES,
         "0912 345 678", "Có trẻ nhỏ", "An@Example.com");
     private static ImportGuestSnapshot Existing(PlanningRow? row = null) => PlanningImportChecks.FromRow(row ?? Row()) with { Id = Guid.NewGuid(), RowNumber = null };
     private static PlanningImportRowCheck Check(PlanningRow row, params ImportGuestSnapshot[] existing) => Assert.Single(PlanningImportChecks.Match([row], existing));
@@ -59,7 +59,7 @@ public sealed class PlanningImportChecksTests
     [Fact]
     public void D09_SameNameDifferentSideGroupWithoutSharedContactNeedsADecision()
     {
-        var result = Check(Row() with { Side = "GROOM", Group = PlanningGroupKind.FRIENDS, Phone = null, Email = null }, Existing());
+        var result = Check(Row() with { Side = "GROOM", Group = GuestGroupKind.FRIENDS, Phone = null, Email = null }, Existing());
         Assert.Equal("NEED_DECISION", result.Status); Assert.Contains("SAME_NAME_OTHER_SIDE_GROUP", result.Reasons);
     }
     [Fact]

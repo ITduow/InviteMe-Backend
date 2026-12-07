@@ -2,7 +2,7 @@ using InviteMe.Domain.Guests;
 
 namespace InviteMe.Domain.Seating;
 
-public sealed class PlanningSeatingPlan
+public sealed class SeatingPlan
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid WeddingId { get; set; }
@@ -10,12 +10,12 @@ public sealed class PlanningSeatingPlan
     public int Version { get; set; }
     public int BrideTablesPerRow { get; set; } = 2;
     public int GroomTablesPerRow { get; set; } = 2;
-    public PlanningGroupKind[]? PositionPriority { get; set; }
+    public GuestGroupKind[]? PositionPriority { get; set; }
     // Guest07: when set, guests can see their table on the invitation page. Publishing never freezes the plan.
     public DateTimeOffset? PublishedAt { get; set; }
     public Guid? PublishedBy { get; set; }
 }
-public sealed class PlanningTable
+public sealed class SeatingTable
 {
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }
@@ -24,9 +24,9 @@ public sealed class PlanningTable
     public string? Side { get; set; }
     public int? Row { get; set; }
     public int? Column { get; set; }
-    public InviteMe.Domain.Guests.PlanningGroupKind? Group { get; set; } = InviteMe.Domain.Guests.PlanningGroupKind.OTHER;
+    public InviteMe.Domain.Guests.GuestGroupKind? Group { get; set; } = InviteMe.Domain.Guests.GuestGroupKind.OTHER;
 }
-public sealed class PlanningSeatAssignment
+public sealed class SeatAssignment
 {
     public Guid PlaceId { get; set; }
     public Guid TableId { get; set; }

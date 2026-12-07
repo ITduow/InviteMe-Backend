@@ -5,7 +5,7 @@ namespace InviteMe.Domain.Gifts;
 /// (GuestId). The image itself is in private object storage (StorageKey); it holds account numbers and amounts, so it is
 /// only read through the gift API. A co-host uploads it first (GiftId null) and then records the gift with it.
 /// </summary>
-public sealed class PlanningGiftProof
+public sealed class GiftProof
 {
     public const int MaxBytes = InviteMe.Domain.Weddings.UploadLimits.MaxImageBytes;
 
@@ -22,11 +22,11 @@ public sealed class PlanningGiftProof
     public void RetireGuest(string name) { SourceGuestId ??= GuestId; GiverNameSnapshot ??= name; GuestId = null; }
     public DateTimeOffset CreatedAt { get; private set; }
 
-    public static PlanningGiftProof Create(Guid weddingId, string storageKey, string contentType, int size, Guid actor, DateTimeOffset now) =>
+    public static GiftProof Create(Guid weddingId, string storageKey, string contentType, int size, Guid actor, DateTimeOffset now) =>
         New(weddingId, storageKey, contentType, size, now, actor, null);
 
     /// <summary>Sent by the guest for their own gift: attached at once.</summary>
-    public static PlanningGiftProof FromGuest(Guid weddingId, Guid guestId, Guid giftId, string storageKey, string contentType, int size,
+    public static GiftProof FromGuest(Guid weddingId, Guid guestId, Guid giftId, string storageKey, string contentType, int size,
         DateTimeOffset now)
     {
         var proof = New(weddingId, storageKey, contentType, size, now, null, guestId);
@@ -34,7 +34,7 @@ public sealed class PlanningGiftProof
         return proof;
     }
 
-    private static PlanningGiftProof New(Guid weddingId, string storageKey, string contentType, int size, DateTimeOffset now, Guid? actor,
+    private static GiftProof New(Guid weddingId, string storageKey, string contentType, int size, DateTimeOffset now, Guid? actor,
         Guid? guestId) =>
         size is > 0 and <= MaxBytes && !string.IsNullOrWhiteSpace(storageKey)
             ? new() { Id = Guid.NewGuid(), WeddingId = weddingId, StorageKey = storageKey, ContentType = contentType, Size = size,

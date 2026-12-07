@@ -7,19 +7,19 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace InviteMe.Infrastructure.Persistence.Configurations;
 
-/// <summary>RSVP module tables for Guest Planning v2 parties (planning_guests / planning_participants).</summary>
-public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<PlanningRsvp>, IEntityTypeConfiguration<PlanningRsvpHistory>,
-    IEntityTypeConfiguration<PlanningDietaryNote>
+/// <summary>RSVP module tables for reception invitations and invitation slots.</summary>
+public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpResponse>, IEntityTypeConfiguration<RsvpResponseHistory>,
+    IEntityTypeConfiguration<SlotDietaryNote>
 {
-    public void Configure(EntityTypeBuilder<PlanningRsvp> b)
+    public void Configure(EntityTypeBuilder<RsvpResponse> b)
     {
-        b.ToTable("planning_rsvps", t =>
+        b.ToTable("rsvp_responses", t =>
         {
-            t.HasCheckConstraint("ck_planning_rsvps_status", "status IN ('ATTENDING','MAYBE','DECLINED')");
+            t.HasCheckConstraint("ck_planning_rsvps_status", "status IN ('PENDING','ATTENDING','MAYBE','DECLINED')");
             t.HasCheckConstraint("ck_planning_rsvps_party_size",
                 "(status = 'ATTENDING' AND confirmed_party_size >= 0 AND maybe_party_size >= 0) OR " +
                 "(status = 'MAYBE' AND confirmed_party_size = 0 AND maybe_party_size >= 1) OR " +
-                "(status = 'DECLINED' AND confirmed_party_size = 0 AND maybe_party_size = 0)");
+                "(status IN ('DECLINED','PENDING') AND confirmed_party_size = 0 AND maybe_party_size = 0)");
             t.HasCheckConstraint("ck_planning_rsvps_accepted_party_size", "accepted_party_size IS NULL OR accepted_party_size >= 0");
         });
         b.HasKey(x => x.Id);
@@ -38,12 +38,12 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<Plannin
         b.HasIndex(x => x.GuestId).IsUnique().HasDatabaseName("uq_planning_rsvps_guest");
         b.HasIndex(x => x.WeddingId).HasDatabaseName("ix_planning_rsvps_wedding");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvps_wedding");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvps_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvps_guest");
     }
 
-    public void Configure(EntityTypeBuilder<PlanningRsvpHistory> b)
+    public void Configure(EntityTypeBuilder<RsvpResponseHistory> b)
     {
-        b.ToTable("planning_rsvp_history", t =>
+        b.ToTable("rsvp_response_history", t =>
         {
             t.HasCheckConstraint("ck_planning_rsvp_history_status",
                 "new_status IN ('PENDING','ATTENDING','MAYBE','DECLINED') AND (old_status IS NULL OR old_status IN ('PENDING','ATTENDING','MAYBE','DECLINED'))");
@@ -66,27 +66,27 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<Plannin
         b.Property(x => x.ChangedAt).HasColumnName("changed_at");
         b.HasIndex(x => new { x.RsvpId, x.ChangedAt }).HasDatabaseName("ix_planning_rsvp_history_rsvp");
         // History is never deleted (append-only trigger), so its parents may not cascade it away.
-        b.HasOne<PlanningRsvp>().WithMany().HasForeignKey(x => x.RsvpId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_rsvp");
+        b.HasOne<RsvpResponse>().WithMany().HasForeignKey(x => x.RsvpId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_rsvp");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.ChangedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_user");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.ActorGuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ActorGuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_guest");
     }
 
-    public void Configure(EntityTypeBuilder<PlanningDietaryNote> b)
+    public void Configure(EntityTypeBuilder<SlotDietaryNote> b)
     {
-        b.ToTable("planning_dietary_notes");
+        b.ToTable("slot_dietary_notes");
         b.HasKey(x => x.ParticipantId);
         b.Property(x => x.ParticipantId).HasColumnName("participant_id");
         b.Property(x => x.Note).HasColumnName("note").HasMaxLength(200);
-        b.HasOne<PlanningParticipant>().WithMany().HasForeignKey(x => x.ParticipantId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_dietary_notes_participant");
+        b.HasOne<InvitationSlot>().WithMany().HasForeignKey(x => x.ParticipantId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_dietary_notes_participant");
     }
 }
 
-public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<PlanningRsvpRequest>, IEntityTypeConfiguration<PlanningRsvpLock>,
-    IEntityTypeConfiguration<PlanningRsvpSettings>
+public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<RsvpChangeRequest>, IEntityTypeConfiguration<InvitationRsvpLock>,
+    IEntityTypeConfiguration<WeddingRsvpSettings>
 {
-    public void Configure(EntityTypeBuilder<PlanningRsvpRequest> b)
+    public void Configure(EntityTypeBuilder<RsvpChangeRequest> b)
     {
-        b.ToTable("planning_rsvp_requests", t =>
+        b.ToTable("rsvp_change_requests", t =>
         {
             t.HasCheckConstraint("ck_planning_rsvp_requests_status", "status IN ('PENDING','APPROVED','REJECTED','SUPERSEDED')");
             t.HasCheckConstraint("ck_planning_rsvp_requests_reason", "reason IN ('DEADLINE_PASSED','LOCKED','EXTRA_PEOPLE')");
@@ -104,13 +104,13 @@ public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<Pla
         b.HasIndex(x => x.GuestId).IsUnique().HasFilter("status = 'PENDING'").HasDatabaseName("uq_planning_rsvp_requests_pending_guest");
         b.HasIndex(x => new { x.WeddingId, x.Status, x.RequestedAt }).HasDatabaseName("ix_planning_rsvp_requests_queue");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_requests_wedding");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_requests_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_requests_guest");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.ResolvedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_requests_user");
     }
 
-    public void Configure(EntityTypeBuilder<PlanningRsvpLock> b)
+    public void Configure(EntityTypeBuilder<InvitationRsvpLock> b)
     {
-        b.ToTable("planning_rsvp_locks");
+        b.ToTable("invitation_rsvp_locks");
         b.HasKey(x => x.GuestId);
         b.Property(x => x.GuestId).HasColumnName("guest_id");
         b.Property(x => x.WeddingId).HasColumnName("wedding_id");
@@ -118,13 +118,13 @@ public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<Pla
         b.Property(x => x.LockedAt).HasColumnName("locked_at");
         b.HasIndex(x => x.WeddingId).HasDatabaseName("ix_planning_rsvp_locks_wedding");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_locks_wedding");
-        b.HasOne<PlanningGuest>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_locks_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_locks_guest");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.LockedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_locks_user");
     }
 
-    public void Configure(EntityTypeBuilder<PlanningRsvpSettings> b)
+    public void Configure(EntityTypeBuilder<WeddingRsvpSettings> b)
     {
-        b.ToTable("planning_rsvp_settings", t =>
+        b.ToTable("wedding_rsvp_settings", t =>
         {
             t.HasCheckConstraint("ck_planning_rsvp_settings_plus_one", "plus_one_limit BETWEEN 0 AND 20");
             t.HasCheckConstraint("ck_planning_rsvp_settings_checkin_policy", "rsvp_check_in_policy IN ('REQUIRED','OPTIONAL')");
@@ -135,7 +135,7 @@ public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<Pla
         b.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken();
         // Sentinel true: a new row keeps the DB default (true) while an explicit false is still written.
         b.Property(x => x.AutoRemindersEnabled).HasColumnName("auto_reminders_enabled").HasDefaultValue(true).HasSentinel(true);
-        b.Property(x => x.RsvpCheckInPolicy).HasColumnName("rsvp_check_in_policy").HasMaxLength(12).HasDefaultValue(PlanningRsvpSettings.CheckInRequired);
+        b.Property(x => x.RsvpCheckInPolicy).HasColumnName("rsvp_check_in_policy").HasMaxLength(12).HasDefaultValue(WeddingRsvpSettings.CheckInRequired);
         b.Property(x => x.AllowWalkIns).HasColumnName("allow_walk_ins").HasDefaultValue(false);
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_settings_wedding");
     }

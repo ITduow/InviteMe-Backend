@@ -5,7 +5,7 @@ namespace InviteMe.Domain.Rsvps;
 /// A guest gets at most one reminder of each kind (unique guest + kind): two automatic ones (3 days and 1 day before the
 /// RSVP deadline) and one sent by the hosts, so never more than three in total.
 /// </summary>
-public sealed class PlanningRsvpReminder
+public sealed class RsvpReminder
 {
     public const string Auto3Days = "AUTO_3D", Auto1Day = "AUTO_1D", Manual = "MANUAL";
     public const string Pending = "PENDING", Sending = "SENDING", Sent = "SENT", Failed = "FAILED", Cancelled = "CANCELLED";
@@ -30,7 +30,7 @@ public sealed class PlanningRsvpReminder
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset? SentAt { get; private set; }
 
-    public static PlanningRsvpReminder Create(Guid weddingId, Guid guestId, string kind, string recipient, DateTimeOffset sendAt,
+    public static RsvpReminder Create(Guid weddingId, Guid guestId, string kind, string recipient, DateTimeOffset sendAt,
         Guid? requestedBy, DateTimeOffset now)
     {
         if (!Kinds.Contains(kind)) throw new ArgumentOutOfRangeException(nameof(kind));

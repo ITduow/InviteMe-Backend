@@ -8,14 +8,14 @@ public sealed class ReceptionRsvpPolicy
     public int PlusOneLimit { get; private set; }
     public int Version { get; private set; }
     public bool AutoRemindersEnabled { get; set; } = true;
-    public string RsvpCheckInPolicy { get; private set; } = PlanningRsvpSettings.CheckInRequired;
+    public string RsvpCheckInPolicy { get; private set; } = WeddingRsvpSettings.CheckInRequired;
     public bool AllowWalkIns { get; private set; }
     public bool CheckInPolicyLocked { get; private set; }
     public void LockCheckInPolicy() => CheckInPolicyLocked = true;
 
     public void Update(int plusOneLimit, string policy, bool allowWalkIns)
     {
-        var validated = PlanningRsvpSettings.Create(WeddingId);
+        var validated = WeddingRsvpSettings.Create(WeddingId);
         validated.Update(plusOneLimit, policy, allowWalkIns);
         PlusOneLimit = validated.PlusOneLimit;
         RsvpCheckInPolicy = validated.RsvpCheckInPolicy;

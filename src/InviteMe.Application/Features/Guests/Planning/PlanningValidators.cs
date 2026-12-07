@@ -47,6 +47,24 @@ public sealed class PlanningRowValidator : AbstractValidator<PlanningRow>
             .WithMessage("Tổng người dự kiến phải là số nguyên từ 1 đến 10.");
         RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE");
         RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value)).WithErrorCode("INVALID_GROUP");
+        RuleFor(x => x.Members).Must(members => members is null || members.All(m => m is not null && m.RowNumber > 0 &&
+            PlanningText.Valid(m.FullName, 150, required: true) && PlanningText.ValidPhone(m.Phone) &&
+            (string.IsNullOrWhiteSpace(m.Email) || PlanningText.Valid(m.Email, 254) && Regex.IsMatch(m.Email, "^[^@]+@[^@]+$"))))
+            .WithErrorCode("INVALID_IMPORT_MEMBER").WithMessage("Kiểm tra họ tên, SĐT và email của thành viên.");
+        When(x => x.ReceptionAllocations is not null, () =>
+        {
+            RuleFor(x => x.ReceptionAllocations!)
+                .Must(list => list.All(a => a is not null && a.ReceptionId != Guid.Empty && a.ExpectedPeople is >= 1 and <= 10))
+                .WithErrorCode("INVALID_RECEPTION_ALLOCATION")
+                .WithMessage("Phân bổ tiệc không hợp lệ (số suất từ 1 đến 10).")
+                .Must(list => list.Where(a => a is not null).Select(a => a.ReceptionId).Distinct().Count() == list.Count)
+                .WithErrorCode("DUPLICATE_RECEPTION_ALLOCATION")
+                .WithMessage("Không được phân bổ trùng tiệc trên cùng một dòng.")
+                .Must((row, list) => list.All(a => a is not null && (a.MemberRowNumbers is null ||
+                    a.MemberRowNumbers.Count <= a.ExpectedPeople && a.MemberRowNumbers.Distinct().Count() == a.MemberRowNumbers.Count &&
+                    a.MemberRowNumbers.All(n => n == row.RowNumber || row.Members?.Any(m => m?.RowNumber == n) == true))))
+                .WithErrorCode("INVALID_IMPORT_MEMBER_ALLOCATION").WithMessage("Số thành viên được chọn phải nằm trong số suất của tiệc.");
+        });
     }
 }
 
@@ -55,7 +73,7 @@ public sealed class PlanningImportValidator : AbstractValidator<PlanningImport>
     public PlanningImportValidator()
     {
         When(x => x.Decisions is not null, () => {
-            RuleFor(x => x.Decisions).Must(x => x!.Count <= 500 && x.All(d => d is not null && d.Action is "SKIP" or "CREATE_SEPARATE" or "UPDATE"))
+            RuleFor(x => x.Decisions).Must(x => x!.Count <= 500 && x.All(d => d is not null && d.Action is "SKIP" or "CREATE_SEPARATE" or "UPDATE" or "ALLOCATE_EXISTING"))
                 .WithErrorCode("INVALID_DECISIONS");
         });
         RuleFor(x => x.Rows).Must(x => x is { Count: >= 1 and <= 500 }).WithErrorCode("INVALID_ROWS");
@@ -67,8 +85,10 @@ public sealed class PlanningImportValidator : AbstractValidator<PlanningImport>
             {
                 var seen = new HashSet<int>();
                 for (var i = 0; i < rows!.Count; i++)
-                    if (rows[i] is { } row && !seen.Add(row.RowNumber))
-                        context.AddFailure(new ValidationFailure($"Rows[{i}].RowNumber", "Số dòng không được trùng.") { ErrorCode = "INVALID_ROW_NUMBER" });
+                    if (rows[i] is { } row)
+                        foreach (var line in new[] { row.RowNumber }.Concat(row.Members?.Where(m => m is not null).Select(m => m.RowNumber) ?? []))
+                            if (!seen.Add(line)) context.AddFailure(new ValidationFailure($"Rows[{i}].RowNumber", "Số dòng không được trùng.") { ErrorCode = "INVALID_ROW_NUMBER" });
+                if (seen.Count > 500) context.AddFailure(new ValidationFailure("Rows", "Mỗi file tối đa 500 khách.") { ErrorCode = "INVALID_ROWS" });
             });
         });
     }
@@ -104,7 +124,7 @@ public sealed class CreatePlanningGuestValidator : AbstractValidator<CreatePlann
     {
         RuleFor(x => x.RecipientName).Must(x => PlanningText.Valid(x, 150, required: true)).WithErrorCode("INVALID_TEXT");
         RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithErrorCode("INVALID_TEXT");
-        RuleFor(x => x.ExpectedPeople).InclusiveBetween(1, 10).WithErrorCode("INVALID_EXPECTED_PEOPLE")
+        RuleFor(x => x.ExpectedPeople).InclusiveBetween(0, 10).WithErrorCode("INVALID_EXPECTED_PEOPLE")
             .WithMessage("Tổng người dự kiến phải là số nguyên từ 1 đến 10.");
         RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE");
         RuleFor(x => x.Group).IsInEnum().WithErrorCode("INVALID_GROUP");

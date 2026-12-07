@@ -54,8 +54,8 @@ public sealed class ReceptionFoundationTests
     {
         var wedding = Guid.NewGuid(); var now = DateTimeOffset.UtcNow;
         var reception = WeddingReception.Create(wedding, WeddingReceptionType.GROOM, now);
-        var first = new WeddingReceptionInvitation { WeddingId = wedding, ReceptionId = reception.Id };
-        var second = new WeddingReceptionInvitation { WeddingId = wedding, ReceptionId = Guid.NewGuid() };
+        var first = new ReceptionInvitationDesign { WeddingId = wedding, ReceptionId = reception.Id };
+        var second = new ReceptionInvitationDesign { WeddingId = wedding, ReceptionId = Guid.NewGuid() };
         Assert.Throws<InvalidOperationException>(() => first.Publish("{}", Guid.NewGuid(), now));
         first.SaveDraft("{\"nodes\":{}}"); first.Publish("{\"document\":{}}", Guid.NewGuid(), now);
         var snapshot = first.PublishedSnapshotJson; var version = first.Version;
@@ -71,14 +71,14 @@ public sealed class ReceptionFoundationTests
     public void ExpansionKeepsLegacySingletonKeysAndOptionalTenantOwnership()
     {
         using var db = Context();
-        var seatingEntity = db.Model.FindEntityType(typeof(PlanningSeatingPlan))!;
+        var seatingEntity = db.Model.FindEntityType(typeof(SeatingPlan))!;
         Assert.Equal("Id", Assert.Single(seatingEntity.FindPrimaryKey()!.Properties).Name);
         Assert.True(seatingEntity.FindProperty("ReceptionId")!.IsNullable);
         var seatingReceptionFk = Assert.Single(seatingEntity.GetForeignKeys(), f => f.PrincipalEntityType.ClrType == typeof(WeddingReception));
         Assert.Equal(new[] { "WeddingId", "ReceptionId" }, seatingReceptionFk.Properties.Select(p => p.Name));
         Assert.Equal(DeleteBehavior.Restrict, seatingReceptionFk.DeleteBehavior);
 
-        foreach (var type in new[] { typeof(PlanningRsvpSettings), typeof(InvitationDraft), typeof(InvitationWordingSettings) })
+        foreach (var type in new[] { typeof(WeddingRsvpSettings), typeof(InvitationDraft), typeof(InvitationWordingSettings) })
         {
             var entity = db.Model.FindEntityType(type)!;
             Assert.Equal("WeddingId", Assert.Single(entity.FindPrimaryKey()!.Properties).Name);
@@ -87,10 +87,10 @@ public sealed class ReceptionFoundationTests
             Assert.Equal(new[] { "WeddingId", "ReceptionId" }, receptionFk.Properties.Select(p => p.Name));
             Assert.Equal(DeleteBehavior.Restrict, receptionFk.DeleteBehavior);
         }
-        Assert.True(db.Model.FindEntityType(typeof(PlanningGuest))!.FindProperty("ReceptionId")!.IsShadowProperty());
+        Assert.True(db.Model.FindEntityType(typeof(ReceptionInvitation))!.FindProperty("ReceptionId")!.IsShadowProperty());
         foreach (var type in new[] { typeof(ReceptionDeletionOperation), typeof(InvitationDeliveryConsumption), typeof(RetiredGiftReference), typeof(RevokedInvitationToken) })
             Assert.DoesNotContain(db.Model.FindEntityType(type)!.GetForeignKeys(), f =>
-                f.PrincipalEntityType.ClrType == typeof(WeddingReception) || f.PrincipalEntityType.ClrType == typeof(PlanningGuest));
+                f.PrincipalEntityType.ClrType == typeof(WeddingReception) || f.PrincipalEntityType.ClrType == typeof(ReceptionInvitation));
     }
 
     [Fact]

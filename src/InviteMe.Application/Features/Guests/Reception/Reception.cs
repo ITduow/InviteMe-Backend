@@ -76,14 +76,14 @@ public interface IReceptionStore
     // Same open-wedding rule as the token lookup: active owner, DRAFT or PUBLISHED wedding.
     Task<ReceptionGuest?> FindGuestAsync(Guid weddingId, Guid guestId, CancellationToken ct);
     Task<IReadOnlyList<ReceptionCandidate>> CandidatesAsync(Guid weddingId, CancellationToken ct);
-    Task<IReadOnlyList<ReceptionCandidate>> CandidatesScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope) => CandidatesAsync(weddingId, ct);
+    Task<IReadOnlyList<ReceptionCandidate>> CandidatesScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) => CandidatesAsync(weddingId, ct);
     // Inserts the missing check-ins (existing ones are kept) with one audit row each; returns the places checked in now.
     Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor, CancellationToken ct);
     Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor, string? capacityOverrideReason, CancellationToken ct) =>
         CheckInAsync(weddingId, guestId, placeIds, actor, ct);
     Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsAsync(Guid weddingId, CancellationToken ct);
-    Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope) => PlaceStatsAsync(weddingId, ct);
-    Task<CheckInExportData> ExportDataAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.PlanningGroupKind>? groupScope) =>
+    Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) => PlaceStatsAsync(weddingId, ct);
+    Task<CheckInExportData> ExportDataAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) =>
         Task.FromResult(new CheckInExportData(null, "Asia/Ho_Chi_Minh", [], [], []));
     Task<Guid?> FindGuestIdByPlaceAsync(Guid weddingId, Guid placeId, CancellationToken ct) => Task.FromResult<Guid?>(null);
     // Idempotent by key: the same key and body replays the first outcome. Adds ATTENDING people with WALK_IN check-ins.
@@ -229,7 +229,7 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
         var scope = await permissions.RequireScopeAsync(weddingId, permission, ct);
         var places = await store.PlaceStatsScopedAsync(weddingId, ct, scope.IsWeddingWide ? null : scope.GroupIds);
         static bool IsCounterAdded(CheckInPlaceStats p) =>
-            p.WalkIn || p.Kind == InviteMe.Domain.CheckIn.PlanningCheckInKind.InvitedCompanion;
+            p.WalkIn || p.Kind == InviteMe.Domain.CheckIn.CheckInKind.InvitedCompanion;
         int Expected(IEnumerable<CheckInPlaceStats> x) => x.Count(p => !IsCounterAdded(p) && p.Status == RsvpPlaceStatus.Used);
         int Arrived(IEnumerable<CheckInPlaceStats> x) => x.Count(p => p.CheckedIn);
         int Snapshot(string status, string legacyStatus) => places.Count(p => p.CheckedIn && !IsCounterAdded(p) &&
@@ -240,8 +240,8 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
             places.Count(p => p.CheckedIn && !IsCounterAdded(p) && (p.OriginalRsvpStatus == "DECLINED" || p.HasLegacyReason)),
             places.Count(p => p.CheckedIn && p.WalkIn),
             places.GroupBy(x => x.Side).OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new CheckInSideStats(x.Key, Expected(x), Arrived(x))).ToList(),
-            places.Count(p => p.CheckedIn && p.CheckInMethod == InviteMe.Domain.CheckIn.PlanningCheckInMethod.CounterVerified),
-            places.Count(p => p.CheckedIn && p.Kind == InviteMe.Domain.CheckIn.PlanningCheckInKind.InvitedCompanion),
+            places.Count(p => p.CheckedIn && p.CheckInMethod == InviteMe.Domain.CheckIn.CheckInMethod.CounterVerified),
+            places.Count(p => p.CheckedIn && p.Kind == InviteMe.Domain.CheckIn.CheckInKind.InvitedCompanion),
             places.Count(p => p.CheckedIn && !p.Assigned));
     }
 

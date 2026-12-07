@@ -54,7 +54,7 @@ public sealed class BankHubWebhookHandler(GiftWebhookHandler gifts, BankHubWebho
         try { ipn = JsonSerializer.Deserialize<BankHubIpnPayload>(rawJson, Json); }
         catch (JsonException) { return null; }
         return ipn is not null && ToSePay(ipn) is { } payload
-            ? await gifts.ProcessAsync(payload, rawJson, ct, PlanningGiftTransaction.SePayBankHub)
+            ? await gifts.ProcessAsync(payload, rawJson, ct, GiftTransaction.SePayBankHub)
             : null;
     }
 

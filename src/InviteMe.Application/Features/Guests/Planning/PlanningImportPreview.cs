@@ -7,28 +7,38 @@ namespace InviteMe.Application.Features.Guests.Planning;
 
 public sealed record PlanningImportPreview(string? PreviewToken, DateTimeOffset? ExpiresAt,
     IReadOnlyList<PlanningImportRowCheck> Rows, IReadOnlyList<ImportIssue> Errors,
-    int? QuotaRemaining, int ProposedPlaces, IReadOnlyList<PlanningImportUpdateCheck>? Updates = null, int? CapacityRemaining = null);
+    int? QuotaRemaining, int ProposedPlaces, IReadOnlyList<PlanningImportUpdateCheck>? Updates = null, int? CapacityRemaining = null,
+    IReadOnlyDictionary<Guid, int?>? ReceptionCapacities = null);
 public sealed record PlanningImportUpdateCheck(int RowNumber, Guid GuestId, string[] Fields, bool NoChange,
-    int PlaceDelta, IReadOnlyList<ImportIssue> Errors, IReadOnlyList<ImportIssue> Warnings);
+    int PlaceDelta, IReadOnlyList<ImportIssue> Errors, IReadOnlyList<ImportIssue> Warnings, IReadOnlyDictionary<Guid, int>? ReceptionDeltas = null);
 public sealed record PlanningImportRowCheck(int RowNumber, string Status, string[] Reasons,
     IReadOnlyList<PlanningImportCandidate> Matches, int MatchCount);
 public sealed record PlanningImportCandidate(Guid? GuestId, int? SourceRowNumber, string RecipientName,
-    IReadOnlyList<PlanningImportDifference> Differences, ImportGuestSnapshot? Guest = null);
+    IReadOnlyList<PlanningImportDifference> Differences, ImportGuestSnapshot? Guest = null,
+    Guid? MatchedMemberId = null);
 public sealed record PlanningImportDifference(string Field, string? Existing, string? Incoming);
+public sealed record ImportGuestReceptionSummary(Guid ReceptionId, string ReceptionType, int ExpectedPeople);
+public sealed record ImportGuestMemberSummary(Guid Id, string FullName, bool IsLeader, IReadOnlyList<Guid> InvitedReceptionIds, string? Phone = null, string? Email = null);
 public sealed record ImportGuestSnapshot(Guid? Id, int? RowNumber, string RecipientName, string? Honorific,
-    int ExpectedPeople, string Side, PlanningGroupKind Group, string? Phone, string? Email, string? Note,
+    int ExpectedPeople, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
     int Version = 1, bool Seated = false, bool InvitationSent = false, bool HasRsvp = false,
-    int ConfirmedPeople = 0, int ProtectedPlaces = 0, string RelatedHash = "");
+    int ConfirmedPeople = 0, int ProtectedPlaces = 0, string RelatedHash = "",
+    IReadOnlyList<string>? MemberNames = null, IReadOnlyList<ImportGuestReceptionSummary>? ExistingReceptions = null,
+    IReadOnlyList<ImportGuestMemberSummary>? MemberDetails = null);
 
 public static class PlanningImportChecks
 {
     public static ImportGuestSnapshot FromRow(PlanningRow row) => new(null, row.RowNumber,
         PlanningText.Clean(row.RecipientName), PlanningText.Clean(row.Honorific),
         row.ExpectedPeople ?? 1, string.IsNullOrEmpty(row.Side) ? "UNSPECIFIED" : row.Side,
-        row.Group ?? PlanningGroupKind.OTHER, row.Phone, row.Email, PlanningText.Clean(row.Note));
+        row.Group ?? GuestGroupKind.OTHER, row.Phone, row.Email, PlanningText.Clean(row.Note));
 
     public static string Hash(object? value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value))));
-    public static string RowsHash(PlanningImport input) => Hash(input.Rows);
+    // Exclude ReceptionAllocations / DefaultReceptionIds from RowsHash so Couple can adjust per-reception ticks in Preview without invalidating PreviewToken.
+    public static string RowsHash(PlanningImport input) => Hash(input.Rows?.Select(r => r is null ? null : new
+    {
+        r.RowNumber, r.RecipientName, r.Honorific, r.ExpectedPeople, r.Side, r.Group, r.Phone, r.Note, r.Email, r.Members
+    }).ToArray());
     public static string SnapshotHash(IEnumerable<ImportGuestSnapshot> guests, int? remaining) =>
         Hash(new { guests = guests.OrderBy(x => x.Id).ToArray(), remaining });
 

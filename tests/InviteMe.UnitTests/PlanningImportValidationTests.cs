@@ -11,14 +11,14 @@ public sealed class PlanningImportValidationTests
     [InlineData(0, false)]
     [InlineData(11, false)]
     [InlineData(500, false)]
-    public void ExpectedPeopleHasSameLimitForImportAndManualCreate(int count, bool valid)
+    public void ExplicitCountsShareLimitsAndManualZeroUsesReceptionDefault(int count, bool valid)
     {
         var row = new PlanningRow(2, "An", ExpectedPeople: count);
         var importErrors = Validate(new([row]));
         Assert.Equal(valid, !importErrors.Any(x => x.Field == "expectedPeople"));
-        var create = new CreatePlanningGuest("An", null, count, "GROOM", PlanningGroupKind.OTHER, null, null, null);
+        var create = new CreatePlanningGuest("An", null, count, "GROOM", GuestGroupKind.OTHER, null, null, null);
         var createErrors = new CreatePlanningGuestValidator().Validate(create).Errors;
-        Assert.Equal(valid, !createErrors.Any(x => x.PropertyName == "ExpectedPeople"));
+        Assert.Equal(count == 0 || valid, !createErrors.Any(x => x.PropertyName == "ExpectedPeople"));
     }
 
     [Theory]
@@ -73,9 +73,9 @@ public sealed class PlanningImportValidationTests
     {
         var errors = Validate(new([
             new(2, "An", ExpectedPeople: 0, Side: "Nhà gái"),
-            new(2, "Hoa", Group: (PlanningGroupKind)99),
-            new(4, "Nam", Group: PlanningGroupKind.FRIENDS),
-            new(5, "Linh", Group: PlanningGroupKind.OTHER), null
+            new(2, "Hoa", Group: (GuestGroupKind)99),
+            new(4, "Nam", Group: GuestGroupKind.FRIENDS),
+            new(5, "Linh", Group: GuestGroupKind.OTHER), null
         ]));
         Assert.Contains(errors, x => x.Field == "expectedPeople");
         Assert.Contains(errors, x => x.Field == "side");
@@ -83,6 +83,21 @@ public sealed class PlanningImportValidationTests
         Assert.Contains(errors, x => x.Code == "INVALID_GROUP");
         Assert.Contains(errors, x => x.Code == "INVALID_ROW");
         Assert.DoesNotContain(errors, x => x.RowNumber == 5);
+    }
+
+    [Fact]
+    public void NameKeyIgnoresSpacingAndCaseButKeepsAccents()
+    {
+        Assert.Equal(PlanningImportMatching.NameKey("Nguyễn Văn An"), PlanningImportMatching.NameKey("  nguyễn   văn an  "));
+        Assert.NotEqual(PlanningImportMatching.NameKey("Nguyễn Văn An"), PlanningImportMatching.NameKey("Nguyen Van An"));
+    }
+
+    [Fact]
+    public void OtherGroupIsAcceptedAndUnknownEnumIsRejected()
+    {
+        Assert.Empty(Validate(new([new(2, "An", Group: GuestGroupKind.OTHER)])));
+        Assert.Contains(Validate(new([new(2, "An", Group: (GuestGroupKind)99)])),
+            x => x.Code == "INVALID_GROUP");
     }
 
     [Fact]

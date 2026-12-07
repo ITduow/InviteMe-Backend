@@ -42,6 +42,7 @@ internal sealed class DatabaseApiFactory(
                 ["Jwt:Audience"] = "InviteMe.Tests.Web",
                 ["Jwt:SigningKey"] = Convert.ToBase64String(ApiFactory.SigningKey),
                 ["Frontend:Url"] = "http://localhost:3000",
+                ["MultiReception:Enabled"] = "false",
                 // Pinned so the result never depends on the machine: production-like cookies, no real AI or mail server.
                 ["Authentication:RefreshCookie:Secure"] = "true",
                 ["Authentication:RefreshCookie:SameSite"] = "Lax",

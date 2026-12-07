@@ -25,13 +25,13 @@ public sealed partial class ReceptionDeletionStore
         }
         else if (input.Kind == "REMINDER")
         {
-            var row = await Owned<PlanningRsvpReminder>(w, op.ReceptionId).AsNoTracking().SingleOrDefaultAsync(j => j.Id == input.JobId, ct) ?? throw Missing();
+            var row = await Owned<RsvpReminder>(w, op.ReceptionId).AsNoTracking().SingleOrDefaultAsync(j => j.Id == input.JobId, ct) ?? throw Missing();
             (status, leaseUntil, lease) = (row.Status, row.LeaseUntil, row.LeaseId);
             if (input.Outcome == "ACCEPTED") throw PlanningPersistence.Conflict("REMINDER_FINAL_OUTCOME_REQUIRED");
         }
         else if (input.Kind == "THANK_YOU")
         {
-            var ids = await Owned<InviteMe.Domain.Guests.PlanningGuest>(w, op.ReceptionId).Select(g => g.Id).ToListAsync(ct);
+            var ids = await Owned<InviteMe.Domain.Guests.ReceptionInvitation>(w, op.ReceptionId).Select(g => g.Id).ToListAsync(ct);
             var row = await db.ThankYouSendJobs.AsNoTracking().SingleOrDefaultAsync(j => j.Id == input.JobId && j.WeddingId == w && j.GuestId.HasValue && ids.Contains(j.GuestId.Value), ct) ?? throw Missing();
             (status, leaseUntil, lease) = (row.Status, row.LeaseExpiresAt, row.LeaseId);
         }
@@ -55,7 +55,7 @@ public sealed partial class ReceptionDeletionStore
                 """, ct);
         else
             await db.Database.ExecuteSqlInterpolatedAsync($"""
-                UPDATE inviteme.planning_rsvp_reminders SET status={(input.Outcome == "SENT" ? "SENT" : "CANCELLED")},lease_id=NULL,lease_until=NULL WHERE id={input.JobId} AND wedding_id={w} AND reception_id={op.ReceptionId}
+                UPDATE inviteme.rsvp_reminders SET status={(input.Outcome == "SENT" ? "SENT" : "CANCELLED")},lease_id=NULL,lease_until=NULL WHERE id={input.JobId} AND wedding_id={w} AND reception_id={op.ReceptionId}
                 """, ct);
         var receipt = await db.Set<ReceptionDispatchReceipt>().FindAsync([record.AttemptId], ct);
         if (receipt is not null) { receipt.Status = resultStatus; receipt.ProviderMessageId = input.ProviderMessageId ?? receipt.ProviderMessageId; receipt.StatusUpdatedAt = input.Outcome == "ACCEPTED" ? null : clock.GetUtcNow(); }

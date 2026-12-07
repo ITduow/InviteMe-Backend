@@ -62,5 +62,5 @@ public interface IGiftStore
 
     /// <summary>Stores one bank notification once (by provider transaction id) and pays the gift whose code it carries.</summary>
     Task<GiftWebhookResult> ProcessWebhookAsync(SePayWebhookPayload payload, string rawJson, CancellationToken ct,
-        string provider = InviteMe.Domain.Gifts.PlanningGiftTransaction.SePay);
+        string provider = InviteMe.Domain.Gifts.GiftTransaction.SePay);
 }

@@ -216,8 +216,8 @@ public sealed class WeddingWebsiteValidationTests
         Assert.Equal(0, store.Saves);
     }
 
-    private static WeddingWebsiteHandler Create(Store store, bool isOwner) =>
-        new(store, new Access(isOwner), new User(), new Media(), new Changes(), new TemplateStore(), new AllowAllEntitlements());
+    private static WeddingWebsiteHandler Create(Store store, bool isOwner, bool imageRegistered = true) =>
+        new(store, new Access(isOwner), new User(), new Media(), new Changes(), new TemplateStore(), new AllowAllEntitlements(), new Catalog(imageRegistered));
 
     private sealed class TemplateStore : IStoryTemplateStore
     {
@@ -231,6 +231,15 @@ public sealed class WeddingWebsiteValidationTests
         public Task<IReadOnlyList<PublicStoryTemplateDto>> ListPublicAsync(CancellationToken ct) => throw new NotImplementedException();
         public Task<PublicStoryTemplateDto?> GetPublicAsync(string key, CancellationToken ct) => throw new NotImplementedException();
         public Task<PublicStoryTemplateDto?> GetPublishedForStoryAsync(string key, CancellationToken ct) => throw new NotImplementedException();
+    }
+
+    private sealed class Catalog(bool registered) : IWeddingMediaCatalog
+    {
+        public Task<bool> ContainsAsync(Guid id, string key, CancellationToken ct) => Task.FromResult(registered && key == "known.png");
+        public Task<UploadedWeddingMedia> AddAsync(Guid id, StoredWeddingImage image, CancellationToken ct) => throw new NotSupportedException();
+        public Task<IReadOnlyList<UploadedWeddingMedia>> ListAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
+        public Task<WeddingMediaDeleteResult> DeleteAsync(Guid weddingId, Guid mediaId,
+            Func<string, CancellationToken, Task> deleteStorage, CancellationToken ct) => throw new NotSupportedException();
     }
 
     private sealed class Access(bool isOwner) : IWeddingAccessReader

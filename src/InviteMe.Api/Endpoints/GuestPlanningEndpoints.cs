@@ -47,10 +47,26 @@ internal static class GuestPlanningEndpoints
         }).Produces<PlanningImportResult>(201).Produces<PlanningImportResult>(200).Produces(422);
         g.MapGet("/guests", async (Guid weddingId, GuestPlanningHandler handler,
             CancellationToken ct, int page = 1, int pageSize = 20, string? search = null, string? side = null,
-            InviteMe.Domain.Guests.PlanningGroupKind? group = null, bool archivedOnly = false) =>
+            InviteMe.Domain.Guests.GuestGroupKind? group = null, bool archivedOnly = false) =>
         {
             return await handler.ListAsync(weddingId, new(page, pageSize, search, side, group, archivedOnly), ct);
         });
+        g.MapPost("/wedding-guests/{weddingGuestId:guid}/members", (Guid weddingId, Guid weddingGuestId,
+            CreatePartyMember input, GuestPlanningHandler handler, CancellationToken ct) =>
+            handler.CreatePartyMemberAsync(weddingId, weddingGuestId, input, ct));
+        g.MapGet("/wedding-guests", (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct,
+            int page = 1, int pageSize = 20, string? search = null, string? side = null,
+            InviteMe.Domain.Guests.GuestGroupKind? group = null, Guid? receptionId = null, string? status = null) =>
+            handler.ListWeddingGuestsAsync(weddingId, page, pageSize, search, side, group, receptionId, status, ct));
+        g.MapPut("/wedding-guests/{weddingGuestId:guid}/receptions", (Guid weddingId, Guid weddingGuestId,
+            SetWeddingGuestReceptions input, GuestPlanningHandler handler, CancellationToken ct) =>
+            handler.SetWeddingGuestReceptionsAsync(weddingId, weddingGuestId, input, ct));
+        g.MapPut("/wedding-guests/{weddingGuestId:guid}/member-reception", (Guid weddingId, Guid weddingGuestId,
+            ToggleMemberReception input, GuestPlanningHandler handler, CancellationToken ct) =>
+            handler.ToggleMemberReceptionAsync(weddingId, weddingGuestId, input, ct));
+        g.MapGet("/wedding-guests/{partyId:guid}", (Guid weddingId, Guid partyId, GuestPlanningHandler h, CancellationToken ct) => h.GetPartyAsync(weddingId, partyId, ct));
+        g.MapPut("/wedding-guests/{partyId:guid}", (Guid weddingId, Guid partyId, UpdateParty input, GuestPlanningHandler h, CancellationToken ct) => h.UpdatePartyAsync(weddingId, partyId, input, ct));
+        g.MapDelete("/wedding-guests/{partyId:guid}/members/{memberId:guid}", async (Guid weddingId, Guid partyId, Guid memberId, int expectedVersion, GuestPlanningHandler h, CancellationToken ct) => { await h.RemovePartyMemberAsync(weddingId, partyId, memberId, expectedVersion, ct); return Results.NoContent(); });
         g.MapGet("/groups", (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct) =>
             handler.ListGroupsAsync(weddingId, ct));
         g.MapGet("/guests/{guestId:guid}", async (Guid weddingId, Guid guestId,

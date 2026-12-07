@@ -46,9 +46,23 @@ public sealed class InvitationWordingStore(InviteMeDbContext db) : IInvitationWo
         await tx.CommitAsync(ct);
         return Dto(settings);
     }
-    public Task<WordingRecipient?> FindGuestAsync(Guid weddingId, Guid guestId, CancellationToken ct) =>
-        db.Set<PlanningGuest>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == guestId)
-            .Select(x => new WordingRecipient(x.Id, x.RecipientName, x.Honorific)).SingleOrDefaultAsync(ct);
+    public async Task<WordingRecipient?> FindGuestAsync(Guid weddingId, Guid guestId, CancellationToken ct)
+    {
+        var receptionMatch = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.Id == guestId)
+            .Select(x => new { x.ArchivedAt, Recipient = new WordingRecipient(x.Id, x.Party!.RecipientName, x.Party.Honorific) })
+            .SingleOrDefaultAsync(ct);
+        if (receptionMatch is not null)
+            return receptionMatch.ArchivedAt is null ? receptionMatch.Recipient : null;
+        if (!db.CurrentReceptionId.HasValue)
+        {
+            return await db.Set<Party>().AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null)
+                .Select(x => new WordingRecipient(x.Id, x.RecipientName, x.Honorific))
+                .SingleOrDefaultAsync(ct);
+        }
+        return null;
+    }
 
     private static WordingSettingsDto Dto(InvitationWordingSettings settings) =>
         new(settings.WeddingId, settings.Version, JsonSerializer.Deserialize<WordingPreset[]>(settings.PresetsJson)!);

@@ -72,8 +72,8 @@ public sealed class RsvpReminderApiTests
         run = await RunNow(owner, path, now.AddHours(26));
         Assert.Equal((0, 0), (run.Scheduled, run.Sent));
         Assert.Equal(2, sender.Messages.Count);
-        var kinds = await db.Set<PlanningRsvpReminder>().AsNoTracking().Where(x => x.WeddingId == w).Select(x => x.Kind).OrderBy(x => x).ToListAsync();
-        Assert.Equal([PlanningRsvpReminder.Auto1Day, PlanningRsvpReminder.Manual], kinds);
+        var kinds = await db.Set<RsvpReminder>().AsNoTracking().Where(x => x.WeddingId == w).Select(x => x.Kind).OrderBy(x => x).ToListAsync();
+        Assert.Equal([RsvpReminder.Auto1Day, RsvpReminder.Manual], kinds);
 
         var history = await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>(path + "?status=SENT");
         Assert.Equal(2, history!.TotalCount);
@@ -139,9 +139,9 @@ public sealed class RsvpReminderApiTests
         var run = await RunNow(owner, path, null);
         Assert.Equal((2, 2, 1, 1), (run.Scheduled, run.Sent, run.Cancelled, run.Failed)); // AUTO_3D for Em + Phúc are sent
         var giang = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>($"{path}?guestId={guests["Giang"]}"))!.Items);
-        Assert.Equal((PlanningRsvpReminder.Cancelled, RsvpReminderRules.Responded), (giang.Status, giang.LastErrorCode));
+        Assert.Equal((RsvpReminder.Cancelled, RsvpReminderRules.Responded), (giang.Status, giang.LastErrorCode));
         var ha = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>($"{path}?guestId={guests["Hà"]}"))!.Items);
-        Assert.Equal((PlanningRsvpReminder.Pending, 1, "DELIVERY_UNEXPECTED_ERROR"), (ha.Status, ha.AttemptCount, ha.LastErrorCode));
+        Assert.Equal((RsvpReminder.Pending, 1, "DELIVERY_UNEXPECTED_ERROR"), (ha.Status, ha.AttemptCount, ha.LastErrorCode));
 
         // The retry 5 minutes later succeeds.
         run = await RunNow(owner, path, now.AddMinutes(10));
@@ -183,10 +183,10 @@ public sealed class RsvpReminderApiTests
 
         // A co-host limited to one guest group (Couple04 scope) may not remind the whole wedding.
         using var groupImport = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{w}/guest-planning/imports")
-        { Content = JsonContent.Create(new PlanningImport([new PlanningRow(9, "Nhóm khách", Group: PlanningGroupKind.RELATIVES)])) };
+        { Content = JsonContent.Create(new PlanningImport([new PlanningRow(9, "Nhóm khách", Group: GuestGroupKind.RELATIVES)])) };
         groupImport.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         await Read<PlanningImportResult>(await owner.SendCheckedImportAsync(groupImport));
-        var groupId = PlanningGroupKind.RELATIVES;
+        var groupId = GuestGroupKind.RELATIVES;
         using var scoped = await SignIn(factory, "reminder-scoped");
         var scopedMe = (await scoped.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
         await CoHostPermissionTests.AddCoHostAsync(owner, scoped, w, "RSVP_VIEW");
@@ -239,7 +239,7 @@ public sealed class RsvpReminderApiTests
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var result = await Read<PlanningImportResult>(await owner.SendCheckedImportAsync(request));
         var ids = result.Items.Select(x => x.GuestId).ToList();
-        return await db.Set<PlanningGuest>().AsNoTracking().Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.RecipientName, x => x.Id);
+        return await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.RecipientName, x => x.Id);
     }
 
     // What Invitation Messaging records after it e-mailed the invitation (only read by the reminder module).
@@ -255,14 +255,14 @@ public sealed class RsvpReminderApiTests
         foreach (var guestId in guestIds)
             db.InvitationSendJobs.Add(new InvitationSendJob
             {
-                Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId, PlanningGuestId = guestId, Channel = "EMAIL", Recipient = "x@example.test",
+                Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId, ReceptionInvitationId = guestId, Channel = "EMAIL", Recipient = "x@example.test",
                 Subject = "Thiệp mời", Content = "c", RsvpLink = "r", QrLink = "q", Status = "SENT", AttemptCount = 1, NextAttemptAt = now, SentAt = now, CreatedAt = now
             });
         await db.SaveChangesAsync();
     }
 
     private static Task<string> Token(InviteMeDbContext db, Guid guestId) =>
-        db.Set<PlanningGuest>().AsNoTracking().Where(x => x.Id == guestId).Select(x => x.InvitationToken!).SingleAsync();
+        db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.Id == guestId).Select(x => x.InvitationToken!).SingleAsync();
 
     private static async Task<RsvpReminderRunResult> RunNow(HttpClient owner, string path, DateTimeOffset? at) =>
         await Read<RsvpReminderRunResult>(await owner.PostAsync(path + "/run-now" + (at is { } t ? "?at=" + Uri.EscapeDataString(t.ToString("O")) : ""), null));

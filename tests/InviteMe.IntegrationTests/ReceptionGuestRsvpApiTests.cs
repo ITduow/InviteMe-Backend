@@ -25,7 +25,7 @@ public sealed class ReceptionGuestRsvpApiTests
         var wedding = await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings",
             new CreateWeddingInput("Quota test", "scoped-quota", at, "Shared hall", "Shared address", 200, at.AddDays(-7))), HttpStatusCode.Created);
         var legacyId = Guid.NewGuid();
-        var legacy = new PlanningGuest { Id = legacyId, WeddingId = wedding.Id, RecipientName = "Preserved legacy",
+        var legacy = new ReceptionInvitation { Id = legacyId, WeddingId = wedding.Id, RecipientName = "Preserved legacy",
             ExpectedPeople = 46, InvitationToken = new string('b', 64), Version = 7 };
         db.Add(legacy); await db.SaveChangesAsync();
         // Two receptions on FREE so the shared FREE guest quota (50) is what this test exercises.
@@ -57,7 +57,7 @@ public sealed class ReceptionGuestRsvpApiTests
         Assert.Equal(50, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
         await Read<ArchivePlanningGuestResult>(await owner.DeleteAsync(other + $"/guests/{filling.Id}?expectedVersion={filling.Version}"), HttpStatusCode.OK);
         var restored = await Read<PlanningGuestDto>(await owner.PostAsync(restore, null), HttpStatusCode.OK);
-        Assert.Equal(49, await db.Set<PlanningGuest>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id && x.ArchivedAt == null).SumAsync(x => x.ExpectedPeople));
+        Assert.Equal(49, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id && x.ArchivedAt == null).SumAsync(x => x.Slots.Count(s => s.ArchivedAt == null)));
         async Task<HttpResponseMessage> ChangeExpected(int people, int version)
         {
             var update = new PlanningImport([new(2, restored.RecipientName, ExpectedPeople: people)],
@@ -69,12 +69,12 @@ public sealed class ReceptionGuestRsvpApiTests
             return await owner.SendAsync(request);
         }
         await Read<PlanningImportResult>(await ChangeExpected(4, restored.Version), HttpStatusCode.Created);
-        var increased = await db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == restored.Id);
+        var increased = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == restored.Id);
         Assert.Equal(4, increased.ExpectedPeople);
         Assert.Equal(HttpStatusCode.Forbidden, (await ChangeExpected(5, increased.Version)).StatusCode);
         await Read<PlanningImportResult>(await ChangeExpected(2, increased.Version), HttpStatusCode.Created);
         Assert.Equal(48, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
-        var retained = await db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == legacyId);
+        var retained = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == legacyId);
         Assert.Equal((46, 7, new string('b', 64)), (retained.ExpectedPeople, retained.Version, retained.InvitationToken));
         Assert.Null(db.Entry(retained).Property<Guid?>("ReceptionId").CurrentValue);
     });
@@ -96,7 +96,10 @@ public sealed class ReceptionGuestRsvpApiTests
         var groomPath = GuestPath(wedding.Id, groom.Id);
         var bridePath = GuestPath(wedding.Id, bride.Id);
         var a = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, groom.Id, new("Groom guest", ExpectedPeople: 2, Phone: "0901234567")), HttpStatusCode.Created);
-        var b = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, bride.Id, new("Bride guest", ExpectedPeople: 2, Phone: "0901234567")), HttpStatusCode.Created);
+        var partyId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.Id == a.Id).Select(x => x.PartyId).SingleAsync();
+        await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyId}/receptions",
+            new SetWeddingGuestReceptions([new(groom.Id, 2), new(bride.Id, 2)])), HttpStatusCode.OK);
+        var b = Assert.Single((await owner.GetFromJsonAsync<PlanningGuestPage>(bridePath + "/guests"))!.Items);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await CreateGuest(owner, wedding.Id, groom.Id, new("Duplicate", Phone: "0901234567"))).StatusCode);
         var input = new PlanningImport([new(2, "New import", ExpectedPeople: 1)]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(groomPath + "/imports/check", input), HttpStatusCode.OK);
@@ -108,9 +111,16 @@ public sealed class ReceptionGuestRsvpApiTests
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(groomPolicyPath, new SaveRsvpSettings(0, 5)), HttpStatusCode.OK);
         var bridePolicy = (await owner.GetFromJsonAsync<RsvpSettingsDto>($"/api/weddings/{wedding.Id}/receptions/{bride.Id}/rsvp-settings"))!;
         Assert.Equal((0, bride.Id), (bridePolicy.PlusOneLimit, bridePolicy.ReceptionId));
-        Assert.Equal(0, await db.Set<InviteMe.Domain.Rsvps.PlanningRsvpSettings>().CountAsync());
-        var tokens = await db.Set<PlanningGuest>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id)
+        Assert.Equal(0, await db.Set<InviteMe.Domain.Rsvps.WeddingRsvpSettings>().CountAsync());
+        var tokens = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id)
             .ToDictionaryAsync(x => x.Id, x => x.InvitationToken!);
+        foreach (var reception in new[] { groom, bride })
+        {
+            var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
+            var current = (await owner.GetFromJsonAsync<ReceptionDto>(root))!;
+            await Read<ReceptionDto>(await owner.PutAsJsonAsync(root + "/rsvp-window",
+                new { expectedVersion = current.Version, opensAt = now.AddDays(-2), deadline = current.RsvpDeadline, locked = false }), HttpStatusCode.OK);
+        }
         using var anonymous = factory.CreateHttpsClient();
         var queued = await Read<RsvpDto>(await anonymous.PostAsJsonAsync($"/api/rsvp/{tokens[a.Id]}", new SubmitRsvp(0, "ATTENDING", 2)), HttpStatusCode.Accepted);
         Assert.Equal(groom.Id, queued.ReceptionId);

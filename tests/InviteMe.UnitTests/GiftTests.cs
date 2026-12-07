@@ -30,12 +30,12 @@ public sealed class GiftTests
         Assert.Equal(code,GiftRules.FindCode(null,"Chuc mung "+code));
         Assert.Equal(code,GiftRules.FindCode("unrelated provider value","Chuc mung "+code));
         var account=Guid.NewGuid();var guest=Guid.NewGuid();var wedding=Guid.NewGuid();
-        var first=PlanningGift.FromInvitationQr(wedding,guest,"Guest",account,code,200_000,Now,Now);
-        var second=PlanningGift.FromInvitationQr(wedding,guest,"Guest",account,code,50_000,Now,Now);
+        var first=Gift.FromInvitationQr(wedding,guest,"Guest",account,code,200_000,Now,Now);
+        var second=Gift.FromInvitationQr(wedding,guest,"Guest",account,code,50_000,Now,Now);
         Assert.NotEqual(first.Id,second.Id);
         Assert.Equal(first.Code,second.Code);
-        Assert.Equal(PlanningGift.Paid,first.Status);
-        Assert.Equal(PlanningGift.Auto,first.Confirmation);
+        Assert.Equal(Gift.Paid,first.Status);
+        Assert.Equal(Gift.Auto,first.Confirmation);
         Assert.Equal(250_000,first.AmountReceived+second.AmountReceived);
         Assert.Null(first.AmountExpected);
         Assert.False(first.AmountMismatch);
@@ -43,7 +43,7 @@ public sealed class GiftTests
     [Fact]
     public void HidingQrDoesNotUnlinkTheReceivingAccount()
     {
-        var account=PlanningGiftAccount.Create(Guid.NewGuid(),"970422","MBBank","0000000001","Bride",null,Now);
+        var account=GiftBankAccount.Create(Guid.NewGuid(),"970422","MBBank","0000000001","Bride",null,Now);
         account.LinkBankHub("linked-xid");
         Assert.True(account.ShowInInvitation);
         account.SetInvitationDisplay(false,"Cô dâu");
@@ -85,19 +85,19 @@ public sealed class GiftTests
     [Fact]
     public void PresentsAreReceivedWhenRecordedAndCarryNoAmount()
     {
-        var present = PlanningGift.ForItem(Guid.NewGuid(), null, "Cô Lan", "Bộ chăn ga", 2, 800_000, null, Guid.NewGuid(), Now, Now);
-        Assert.Equal((PlanningGift.Paid, PlanningGift.Manual, (long?)null, false), (present.Status, present.Confirmation, present.AmountReceived, present.AmountMismatch));
-        Assert.Throws<ArgumentOutOfRangeException>(() => PlanningGift.ForItem(Guid.NewGuid(), null, "A", " ", 1, null, null, Guid.NewGuid(), Now, Now));
-        Assert.Throws<ArgumentOutOfRangeException>(() => PlanningGift.ForItem(Guid.NewGuid(), null, "A", "Ly", 0, null, null, Guid.NewGuid(), Now, Now));
+        var present = Gift.ForItem(Guid.NewGuid(), null, "Cô Lan", "Bộ chăn ga", 2, 800_000, null, Guid.NewGuid(), Now, Now);
+        Assert.Equal((Gift.Paid, Gift.Manual, (long?)null, false), (present.Status, present.Confirmation, present.AmountReceived, present.AmountMismatch));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Gift.ForItem(Guid.NewGuid(), null, "A", " ", 1, null, null, Guid.NewGuid(), Now, Now));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Gift.ForItem(Guid.NewGuid(), null, "A", "Ly", 0, null, null, Guid.NewGuid(), Now, Now));
         Assert.Throws<InvalidOperationException>(() => present.Cancel(Guid.NewGuid()));
 
         var validator = new RecordGiftValidator();
-        Assert.True(validator.Validate(new RecordGift(PlanningGift.Item, GiverName: "A", ItemName: "Tranh")).IsValid);
-        Assert.False(validator.Validate(new RecordGift(PlanningGift.Item, 100_000, GiverName: "A", ItemName: "Tranh")).IsValid);
-        Assert.True(validator.Validate(new RecordGift(PlanningGift.Cash, GiverName: "A")).IsValid); // sealed envelope: counted later
-        Assert.False(validator.Validate(new RecordGift(PlanningGift.Transfer, GiverName: "A")).IsValid); // a transfer has an amount
-        Assert.False(validator.Validate(new RecordGift(PlanningGift.Cash, GiverName: "A", ParticipantId: Guid.NewGuid())).IsValid); // person needs their invitation
-        var summary = GiftBook.Summarize([new(Guid.NewGuid(), null, "A", PlanningGift.Item, PlanningGift.Paid, PlanningGift.Manual, null, null, null,
+        Assert.True(validator.Validate(new RecordGift(Gift.Item, GiverName: "A", ItemName: "Tranh")).IsValid);
+        Assert.False(validator.Validate(new RecordGift(Gift.Item, 100_000, GiverName: "A", ItemName: "Tranh")).IsValid);
+        Assert.True(validator.Validate(new RecordGift(Gift.Cash, GiverName: "A")).IsValid); // sealed envelope: counted later
+        Assert.False(validator.Validate(new RecordGift(Gift.Transfer, GiverName: "A")).IsValid); // a transfer has an amount
+        Assert.False(validator.Validate(new RecordGift(Gift.Cash, GiverName: "A", ParticipantId: Guid.NewGuid())).IsValid); // person needs their invitation
+        var summary = GiftBook.Summarize([new(Guid.NewGuid(), null, "A", Gift.Item, Gift.Paid, Gift.Manual, null, null, null,
             false, null, false, null, Now, null, Now, "Tranh", 3, 2_000_000)], 0, 0);
         Assert.Equal((0L, 1, 3), (summary.TotalReceived, summary.ItemCount, summary.ItemQuantity));
     }
@@ -120,27 +120,27 @@ public sealed class GiftTests
         Assert.Throws<ArgumentOutOfRangeException>(() => NewGift(9_999));
         Assert.Throws<ArgumentOutOfRangeException>(() => NewGift(100_000_001));
         var gift = NewGift(500_000);
-        Assert.Equal((PlanningGift.Pending, PlanningGift.Pending), (gift.Status, gift.DisplayStatus(Now)));
-        Assert.Equal(PlanningGift.Expired, gift.DisplayStatus(Now.AddHours(24)));
+        Assert.Equal((Gift.Pending, Gift.Pending), (gift.Status, gift.DisplayStatus(Now)));
+        Assert.Equal(Gift.Expired, gift.DisplayStatus(Now.AddHours(24)));
         Assert.True(gift.Claim(Now)); Assert.False(gift.Claim(Now));
-        gift.MarkPaid(450_000, PlanningGift.Auto, null, Now.AddHours(30)); // late transfer still accepted, less than chosen
-        Assert.Equal((PlanningGift.Paid, PlanningGift.Paid, 450_000L, true), (gift.Status, gift.DisplayStatus(Now.AddDays(3)), gift.AmountReceived!.Value, gift.AmountMismatch));
-        Assert.Throws<InvalidOperationException>(() => gift.MarkPaid(1, PlanningGift.Manual, Guid.NewGuid(), Now));
+        gift.MarkPaid(450_000, Gift.Auto, null, Now.AddHours(30)); // late transfer still accepted, less than chosen
+        Assert.Equal((Gift.Paid, Gift.Paid, 450_000L, true), (gift.Status, gift.DisplayStatus(Now.AddDays(3)), gift.AmountReceived!.Value, gift.AmountMismatch));
+        Assert.Throws<InvalidOperationException>(() => gift.MarkPaid(1, Gift.Manual, Guid.NewGuid(), Now));
         Assert.Throws<InvalidOperationException>(() => gift.Cancel(Guid.NewGuid()));
 
-        var cash = PlanningGift.Recorded(Guid.NewGuid(), null, "Bác Ba", PlanningGift.Cash, 1_000_000, null, Guid.NewGuid(), Now, Now);
-        Assert.Equal((PlanningGift.Paid, PlanningGift.Manual, (string?)null, false), (cash.Status, cash.Confirmation, cash.Code, cash.AmountMismatch));
-        Assert.Throws<ArgumentOutOfRangeException>(() => PlanningGift.Recorded(Guid.NewGuid(), null, "X", PlanningGift.Qr, 50_000, null, Guid.NewGuid(), Now, Now));
-        Assert.Equal(5_000, PlanningGift.FromBankTransfer(Guid.NewGuid(), null, "X", 5_000, null, Guid.NewGuid(), Now, Now).AmountReceived);
+        var cash = Gift.Recorded(Guid.NewGuid(), null, "Bác Ba", Gift.Cash, 1_000_000, null, Guid.NewGuid(), Now, Now);
+        Assert.Equal((Gift.Paid, Gift.Manual, (string?)null, false), (cash.Status, cash.Confirmation, cash.Code, cash.AmountMismatch));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Gift.Recorded(Guid.NewGuid(), null, "X", Gift.Qr, 50_000, null, Guid.NewGuid(), Now, Now));
+        Assert.Equal(5_000, Gift.FromBankTransfer(Guid.NewGuid(), null, "X", 5_000, null, Guid.NewGuid(), Now, Now).AmountReceived);
     }
 
     [Fact]
     public void UnmatchedTransfersCanBeResolvedOnce()
     {
-        var t = PlanningGiftTransaction.Create("SEPAY", 40532, "MBBank", "0000000001", null, "chuc mung", "in", 200_000, null, Now, "{}", Now);
-        t.Resolve(PlanningGiftTransaction.Unmatched, Guid.NewGuid(), null);
+        var t = GiftTransaction.Create("SEPAY", 40532, "MBBank", "0000000001", null, "chuc mung", "in", 200_000, null, Now, "{}", Now);
+        t.Resolve(GiftTransaction.Unmatched, Guid.NewGuid(), null);
         t.Assign(Guid.NewGuid(), Guid.NewGuid(), Now);
-        Assert.Equal(PlanningGiftTransaction.Matched, t.Status);
+        Assert.Equal(GiftTransaction.Matched, t.Status);
         Assert.Throws<InvalidOperationException>(() => t.Dismiss(Guid.NewGuid(), Now));
     }
 
@@ -148,23 +148,23 @@ public sealed class GiftTests
     public void GiftBookTotalsAndCsv()
     {
         GiftDto G(string method, string status, long? expected, long? received, string name = "Khách") =>
-            new(Guid.NewGuid(), null, name, method, status, null, method == PlanningGift.Qr ? "MCABCDEFGH" : null, expected, received,
-                status == PlanningGift.Paid && expected is not null && received != expected, null, false, null, Now, null, received is null ? null : Now);
+            new(Guid.NewGuid(), null, name, method, status, null, method == Gift.Qr ? "MCABCDEFGH" : null, expected, received,
+                status == Gift.Paid && expected is not null && received != expected, null, false, null, Now, null, received is null ? null : Now);
         var gifts = new[]
         {
-            G(PlanningGift.Qr, PlanningGift.Paid, 500_000, 500_000), G(PlanningGift.Qr, PlanningGift.Paid, 500_000, 400_000),
-            G(PlanningGift.Cash, PlanningGift.Paid, null, 1_000_000, "=cmd"), G(PlanningGift.Transfer, PlanningGift.Paid, null, 300_000),
-            G(PlanningGift.Qr, PlanningGift.Claimed, 200_000, null), G(PlanningGift.Qr, PlanningGift.Expired, 200_000, null)
+            G(Gift.Qr, Gift.Paid, 500_000, 500_000), G(Gift.Qr, Gift.Paid, 500_000, 400_000),
+            G(Gift.Cash, Gift.Paid, null, 1_000_000, "=cmd"), G(Gift.Transfer, Gift.Paid, null, 300_000),
+            G(Gift.Qr, Gift.Claimed, 200_000, null), G(Gift.Qr, Gift.Expired, 200_000, null)
         };
         var s = GiftBook.Summarize(gifts, needsReview: 2, accounts: 1);
         Assert.Equal((2_200_000L, 4, 900_000L, 2, 1_000_000L, 1, 300_000L, 1), (s.TotalReceived, s.ReceivedCount, s.QrTotal, s.QrCount, s.CashTotal, s.CashCount, s.TransferTotal, s.TransferCount));
         Assert.Equal((1, 1, 1, 1, 2), (s.Waiting, s.Claimed, s.Expired, s.AmountMismatches, s.NeedsReview));
-        Assert.Equal(2, GiftBook.Filter(gifts, new GiftLedgerFilter(Status: PlanningGift.Paid, Method: PlanningGift.Qr)).Count);
+        Assert.Equal(2, GiftBook.Filter(gifts, new GiftLedgerFilter(Status: Gift.Paid, Method: Gift.Qr)).Count);
         var csv = System.Text.Encoding.UTF8.GetString(GiftBook.Csv(gifts)[3..]);
         Assert.StartsWith("Người mừng,Hình thức,", csv);
         Assert.Contains("'=cmd,CASH,PAID", csv);
     }
 
-    private static PlanningGift NewGift(long amount) =>
-        PlanningGift.ForQr(Guid.NewGuid(), Guid.NewGuid(), "An", Guid.NewGuid(), "MCABCDEFGH", amount, null, false, "k", Now);
+    private static Gift NewGift(long amount) =>
+        Gift.ForQr(Guid.NewGuid(), Guid.NewGuid(), "An", Guid.NewGuid(), "MCABCDEFGH", amount, null, false, "k", Now);
 }

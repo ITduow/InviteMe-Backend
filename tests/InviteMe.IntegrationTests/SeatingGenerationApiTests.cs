@@ -22,7 +22,7 @@ public sealed class SeatingGenerationApiTests
             var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception-" + host);
             var guests = await PlanningTestData.Guests(db, wedding.Id, "PENDING", "Bride family", "Groom family");
             guests[0].Side = "BRIDE"; guests[1].Side = "GROOM";
-            guests[0].Group = guests[1].Group = PlanningGroupKind.FAMILY;
+            guests[0].Group = guests[1].Group = GuestGroupKind.FAMILY;
             await db.SaveChangesAsync();
             var url = $"/api/weddings/{wedding.Id}/guest-planning/seating-plan";
             var config = new GenerateSeating(0, ReceptionMode: host);
@@ -70,14 +70,14 @@ public sealed class SeatingGenerationApiTests
     public Task ScopedCohostCannotGenerateAndQuotaIsCheckedBeforeWrites() => CoHostPermissionTests.WithApi(async (db,factory) =>
     {
         using var owner=await CoHostPermissionTests.SignIn(factory,"generation-owner");
-        using var editor=await CoHostPermissionTests.SignIn(factory,"generation-scoped");
+        using var editor=await CoHostPermissionTests.SignIn(factory,"generation-sco.ed");
         var wedding=await CoHostPermissionTests.CreateWedding(db,owner,"generation-quota");
         var member=await CoHostPermissionTests.AddCoHostAsync(owner,editor,wedding.Id,"SEATING_VIEW","SEATING_EDIT");
-        var grants=new UpdateCoHostScopesInput([new("SEATING_VIEW",[PlanningGroupKind.RELATIVES],false),new("SEATING_EDIT",[PlanningGroupKind.RELATIVES],false)]);
+        var grants=new UpdateCoHostScopesInput([new("SEATING_VIEW",[GuestGroupKind.RELATIVES],false),new("SEATING_EDIT",[GuestGroupKind.RELATIVES],false)]);
         Assert.Equal(HttpStatusCode.OK,(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/co-hosts/{member.UserId}/scopes",grants)).StatusCode);
         var guests=await PlanningTestData.Guests(db,wedding.Id,"CONFIRMED","A","B","C","D","E","F");
         foreach(var g in guests) { g.Side="BRIDE"; g.ExpectedPeople=7;
-            for(var i=2;i<=7;i++) db.Add(new PlanningPlace {Id=Guid.NewGuid(),GuestId=g.Id,Position=i}); }
+            db.AddRange(g.Slots.Where(s => s.Position > 1)); }
         var free=await db.Set<Plan>().SingleAsync(p=>p.Code==Plan.Free);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId,free.Id,wedding.Id,DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
@@ -87,8 +87,8 @@ public sealed class SeatingGenerationApiTests
         Assert.Equal(HttpStatusCode.Forbidden,(await editor.PostAsJsonAsync(url+"/arrange-apply",new ArrangeSeating(0))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,(await editor.PostAsJsonAsync(url+"/generate-apply",new GenerateSeating(0))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden,(await owner.PostAsJsonAsync(url+"/generate-preview",new GenerateSeating(0))).StatusCode);
-        Assert.Empty(await db.Set<PlanningTable>().ToListAsync());
-        Assert.Empty(await db.Set<PlanningSeatAssignment>().ToListAsync());
+        Assert.Empty(await db.Set<SeatingTable>().ToListAsync());
+        Assert.Empty(await db.Set<SeatAssignment>().ToListAsync());
     });
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task PreviewApplyRaceAndSlotSwapPreserveAssignments() => SchemaV2MigrationTests.InDatabase(async db =>
@@ -103,7 +103,7 @@ public sealed class SeatingGenerationApiTests
         var wedding=await CoHostPermissionTests.CreateWedding(db,client,"generation");
         var guests=await PlanningTestData.Guests(db,wedding.Id,"DECLINED","A","B");
         foreach(var g in guests) { g.Side="GROOM"; g.ExpectedPeople=7;
-            for(var i=2;i<=7;i++) db.Add(new PlanningPlace { Id=Guid.NewGuid(), GuestId=g.Id, Position=i }); }
+            db.AddRange(g.Slots.Where(s => s.Position > 1)); }
         await db.SaveChangesAsync();
         var url=$"/api/weddings/{wedding.Id}/guest-planning/seating-plan";
         var priority = SeatingPlanner.DefaultPositionPriority.Reverse().ToArray();
@@ -111,29 +111,29 @@ public sealed class SeatingGenerationApiTests
         Assert.Equal(HttpStatusCode.OK,response.StatusCode);
         var preview=(await response.Content.ReadFromJsonAsync<SeatingGenerationPreview>())!;
         Assert.Equal(priority, preview.PositionPriority);
-        Assert.Empty(await db.Set<PlanningSeatingPlan>().ToListAsync());
+        Assert.Empty(await db.Set<SeatingPlan>().ToListAsync());
         Assert.Equal(2,preview.Tables.Count); Assert.Equal(14,preview.Assignments.Count);
-        Assert.Empty(await db.Set<PlanningTable>().ToListAsync());
+        Assert.Empty(await db.Set<SeatingTable>().ToListAsync());
         var stale= new GenerateSeating(0,SourceFingerprint:new string('0',64),AlgorithmVersion:preview.AlgorithmVersion,PositionPriority:priority);
         Assert.Equal(HttpStatusCode.Conflict,(await client.PostAsJsonAsync(url+"/generate-apply",stale)).StatusCode);
-        Assert.Empty(await db.Set<PlanningTable>().ToListAsync());
+        Assert.Empty(await db.Set<SeatingTable>().ToListAsync());
         var draftTables = preview.Tables.Select(t => new SeatingDraftTable(t.Code,
             "Bản nháp " + t.Code, t.Side, t.Row, t.Column, 8)).ToArray();
         var draftAssignments = preview.Assignments.SkipLast(1).ToArray();
         var apply=stale with {SourceFingerprint=preview.SourceFingerprint, Draft = new(draftTables, draftAssignments)};
         var invalidDraft = apply with { Draft = new(draftTables, [draftAssignments[0], draftAssignments[0]]) };
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await client.PostAsJsonAsync(url+"/generate-apply", invalidDraft)).StatusCode);
-        Assert.Empty(await db.Set<PlanningTable>().AsNoTracking().ToListAsync());
+        Assert.Empty(await db.Set<SeatingTable>().AsNoTracking().ToListAsync());
         await db.Database.ExecuteSqlRawAsync("""
             CREATE FUNCTION inviteme.fail_generation_assignment() RETURNS trigger LANGUAGE plpgsql AS $$
             BEGIN RAISE EXCEPTION 'injected generation failure'; END $$;
-            CREATE TRIGGER fail_generation_assignment BEFORE INSERT ON inviteme.planning_seat_assignments
+            CREATE TRIGGER fail_generation_assignment BEFORE INSERT ON inviteme.seat_assignments
             FOR EACH ROW EXECUTE FUNCTION inviteme.fail_generation_assignment();
             """);
         Assert.Equal(HttpStatusCode.InternalServerError,(await client.PostAsJsonAsync(url+"/generate-apply",apply)).StatusCode);
-        Assert.Empty(await db.Set<PlanningTable>().AsNoTracking().ToListAsync());
-        Assert.Empty(await db.Set<PlanningSeatingPlan>().AsNoTracking().ToListAsync());
-        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_generation_assignment ON inviteme.planning_seat_assignments; DROP FUNCTION inviteme.fail_generation_assignment();");
+        Assert.Empty(await db.Set<SeatingTable>().AsNoTracking().ToListAsync());
+        Assert.Empty(await db.Set<SeatingPlan>().AsNoTracking().ToListAsync());
+        await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_generation_assignment ON inviteme.seat_assignments; DROP FUNCTION inviteme.fail_generation_assignment();");
         var race=await Task.WhenAll(client.PostAsJsonAsync(url+"/generate-apply",apply),client.PostAsJsonAsync(url+"/generate-apply",apply));
         Assert.Single(race,r=>r.StatusCode==HttpStatusCode.OK); Assert.Single(race,r=>r.StatusCode==HttpStatusCode.Conflict);
         var plan=(await client.GetFromJsonAsync<PlanningSeatingDto>(url))!;
@@ -152,7 +152,7 @@ public sealed class SeatingGenerationApiTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity,invalid.StatusCode);
         var bride=await PlanningTestData.Guests(db,wedding.Id,"CONFIRMED","Bride");
         bride[0].Side="BRIDE"; await db.SaveChangesAsync();
-        var bridePlace=await db.Set<PlanningPlace>().SingleAsync(p=>p.GuestId==bride[0].Id);
+        var bridePlace=await db.Set<InvitationSlot>().SingleAsync(p=>p.InvitationId==bride[0].Id);
         var move=await client.PatchAsJsonAsync(url,new ChangePlanningSeating(plan.Version,"MOVE_PLACES",first.Id,PlaceIds:[bridePlace.Id]));
         Assert.Equal(HttpStatusCode.OK,move.StatusCode);
         plan=(await move.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;

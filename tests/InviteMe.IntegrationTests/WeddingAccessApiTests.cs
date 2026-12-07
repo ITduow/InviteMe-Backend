@@ -34,9 +34,9 @@ public sealed class WeddingAccessApiTests(ApiFactory factory) : IClassFixture<Ap
             // Guest-group co-host: GUEST_VIEW only for the FRIENDS group, nothing wedding-wide.
             "scoped" => new WeddingAccess(Guid.NewGuid(), true, new HashSet<WeddingPermission> { WeddingPermission.GUEST_VIEW },
                 new HashSet<WeddingPermission>(),
-                new Dictionary<WeddingPermission, IReadOnlySet<PlanningGroupKind>>
+                new Dictionary<WeddingPermission, IReadOnlySet<GuestGroupKind>>
                 {
-                    [WeddingPermission.GUEST_VIEW] = new HashSet<PlanningGroupKind> { PlanningGroupKind.FRIENDS }
+                    [WeddingPermission.GUEST_VIEW] = new HashSet<GuestGroupKind> { GuestGroupKind.FRIENDS }
                 }),
             _ => new WeddingAccess(
                 scenario == "owner" ? userId : Guid.NewGuid(),
@@ -102,9 +102,9 @@ public sealed class WeddingAccessApiTests(ApiFactory factory) : IClassFixture<Ap
             return Task.FromResult(access);
         }
 
-        public Task<IReadOnlyDictionary<PlanningGroupKind, string>> FindGroupNamesAsync(Guid weddingId,
-            IReadOnlyCollection<PlanningGroupKind> groupIds, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyDictionary<PlanningGroupKind, string>>(
-                groupIds.ToDictionary(x => x, x => x == PlanningGroupKind.FRIENDS ? "Bạn bè" : x.ToString()));
+        public Task<IReadOnlyDictionary<GuestGroupKind, string>> FindGroupNamesAsync(Guid weddingId,
+            IReadOnlyCollection<GuestGroupKind> groupIds, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<GuestGroupKind, string>>(
+                groupIds.ToDictionary(x => x, x => x == GuestGroupKind.FRIENDS ? "Bạn bè" : x.ToString()));
     }
 }

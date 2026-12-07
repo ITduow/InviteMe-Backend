@@ -199,7 +199,7 @@ public sealed class PlanApiTests
         var w = (await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings", new CreateWeddingInput("Limits wedding", "limits-wedding",
             eventAt, "Hall", "Address", 100, eventAt.AddDays(-7))), HttpStatusCode.Created)).Id;
         Assert.Equal(HttpStatusCode.Created, (await Import(owner, w, 3)).StatusCode);
-        var token = await db.Set<Domain.Guests.PlanningGuest>().Where(x => x.WeddingId == w).Select(x => x.InvitationToken!).FirstAsync();
+        var token = await db.Set<Domain.Guests.ReceptionInvitation>().Where(x => x.WeddingId == w).Select(x => x.InvitationToken!).FirstAsync();
         var planning = $"/api/weddings/{w}/guest-planning";
         var version = (await owner.GetFromJsonAsync<PlanningSeatingDto>($"{planning}/seating-plan"))!.Version;
 
@@ -359,13 +359,13 @@ public sealed class PlanApiTests
         Assert.Empty(sender.Messages);
 
         // Even a pre-existing pending AUTO_3D row (e.g. after downgrade to FREE) is cancelled during delivery.
-        db.Add(PlanningRsvpReminder.Create(w, guest, PlanningRsvpReminder.Auto3Days, "an-free@example.test", now.AddMinutes(-5), null, now.AddMinutes(-5)));
+        db.Add(RsvpReminder.Create(w, guest, RsvpReminder.Auto3Days, "an-free@example.test", now.AddMinutes(-5), null, now.AddMinutes(-5)));
         await db.SaveChangesAsync();
         var afterDowngradeRun = await Read<RsvpReminderRunResult>(await owner.PostAsync(path + "/run-now", null), HttpStatusCode.OK);
         Assert.Equal((0, 0, 1), (afterDowngradeRun.Scheduled, afterDowngradeRun.Sent, afterDowngradeRun.Cancelled));
         Assert.Empty(sender.Messages);
-        var cancelled = await db.Set<PlanningRsvpReminder>().AsNoTracking().SingleAsync(x => x.WeddingId == w && x.GuestId == guest);
-        Assert.Equal((PlanningRsvpReminder.Cancelled, RsvpReminderRules.AutoDisabled), (cancelled.Status, cancelled.LastErrorCode));
+        var cancelled = await db.Set<RsvpReminder>().AsNoTracking().SingleAsync(x => x.WeddingId == w && x.GuestId == guest);
+        Assert.Equal((RsvpReminder.Cancelled, RsvpReminderRules.AutoDisabled), (cancelled.Status, cancelled.LastErrorCode));
 
         // After upgrading to BASIC, auto reminders are enabled and AUTO_1D delivers normally.
         await UseBasicPlan(db, w);
@@ -475,7 +475,7 @@ public sealed class PlanApiTests
         var planning = $"/api/weddings/{w}/guest-planning";
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)), HttpStatusCode.OK);
         var invited = await Read<PlanningGuestDto>(await AddGuest(owner, w, 1), HttpStatusCode.Created);
-        var token = await db.Set<PlanningGuest>().AsNoTracking().Where(x => x.Id == invited.Id).Select(x => x.InvitationToken!).SingleAsync();
+        var token = await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.Id == invited.Id).Select(x => x.InvitationToken!).SingleAsync();
 
         // Guest RSVPs ATTENDING with 3 people (queues EXTRA_PEOPLE request at 202 Accepted; ExpectedPeople stays 1).
         using var anonymous = factory.CreateHttpsClient();
@@ -505,12 +505,12 @@ public sealed class PlanApiTests
         // Voiding 1st of the 2 walk-in places decrements ExpectedPeople (3 -> 2) without archiving.
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync($"{planning}/check-ins/{walkIn.Places[1].PlaceId}/void", new VoidCheckIn("Không đi")), HttpStatusCode.OK);
         Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
-        Assert.Null((await db.Set<PlanningGuest>().AsNoTracking().SingleAsync(x => x.Id == walkIn.GuestId)).ArchivedAt);
+        Assert.Null((await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.Id == walkIn.GuestId)).ArchivedAt);
 
         // Voiding the last walk-in place archives the walk-in guest and returns the final slot (2 -> 1).
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync($"{planning}/check-ins/{walkIn.Places[0].PlaceId}/void", new VoidCheckIn("Bấm nhầm cả nhóm")), HttpStatusCode.OK);
         Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
-        Assert.NotNull((await db.Set<PlanningGuest>().AsNoTracking().SingleAsync(x => x.Id == walkIn.GuestId)).ArchivedAt);
+        Assert.NotNull((await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.Id == walkIn.GuestId)).ArchivedAt);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -545,7 +545,7 @@ public sealed class PlanApiTests
             owner.PatchAsJsonAsync(gPath, new ChangePlanningSeating(gVer, "CREATE_TABLE", Name: "Bàn Nhà Trai", Capacity: 10)),
             owner.PatchAsJsonAsync(bPath, new ChangePlanningSeating(bVer, "CREATE_TABLE", Name: "Bàn Nhà Gái", Capacity: 10)));
         Assert.Equal(new[] { HttpStatusCode.OK, HttpStatusCode.Forbidden }, seatRace.Select(x => x.StatusCode).OrderBy(x => x).ToArray());
-        Assert.Equal(5, await db.Set<PlanningTable>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wSeat));
+        Assert.Equal(5, await db.Set<SeatingTable>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wSeat));
 
         // 2. MediaImages race (limit 2): upload 1 image (1/2), then 2 concurrent uploads -> only 1 succeeds.
         Task<HttpResponseMessage> UploadMedia(byte tag)
@@ -566,11 +566,15 @@ public sealed class PlanApiTests
         await db.SaveChangesAsync();
         var wRem = await CreateFreeWedding(owner, "reminder-race");
         await UseBasicPlan(db, wRem);
-        var g1 = await AddEmailedGuest(db, owner, wRem, ownerId, "An", "an-race@example.test");
-        var g2 = await AddEmailedGuest(db, owner, wRem, ownerId, "Bình", "binh-race@example.test");
+        // This portion exercises legacy wedding-wide reminder quota, independently of the reception seating race.
+        await using var reminderFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        using var reminderOwner = reminderFactory.CreateHttpsClient();
+        reminderOwner.DefaultRequestHeaders.Authorization = owner.DefaultRequestHeaders.Authorization;
+        var g1 = await AddEmailedGuest(db, reminderOwner, wRem, ownerId, "An", "an-race@example.test");
+        var g2 = await AddEmailedGuest(db, reminderOwner, wRem, ownerId, "Bình", "binh-race@example.test");
         var remRace = await Task.WhenAll(
-            owner.PostAsJsonAsync($"/api/weddings/{wRem}/rsvps/reminders/send", new SendRsvpReminders([g1])),
-            owner.PostAsJsonAsync($"/api/weddings/{wRem}/rsvps/reminders/send", new SendRsvpReminders([g2])));
+            reminderOwner.PostAsJsonAsync($"/api/weddings/{wRem}/rsvps/reminders/send", new SendRsvpReminders([g1])),
+            reminderOwner.PostAsJsonAsync($"/api/weddings/{wRem}/rsvps/reminders/send", new SendRsvpReminders([g2])));
         Assert.Equal(new[] { HttpStatusCode.Accepted, HttpStatusCode.Forbidden }, remRace.Select(x => x.StatusCode).OrderBy(x => x).ToArray());
         Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wRem}/plan"))!.Usage.ReminderRounds);
     });
@@ -787,7 +791,7 @@ public sealed class PlanApiTests
         db.InvitationSendBatches.Add(batch);
         db.InvitationSendJobs.Add(new InvitationSendJob
         {
-            Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId, PlanningGuestId = guestId, Channel = "EMAIL", Recipient = email,
+            Id = Guid.NewGuid(), BatchId = batch.Id, WeddingId = weddingId, ReceptionInvitationId = guestId, Channel = "EMAIL", Recipient = email,
             Subject = "Thiệp mời", Content = "c", RsvpLink = "r", QrLink = "q", Status = "SENT", AttemptCount = 1, NextAttemptAt = now, SentAt = now, CreatedAt = now
         });
         await db.SaveChangesAsync();

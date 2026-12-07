@@ -14,9 +14,12 @@ internal static class ReceptionExpansion
     public static void Configure(ModelBuilder model)
     {
         var reception = model.Entity<WeddingReception>();
+        reception.Property(r => r.DefaultPartySlots).HasDefaultValue(1).ValueGeneratedNever();
+        reception.Property(r => r.AllowExtraSlotRequests).HasDefaultValue(true).ValueGeneratedNever();
         reception.ToTable("wedding_receptions", t =>
         {
             t.HasCheckConstraint("ck_reception_type", "\"Type\" IN ('UNCLASSIFIED','GROOM','BRIDE','JOINT') AND (\"Type\" <> 'UNCLASSIFIED' OR \"IsLegacy\")");
+            t.HasCheckConstraint("ck_reception_rsvp_window", "\"RsvpOpensAt\" IS NULL OR \"RsvpDeadline\" IS NULL OR \"RsvpOpensAt\" < \"RsvpDeadline\"");
             t.HasCheckConstraint("ck_reception_status", "\"Status\" IN ('ACTIVE','DELETING')");
             t.HasCheckConstraint("ck_reception_capacity", "\"MaxCapacity\" IS NULL OR \"MaxCapacity\" > 0");
             t.HasCheckConstraint("ck_reception_dates", "(\"EndsAt\" IS NULL OR (\"StartsAt\" IS NOT NULL AND \"EndsAt\" > \"StartsAt\")) AND (\"RsvpDeadline\" IS NULL OR \"StartsAt\" IS NULL OR \"RsvpDeadline\" <= \"StartsAt\")");
@@ -41,7 +44,7 @@ internal static class ReceptionExpansion
         policy.HasOne<WeddingReception>().WithMany().HasForeignKey(x => new { x.WeddingId, x.ReceptionId })
             .HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
 
-        var invitation = model.Entity<WeddingReceptionInvitation>();
+        var invitation = model.Entity<ReceptionInvitationDesign>();
         invitation.ToTable("wedding_reception_invitations", t => t.HasCheckConstraint("ck_reception_invitation_publication",
             "(\"Status\" = 'DRAFT' AND \"PublishedSnapshotJson\" IS NULL) OR (\"Status\" = 'PUBLISHED' AND \"PublishedSnapshotJson\" IS NOT NULL)"));
         invitation.HasKey(x => x.ReceptionId);
@@ -56,21 +59,27 @@ internal static class ReceptionExpansion
 
         // Nullable shadow fields leave legacy entities, keys, public contracts and writers unchanged.
         // Legacy NULL ownership and keys remain; the approved workflow skips old-data migration.
-        Scope<PlanningGuest>(model); Scope<PlanningRequestReceipt>(model); Scope<PlanningImportTask>(model);
-        Scope<PlanningTable>(model); Scope<PlanningSeatingPlan>(model);
-        model.Entity<PlanningSeatingPlan>(b =>
+        Scope<ReceptionInvitation>(model); Scope<IdempotencyReceipt>(model); Scope<GuestImportTask>(model);
+        model.Entity<ReceptionInvitation>(b =>
+        {
+            b.HasIndex("PartyId", "ReceptionId").IsUnique()
+                .HasFilter("\"ArchivedAt\" IS NULL AND reception_id IS NOT NULL")
+                .HasDatabaseName("uq_planning_guests_wedding_guest_reception");
+        });
+        Scope<SeatingTable>(model); Scope<SeatingPlan>(model);
+        model.Entity<SeatingPlan>(b =>
         {
             b.HasIndex(x => x.WeddingId).IsUnique().HasFilter("reception_id IS NULL");
             b.HasIndex("WeddingId", "ReceptionId").IsUnique().HasFilter("reception_id IS NOT NULL");
         });
-        model.Entity<PlanningTable>(b =>
+        model.Entity<SeatingTable>(b =>
         {
             b.HasIndex(x => new { x.WeddingId, x.Side, x.Row, x.Column }).IsUnique().HasFilter("reception_id IS NULL");
-            b.HasIndex("WeddingId", "ReceptionId", nameof(PlanningTable.Side), nameof(PlanningTable.Row), nameof(PlanningTable.Column))
+            b.HasIndex("WeddingId", "ReceptionId", nameof(SeatingTable.Side), nameof(SeatingTable.Row), nameof(SeatingTable.Column))
                 .IsUnique().HasFilter("reception_id IS NOT NULL");
         });
-        Scope<PlanningRsvp>(model); Scope<PlanningRsvpSettings>(model); Scope<PlanningRsvpRequest>(model);
-        Scope<PlanningRsvpLock>(model); Scope<PlanningRsvpReminder>(model); Scope<PlanningCheckIn>(model);
+        Scope<RsvpResponse>(model); Scope<WeddingRsvpSettings>(model); Scope<RsvpChangeRequest>(model);
+        Scope<InvitationRsvpLock>(model); Scope<RsvpReminder>(model); Scope<GuestCheckIn>(model);
         Scope<InvitationDraft>(model); Scope<InvitationSendBatch>(model); Scope<InvitationSendJob>(model);
         Scope<InvitationWordingSettings>(model);
 

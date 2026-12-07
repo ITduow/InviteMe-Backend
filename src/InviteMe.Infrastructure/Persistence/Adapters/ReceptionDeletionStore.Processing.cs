@@ -74,16 +74,16 @@ public sealed partial class ReceptionDeletionStore
     private async Task<bool> Drain(ReceptionDeletionOperation op, CancellationToken ct)
     {
         var w = op.WeddingId; var r = op.ReceptionId;
-        var guestIds = await Owned<InviteMe.Domain.Guests.PlanningGuest>(w, r).Select(g => g.Id).ToListAsync(ct);
+        var guestIds = await Owned<InviteMe.Domain.Guests.ReceptionInvitation>(w, r).Select(g => g.Id).ToListAsync(ct);
         var invitations = await db.InvitationSendJobs.FromSqlInterpolated($"""
             SELECT * FROM inviteme.invitation_send_jobs WHERE wedding_id={w} AND reception_id={r} ORDER BY id FOR UPDATE
             """).IgnoreQueryFilters().AsNoTracking().ToListAsync(ct);
         var thanks = await db.ThankYouSendJobs.FromSqlInterpolated($"""
-            SELECT job.* FROM inviteme.thank_you_send_jobs job JOIN inviteme.planning_guests g ON g."Id"=job.guest_id
+            SELECT job.* FROM inviteme.thank_you_send_jobs job JOIN inviteme.reception_invitations g ON g."Id"=job.guest_id
             WHERE job.wedding_id={w} AND g.reception_id={r} ORDER BY job.id FOR UPDATE OF job
             """).ToListAsync(ct);
-        var reminders = await db.Set<PlanningRsvpReminder>().FromSqlInterpolated($"""
-            SELECT * FROM inviteme.planning_rsvp_reminders WHERE wedding_id={w} AND reception_id={r} ORDER BY id FOR UPDATE
+        var reminders = await db.Set<RsvpReminder>().FromSqlInterpolated($"""
+            SELECT * FROM inviteme.rsvp_reminders WHERE wedding_id={w} AND reception_id={r} ORDER BY id FOR UPDATE
             """).IgnoreQueryFilters().AsNoTracking().ToListAsync(ct);
         var dispatches = await db.Set<ReceptionDispatch>().Where(d => d.WeddingId == w && d.ReceptionId == r).ToListAsync(ct);
         void RetainUntrackedAttempt(Guid id, string kind, string status, Guid? lease, string recipient, string? provider, string? providerId)
@@ -136,14 +136,14 @@ public sealed partial class ReceptionDeletionStore
         }
         foreach (var reminder in reminders)
         {
-            if (reminder.Kind == PlanningRsvpReminder.Manual && !await db.Set<RetainedReminderRound>().AnyAsync(x => x.WeddingId == w && x.CreatedAt == reminder.CreatedAt, ct) &&
+            if (reminder.Kind == RsvpReminder.Manual && !await db.Set<RetainedReminderRound>().AnyAsync(x => x.WeddingId == w && x.CreatedAt == reminder.CreatedAt, ct) &&
                 !db.Set<RetainedReminderRound>().Local.Any(x => x.WeddingId == w && x.CreatedAt == reminder.CreatedAt))
                 db.Add(new RetainedReminderRound { WeddingId = w, CreatedAt = reminder.CreatedAt });
             RetainUntrackedAttempt(reminder.Id, "REMINDER", reminder.Status, reminder.LeaseId, reminder.Recipient, "SMTP", null);
             var uncertain = Uncertain(reminder.Id, "REMINDER", reminder.Status, reminder.LeaseId, null); blocked |= uncertain;
             if (!uncertain && reminder.Status is "PENDING" or "SENDING")
                 await db.Database.ExecuteSqlInterpolatedAsync($"""
-                    UPDATE inviteme.planning_rsvp_reminders SET status='CANCELLED',last_error_code='RECEPTION_DELETION_PENDING',lease_id=NULL,lease_until=NULL WHERE id={reminder.Id}
+                    UPDATE inviteme.rsvp_reminders SET status='CANCELLED',last_error_code='RECEPTION_DELETION_PENDING',lease_id=NULL,lease_until=NULL WHERE id={reminder.Id}
                     """, ct);
         }
         return blocked;

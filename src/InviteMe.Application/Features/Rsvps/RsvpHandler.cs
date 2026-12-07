@@ -19,6 +19,20 @@ public sealed class RsvpHandler(IRsvpStore store, IWeddingPermissionService perm
     RequestValidation<SaveRsvpSettings> settingsValidation, RequestValidation<LockRsvps> lockValidation,
     IPlanningChangePublisher changes)
 {
+    public Task<IReadOnlyList<CreatedRsvpMemberDto>> PublicCreateMembersAsync(string token, CreateRsvpMembers input, CancellationToken ct)
+    {
+        if (input.Members is null || input.Members.Count is < 1 or > 50
+            || input.Members.Any(m => m is null || m.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(m.FullName) || m.FullName.Trim().Length > 150)
+            || input.Members.Select(m => m.RequestId).Distinct().Count() != input.Members.Count)
+            throw new FluentValidation.ValidationException("Provide 1-50 members with distinct request IDs and names of 1-150 characters.");
+        return store.PublicCreateMembersAsync(token, new(input.Members.Select(m => m with { FullName = m.FullName.Trim() }).ToArray()), ct);
+    }
+    public Task<RsvpMemberDto> PublicCreateMemberAsync(string token, CreateRsvpMember input, CancellationToken ct)
+    {
+        if (input.RequestId == Guid.Empty || string.IsNullOrWhiteSpace(input.FullName) || input.FullName.Trim().Length > 150)
+            throw new FluentValidation.ValidationException("Provide a request ID and a name of 1-150 characters.");
+        return store.PublicCreateMemberAsync(token, input with { FullName = input.FullName.Trim() }, ct);
+    }
     public const string RsvpChanged = "RsvpChanged", RsvpRequested = "RsvpChangeRequested", RsvpLocksChanged = "RsvpLocksChanged",
         RsvpSettingsChanged = "RsvpSettingsChanged", SeatingNeedsAttention = "PlanningSeatingNeedsAttention",
         RsvpOverLimit = "RsvpOverLimit";
@@ -30,6 +44,14 @@ public sealed class RsvpHandler(IRsvpStore store, IWeddingPermissionService perm
 
     public async Task<RsvpWriteResult> PublicReplaceAsync(string token, SubmitRsvp input, CancellationToken ct)
     { await ValidateGuestAsync(input, ct); return await Notify(await store.PublicSubmitAsync(token, input, RsvpWriteMode.Replace, ct), ct); }
+
+    public Task<RsvpHubDto> PublicHubGetAsync(string token, CancellationToken ct) => store.PublicHubGetAsync(token, ct);
+
+    public async Task<RsvpWriteResult> PublicHubCreateAsync(string token, Guid receptionInvitationId, SubmitRsvp input, CancellationToken ct)
+    { await ValidateGuestAsync(input, ct); return await Notify(await store.PublicHubSubmitAsync(token, receptionInvitationId, input, RsvpWriteMode.Create, ct), ct); }
+
+    public async Task<RsvpWriteResult> PublicHubReplaceAsync(string token, Guid receptionInvitationId, SubmitRsvp input, CancellationToken ct)
+    { await ValidateGuestAsync(input, ct); return await Notify(await store.PublicHubSubmitAsync(token, receptionInvitationId, input, RsvpWriteMode.Replace, ct), ct); }
 
     // The guest link is itself the source; only a host may state PHONE/CHAT/IN_PERSON/OTHER.
     private async Task ValidateGuestAsync(SubmitRsvp input, CancellationToken ct)
@@ -60,9 +82,9 @@ public sealed class RsvpHandler(IRsvpStore store, IWeddingPermissionService perm
     {
         await permissions.RequireWeddingWideAsync(weddingId, WeddingPermission.RSVP_VIEW, ct);
         await pageValidation.ValidateAsync(page, ct);
-        var wanted = string.IsNullOrWhiteSpace(status) ? Domain.Rsvps.PlanningRsvpRequest.Pending : status.Trim().ToUpperInvariant();
-        if (wanted is not (Domain.Rsvps.PlanningRsvpRequest.Pending or Domain.Rsvps.PlanningRsvpRequest.Approved
-            or Domain.Rsvps.PlanningRsvpRequest.Rejected or Domain.Rsvps.PlanningRsvpRequest.Superseded))
+        var wanted = string.IsNullOrWhiteSpace(status) ? Domain.Rsvps.RsvpChangeRequest.Pending : status.Trim().ToUpperInvariant();
+        if (wanted is not (Domain.Rsvps.RsvpChangeRequest.Pending or Domain.Rsvps.RsvpChangeRequest.Approved
+            or Domain.Rsvps.RsvpChangeRequest.Rejected or Domain.Rsvps.RsvpChangeRequest.Superseded))
             throw new ValidationException([new FluentValidation.Results.ValidationFailure("status", "Status must be PENDING, APPROVED, REJECTED or SUPERSEDED.")]);
         return await store.RequestsAsync(weddingId, wanted, page, ct);
     }

@@ -4,7 +4,7 @@ namespace InviteMe.Domain.Rsvps;
 public readonly record struct RsvpActor(string Type, Guid? UserId, Guid? GuestId)
 {
     public static RsvpActor User(Guid userId) => new("USER", userId, null);
-    public static RsvpActor WeddingGuest(Guid guestId) => new("WEDDING_GUEST", null, guestId);
+    public static RsvpActor Party(Guid guestId) => new("WEDDING_GUEST", null, guestId);
     public static RsvpActor System => new("SYSTEM", null, null);
 }
 

@@ -14,7 +14,7 @@ public sealed record CheckInExportGuestRow(
     string RecipientName,
     string? Honorific,
     string Side,
-    PlanningGroupKind? Group,
+    GuestGroupKind? Group,
     int ExpectedPeople,
     string? RsvpStatus,
     int ConfirmedPartySize,
@@ -175,15 +175,15 @@ public static class CheckInExcelExport
 
     private static string RsvpLabel(string? status) => status switch
     {
-        PlanningRsvp.Attending => "Tham dự",
-        PlanningRsvp.Declined => "Từ chối",
-        PlanningRsvp.Maybe => "Phân vân",
+        RsvpResponse.Attending => "Tham dự",
+        RsvpResponse.Declined => "Từ chối",
+        RsvpResponse.Maybe => "Phân vân",
         _ => "Chưa phản hồi"
     };
 
     private static string ArrivalStateLabel(CheckInExportGuestRow g)
     {
-        if (g.RsvpStatus == PlanningRsvp.Declined && g.CheckedInCount == 0) return "Đã từ chối";
+        if (g.RsvpStatus == RsvpResponse.Declined && g.CheckedInCount == 0) return "Đã từ chối";
         if (g.CheckedInCount == 0) return "Chưa đến";
         var target = g.ConfirmedPartySize > 0 ? g.ConfirmedPartySize : g.ExpectedPeople;
         return g.CheckedInCount >= target ? "Đã đến đủ" : "Đến một phần";
@@ -191,16 +191,16 @@ public static class CheckInExcelExport
 
     private static string CheckInKindLabel(string kind) => kind switch
     {
-        PlanningCheckInKind.Invited => "Khách mời",
-        PlanningCheckInKind.InvitedCompanion => "Đi cùng bổ sung",
-        PlanningCheckInKind.WalkIn => "Khách vãng lai (Walk-in)",
+        CheckInKind.Invited => "Khách mời",
+        CheckInKind.InvitedCompanion => "Đi cùng bổ sung",
+        CheckInKind.WalkIn => "Khách vãng lai (Walk-in)",
         _ => kind
     };
 
     private static string CheckInMethodLabel(string? method) => method switch
     {
-        PlanningCheckInMethod.Normal => "Bình thường",
-        PlanningCheckInMethod.CounterVerified => "Xác minh tại quầy",
+        CheckInMethod.Normal => "Bình thường",
+        CheckInMethod.CounterVerified => "Xác minh tại quầy",
         _ => method ?? ""
     };
 

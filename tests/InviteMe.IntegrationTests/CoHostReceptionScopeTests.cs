@@ -14,8 +14,10 @@ namespace InviteMe.IntegrationTests;
 public sealed class CoHostReceptionScopeTests
 {
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task InvitationAndScopeChangesIsolateReceptionsAndGuestGroups() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task InvitationAndScopeChangesIsolateReceptionsAndGuestGroups() => SchemaV2MigrationTests.InDatabase(async db =>
     {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "reception-scope-owner");
         using var cohost = await CoHostPermissionTests.SignIn(factory, "reception-scope-cohost");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "cohost-reception-scope");
@@ -31,7 +33,7 @@ public sealed class CoHostReceptionScopeTests
         var email = account.GetProperty("email").GetString()!;
         var grants = new CoHostPermissionScopeInput[]
         {
-            new("GUEST_EDIT", [PlanningGroupKind.RELATIVES], ReceptionId: bride.Id),
+            new("GUEST_EDIT", [GuestGroupKind.RELATIVES], ReceptionId: bride.Id),
             new("CHECKIN_MANAGE", [], true, bride.Id),
             new("GIFT_RECORD", [], true, bride.Id),
             new("SEATING_VIEW", [], true, joint.Id)
@@ -47,7 +49,7 @@ public sealed class CoHostReceptionScopeTests
 
         var visible = await cohost.GetFromJsonAsync<ReceptionDto[]>(basePath + "/receptions");
         Assert.Equal(new[] { bride.Id, joint.Id }.Order(), visible!.Select(r => r.Id).Order());
-        async Task<PlanningGuestDto> Guest(Guid receptionId, string name, PlanningGroupKind group)
+        async Task<PlanningGuestDto> Guest(Guid receptionId, string name, GuestGroupKind group)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, Path(receptionId) + "/guest-planning/guests")
             {
@@ -56,9 +58,9 @@ public sealed class CoHostReceptionScopeTests
             request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             return await Read<PlanningGuestDto>(await owner.SendAsync(request));
         }
-        var relative = await Guest(bride.Id, "Relative", PlanningGroupKind.RELATIVES);
-        var friend = await Guest(bride.Id, "Friend", PlanningGroupKind.FRIENDS);
-        var groomGuest = await Guest(groom.Id, "Groom guest", PlanningGroupKind.RELATIVES);
+        var relative = await Guest(bride.Id, "Relative", GuestGroupKind.RELATIVES);
+        var friend = await Guest(bride.Id, "Friend", GuestGroupKind.FRIENDS);
+        var groomGuest = await Guest(groom.Id, "Groom guest", GuestGroupKind.RELATIVES);
         var guests = await cohost.GetFromJsonAsync<PlanningGuestPage>(Path(bride.Id) + "/guest-planning/guests");
         Assert.Equal(relative.Id, Assert.Single(guests!.Items).Id);
         Assert.Equal(HttpStatusCode.NotFound, (await cohost.GetAsync(Path(groom.Id) + "/guest-planning/guests")).StatusCode);
@@ -71,7 +73,7 @@ public sealed class CoHostReceptionScopeTests
         Assert.Equal(HttpStatusCode.Forbidden, (await cohost.PostAsync(Path(joint.Id) + "/guest-planning/seating-plan/publish", null)).StatusCode);
         var counter = await cohost.GetFromJsonAsync<JsonElement[]>(Path(bride.Id) + "/guest-planning/reception/search?q=Friend");
         Assert.Equal(friend.Id, Assert.Single(counter!).GetProperty("guestId").GetGuid());
-        var foreignToken = await db.Set<PlanningGuest>().IgnoreQueryFilters().Where(g => g.Id == groomGuest.Id)
+        var foreignToken = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == groomGuest.Id)
             .Select(g => g.InvitationToken).SingleAsync();
         Assert.Equal(HttpStatusCode.NotFound, (await cohost.GetAsync(
             Path(bride.Id) + $"/guest-planning/seat-lookup?code={foreignToken}")).StatusCode);

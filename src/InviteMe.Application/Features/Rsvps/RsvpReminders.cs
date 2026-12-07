@@ -74,9 +74,9 @@ public sealed class RsvpReminderHistoryFilterValidator : AbstractValidator<RsvpR
 {
     public RsvpReminderHistoryFilterValidator()
     {
-        RuleFor(x => x.Status).Must(x => x is null || PlanningRsvpReminder.Statuses.Contains(x))
+        RuleFor(x => x.Status).Must(x => x is null || RsvpReminder.Statuses.Contains(x))
             .WithMessage("Status must be PENDING, SENDING, SENT, FAILED or CANCELLED.");
-        RuleFor(x => x.Kind).Must(x => x is null || PlanningRsvpReminder.Kinds.Contains(x)).WithMessage("Kind must be AUTO_3D, AUTO_1D or MANUAL.");
+        RuleFor(x => x.Kind).Must(x => x is null || RsvpReminder.Kinds.Contains(x)).WithMessage("Kind must be AUTO_3D, AUTO_1D or MANUAL.");
         RuleFor(x => x.GuestId).Must(x => x is null || x != Guid.Empty);
     }
 }
@@ -123,16 +123,16 @@ public static class RsvpReminderRules
 
     public static DateTimeOffset Mark(string kind, DateTimeOffset deadline) => kind switch
     {
-        PlanningRsvpReminder.Auto3Days => deadline.AddDays(-3),
-        PlanningRsvpReminder.Auto1Day => deadline.AddDays(-1),
+        RsvpReminder.Auto3Days => deadline.AddDays(-3),
+        RsvpReminder.Auto1Day => deadline.AddDays(-1),
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
     /// <summary>The automatic round running at <paramref name="now"/>, or null (no deadline, too early or too late).</summary>
     public static string? DueAutoKind(DateTimeOffset now, DateTimeOffset? deadline) =>
         deadline is not { } d || now >= d ? null
-        : now >= Mark(PlanningRsvpReminder.Auto1Day, d) ? PlanningRsvpReminder.Auto1Day
-        : now >= Mark(PlanningRsvpReminder.Auto3Days, d) ? PlanningRsvpReminder.Auto3Days : null;
+        : now >= Mark(RsvpReminder.Auto1Day, d) ? RsvpReminder.Auto1Day
+        : now >= Mark(RsvpReminder.Auto3Days, d) ? RsvpReminder.Auto3Days : null;
 
     /// <summary>Why the guest may not get a reminder of this kind at <paramref name="at"/>; null = allowed.</summary>
     public static string? Blocker(RsvpReminderGuest guest, string kind, DateTimeOffset at, DateTimeOffset? deadline)
@@ -142,17 +142,17 @@ public static class RsvpReminderRules
         if (guest.Locked) return Locked;
         if (!HasEmail(guest.Email) || string.IsNullOrEmpty(guest.Token)) return NoEmail;
         if (!guest.InvitationEmailSent) return InvitationNotSent;
-        if (guest.Reminders.Any(r => r.Kind == kind)) return kind == PlanningRsvpReminder.Manual ? ManualUsed : AlreadyScheduled;
+        if (guest.Reminders.Any(r => r.Kind == kind)) return kind == RsvpReminder.Manual ? ManualUsed : AlreadyScheduled;
         if (guest.Reminders.Any(r => Active(r) && (at - r.At).Duration() < MinGap)) return RecentlyReminded;
         return null;
     }
 
-    public static int SentCount(RsvpReminderGuest guest) => guest.Reminders.Count(r => r.Status == PlanningRsvpReminder.Sent);
+    public static int SentCount(RsvpReminderGuest guest) => guest.Reminders.Count(r => r.Status == RsvpReminder.Sent);
 
     public static bool HasEmail(string? email) =>
         !string.IsNullOrWhiteSpace(email) && email.Trim() is var e && e.IndexOf('@') > 0 && e.IndexOf('@') < e.Length - 1;
 
-    private static bool Active(RsvpReminderMark r) => r.Status is not (PlanningRsvpReminder.Failed or PlanningRsvpReminder.Cancelled);
+    private static bool Active(RsvpReminderMark r) => r.Status is not (RsvpReminder.Failed or RsvpReminder.Cancelled);
 
     public static (string Subject, string Content) Message(string recipientName, string weddingTitle, DateTimeOffset? deadline, TimeZoneInfo zone,
         bool maybe = false)
@@ -227,7 +227,7 @@ public sealed class RsvpReminderHandler(IRsvpReminderStore store, IWeddingPermis
         var (sendAt, eligible, skipped) = Manual(context, input.GuestIds, now);
         if (eligible.Count > 0) await plans.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.ReminderRounds, 1, ct);
         var queued = await store.EnqueueAsync(weddingId, eligible.Select(g =>
-            new RsvpReminderEnqueue(g.Id, PlanningRsvpReminder.Manual, g.Email!.Trim(), sendAt, user.UserId!.Value)).ToList(), now, ct);
+            new RsvpReminderEnqueue(g.Id, RsvpReminder.Manual, g.Email!.Trim(), sendAt, user.UserId!.Value)).ToList(), now, ct);
         var queuedSet = queued.ToHashSet();
         // Lost a race with a second click: the other request queued the manual reminder.
         skipped.AddRange(eligible.Where(g => !queuedSet.Contains(g.Id)).Select(g => new RsvpReminderSkipDto(g.Id, g.RecipientName, RsvpReminderRules.ManualUsed)));
@@ -251,7 +251,7 @@ public sealed class RsvpReminderHandler(IRsvpReminderStore store, IWeddingPermis
         return await processor.RunAsync(weddingId, at?.ToUniversalTime(), ct);
     }
 
-    private bool EmailReady => sender.IsAvailable(PlanningRsvpReminder.Email);
+    private bool EmailReady => sender.IsAvailable(RsvpReminder.Email);
 
 
     private static (DateTimeOffset SendAt, List<RsvpReminderGuest> Eligible, List<RsvpReminderSkipDto> Skipped) Manual(
@@ -272,7 +272,7 @@ public sealed class RsvpReminderHandler(IRsvpReminderStore store, IWeddingPermis
         var eligible = new List<RsvpReminderGuest>();
         foreach (var g in guests.OrderBy(g => g.RecipientName, StringComparer.CurrentCultureIgnoreCase))
         {
-            var reason = RsvpReminderRules.Blocker(g, PlanningRsvpReminder.Manual, sendAt, context.RsvpDeadline);
+            var reason = RsvpReminderRules.Blocker(g, RsvpReminder.Manual, sendAt, context.RsvpDeadline);
             if (reason is null) eligible.Add(g); else skipped.Add(new(g.Id, g.RecipientName, reason));
         }
         return (sendAt, eligible, skipped);
@@ -284,7 +284,7 @@ public sealed class RsvpReminderHandler(IRsvpReminderStore store, IWeddingPermis
     public static RsvpReminderSummaryDto Summary(RsvpReminderContext context, DateTimeOffset now)
     {
         var zone = RsvpReminderRules.Zone(context.Timezone);
-        var rounds = new[] { PlanningRsvpReminder.Auto3Days, PlanningRsvpReminder.Auto1Day }.Select(kind =>
+        var rounds = new[] { RsvpReminder.Auto3Days, RsvpReminder.Auto1Day }.Select(kind =>
         {
             if (!context.AutoEnabled || context.RsvpDeadline is not { } d) return new RsvpReminderRoundDto(kind, null, "OFF");
             var at = RsvpReminderRules.NextSendingTime(RsvpReminderRules.Mark(kind, d), zone);
@@ -292,11 +292,11 @@ public sealed class RsvpReminderHandler(IRsvpReminderStore store, IWeddingPermis
         }).ToList();
         var marks = context.Guests.SelectMany(g => g.Reminders).ToList();
         var canRemind = context.Guests.Count(g => !g.Responded &&
-            RsvpReminderRules.Blocker(g, PlanningRsvpReminder.Manual, RsvpReminderRules.NextSendingTime(now, zone), context.RsvpDeadline) is null);
+            RsvpReminderRules.Blocker(g, RsvpReminder.Manual, RsvpReminderRules.NextSendingTime(now, zone), context.RsvpDeadline) is null);
         return new(context.WeddingId, context.AutoEnabled, context.RsvpDeadline, context.Timezone, context.Guests.Count(g => !g.Responded), canRemind,
-            rounds, new(marks.Count(m => m.Status is PlanningRsvpReminder.Pending or PlanningRsvpReminder.Sending),
-                marks.Count(m => m.Status == PlanningRsvpReminder.Sent), marks.Count(m => m.Status == PlanningRsvpReminder.Failed),
-                marks.Count(m => m.Status == PlanningRsvpReminder.Cancelled)),
+            rounds, new(marks.Count(m => m.Status is RsvpReminder.Pending or RsvpReminder.Sending),
+                marks.Count(m => m.Status == RsvpReminder.Sent), marks.Count(m => m.Status == RsvpReminder.Failed),
+                marks.Count(m => m.Status == RsvpReminder.Cancelled)),
             RsvpReminderRules.MaxPerGuest, $"{RsvpReminderRules.StartHour:00}:00-{RsvpReminderRules.EndHour:00}:00",
             Maybe: context.Guests.Count(g => g.Maybe));
     }
@@ -325,7 +325,7 @@ public sealed class RsvpReminderProcessor(IRsvpReminderStore store, IInvitationC
     public async Task<int> ScheduleAsync(DateTimeOffset now, Guid? weddingId, ISet<Guid> touched, CancellationToken ct)
     {
         // No e-mail server: keep the automatic rounds for later instead of failing them.
-        if (!sender.IsAvailable(PlanningRsvpReminder.Email)) return 0;
+        if (!sender.IsAvailable(RsvpReminder.Email)) return 0;
         var weddings = weddingId is { } one ? [one] : await store.AutoWeddingsAsync(now, ct);
         var total = 0;
         foreach (var id in weddings)
@@ -358,7 +358,7 @@ public sealed class RsvpReminderProcessor(IRsvpReminderStore store, IInvitationC
             {
                 touched.Add(job.WeddingId);
                 var zone = RsvpReminderRules.Zone(job.Timezone);
-                var autoAllowed = job.Kind == PlanningRsvpReminder.Manual ||
+                var autoAllowed = job.Kind == RsvpReminder.Manual ||
                     (job.AutoEnabled && !await AutoBlockedCachedAsync(job.WeddingId, autoBlockedCache, ct));
                 var reason = !job.CanEdit ? RsvpReminderRules.WeddingClosed
                     : job.RsvpDeadline is { } d && now >= d ? RsvpReminderRules.DeadlinePassed
@@ -367,7 +367,7 @@ public sealed class RsvpReminderProcessor(IRsvpReminderStore store, IInvitationC
                     : !autoAllowed ? RsvpReminderRules.AutoDisabled
                     : !RsvpReminderRules.HasEmail(job.Email) || string.IsNullOrEmpty(job.Token) ? RsvpReminderRules.NoEmail : null;
                 if (reason is not null) { await store.CancelAsync(job.Id, lease, reason, ct); cancelled++; continue; }
-                if (!sender.IsAvailable(PlanningRsvpReminder.Email)) // e-mail server removed meanwhile: wait, do not use up the reminder
+                if (!sender.IsAvailable(RsvpReminder.Email)) // e-mail server removed meanwhile: wait, do not use up the reminder
                 { await store.PostponeAsync(job.Id, lease, now.AddMinutes(30), ct); postponed++; continue; }
                 if (!RsvpReminderRules.InSendingHours(now, zone))
                 { await store.PostponeAsync(job.Id, lease, RsvpReminderRules.NextSendingTime(now, zone), ct); postponed++; continue; }
@@ -378,7 +378,7 @@ public sealed class RsvpReminderProcessor(IRsvpReminderStore store, IInvitationC
                 try
                 {
                     if (!await store.CanDispatchAsync(job.Id, lease, now, ct)) { cancelled++; continue; }
-                    await sender.SendAsync(new InvitationOutboundMessage(job.Id, job.WeddingId, PlanningRsvpReminder.Email, job.Email!.Trim(),
+                    await sender.SendAsync(new InvitationOutboundMessage(job.Id, job.WeddingId, RsvpReminder.Email, job.Email!.Trim(),
                         subject, content, rsvpLink, qrLink), ct);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

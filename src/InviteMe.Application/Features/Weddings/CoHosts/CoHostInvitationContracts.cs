@@ -9,10 +9,10 @@ using System.Text;
 
 namespace InviteMe.Application.Features.Weddings.CoHosts;
 
-public sealed record CoHostPermissionScopeInput(string Permission, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds, bool WeddingWide = false, Guid? ReceptionId = null);
-public sealed record CoHostGrant(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds, Guid? ReceptionId);
+public sealed record CoHostPermissionScopeInput(string Permission, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind> GroupIds, bool WeddingWide = false, Guid? ReceptionId = null);
+public sealed record CoHostGrant(WeddingPermission Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind> GroupIds, Guid? ReceptionId);
 public sealed record CreateCoHostInvitationInput(string Email, IReadOnlyList<CoHostPermissionScopeInput> Grants);
-public sealed record CoHostInvitationGrantDto(string Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind> GroupIds, Guid? ReceptionId = null, WeddingReceptionType? ReceptionType = null);
+public sealed record CoHostInvitationGrantDto(string Permission, bool WeddingWide, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind> GroupIds, Guid? ReceptionId = null, WeddingReceptionType? ReceptionType = null);
 public sealed record CoHostInvitationDto(Guid Id, Guid WeddingId, string Email, string Status, DateTimeOffset ExpiresAt,
     string WeddingTitle, IReadOnlyList<CoHostInvitationGrantDto> Grants);
 public sealed record CoHostInvitationCreated(Guid Id, string Email, string Status, DateTimeOffset ExpiresAt);

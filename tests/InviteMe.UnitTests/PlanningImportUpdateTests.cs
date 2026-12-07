@@ -5,7 +5,7 @@ namespace InviteMe.UnitTests;
 public sealed class PlanningImportUpdateTests
 {
     private static readonly Guid Id = Guid.NewGuid();
-    private static ImportGuestSnapshot Guest() => new(Id, null, "An", "Bác", 4, "BRIDE", PlanningGroupKind.RELATIVES,
+    private static ImportGuestSnapshot Guest() => new(Id, null, "An", "Bác", 4, "BRIDE", GuestGroupKind.RELATIVES,
         "0901111111", "an@example.com", "Có trẻ nhỏ", Version: 3);
     private static PlanningImportUpdatePlan Plan(PlanningRow row, ImportGuestSnapshot? guest = null, params string[] fields) =>
         PlanningImportUpdates.Plan(row, new(row.RowNumber, "UPDATE", Id, 3, fields), guest ?? Guest());

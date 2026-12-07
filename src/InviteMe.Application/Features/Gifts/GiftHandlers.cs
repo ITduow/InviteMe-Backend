@@ -205,7 +205,7 @@ public sealed class GiftHostHandler(IGiftStore store, IWeddingPermissionService 
         var owner = await RequireRecorder(weddingId, ct);
         await recordValidation.ValidateAsync(input, ct);
         var atReception = !owner || input.FromDesk;
-        if (atReception && (input.Method == PlanningGift.Transfer || input.Amount is not null || input.EstimatedValue is not null))
+        if (atReception && (input.Method == Gift.Transfer || input.Amount is not null || input.EstimatedValue is not null))
             throw new ValidationException([new FluentValidation.Results.ValidationFailure("method",
                 "Tại quầy chỉ ghi phong bì hoặc quà hiện vật, không ghi số tiền.")]);
         if (idempotencyKey is { Length: > 100 })
@@ -271,8 +271,8 @@ public sealed class GiftHostHandler(IGiftStore store, IWeddingPermissionService 
     {
         await Require(weddingId, WeddingPermission.GIFT_VIEW, ct);
         var wanted = string.IsNullOrWhiteSpace(status) ? NeedsReview : status.Trim().ToUpperInvariant();
-        if (wanted is not (NeedsReview or PlanningGiftTransaction.Matched or PlanningGiftTransaction.Unmatched
-            or PlanningGiftTransaction.Duplicate or PlanningGiftTransaction.Ignored))
+        if (wanted is not (NeedsReview or GiftTransaction.Matched or GiftTransaction.Unmatched
+            or GiftTransaction.Duplicate or GiftTransaction.Ignored))
             throw new ValidationException([new FluentValidation.Results.ValidationFailure("status", "Status must be NEEDS_REVIEW, MATCHED, UNMATCHED, DUPLICATE or IGNORED.")]);
         return await store.TransactionsAsync(weddingId, wanted, ct);
     }
@@ -339,7 +339,7 @@ public sealed class GiftHostHandler(IGiftStore store, IWeddingPermissionService 
 
     private async Task<GiftDto> Received(Guid weddingId, GiftDto gift, CancellationToken ct)
     {
-        await changes.PublishAsync(weddingId, new(gift.Status == PlanningGift.Paid ? GiftRules.ReceivedEvent : GiftRules.ChangedEvent, gift.Id), ct);
+        await changes.PublishAsync(weddingId, new(gift.Status == Gift.Paid ? GiftRules.ReceivedEvent : GiftRules.ChangedEvent, gift.Id), ct);
         return gift;
     }
 
@@ -355,9 +355,9 @@ public sealed class GiftHostHandler(IGiftStore store, IWeddingPermissionService 
         // Only what is handed over at the desk: guests' online QR gifts (and their receipts) are not part of it. Presents guests
         // declared on the invitation are there while they wait (the desk looks them up by guest) and once received.
         var gifts = (await store.GiftsAsync(weddingId, ct))
-            .Where(g => g.DeclaredByGuest ? g.Status is PlanningGift.Pending or PlanningGift.Paid
-                : g.Method is PlanningGift.Cash or PlanningGift.Item
-                  || (g.Method == PlanningGift.Transfer && (g.HasProof || g.ClaimedAt is not null)));
+            .Where(g => g.DeclaredByGuest ? g.Status is Gift.Pending or Gift.Paid
+                : g.Method is Gift.Cash or Gift.Item
+                  || (g.Method == Gift.Transfer && (g.HasProof || g.ClaimedAt is not null)));
         return (owner ? gifts : gifts.Select(ForDesk)).ToList();
     }
 
@@ -404,7 +404,7 @@ public sealed class GiftWebhookHandler(IGiftStore store, GiftWebhookOptions opti
     }
 
     public async Task<GiftWebhookResult> ProcessAsync(SePayWebhookPayload payload, string rawJson, CancellationToken ct,
-        string provider = PlanningGiftTransaction.SePay)
+        string provider = GiftTransaction.SePay)
     {
         var result = await store.ProcessWebhookAsync(payload, rawJson, ct, provider);
         if (!result.Replayed && result.WeddingId is { } weddingId)
@@ -460,16 +460,16 @@ public static class GiftBook
 
     public static GiftSummaryDto Summarize(IReadOnlyList<GiftDto> gifts, int needsReview, int accounts)
     {
-        var paid = gifts.Where(g => g.Status == PlanningGift.Paid).ToList();
+        var paid = gifts.Where(g => g.Status == Gift.Paid).ToList();
         long Total(string method) => paid.Where(g => g.Method == method).Sum(g => g.AmountReceived ?? 0);
         int Count(string method) => paid.Count(g => g.Method == method);
-        var items = paid.Where(g => g.Method == PlanningGift.Item).ToList();
-        return new(paid.Sum(g => g.AmountReceived ?? 0), paid.Count, Total(PlanningGift.Qr), Count(PlanningGift.Qr),
-            Total(PlanningGift.Cash), Count(PlanningGift.Cash), Total(PlanningGift.Transfer), Count(PlanningGift.Transfer),
-            gifts.Count(g => g.Status is PlanningGift.Pending or PlanningGift.Claimed), gifts.Count(g => g.Status == PlanningGift.Claimed),
-            gifts.Count(g => g.Status == PlanningGift.Expired), paid.Count(g => g.AmountMismatch), needsReview, accounts,
+        var items = paid.Where(g => g.Method == Gift.Item).ToList();
+        return new(paid.Sum(g => g.AmountReceived ?? 0), paid.Count, Total(Gift.Qr), Count(Gift.Qr),
+            Total(Gift.Cash), Count(Gift.Cash), Total(Gift.Transfer), Count(Gift.Transfer),
+            gifts.Count(g => g.Status is Gift.Pending or Gift.Claimed), gifts.Count(g => g.Status == Gift.Claimed),
+            gifts.Count(g => g.Status == Gift.Expired), paid.Count(g => g.AmountMismatch), needsReview, accounts,
             items.Count, items.Sum(g => g.ItemQuantity ?? 1),
-            gifts.Count(g => g.Method == PlanningGift.Cash && g.Status == PlanningGift.Claimed));
+            gifts.Count(g => g.Method == Gift.Cash && g.Status == Gift.Claimed));
     }
 
     /// <summary>UTF-8 with BOM so Excel shows Vietnamese; cells are protected against formula injection.</summary>

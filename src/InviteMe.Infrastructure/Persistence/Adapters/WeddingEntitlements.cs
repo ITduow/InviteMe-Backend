@@ -65,7 +65,7 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
         && (await LimitsAsync(id, ct)).BrandingBadge;
 
     public async Task<bool> BrandingBadgeForGuestAsync(string invitationToken, CancellationToken ct) =>
-        await db.Set<PlanningGuest>().IgnoreQueryFilters().AsNoTracking().Where(x => x.InvitationToken == invitationToken).Select(x => (Guid?)x.WeddingId)
+        await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(x => x.InvitationToken == invitationToken).Select(x => (Guid?)x.WeddingId)
             .SingleOrDefaultAsync(ct) is { } id && (await LimitsAsync(id, ct)).BrandingBadge;
 
     public async Task<bool?> PublicLinkOpenAsync(string slug, CancellationToken ct)
@@ -105,11 +105,11 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
             PlanQuota.EmailInvites => await DeliveryUsage(weddingId, "EMAIL", ct),
             PlanQuota.SmsInvites => await DeliveryUsage(weddingId, "SMS", ct),
             // One manual "send reminders" action queues all its reminders with the same creation time.
-            PlanQuota.ReminderRounds => await db.Set<PlanningRsvpReminder>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId && x.Kind == PlanningRsvpReminder.Manual)
+            PlanQuota.ReminderRounds => await db.Set<RsvpReminder>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId && x.Kind == RsvpReminder.Manual)
                 .Select(x => x.CreatedAt).Union(db.Set<InviteMe.Domain.Weddings.RetainedReminderRound>().Where(x => x.WeddingId == weddingId).Select(x => x.CreatedAt)).Distinct().CountAsync(ct),
             PlanQuota.CoHosts => await db.WeddingMembers.CountAsync(x => x.WeddingId == weddingId && x.Status == "ACTIVE" && x.MemberRole == "CO_HOST", ct)
                 + await db.CoHostInvitations.CountAsync(x => x.WeddingId == weddingId && (x.Status == "PENDING" || x.Status == "SENT") && x.RevokedAt == null && x.ExpiresAt > now, ct),
-            PlanQuota.SeatingTables => await db.Set<PlanningTable>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == weddingId, ct),
+            PlanQuota.SeatingTables => await db.Set<SeatingTable>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == weddingId, ct),
             // Each AI thank-you run (template batch or AI SMS suggestion) is recorded durably so deleting a draft does not reset quota.
             PlanQuota.AiThankYouRuns => await AiThankYouRunCount(weddingId, ct),
             // Every reception row counts until its deletion purges it; data without a reception (legacy scope) is not one.

@@ -32,29 +32,29 @@ public sealed class ReceptionExpansionTests
         var before = await Scalar<string>(db, $"SELECT (to_jsonb(g)-'reception_id')::text FROM inviteme.planning_guests g WHERE \"Id\"='{guest}'");
         var settings = await Scalar<string>(db, $"SELECT to_jsonb(s)::text FROM inviteme.wedding_settings s WHERE wedding_id='{wedding}'");
         var keys = await Keys(db);
-        await db.Database.MigrateAsync();
-        // Later additive migrations may append nullable guest columns; the legacy data itself must be unchanged.
-        Assert.Equal(before, await Scalar<string>(db, $"SELECT (to_jsonb(g)-'reception_id'-'thank_you_identity_id')::text FROM inviteme.planning_guests g WHERE \"Id\"='{guest}'"));
-        Assert.True(await Scalar<bool>(db, $"SELECT thank_you_identity_id IS NULL FROM inviteme.planning_guests WHERE \"Id\"='{guest}'"));
+        // Verify the expansion contract at its own migration boundary first.
+        await db.GetService<IMigrator>().MigrateAsync("20261129162407_ExpandReceptionFoundation");
+        Assert.Equal(before, await Scalar<string>(db, $"SELECT (to_jsonb(g)-'reception_id')::text FROM inviteme.planning_guests g WHERE \"Id\"='{guest}'"));
         Assert.Equal(settings, await Scalar<string>(db, $"SELECT to_jsonb(s)::text FROM inviteme.wedding_settings s WHERE wedding_id='{wedding}'"));
         var afterKeys = await Keys(db);
-        foreach (var (name, definition) in keys)
-            if (name.EndsWith(":PK_planning_seating_plans", StringComparison.Ordinal)) Assert.Equal("PRIMARY KEY (\"Id\")", afterKeys[name]);
-            else if (name.EndsWith(":ck_planning_rsvp_requests_reason", StringComparison.Ordinal))
-                Assert.Equal(definition.Replace("'LOCKED'::character varying", "'LOCKED'::character varying, 'EXTRA_PEOPLE'::character varying", StringComparison.Ordinal), afterKeys[name]);
-            else if (name.EndsWith(":ck_planning_rsvps_party_size", StringComparison.Ordinal))
-                Assert.Equal(definition.Replace("(confirmed_party_size >= 0) AND (maybe_party_size = 0)", "(confirmed_party_size >= 0) AND (maybe_party_size >= 0)", StringComparison.Ordinal), afterKeys[name]);
-            else Assert.Equal(definition, afterKeys[name]);
-        Assert.Equal(0L, await db.Set<WeddingReception>().LongCountAsync()); // No implicit backfill.
-        Assert.Null(db.Entry(await db.Set<PlanningGuest>().SingleAsync()).Property<Guid?>("ReceptionId").CurrentValue);
-        // Simulate an old writer omitting reception_id after expansion.
+        foreach (var (name, definition) in keys) Assert.Equal(definition, afterKeys[name]);
+        Assert.Equal(0L, await Scalar<long>(db, "SELECT count(*) FROM inviteme.wedding_receptions"));
+        Assert.True(await Scalar<bool>(db, $"SELECT reception_id IS NULL FROM inviteme.planning_guests WHERE \"Id\"='{guest}'"));
+        // A writer at the expansion version can still omit reception_id.
         var next = Guid.NewGuid();
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO inviteme.planning_guests("Id","WeddingId","RecipientName","ExpectedPeople","Side","Group","Version")
             VALUES ({next},{wedding},'Old writer',2,'GROOM','OTHER',1);
             """);
-        Assert.Equal(5, await db.Set<PlanningGuest>().SumAsync(x => x.ExpectedPeople));
+        Assert.Equal(5L, await Scalar<long>(db, $"SELECT sum(\"ExpectedPeople\") FROM inviteme.planning_guests WHERE \"WeddingId\"='{wedding}'"));
         Assert.Equal(7, await Scalar<int>(db, $"SELECT \"Version\" FROM inviteme.planning_seating_plans WHERE \"WeddingId\"='{wedding}'"));
+        // Both historical writers must also survive the complete upgrade to the final schema.
+        await db.Database.MigrateAsync();
+        Assert.Equal(5, await db.Set<InvitationSlot>().CountAsync(x => x.WeddingId == wedding));
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding));
+        Assert.Equal("Legacy guest", (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest)).Party!.RecipientName);
+        Assert.Equal(token, (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest)).InvitationToken);
+        Assert.Equal(7, await Scalar<int>(db, $"SELECT \"Version\" FROM inviteme.seating_plans WHERE \"WeddingId\"='{wedding}'"));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -73,7 +73,7 @@ public sealed class ReceptionExpansionTests
         {
             db.Add(WeddingReception.Create(firstWedding, WeddingReceptionType.BRIDE, DateTimeOffset.UtcNow));
             await db.SaveChangesAsync();
-            db.Add(new WeddingReceptionInvitation { WeddingId = firstWedding, ReceptionId = other.Id });
+            db.Add(new ReceptionInvitationDesign { WeddingId = firstWedding, ReceptionId = other.Id });
             var error = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
             Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, Assert.IsType<PostgresException>(error.InnerException).SqlState);
             await tx.RollbackAsync();
@@ -84,11 +84,11 @@ public sealed class ReceptionExpansionTests
         var duplicate = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         Assert.Equal(PostgresErrorCodes.UniqueViolation, Assert.IsType<PostgresException>(duplicate.InnerException).SqlState);
         db.ChangeTracker.Clear();
-        var guest = new PlanningGuest { Id = Guid.NewGuid(), WeddingId = firstWedding, RecipientName = "Foreign reception", ExpectedPeople = 1 };
+        var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = firstWedding, RecipientName = "Foreign reception", ExpectedPeople = 1 };
         db.Add(guest); db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue = other.Id;
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         db.ChangeTracker.Clear();
-        Assert.Empty(await db.Set<PlanningGuest>().ToListAsync());
+        Assert.Empty(await db.Set<ReceptionInvitation>().ToListAsync());
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

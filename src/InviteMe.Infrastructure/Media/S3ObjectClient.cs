@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Xml.Linq;
+using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Weddings.Setup;
 
 namespace InviteMe.Infrastructure.Media;
@@ -23,7 +24,7 @@ internal sealed class S3ObjectClient(HttpClient httpClient, WeddingMediaOptions 
         request.Content = new ByteArrayContent(payload);
         request.Content.Headers.ContentType = new(contentType);
         using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        response.EnsureSuccessStatusCode();
+        await EnsureStorageSuccessAsync(response, ct, upload: true);
     }
 
     /// <summary>Null when the object does not exist.</summary>
@@ -32,7 +33,7 @@ internal sealed class S3ObjectClient(HttpClient httpClient, WeddingMediaOptions 
         using var request = await CreateSignedRequestAsync(HttpMethod.Get, objectKey, EmptyBodySha256, ct);
         using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
-        response.EnsureSuccessStatusCode();
+        await EnsureStorageSuccessAsync(response, ct);
         var memory = new MemoryStream();
         await using (var responseStream = await response.Content.ReadAsStreamAsync(ct))
             await responseStream.CopyToAsync(memory, 64 * 1024, ct);
@@ -45,7 +46,7 @@ internal sealed class S3ObjectClient(HttpClient httpClient, WeddingMediaOptions 
         using var request = await CreateSignedRequestAsync(HttpMethod.Delete, objectKey, EmptyBodySha256, ct);
         using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         if (response.StatusCode != HttpStatusCode.NotFound)
-            response.EnsureSuccessStatusCode();
+            await EnsureStorageSuccessAsync(response, ct);
     }
 
     public async Task DeletePrefixAsync(string prefix, CancellationToken ct)
@@ -62,7 +63,7 @@ internal sealed class S3ObjectClient(HttpClient httpClient, WeddingMediaOptions 
             var canonicalQuery = string.Join("&", parameters.Select(pair => $"{Uri.EscapeDataString(pair.Key)}={Uri.EscapeDataString(pair.Value)}"));
             using var request = await CreateSignedRequestAsync(HttpMethod.Get, "", EmptyBodySha256, ct, canonicalQuery);
             using var response = await httpClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            response.EnsureSuccessStatusCode();
+            await EnsureStorageSuccessAsync(response, ct);
             var xml = XDocument.Parse(await response.Content.ReadAsStringAsync(ct));
             XNamespace ns = "http://s3.amazonaws.com/doc/2006-03-01/";
             foreach (var key in xml.Descendants(ns + "Contents").Select(item => item.Element(ns + "Key")?.Value)
@@ -157,6 +158,37 @@ internal sealed class S3ObjectClient(HttpClient httpClient, WeddingMediaOptions 
         var kRegion = HMACSHA256.HashData(kDate, Encoding.UTF8.GetBytes(regionName));
         var kService = HMACSHA256.HashData(kRegion, Encoding.UTF8.GetBytes(serviceName));
         return HMACSHA256.HashData(kService, Encoding.UTF8.GetBytes("aws4_request"));
+    }
+
+    private static async Task EnsureStorageSuccessAsync(HttpResponseMessage response, CancellationToken ct, bool upload = false)
+    {
+        if (response.IsSuccessStatusCode) return;
+
+        string? providerCode = null;
+        try
+        {
+            var body = await response.Content.ReadAsStringAsync(ct);
+            var root = XDocument.Parse(body).Root;
+            providerCode = root?.Elements().FirstOrDefault(element => element.Name.LocalName == "Code")?.Value;
+        }
+        catch (System.Xml.XmlException)
+        {
+            // Provider response bodies stay private and are never returned to the client.
+        }
+
+        if (providerCode == "SignatureDoesNotMatch")
+            throw new ApplicationProblemException(ProblemKind.Unavailable, "WEDDING_MEDIA_SIGNATURE_INVALID",
+                "Wedding media storage rejected the server signature. Check the storage signing configuration.");
+        if (response.StatusCode == HttpStatusCode.Forbidden || providerCode == "AccessDenied")
+        {
+            if (upload)
+                throw new ApplicationProblemException(ProblemKind.Unavailable, "WEDDING_MEDIA_STORAGE_WRITE_DENIED",
+                    "Wedding media storage denied the image upload. Check the server's PutObject permission and bucket policy.");
+            throw new ApplicationProblemException(ProblemKind.Unavailable, "WEDDING_MEDIA_STORAGE_ACCESS_DENIED",
+                "Wedding media storage denied access. Check the server's media read/write permissions.");
+        }
+        throw new ApplicationProblemException(ProblemKind.Unavailable, "WEDDING_MEDIA_STORAGE_FAILED",
+            "Wedding media storage could not complete the request. Check the server storage configuration.");
     }
 
     private sealed record CachedCredentials(string AccessKeyId, string SecretAccessKey, string? SessionToken, DateTimeOffset ExpiresAt);

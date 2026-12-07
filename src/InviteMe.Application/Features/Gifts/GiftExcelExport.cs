@@ -110,36 +110,36 @@ public static class GiftExcelExport
 
     private static string MethodLabel(string method) => method switch
     {
-        PlanningGift.Cash => "Tiền mặt",
-        PlanningGift.Qr => "QR chuyển khoản",
-        PlanningGift.Transfer => "Chuyển khoản",
-        PlanningGift.Item => "Hiện vật",
+        Gift.Cash => "Tiền mặt",
+        Gift.Qr => "QR chuyển khoản",
+        Gift.Transfer => "Chuyển khoản",
+        Gift.Item => "Hiện vật",
         _ => method
     };
 
     private static string StatusLabel(string status) => status switch
     {
-        PlanningGift.Paid => "Đã nhận",
-        PlanningGift.Pending => "Chờ nhận",
-        PlanningGift.Claimed => "Khách báo đã chuyển",
-        PlanningGift.Expired => "Hết hạn",
-        PlanningGift.Cancelled => "Đã huỷ",
+        Gift.Paid => "Đã nhận",
+        Gift.Pending => "Chờ nhận",
+        Gift.Claimed => "Khách báo đã chuyển",
+        Gift.Expired => "Hết hạn",
+        Gift.Cancelled => "Đã huỷ",
         _ => status
     };
 
     private static string ConfirmationLabel(string? confirmation) => confirmation switch
     {
-        PlanningGift.Manual => "Thủ công",
-        PlanningGift.Auto => "Tự động",
+        Gift.Manual => "Thủ công",
+        Gift.Auto => "Tự động",
         _ => ""
     };
 
     private static string TransactionStatusLabel(string status) => status switch
     {
-        PlanningGiftTransaction.Matched => "Đã khớp",
-        PlanningGiftTransaction.Unmatched => "Chưa khớp",
-        PlanningGiftTransaction.Duplicate => "Trùng lặp",
-        PlanningGiftTransaction.Ignored => "Đã bỏ qua",
+        GiftTransaction.Matched => "Đã khớp",
+        GiftTransaction.Unmatched => "Chưa khớp",
+        GiftTransaction.Duplicate => "Trùng lặp",
+        GiftTransaction.Ignored => "Đã bỏ qua",
         _ => status
     };
 }

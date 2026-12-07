@@ -19,7 +19,7 @@ public sealed record SubmitRsvp(int ExpectedVersion, string Decision, int? Party
 public sealed record RsvpPersonName(Guid? ParticipantId, string FullName);
 
 /// <summary>One person in the response. Blank names use the existing name or a companion label. IDs belong to this invitation only.</summary>
-public sealed record RsvpAttendee(Guid? ParticipantId, string? FullName, string Decision);
+public sealed record RsvpAttendee(Guid? ParticipantId, string? FullName, string Decision, Guid? GuestId = null);
 
 /// <summary>
 /// Where an RSVP answer came from. The guest link always records GUEST_LINK; a host entering an answer on the guest's
@@ -31,7 +31,13 @@ public static class RsvpSource
     public static readonly IReadOnlySet<string> HostEntered = new HashSet<string> { Phone, Chat, InPerson, Other };
 }
 
-public sealed record RsvpParticipantDto(Guid Id, string FullName, string Role, string AttendanceStatus);
+public sealed record RsvpParticipantDto(Guid Id, string FullName, string Role, string AttendanceStatus, Guid? GuestId = null);
+
+public sealed record RsvpHubCompanionDto(Guid GuestId, string FullName, string SourceReceptionType);
+public sealed record RsvpHubReceptionDto(Guid ReceptionInvitationId, Guid ReceptionId, string ReceptionType,
+    string? VenueName, DateTimeOffset? StartsAt, RsvpDto Rsvp);
+public sealed record RsvpHubDto(Guid WeddingGuestId, string WeddingTitle, string RecipientName, string? Honorific,
+    IReadOnlyList<RsvpHubReceptionDto> Receptions, IReadOnlyList<RsvpHubCompanionDto> KnownCompanions, Guid? LeaderGuestId = null, string? LeaderFullName = null);
 
 /// <summary>One reserved place of the invitation. Status: PENDING (no firm answer), USED, UNUSED (answered, left empty or declined).</summary>
 public sealed record RsvpPlaceDto(Guid Id, int Position, string Status, Guid? ParticipantId);
@@ -52,7 +58,8 @@ public sealed record RsvpRequestDto(Guid Id, Guid GuestId, string RecipientName,
     DateTimeOffset RequestedAt, DateTimeOffset? ResolvedAt);
 
 /// <summary>
-/// Current RSVP of one invitation (planning guest). Status: PENDING (chưa trả lời, RsvpId null, Version 0), ATTENDING, MAYBE, DECLINED.
+/// Current RSVP of one invitation (planning guest). Status: PENDING (no selected answer), ATTENDING, MAYBE, DECLINED.
+/// RsvpId/SubmittedAt distinguish an unsubmitted invitation from an explicitly submitted empty selection.
 /// PartySize = people coming (ATTENDING) or who may come (MAYBE); 0 otherwise. MaxPeople = the invitation's threshold
 /// (allocated invited places). Additional requested people appear in PendingRequest, not in PartySize.
 /// ThankYouMessage = the text the form shows after a saved answer; Message = extra information (over the threshold / locked).
@@ -61,7 +68,7 @@ public sealed record RsvpDto(Guid GuestId, string RecipientName, int Version, Gu
     bool OverLimit, string? ThankYouMessage, string? Message, string? Note, string? DietaryNote, IReadOnlyList<RsvpPlaceDto> Places,
     IReadOnlyList<RsvpParticipantDto> Participants, bool Locked, DateTimeOffset? RsvpDeadline, RsvpRequestDto? PendingRequest,
     DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, Guid? ReceptionId = null,
-    SubmitRsvp? Response = null, DateTimeOffset? ResponseReceivedAt = null, string? ReceiptNotice = null, int MaybePartySize = 0);
+    SubmitRsvp? Response = null, DateTimeOffset? ResponseReceivedAt = null, string? ReceiptNotice = null, int MaybePartySize = 0, string Phase = "OPEN");
 
 /// <summary>
 /// Store result: the wedding is needed for the realtime notification but never shown to the guest.
@@ -82,9 +89,9 @@ public static class RsvpMessages
     /// <summary>Polite text after a saved answer (meeting 26/10: "lời cảm ơn lịch sự, tinh tế"). Times are shown in Vietnam time.</summary>
     public static string? ThankYou(string status, DateTimeOffset? deadline) => status switch
     {
-        PlanningRsvp.Attending => "Cảm ơn bạn đã xác nhận! Cô dâu chú rể rất mong được gặp bạn trong ngày vui.",
-        PlanningRsvp.Declined => "Cảm ơn bạn đã báo cho cô dâu chú rể. Rất tiếc vì lần này không gặp được bạn, mong bạn vẫn gửi lời chúc tới đôi uyên ương.",
-        PlanningRsvp.Maybe => deadline is { } d
+        RsvpResponse.Attending => "Cảm ơn bạn đã xác nhận! Cô dâu chú rể rất mong được gặp bạn trong ngày vui.",
+        RsvpResponse.Declined => "Cảm ơn bạn đã báo cho cô dâu chú rể. Rất tiếc vì lần này không gặp được bạn, mong bạn vẫn gửi lời chúc tới đôi uyên ương.",
+        RsvpResponse.Maybe => deadline is { } d
             ? $"Cảm ơn bạn! Bạn có thể đổi câu trả lời trước {d.ToOffset(TimeSpan.FromHours(7)):HH:mm 'ngày' dd/MM/yyyy}. Chúng tôi sẽ nhắc bạn trước hạn."
             : "Cảm ơn bạn! Bạn có thể đổi câu trả lời bất cứ lúc nào bằng đường link này.",
         _ => null
@@ -96,14 +103,14 @@ public enum RsvpWriteMode { Create, Replace, Upsert }
 
 /// <summary>Wedding RSVP rules. RsvpDeadline is set by wedding setup and shown read-only here.</summary>
 public sealed record RsvpSettingsDto(Guid WeddingId, int PlusOneLimit, int Version, DateTimeOffset? RsvpDeadline,
-    string RsvpCheckInPolicy = PlanningRsvpSettings.CheckInRequired, bool AllowWalkIns = false, Guid? ReceptionId = null);
+    string RsvpCheckInPolicy = WeddingRsvpSettings.CheckInRequired, bool AllowWalkIns = false, Guid? ReceptionId = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SaveRsvpSettings(int ExpectedVersion, int PlusOneLimit, string? RsvpCheckInPolicy = null, bool? AllowWalkIns = null);
 
 /// <summary>Lock or unlock RSVP changes for some guests and/or every guest of a planning group.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record LockRsvps(bool Locked, IReadOnlyList<Guid>? GuestIds = null, InviteMe.Domain.Guests.PlanningGroupKind? Group = null);
+public sealed record LockRsvps(bool Locked, IReadOnlyList<Guid>? GuestIds = null, InviteMe.Domain.Guests.GuestGroupKind? Group = null);
 
 public sealed record LockRsvpsResult(int Affected, bool Locked);
 
@@ -114,27 +121,30 @@ public sealed class SubmitRsvpValidator : AbstractValidator<SubmitRsvp>
     public SubmitRsvpValidator()
     {
         RuleFor(x => x.ExpectedVersion).GreaterThanOrEqualTo(0);
-        RuleFor(x => x.Decision).Must(x => x is PlanningRsvp.Attending or PlanningRsvp.Maybe or PlanningRsvp.Declined)
+        RuleFor(x => x.Decision).Must(x => x is RsvpResponse.Attending or RsvpResponse.Maybe or RsvpResponse.Declined)
             .WithMessage("Decision must be ATTENDING, MAYBE or DECLINED.");
-        RuleFor(x => x.PartySize).NotNull().InclusiveBetween(1, PlanningRsvpSettings.MaxPartySize)
-            .When(x => x.Attendees is null && x.Decision is PlanningRsvp.Attending or PlanningRsvp.Maybe)
-            .WithMessage($"Party size must be between 1 and {PlanningRsvpSettings.MaxPartySize}.");
-        RuleFor(x => x.PartySize).Must(x => x is null or 0).When(x => x.Attendees is null && x.Decision == PlanningRsvp.Declined)
+        RuleFor(x => x.PartySize).NotNull().InclusiveBetween(1, WeddingRsvpSettings.MaxPartySize)
+            .When(x => x.Attendees is null && x.Decision is RsvpResponse.Attending or RsvpResponse.Maybe)
+            .WithMessage($"Party size must be between 1 and {WeddingRsvpSettings.MaxPartySize}.");
+        RuleFor(x => x.PartySize).Must(x => x is null or 0).When(x => x.Attendees is null && x.Decision == RsvpResponse.Declined)
             .WithMessage("Declined RSVP must not bring people.");
         RuleFor(x => x.Attendees).Must(items => items is null ||
-            (items.Count is >= 1 and <= PlanningRsvpSettings.MaxPartySize
+            (items.Count is >= 0 and <= WeddingRsvpSettings.MaxPartySize
              && items.All(p => p is not null && (p.FullName?.Trim().Length ?? 0) <= 150
-                 && p.Decision is PlanningRsvp.Attending or PlanningRsvp.Maybe or PlanningRsvp.Declined)
+                 && p.Decision is RsvpResponse.Attending or RsvpResponse.Maybe or RsvpResponse.Declined)
              && items.Where(p => p.ParticipantId is not null).Select(p => p.ParticipantId).Distinct().Count()
                  == items.Count(p => p.ParticipantId is not null)))
-            .WithMessage("Provide 1–50 people with valid decisions, names up to 150 characters and unique participant IDs.");
+            .WithMessage("Provide 0–50 people with valid decisions, names up to 150 characters and unique participant IDs.");
+        RuleFor(x => x.Attendees).Must(items => items is null || items.Where(a => a.GuestId.HasValue)
+            .Select(a => a.GuestId).Distinct().Count() == items.Count(a => a.GuestId.HasValue))
+            .WithMessage("Each person may appear only once in a reception.");
         RuleFor(x => x).Must(x => x.Attendees is null || x.People is null)
             .WithMessage("Use attendees or legacy people, not both.");
         RuleFor(x => x.Note).MaximumLength(NoteMaxLength);
         RuleFor(x => x.DietaryNote).MaximumLength(DietaryNoteMaxLength);
         RuleFor(x => x.People).Must((input, people) => people is null ||
-            (input.Decision != PlanningRsvp.Declined && people.Count == input.PartySize
-             && people.Count <= PlanningRsvpSettings.MaxPartySize
+            (input.Decision != RsvpResponse.Declined && people.Count == input.PartySize
+             && people.Count <= WeddingRsvpSettings.MaxPartySize
              && people.All(p => p is not null && !string.IsNullOrWhiteSpace(p.FullName) && p.FullName.Trim().Length <= 150)
              && people.Where(p => p.ParticipantId is not null).Select(p => p.ParticipantId).Distinct().Count()
                 == people.Count(p => p.ParticipantId is not null)))
@@ -149,8 +159,8 @@ public sealed class SaveRsvpSettingsValidator : AbstractValidator<SaveRsvpSettin
     public SaveRsvpSettingsValidator()
     {
         RuleFor(x => x.ExpectedVersion).GreaterThanOrEqualTo(0);
-        RuleFor(x => x.PlusOneLimit).InclusiveBetween(0, PlanningRsvpSettings.MaxPlusOneLimit);
-        RuleFor(x => x.RsvpCheckInPolicy).Must(x => x is null or PlanningRsvpSettings.CheckInRequired or PlanningRsvpSettings.CheckInOptional)
+        RuleFor(x => x.PlusOneLimit).InclusiveBetween(0, WeddingRsvpSettings.MaxPlusOneLimit);
+        RuleFor(x => x.RsvpCheckInPolicy).Must(x => x is null or WeddingRsvpSettings.CheckInRequired or WeddingRsvpSettings.CheckInOptional)
             .WithMessage("RSVP check-in policy must be REQUIRED or OPTIONAL.");
     }
 }
@@ -164,3 +174,9 @@ public sealed class LockRsvpsValidator : AbstractValidator<LockRsvps>
         RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value));
     }
 }
+
+public sealed record CreateRsvpMember(Guid RequestId, string FullName);
+public sealed record RsvpMemberDto(Guid Id, string FullName);
+
+public sealed record CreateRsvpMembers(IReadOnlyList<CreateRsvpMember> Members);
+public sealed record CreatedRsvpMemberDto(Guid RequestId, Guid Id, string FullName);
