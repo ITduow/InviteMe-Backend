@@ -19,6 +19,8 @@ internal sealed class ApiExceptionHandler(IProblemDetailsService problems, ILogg
             BadHttpRequestException bad => (bad.StatusCode, "INVALID_REQUEST", "The request could not be read."),
             ApplicationProblemException problem => (StatusFor(problem.Kind), problem.Code, problem.Message),
             DbUpdateConcurrencyException => (409, "CONCURRENCY_CONFLICT", "Data changed. Refresh and retry."),
+            PostgresException { SqlState: PostgresErrorCodes.UniqueViolation }
+                => (409, "DUPLICATE_RECORD", "The record already exists."),
             DbUpdateException { InnerException: PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } }
                 => (409, "DUPLICATE_RECORD", "The record already exists."),
             _ => (500, "INTERNAL_ERROR", "An unexpected error occurred.")

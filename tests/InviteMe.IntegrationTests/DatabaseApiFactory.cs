@@ -77,6 +77,8 @@ internal sealed class DatabaseApiFactory(
             services.AddSingleton<IAvatarStorage, InviteMe.Infrastructure.Media.LocalAvatarStorage>();
             services.RemoveAll<InviteMe.Application.Features.Gifts.IGiftProofStorage>();
             services.AddSingleton<InviteMe.Application.Features.Gifts.IGiftProofStorage, InviteMe.Infrastructure.Media.LocalGiftProofStorage>();
+            services.RemoveAll<InviteMe.Application.Ports.Gifts.IBankDirectory>();
+            services.AddSingleton<InviteMe.Application.Ports.Gifts.IBankDirectory, OfflineBankDirectory>();
         });
     }
 
@@ -149,5 +151,11 @@ internal sealed class DatabaseApiFactory(
             InvitationTokens[email.Trim()] = token;
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class OfflineBankDirectory : InviteMe.Application.Ports.Gifts.IBankDirectory
+    {
+        public Task<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftBanks.Bank>> GetAsync(CancellationToken ct) =>
+            Task.FromResult(InviteMe.Application.Features.Gifts.GiftBanks.All);
     }
 }

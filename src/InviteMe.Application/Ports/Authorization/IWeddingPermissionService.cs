@@ -23,4 +23,11 @@ public interface IWeddingPermissionService
         await RequireAsync(weddingId, permission, cancellationToken);
 }
 
-public sealed record WeddingPermissionScope(bool IsWeddingWide, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind> GroupIds);
+public sealed record WeddingPermissionScope(
+    bool IsWeddingWide,
+    IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind> GroupIds,
+    IReadOnlySet<Guid>? ReceptionIds = null)
+{
+    public bool IsReceptionRestricted => ReceptionIds is not null;
+    public bool AllowsReception(Guid receptionId) => ReceptionIds is null || ReceptionIds.Contains(receptionId);
+}

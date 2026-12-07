@@ -466,7 +466,7 @@ public static class GiftBook
         var items = paid.Where(g => g.Method == Gift.Item).ToList();
         return new(paid.Sum(g => g.AmountReceived ?? 0), paid.Count, Total(Gift.Qr), Count(Gift.Qr),
             Total(Gift.Cash), Count(Gift.Cash), Total(Gift.Transfer), Count(Gift.Transfer),
-            gifts.Count(g => g.Status is Gift.Pending or Gift.Claimed), gifts.Count(g => g.Status == Gift.Claimed),
+            gifts.Count(g => g.Status is Gift.Pending or Gift.Claimed), gifts.Count(g => g.Status == Gift.Claimed && g.Method != Gift.Cash),
             gifts.Count(g => g.Status == Gift.Expired), paid.Count(g => g.AmountMismatch), needsReview, accounts,
             items.Count, items.Sum(g => g.ItemQuantity ?? 1),
             gifts.Count(g => g.Method == Gift.Cash && g.Status == Gift.Claimed));

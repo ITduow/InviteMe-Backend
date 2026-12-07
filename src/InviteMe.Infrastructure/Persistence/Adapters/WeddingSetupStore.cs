@@ -60,15 +60,21 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "WEDDING_CLOSED", "Wedding setup cannot be changed in its current state.");
         if (wedding.Version != input.ExpectedVersion)
             throw new ApplicationProblemException(ProblemKind.Conflict, "WEDDING_CONCURRENCY_CONFLICT", "Wedding changed. Reload it before saving.");
-        if (!await WeddingMediaPersistenceGuard.CoverMediaExistsAsync(weddingId, input.CoverImageUrl, mediaStorage, mediaCatalog, ct))
+        var oldSlug = wedding.Slug;
+        var settings = await db.WeddingSettings.FromSqlInterpolated($"SELECT * FROM inviteme.wedding_settings WHERE wedding_id={weddingId} FOR UPDATE").SingleOrDefaultAsync(ct);
+        if (settings is null) { settings = WeddingSettings.Create(weddingId); db.WeddingSettings.Add(settings); }
+        var normalizedCover = NormalizeCover(input.CoverImageUrl);
+        if (mediaStorage.TryGetOwnedFileName(weddingId, normalizedCover, out var coverFileName) &&
+            !await mediaCatalog.ContainsAsync(weddingId, coverFileName, ct) &&
+            !string.Equals(NormalizeCover(wedding.CoverImageUrl), normalizedCover, StringComparison.Ordinal))
+        {
+            await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.MediaImages, 1, ct);
+        }
+        if (!await WeddingMediaPersistenceGuard.CoverMediaExistsAsync(weddingId, normalizedCover, mediaStorage, mediaCatalog, ct))
             throw new ApplicationProblemException(ProblemKind.Conflict, "WEDDING_COVER_MEDIA_MISSING", "This cover image is no longer in the wedding media library. Choose another image.");
         await LockSlugsAsync([wedding.Slug.ToLowerInvariant(), normalizedSlug], ct);
         if (await db.Weddings.AnyAsync(x => x.Id != weddingId && x.Slug.ToLower() == normalizedSlug, ct)
             || await SlugReleasedByAnotherWedding(normalizedSlug, weddingId, ct)) throw SlugConflict();
-
-        var oldSlug = wedding.Slug;
-        var settings = await db.WeddingSettings.SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
-        if (settings is null) { settings = WeddingSettings.Create(weddingId); db.WeddingSettings.Add(settings); }
         if (input.RsvpDeadline is { } newDeadline && newDeadline != settings.RsvpDeadline)
         {
             var inheriting = await db.Set<WeddingReception>().Where(r => r.WeddingId == weddingId && r.RsvpDeadline == null && r.Status == WeddingReceptionStatus.ACTIVE).ToListAsync(ct);
@@ -91,7 +97,7 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
                 history.Add(new(oldSlug.ToLowerInvariant(), DateTimeOffset.UtcNow));
             settings.SetPreviousSlugsJson(JsonSerializer.Serialize(history, AuditJson));
         }
-        var allocated = (await GuestCapacity.Allocations(db, weddingId, ct)).Values.Sum();
+        var allocated = (await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true)).Values.Sum();
         if (input.Capacity is { } limit && limit < allocated)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "CAPACITY_BELOW_ALLOCATED",
                 $"Không thể giảm sức chứa xuống {limit} vì hiện có {allocated} suất đã phân bổ.");
@@ -170,6 +176,19 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "WEDDING_CLOSED", "Wedding setup cannot be changed in its current state.");
         if (wedding.Version != expectedVersion)
             throw new ApplicationProblemException(ProblemKind.Conflict, "WEDDING_CONCURRENCY_CONFLICT", "Wedding changed. Reload it before saving.");
+        var settings = await db.WeddingSettings.FromSqlInterpolated($"SELECT * FROM inviteme.wedding_settings WHERE wedding_id={weddingId} FOR UPDATE").SingleOrDefaultAsync(ct);
+        if (settings is null)
+        {
+            settings = WeddingSettings.Create(weddingId);
+            db.WeddingSettings.Add(settings);
+            await db.SaveChangesAsync(ct);
+        }
+        if (mediaStorage.TryGetOwnedFileName(weddingId, imageUrl, out var coverKey) &&
+            !await mediaCatalog.ContainsAsync(weddingId, coverKey, ct) &&
+            !string.Equals(NormalizeCover(wedding.CoverImageUrl), NormalizeCover(imageUrl), StringComparison.Ordinal))
+        {
+            await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.MediaImages, 1, ct);
+        }
         if (!await WeddingMediaPersistenceGuard.CoverMediaExistsAsync(weddingId, imageUrl, mediaStorage, mediaCatalog, ct))
             throw new ApplicationProblemException(ProblemKind.Conflict, "WEDDING_COVER_MEDIA_MISSING", "This cover image is no longer in the wedding media library. Choose another image.");
 

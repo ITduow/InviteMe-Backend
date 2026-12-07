@@ -193,7 +193,12 @@ public sealed class PlanOrderStore(InviteMeDbContext db, TimeProvider clock, Bil
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var order = await LockOrder(orderId, ct) ?? throw Missing("PLAN_ORDER_NOT_FOUND");
         if (order.Status == PlanOrder.Paid) throw Rule("PLAN_ORDER_CLOSED", "Đơn đã được thanh toán.");
-        if (order.WeddingId is { } weddingId) await LockWedding(weddingId, ct, requireOpen: false);
+        if (order.WeddingId is { } weddingId)
+        {
+            var wedding = await LockWedding(weddingId, ct, requireOpen: false);
+            if (wedding.Status == "ARCHIVED")
+                throw Rule("WEDDING_CLOSED", "Đám cưới đang chờ xoá, không thể duyệt đơn gói cước.");
+        }
         var now = clock.GetUtcNow();
         order.Approve(actor, note, now);
         await Activate(order, actor, now, ct);
@@ -217,6 +222,8 @@ public sealed class PlanOrderStore(InviteMeDbContext db, TimeProvider clock, Bil
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var wedding = await LockWedding(weddingId, ct, requireOpen: false);
+        if (wedding.Status == "ARCHIVED")
+            throw Rule("WEDDING_CLOSED", "Đám cưới đang chờ xoá, không thể cấp gói cước.");
         var plan = await db.Set<Plan>().AsNoTracking().SingleOrDefaultAsync(x => x.Code == input.PlanCode, ct) ?? throw Missing("PLAN_NOT_FOUND");
         foreach (var old in await db.Set<Subscription>().Where(x => x.WeddingId == weddingId && x.Status == Subscription.Active).ToListAsync(ct))
             old.Cancel();
@@ -258,6 +265,8 @@ public sealed class PlanOrderStore(InviteMeDbContext db, TimeProvider clock, Bil
     {
         if (order.WeddingId is not { } weddingId) return false;
         var wedding = await LockWedding(weddingId, ct, requireOpen: false);
+        if (wedding.Status == "ARCHIVED")
+            throw Rule("WEDDING_CLOSED", "Đám cưới đang chờ xoá, không thể cấp gói cước.");
         if (wedding.Status == "ARCHIVED") return false;
         var target = await db.Set<Plan>().AsNoTracking().SingleAsync(x => x.Id == order.PlanId, ct);
         if (target.Status != Plan.Active) return false;

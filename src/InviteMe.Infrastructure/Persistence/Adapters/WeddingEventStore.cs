@@ -15,30 +15,44 @@ public sealed class WeddingEventStore(InviteMeDbContext db) : IWeddingEventStore
 
     public async Task<WeddingEventDto> CreateAsync(Guid weddingId, SaveWeddingEvent input, Guid actorId, CancellationToken ct)
     {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await PlanningPersistence.LockWedding(db, weddingId, ct);
+        if (await db.WeddingEvents.CountAsync(x => x.WeddingId == weddingId, ct) >= 19)
+            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                InviteMe.Application.Common.Errors.ProblemKind.BadRequest,
+                "WEDDING_EVENT_LIMIT_REACHED",
+                "A wedding can have at most 20 website events, including the primary event.");
         var item = WeddingEvent.Create(weddingId, input.Title, input.Description, input.StartsAt, input.EndsAt,
             input.TimeZoneId ?? "Asia/Ho_Chi_Minh", input.VenueName, input.Address, input.MapUrl, input.SortOrder);
         db.WeddingEvents.Add(item);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_event", item.Id, "WEDDING_EVENT_CREATED", actorId));
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return ToDto(item);
     }
 
     public async Task<WeddingEventDto> UpdateAsync(Guid weddingId, string eventKey, SaveWeddingEvent input, Guid actorId, CancellationToken ct)
     {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await PlanningPersistence.LockWedding(db, weddingId, ct);
         var item = await Find(weddingId, eventKey, ct);
         item.Configure(input.Title, input.Description, input.StartsAt, input.EndsAt, input.TimeZoneId ?? "Asia/Ho_Chi_Minh",
             input.VenueName, input.Address, input.MapUrl, input.SortOrder);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_event", item.Id, "WEDDING_EVENT_UPDATED", actorId));
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return ToDto(item);
     }
 
     public async Task DeleteAsync(Guid weddingId, string eventKey, Guid actorId, CancellationToken ct)
     {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await PlanningPersistence.LockWedding(db, weddingId, ct);
         var item = await Find(weddingId, eventKey, ct);
         db.WeddingEvents.Remove(item);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_event", item.Id, "WEDDING_EVENT_DELETED", actorId));
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
     }
 
     private async Task<WeddingEvent> Find(Guid weddingId, string eventKey, CancellationToken ct) =>

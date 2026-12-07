@@ -71,6 +71,8 @@ internal static class GuestCapacity
                 { Extensions = new Dictionary<string, object?> { ["feature"] = "receptionCapacity", ["receptionId"] = receptionId, ["limit"] = limit, ["used"] = limit - available, ["requested"] = delta } };
             }
         }
+        var totalDelta = deltasByReception.Values.Where(d => d > 0).Sum();
+        await RequireWeddingCapacityAsync(db, weddingId, totalDelta, ct);
     }
 
     internal static async Task Require(InviteMeDbContext db, Guid weddingId, int delta, CancellationToken ct)
@@ -83,6 +85,23 @@ internal static class GuestCapacity
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_EXCEEDED",
                 $"Tiệc không đủ sức chứa: còn {Math.Max(0, available)} suất, cần thêm {delta} suất, vượt {delta - available} suất. Vui lòng giảm số suất hoặc tăng sức chứa tiệc.")
             { Extensions = new Dictionary<string, object?> { ["feature"] = "receptionCapacity", ["limit"] = limit, ["used"] = limit - available, ["requested"] = delta } };
+        }
+        if (db.CurrentReceptionId.HasValue)
+            await RequireWeddingCapacityAsync(db, weddingId, delta, ct);
+    }
+
+    private static async Task RequireWeddingCapacityAsync(InviteMeDbContext db, Guid weddingId, int delta, CancellationToken ct)
+    {
+        if (delta <= 0) return;
+        var weddingLimit = await db.Weddings.Where(w => w.Id == weddingId).Select(w => w.MaxCapacity).SingleAsync(ct);
+        if (weddingLimit is not { } max) return;
+        var used = (await Allocations(db, weddingId, ct, weddingWide: true)).Values.Sum();
+        var available = max - used;
+        if (delta > available)
+        {
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_EXCEEDED",
+                $"Đám cưới không đủ sức chứa tổng: còn {Math.Max(0, available)} suất, cần thêm {delta} suất, vượt {delta - available} suất. Vui lòng giảm số suất hoặc tăng sức chứa đám cưới.")
+            { Extensions = new Dictionary<string, object?> { ["feature"] = "receptionCapacity", ["limit"] = max, ["used"] = used, ["requested"] = delta } };
         }
     }
 }

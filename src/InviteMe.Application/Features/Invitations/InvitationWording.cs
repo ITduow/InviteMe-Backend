@@ -22,6 +22,8 @@ public interface IInvitationWordingStore
     Task<WordingSettingsDto> GetAsync(Guid weddingId, CancellationToken ct);
     Task<WordingSettingsDto> SaveAsync(Guid weddingId, SaveWordingSettings input, CancellationToken ct);
     Task<WordingRecipient?> FindGuestAsync(Guid weddingId, Guid guestId, CancellationToken ct);
+    Task<WordingRecipient?> FindGuestAsync(Guid weddingId, Guid guestId, CancellationToken ct,
+        IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) => FindGuestAsync(weddingId, guestId, ct);
 }
 
 public static class InvitationWording
@@ -150,9 +152,9 @@ public sealed class InvitationWordingHandler(IInvitationWordingStore store, IWed
     public async Task<WordingPreviewDto> PreviewAsync(Guid weddingId, PreviewWording input, CancellationToken ct)
     {
         await permissions.RequireAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
-        await permissions.RequireAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
         await previewValidation.ValidateAsync(input, ct);
-        var guest = await store.FindGuestAsync(weddingId, input.GuestId, ct)
+        var guest = await store.FindGuestAsync(weddingId, input.GuestId, ct, scope.IsWeddingWide ? null : scope.GroupIds)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
         var presets = input.Presets is not null ? InvitationWording.Normalize(input.Presets) : (await store.GetAsync(weddingId, ct)).Presets;
         return InvitationWording.Render(presets, guest);

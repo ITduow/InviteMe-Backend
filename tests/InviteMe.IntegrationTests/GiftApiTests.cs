@@ -523,6 +523,8 @@ public sealed class GiftApiTests
         SchemaV2MigrationTests.InDatabase(async db =>
         {
             await db.Database.MigrateAsync();
+            db.Add(BankDirectoryCache.Create("""[{"bin":"970422","name":"MBBank"},{"bin":"970436","name":"Vietcombank"},{"bin":"970407","name":"Techcombank"}]""", DateTimeOffset.UtcNow));
+            await db.SaveChangesAsync();
             await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
             await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             {

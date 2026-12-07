@@ -28,39 +28,60 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
     public async Task<GuestGiftPageDto> GuestPageAsync(string token, CancellationToken ct)
     {
-        var (wedding, guest) = await Guest(token, ct);
+        var (wedding, guest, unallocatedParty, matchedByPartyToken) = await GuestOrParty(token, ct);
+        var recipientName = guest?.Party?.RecipientName ?? unallocatedParty!.RecipientName;
         var accounts = await Accounts(wedding.Id, ct);
-        var enabled = (await plans.LimitsAsync(wedding.Id, ct)).GiftQr;
+        var enabled = guest is not null && (await plans.LimitsAsync(wedding.Id, ct)).GiftQr;
         var config = await PublishedGift(wedding.Id, ct);
         if (config is { Mode: "MANUAL" })
         {
             var banks = await bankDirectory.GetAsync(ct);
-            return new(guest.Party!.RecipientName, wedding.Title, [], [], Gift.MinAmount, Gift.MaxAmount, [], true, [], "MANUAL", [],
+            return new(recipientName, wedding.Title, [], [], Gift.MinAmount, Gift.MaxAmount, [], true, [], "MANUAL", [],
                 config.Recipients.Where(r => r.Enabled).Select(r => new ManualGiftQrDto(r.Role, r.BankBin!, banks.FirstOrDefault(b => b.Bin == r.BankBin)?.Name ?? r.BankBin!,
                     r.AccountNumber!, "", GiftRules.AccountQrImageUrl(r.BankBin!, r.AccountNumber!, ""))).ToList());
         }
         if (config is { Mode: "UPLOADED" })
-            return new(guest.Party!.RecipientName, wedding.Title, [], [], Gift.MinAmount, Gift.MaxAmount, [], true, [], "UPLOADED",
+            return new(recipientName, wedding.Title, [], [], Gift.MinAmount, Gift.MaxAmount, [], true, [], "UPLOADED",
                 config.Recipients.Where(r => r.Enabled && r.ImageUrl != null).Select(r => new UploadedGiftQrDto(r.Role, r.ImageUrl!)).ToList());
+        if (guest is null)
+            return new(recipientName, wedding.Title, [], [], Gift.MinAmount, Gift.MaxAmount, [], false, []);
         var visible = config is null ? accounts.Where(account => account.ShowInInvitation).ToList()
             : config.Recipients.Where(r => r.Enabled).Select(r => accounts.FirstOrDefault(a => a.Id == r.AccountId && a.BankHubLinked) is { } a
                 ? a with { Label = r.Role == "BRIDE" ? "Cô dâu" : "Chú rể" } : null).Where(a => a != null).Select(a => a!).ToList();
         var code = enabled && visible.Count > 0 ? await InvitationTransferCode(guest, ct) : null;
         var cards = code is null ? [] : visible.Select(account => new GuestGiftQrDto(account,
             GiftRules.QrImageUrl(account.BankBin, account.AccountNumber, account.AccountName, code), code)).ToList();
+        var ownedGuestIds = await OwnedGuestIdsAsync(guest, matchedByPartyToken, ct);
         // The guest's own QR codes and the presents they declared; what the desk wrote down for them stays with the couple.
         var gifts = await db.Set<Gift>().AsNoTracking()
-            .Where(x => x.GuestId == guest.Id && (x.Method == Gift.Qr || x.DeclaredByGuest))
+            .Where(x => x.GuestId != null && ownedGuestIds.Contains(x.GuestId.Value) && (x.Method == Gift.Qr || x.DeclaredByGuest))
             .OrderByDescending(x => x.CreatedAt).ToListAsync(ct);
-        return new(guest.Party!.RecipientName, wedding.Title, visible, GiftRules.SuggestedAmounts, Gift.MinAmount, Gift.MaxAmount,
+        return new(recipientName, wedding.Title, visible, GiftRules.SuggestedAmounts, Gift.MinAmount, Gift.MaxAmount,
             gifts.Select(g => GuestDto(g, accounts.FirstOrDefault(a => a.Id == g.AccountId))).ToList(), enabled, cards);
     }
 
     private async Task<InvitationGiftSettings?> PublishedGift(Guid weddingId, CancellationToken ct)
     {
-        var snapshot = db.CurrentReceptionId is { } receptionId
-            ? await db.Set<InviteMe.Domain.Invitations.ReceptionInvitationDesign>().AsNoTracking().Where(s => s.WeddingId == weddingId && s.ReceptionId == receptionId).Select(s => s.PublishedSnapshotJson).SingleOrDefaultAsync(ct)
-            : await db.WeddingSettings.AsNoTracking().Where(s => s.WeddingId == weddingId).Select(s => s.InvitationPublishedSnapshotJson).SingleOrDefaultAsync(ct);
+        string? snapshot = null;
+        if (db.CurrentReceptionId is { } receptionId)
+        {
+            var receptionDesign = await db.Set<InviteMe.Domain.Invitations.ReceptionInvitationDesign>().AsNoTracking()
+                .Where(s => s.WeddingId == weddingId && s.ReceptionId == receptionId)
+                .Select(s => new { s.Status, s.PublishedSnapshotJson, HasDraft = s.DraftDocumentJson != null })
+                .SingleOrDefaultAsync(ct);
+            if (receptionDesign is { Status: InvitationPublicationStatus.PUBLISHED, PublishedSnapshotJson: not null })
+                snapshot = receptionDesign.PublishedSnapshotJson;
+            else if (receptionDesign is not { HasDraft: true })
+                snapshot = await db.WeddingSettings.AsNoTracking()
+                    .Where(s => s.WeddingId == weddingId && s.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED)
+                    .Select(s => s.InvitationPublishedSnapshotJson).SingleOrDefaultAsync(ct);
+        }
+        else
+        {
+            snapshot = await db.WeddingSettings.AsNoTracking()
+                .Where(s => s.WeddingId == weddingId && s.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED)
+                .Select(s => s.InvitationPublishedSnapshotJson).SingleOrDefaultAsync(ct);
+        }
         if (snapshot is null) return null;
         using var json = JsonDocument.Parse(snapshot);
         return json.RootElement.TryGetProperty("document", out var document) ? InvitationGiftSettings.Read(document) : null;
@@ -81,7 +102,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                 if (await db.Set<RetiredGiftReference>().AnyAsync(r => r.Code == row.GiftTransferCode, ct))
                 { row.GiftTransferCode = null; if (attempt >= 5) throw Rule("GIFT_CODE_UNAVAILABLE", "Retry generating the transfer reference."); continue; }
                 try { await db.SaveChangesAsync(ct); break; }
-                catch (DbUpdateException e) when (attempt < 3 && UniqueViolation(e) == "uq_planning_guests_gift_transfer_code")
+                catch (DbUpdateException e) when (attempt < 3 && UniqueViolation(e) is "uq_reception_invitations_gift_transfer_code" or "uq_planning_guests_gift_transfer_code")
                 { row.GiftTransferCode = null; }
             }
         }
@@ -134,19 +155,21 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
     public async Task<GuestGiftDto> GuestGiftAsync(string token, Guid giftId, CancellationToken ct)
     {
-        var (wedding, guest) = await Guest(token, ct);
-        var gift = await db.Set<Gift>().AsNoTracking().SingleOrDefaultAsync(x => x.Id == giftId && x.GuestId == guest.Id, ct)
+        var (wedding, guest, _, matchedByPartyToken) = await GuestOrParty(token, ct, requireInvitation: true);
+        var ownedGuestIds = await OwnedGuestIdsAsync(guest!, matchedByPartyToken, ct);
+        var gift = await db.Set<Gift>().AsNoTracking().SingleOrDefaultAsync(x => x.Id == giftId && x.GuestId != null && ownedGuestIds.Contains(x.GuestId.Value), ct)
             ?? throw Missing("GIFT_NOT_FOUND");
         return GuestDto(gift, (await Accounts(wedding.Id, ct)).FirstOrDefault(a => a.Id == gift.AccountId));
     }
 
     public async Task<GuestGiftResult> ClaimAsync(string token, Guid giftId, CancellationToken ct)
     {
-        var (wedding, guest) = await Guest(token, ct);
+        var (wedding, guest, _, matchedByPartyToken) = await GuestOrParty(token, ct, requireInvitation: true);
+        var ownedGuestIds = await OwnedGuestIdsAsync(guest!, matchedByPartyToken, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var gift = await LockGift(wedding.Id, giftId, ct);
         // "Đã chuyển" is for transfers: a declared present waits for the couple or the desk.
-        if (gift is null || gift.GuestId != guest.Id || gift.Method != Gift.Qr) throw Missing("GIFT_NOT_FOUND");
+        if (gift is null || gift.GuestId is null || !ownedGuestIds.Contains(gift.GuestId.Value) || gift.Method != Gift.Qr) throw Missing("GIFT_NOT_FOUND");
         var changed = gift.Claim(clock.GetUtcNow());
         if (changed)
             await notifier.GiftAsync(wedding.Id, NotificationTypes.GiftClaimed,
@@ -189,16 +212,17 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
     public async Task<GuestGiftResult> CancelDeclaredItemAsync(string token, Guid giftId, CancellationToken ct)
     {
-        var (wedding, guest) = await Guest(token, ct);
+        var (wedding, guest, _, matchedByPartyToken) = await GuestOrParty(token, ct, requireInvitation: true);
+        var ownedGuestIds = await OwnedGuestIdsAsync(guest!, matchedByPartyToken, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var gift = await LockGift(wedding.Id, giftId, ct);
-        if (gift is null || gift.GuestId != guest.Id || !gift.DeclaredByGuest) throw Missing("GIFT_NOT_FOUND");
+        if (gift is null || gift.GuestId is null || !ownedGuestIds.Contains(gift.GuestId.Value) || !gift.DeclaredByGuest) throw Missing("GIFT_NOT_FOUND");
         if (gift.Status is not (Gift.Pending or Gift.Cancelled))
             throw Rule("GIFT_CLOSED", "Quà mừng này đã được ghi nhận hoặc đã huỷ.");
         var changed = gift.CancelByGuest();
         if (changed)
             db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_ITEM_WITHDRAWN", null, null,
-                JsonSerializer.Serialize(new { guestId = guest.Id, gift.ItemName, gift.ItemQuantity }, Json)));
+                JsonSerializer.Serialize(new { guestId = gift.GuestId ?? guest!.Id, gift.ItemName, gift.ItemQuantity }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(GuestDto(gift, null), changed, wedding.Id);
     }
@@ -268,11 +292,20 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             account.LinkBankHub(null);
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_bank_accounts", account.Id, "GIFT_ACCOUNT_BANK_HUB_UNLINKED", actor));
         }
+        IReadOnlyList<GiftBanks.Bank> directory;
+        try { directory = await bankDirectory.GetAsync(ct); }
+        catch { directory = GiftBanks.All; }
         foreach (var hub in active)
         {
             var number = hub.AccountNumber.Trim();
-            var bank = GiftBanks.Find(hub.BankBin)
-                ?? GiftBanks.All.FirstOrDefault(x => string.Equals(x.Name, hub.BrandName?.Trim(), StringComparison.OrdinalIgnoreCase));
+            var brand = hub.BrandName?.Trim();
+            var bank = directory.FirstOrDefault(x => x.Bin == hub.BankBin)
+                ?? GiftBanks.Find(hub.BankBin)
+                ?? directory.FirstOrDefault(x => string.Equals(x.Name, brand, StringComparison.OrdinalIgnoreCase)
+                    || (!string.IsNullOrWhiteSpace(x.Code) && string.Equals(x.Code, brand, StringComparison.OrdinalIgnoreCase)))
+                ?? GiftBanks.All.FirstOrDefault(x => string.Equals(x.Name, brand, StringComparison.OrdinalIgnoreCase));
+            if (bank is null && !string.IsNullOrWhiteSpace(hub.BankBin) && hub.BankBin.Length == 6 && hub.BankBin.All(char.IsAsciiDigit))
+                bank = new GiftBanks.Bank(hub.BankBin, string.IsNullOrWhiteSpace(brand) ? hub.BankBin : Cut(brand, 40));
             var account = accounts.FirstOrDefault(a => a.AccountNumber == number && (bank is null || a.BankBin == bank.Bin));
             if (account is null)
             {
@@ -330,8 +363,13 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         var gifts = db.Set<Gift>().Where(x => x.WeddingId == weddingId);
         if (db.CurrentReceptionId is null) return gifts;
-        return gifts.Where(gift => db.Set<ReceptionInvitation>().Any(guest =>
-            guest.WeddingId == weddingId && guest.Id == gift.GuestId));
+        return gifts.Where(gift =>
+            (gift.GuestId == null && gift.SourceGuestId == null)
+            || db.Set<ReceptionInvitation>().Any(guest =>
+                guest.WeddingId == weddingId && guest.ArchivedAt == null &&
+                (guest.Id == gift.GuestId
+                 || db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(src =>
+                     src.Id == gift.GuestId && src.WeddingId == weddingId && src.PartyId == guest.PartyId))));
     }
 
     public Task<int> NeedsReviewAsync(Guid weddingId, CancellationToken ct) =>
@@ -343,7 +381,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(weddingId, ct);
-        if (db.CurrentReceptionId is not null && !await db.Set<ReceptionInvitation>().AnyAsync(g =>
+        if (db.CurrentReceptionId is not null && input.GuestId is not null && !await db.Set<ReceptionInvitation>().AnyAsync(g =>
             g.Id == input.GuestId && g.WeddingId == weddingId && g.ArchivedAt == null, ct))
             throw Missing("GUEST_NOT_FOUND");
         var key = string.IsNullOrWhiteSpace(idempotencyKey) ? null : "H:" + idempotencyKey;
@@ -398,20 +436,22 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     public async Task<GuestGiftResult> AttachGuestProofAsync(string token, Guid giftId, string storageKey, string contentType, int size,
         CancellationToken ct)
     {
-        var (wedding, guest) = await Guest(token, ct);
+        var (wedding, guest, _, matchedByPartyToken) = await GuestOrParty(token, ct, requireInvitation: true);
+        var ownedGuestIds = await OwnedGuestIdsAsync(guest!, matchedByPartyToken, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var gift = await LockGift(wedding.Id, giftId, ct);
-        if (gift is null || gift.GuestId != guest.Id || gift.Method != Gift.Qr) throw Missing("GIFT_NOT_FOUND");
+        if (gift is null || gift.GuestId is null || !ownedGuestIds.Contains(gift.GuestId.Value) || gift.Method != Gift.Qr) throw Missing("GIFT_NOT_FOUND");
         if (gift.Status is Gift.Paid or Gift.Cancelled) throw Rule("GIFT_CLOSED", "Quà mừng này đã được ghi nhận hoặc đã huỷ.");
         if (gift.ProofId is not null) throw new ApplicationProblemException(ProblemKind.Conflict, "GIFT_PROOF_EXISTS", "Bạn đã gửi ảnh chuyển khoản cho quà mừng này.");
         var now = clock.GetUtcNow();
-        var proof = GiftProof.FromGuest(wedding.Id, guest.Id, gift.Id, storageKey, contentType, size, now);
+        var proofGuestId = gift.GuestId ?? guest!.Id;
+        var proof = GiftProof.FromGuest(wedding.Id, proofGuestId, gift.Id, storageKey, contentType, size, now);
         db.Add(proof);
         gift.AttachProof(proof.Id);
         gift.Claim(now);
         // audit_logs.actor_guest_id points to the legacy guests table: the planning guest goes in the metadata.
         db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_PROOF_SENT", null, null,
-            JsonSerializer.Serialize(new { guestId = guest.Id, proofId = proof.Id }, Json)));
+            JsonSerializer.Serialize(new { guestId = proofGuestId, proofId = proof.Id }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(GuestDto(gift, (await Accounts(wedding.Id, ct)).FirstOrDefault(a => a.Id == gift.AccountId)), true, wedding.Id);
     }
@@ -565,21 +605,38 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         // A code only counts when the money reached one of that wedding's receiving accounts: with Bank Hub every couple links
         // their own account, so a transfer into someone else's account must not mark this couple's gift as received.
         else if (code is not null && code.StartsWith("MG", StringComparison.Ordinal) &&
-                 await InvitationRecipient(code, ct) is { } recipient &&
-                 await InvitationAccount(recipient.WeddingId, transaction.AccountNumber, payload.Gateway, ct) is { } receivingAccount)
+                 await InvitationRecipient(code, ct) is { } recipient)
         {
-            if (await Replay(provider, payload.Id, ct) is { } replayed) return replayed;
-            await LockWedding(recipient.WeddingId, ct);
-            var liveId = recipient.GuestId;
-            if (liveId.HasValue && !await ReceptionGuestPersistence.Active(db).AnyAsync(g => g.Id == liveId, ct)) liveId = null;
-            var receipt = Gift.FromInvitationQr(recipient.WeddingId, liveId, recipient.Name,
-                receivingAccount.Id, code, payload.TransferAmount, transaction.TransactionAt, now);
-            db.Add(receipt);
-            transaction.Resolve(GiftTransaction.Matched, recipient.WeddingId, receipt.Id);
-            db.AuditLogs.Add(Audit(receipt, "GIFT_PAID_BY_BANK", null, transaction.Id));
-            await notifier.GiftAsync(receipt.WeddingId, NotificationTypes.GiftReceived,
-                new(receipt.Id, receipt.GiverName, receipt.Method, payload.TransferAmount), null, ct);
-            paid = true;
+            if (await InvitationAccount(recipient.WeddingId, transaction.AccountNumber, payload.Gateway, ct) is { } receivingAccount)
+            {
+                if (await Replay(provider, payload.Id, ct) is { } replayed) return replayed;
+                await LockWedding(recipient.WeddingId, ct);
+                var liveId = recipient.GuestId;
+                if (liveId.HasValue && !await ReceptionGuestPersistence.Active(db).AnyAsync(g => g.Id == liveId, ct)) liveId = null;
+                var receipt = Gift.FromInvitationQr(recipient.WeddingId, liveId, recipient.Name,
+                    receivingAccount.Id, code, payload.TransferAmount, transaction.TransactionAt, now);
+                db.Add(receipt);
+                transaction.Resolve(GiftTransaction.Matched, recipient.WeddingId, receipt.Id);
+                db.AuditLogs.Add(Audit(receipt, "GIFT_PAID_BY_BANK", null, transaction.Id));
+                await notifier.GiftAsync(receipt.WeddingId, NotificationTypes.GiftReceived,
+                    new(receipt.Id, receipt.GiverName, receipt.Method, payload.TransferAmount), null, ct);
+                paid = true;
+            }
+            else if (await db.Set<GiftBankAccount>().AnyAsync(x => x.WeddingId == recipient.WeddingId && x.AccountNumber == transaction.AccountNumber, ct))
+            {
+                transaction.Resolve(GiftTransaction.Unmatched, recipient.WeddingId, null);
+            }
+            else if (bankHub)
+            {
+                return notGift;
+            }
+            else
+            {
+                var weddings = await db.Set<GiftBankAccount>().Where(x => x.AccountNumber == transaction.AccountNumber)
+                    .Select(x => x.WeddingId).Distinct().Take(2).ToListAsync(ct);
+                transaction.Resolve(weddings.Count == 1 ? GiftTransaction.Unmatched : GiftTransaction.Ignored,
+                    weddings.Count == 1 ? weddings[0] : null, null);
+            }
         }
         else if (code is not null && !code.StartsWith("MG", StringComparison.Ordinal) && await db.Set<Gift>()
                      .FromSqlInterpolated($"SELECT * FROM inviteme.gifts WHERE code = {code} FOR UPDATE").SingleOrDefaultAsync(ct) is { } gift
@@ -624,8 +681,12 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         await LockWedding(weddingId, ct);
         var accounts = await db.Set<GiftBankAccount>().Where(account => account.WeddingId == weddingId && account.AccountNumber == number).ToListAsync(ct);
+        if (accounts.Count == 0) return null;
+        IReadOnlyList<GiftBanks.Bank> directory;
+        try { directory = await bankDirectory.GetAsync(ct); }
+        catch { directory = GiftBanks.All; }
         // Account numbers can coincide across banks: both the bank and number must match.
-        return accounts.SingleOrDefault(account => GiftBanks.MatchesGateway(account.BankBin, gateway));
+        return accounts.SingleOrDefault(account => GiftBanks.MatchesGateway(account.BankBin, gateway, directory));
     }
 
     private async Task<GiftWebhookResult?> Replay(string provider, long providerId, CancellationToken ct) =>
@@ -719,39 +780,77 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (!await db.Weddings.AnyAsync(x => x.Id == weddingId, ct)) throw Missing("WEDDING_NOT_FOUND");
     }
 
+    private async Task<HashSet<Guid>> OwnedGuestIdsAsync(ReceptionInvitation guest, bool matchedByPartyToken, CancellationToken ct)
+    {
+        if (!matchedByPartyToken)
+            return [guest.Id];
+        var ids = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(g => g.WeddingId == guest.WeddingId && g.PartyId == guest.PartyId && g.ArchivedAt == null)
+            .Select(g => g.Id)
+            .ToListAsync(ct);
+        ids.Add(guest.Id);
+        return ids.ToHashSet();
+    }
+
     // Same validity rule as RSVP and the invitation page: unknown, closed-wedding or inactive-owner tokens all give one 404.
     private async Task<(Wedding Wedding, ReceptionInvitation Guest)> Guest(string token, CancellationToken ct)
     {
+        var (wedding, guest, _, _) = await GuestOrParty(token, ct, requireInvitation: true);
+        return (wedding, guest!);
+    }
+
+    private async Task<(Wedding Wedding, ReceptionInvitation? Guest, Party? UnallocatedParty, bool MatchedByPartyToken)> GuestOrParty(string token, CancellationToken ct, bool requireInvitation = false)
+    {
         if (token.Length != 64 || token.Any(c => !char.IsAsciiHexDigit(c))) throw Unavailable();
         if (await PublicTokenPersistence.Retired(db, token, ct)) throw Unavailable();
-        var guest = await db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x => x.InvitationToken == token, ct);
+        var guest = await db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters().AsNoTracking()
+            .SingleOrDefaultAsync(x => x.InvitationToken == token && x.ArchivedAt == null && x.Party!.ArchivedAt == null, ct);
+        Party? partyOnly = null;
+        var matchedByPartyToken = false;
         if (guest is null)
         {
-            var partyId = await db.Set<Party>().AsNoTracking()
-                .Where(p => p.InvitationToken == token && p.ArchivedAt == null)
-                .Select(p => (Guid?)p.Id)
-                .SingleOrDefaultAsync(ct);
-            if (partyId is { } pid)
+            partyOnly = await db.Set<Party>().AsNoTracking()
+                .SingleOrDefaultAsync(p => p.InvitationToken == token && p.ArchivedAt == null, ct);
+            if (partyOnly is { } party)
             {
-                guest = await (from g in db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters().AsNoTracking()
+                matchedByPartyToken = true;
+                var candidates = await (from g in db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters().AsNoTracking()
                     join r in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(g, "ReceptionId") equals r.Id
-                    where g.PartyId == pid && g.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE
-                    orderby r.Type, r.CreatedAt, g.Id
-                    select g).FirstOrDefaultAsync(ct);
+                    join d in db.Set<InviteMe.Domain.Invitations.ReceptionInvitationDesign>().AsNoTracking() on r.Id equals d.ReceptionId into designs
+                    from d in designs.DefaultIfEmpty()
+                    where g.PartyId == party.Id && g.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE
+                    orderby (d != null && d.Status == InvitationPublicationStatus.PUBLISHED && d.PublishedSnapshotJson != null ? 0 : 1), r.Type, r.CreatedAt, g.Id
+                    select g).ToListAsync(ct);
+                guest = candidates.FirstOrDefault()
+                    ?? await db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters().AsNoTracking()
+                        .Where(g => g.PartyId == party.Id && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == null)
+                        .OrderBy(g => g.Id).FirstOrDefaultAsync(ct);
             }
         }
-        if (guest is null) throw Unavailable();
-        var wedding = await db.Weddings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == guest.WeddingId, ct);
+        if (guest is null && (requireInvitation || partyOnly is null)) throw Unavailable();
+        var targetWeddingId = guest?.WeddingId ?? partyOnly!.WeddingId;
+        var wedding = await db.Weddings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == targetWeddingId, ct);
         if (wedding is null || !wedding.CanEdit || !await db.Users.AnyAsync(u => u.Id == wedding.OwnerUserId && u.Status == "ACTIVE", ct))
             throw Unavailable();
-        var receptionId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.Id == guest.Id)
-            .Select(x => EF.Property<Guid?>(x, "ReceptionId")).SingleAsync(ct);
-        if (receptionId is { } rid)
+        var weddingDesignPublished = await db.WeddingSettings.AsNoTracking().AnyAsync(s => s.WeddingId == wedding.Id &&
+            s.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED &&
+            s.InvitationPublishedSnapshotJson != null, ct);
+        if (guest is not null)
         {
-            if (db.ReceptionContext is not { Enabled: true } scope || !await db.Set<WeddingReception>().AnyAsync(r => r.Id == rid && r.WeddingId == wedding.Id && r.Status == WeddingReceptionStatus.ACTIVE, ct)) throw Unavailable();
-            scope.Bind(wedding.Id, rid);
+            var receptionId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.Id == guest.Id)
+                .Select(x => EF.Property<Guid?>(x, "ReceptionId")).SingleAsync(ct);
+            if (receptionId is { } rid)
+            {
+                if (db.ReceptionContext is not { Enabled: true } scope || !await db.Set<WeddingReception>().AnyAsync(r => r.Id == rid && r.WeddingId == wedding.Id && r.Status == WeddingReceptionStatus.ACTIVE, ct)) throw Unavailable();
+                if (!matchedByPartyToken || !weddingDesignPublished)
+                    scope.Bind(wedding.Id, rid);
+            }
         }
-        return (wedding, guest);
+        else if (!weddingDesignPublished)
+        {
+            throw Unavailable();
+        }
+        return (wedding, guest, guest is null ? partyOnly : null, matchedByPartyToken);
     }
 
     private static string? UniqueViolation(DbUpdateException e) =>

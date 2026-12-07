@@ -45,6 +45,8 @@ public sealed class TextbeeDeliveryStore(InviteMeDbContext db, TimeProvider cloc
                 (providerOccurredAt is { } occurred && invitation.ProviderStatusUpdatedAt is { } previous && occurred < previous))
             { await tx.CommitAsync(ct); return true; }
             invitation.Status = status;
+            invitation.LeaseId = null;
+            invitation.LeaseUntil = null;
             invitation.ProviderStatusUpdatedAt = status == "UNKNOWN" ? providerOccurredAt : providerOccurredAt ?? now;
             if (status == "SENT") invitation.SentAt = sentAt ?? providerOccurredAt ?? now;
             if (status == "DELIVERED") { invitation.SentAt ??= sentAt ?? now; invitation.DeliveredAt = deliveredAt ?? providerOccurredAt ?? now; }
@@ -116,7 +118,7 @@ public sealed class TextbeeDeliveryStore(InviteMeDbContext db, TimeProvider cloc
 
     private static bool CanApply(string current, string next) => current switch
     {
-        "ACCEPTED" => next is "SENT" or "DELIVERED" or "FAILED" or "UNKNOWN",
+        "PENDING" or "SENDING" or "ADMITTED" or "ACCEPTED" or "REVIEW_REQUIRED" => next is "SENT" or "DELIVERED" or "FAILED" or "UNKNOWN",
         "UNKNOWN" => next is "SENT" or "DELIVERED" or "FAILED",
         "SENT" => next is "DELIVERED" or "FAILED",
         _ => false

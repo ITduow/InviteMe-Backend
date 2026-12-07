@@ -154,10 +154,24 @@ internal static class AccountEndpoints
             }
         }).AddEndpointFilter<AuthOriginFilter>().AllowAnonymous();
 
-        group.MapDelete("/account", async ([Microsoft.AspNetCore.Mvc.FromBody] DeleteAccount? input, AccountHandler handler, HttpContext context, CancellationToken ct) =>
+        group.MapDelete("/account", async ([Microsoft.AspNetCore.Mvc.FromBody] DeleteAccount? input, AccountHandler handler,
+            InviteMe.Application.Ports.Authentication.ICurrentUser currentUser,
+            InviteMe.Api.Hubs.ReceptionRealtimeRegistry registry,
+            Microsoft.AspNetCore.SignalR.IHubContext<InviteMe.Api.Hubs.WeddingHub> hub,
+            InviteMe.Application.Features.Seating.Planning.ISeatingDragLeaseService leases,
+            HttpContext context, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "no-store";
+            var deletingUserId = currentUser.UserId;
             await handler.DeleteAccountAsync(input ?? new DeleteAccount(), ct);
+            if (deletingUserId is { } uid && uid != Guid.Empty)
+            {
+                var memberships = registry.RemoveUser(uid);
+                foreach (var (_, connectionId, grp) in memberships)
+                    await hub.Groups.RemoveFromGroupAsync(connectionId, grp, CancellationToken.None);
+                foreach (var (weddingId, connectionId) in memberships.Select(x => (x.WeddingId, x.ConnectionId)).Distinct())
+                    leases.Disconnect(connectionId, weddingId);
+            }
             RefreshTokenCookie.Delete(context.Response);
             return Results.NoContent();
         }).RequireAuthorization().RequireRateLimiting("auth");

@@ -29,6 +29,13 @@ internal static class InvitationMusicPersistence
         return InvitationDesignHandler.ValidDocument(json) ? MusicTrackValidation.ReadSettings(json)?.TrackId : null;
     }
 
+    public static Guid? PublishedTrackId(string? snapshotJson)
+    {
+        if (string.IsNullOrWhiteSpace(snapshotJson)) return null;
+        var snapshot = JsonSerializer.Deserialize<JsonElement>(snapshotJson);
+        return Published(snapshot)?.TrackId;
+    }
+
     public static InvitationMusic? Published(JsonElement snapshot) =>
         snapshot.TryGetProperty("music", out var music) && music.ValueKind != JsonValueKind.Null
             ? music.Deserialize<InvitationMusic>(PublicationJson.Web) : null;

@@ -56,7 +56,10 @@ public sealed class WeddingDeletionStore(InviteMeDbContext db, TimeProvider cloc
             SELECT * FROM inviteme.plan_orders WHERE wedding_id = {weddingId}
               AND status <> 'PAID' ORDER BY id FOR UPDATE
             """).ToListAsync(ct);
-        if (openOrders.Any(x => x.PaidAmount > 0 || x.Status == PlanOrder.Underpaid))
+        var openOrderIds = openOrders.Select(x => x.Id).ToArray();
+        var hasReviewPayments = openOrderIds.Length > 0 && await db.Set<PlanPayment>()
+            .AnyAsync(x => x.OrderId.HasValue && openOrderIds.Contains(x.OrderId.Value) && x.Status == PlanPayment.Review, ct);
+        if (hasReviewPayments || openOrders.Any(x => x.PaidAmount > 0 || x.Status == PlanOrder.Underpaid))
             throw new ApplicationProblemException(ProblemKind.Conflict, "WEDDING_PLAN_PAYMENT_REVIEW_REQUIRED",
                 "A plan order has received money and is not settled. Contact InviteMe to reconcile it before deleting this wedding.");
 

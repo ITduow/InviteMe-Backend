@@ -205,18 +205,68 @@ public static class GiftBanks
         new("970452", "KienLongBank"), new("970424", "ShinhanBank"), new("970441", "VIB"), new("970437", "HDBank")
     ];
     public static Bank? Find(string? bin) => All.FirstOrDefault(x => x.Bin == bin);
-    public static bool MatchesGateway(string bin, string? gateway)
+    private static string CleanBankToken(string? text) => string.IsNullOrWhiteSpace(text) ? "" : Regex.Replace(text.ToUpperInvariant(), "[^A-Z0-9]", "");
+    public static bool MatchesGateway(string bin, string? gateway, IReadOnlyList<Bank>? directory = null)
     {
-        if (gateway is null) return false;
-        var normalized=Regex.Replace(gateway.ToUpperInvariant(),"[^A-Z0-9]","");
-        var bank=Find(bin);
-        if (normalized==bin || bank is not null && normalized==Regex.Replace(bank.Name.ToUpperInvariant(),"[^A-Z0-9]","")) return true;
-        return bin switch {
-            "970422"=>normalized is "MB" or "MBB", "970436"=>normalized=="VCB",
-            "970415"=>normalized is "ICB" or "CTG", "970407"=>normalized=="TCB",
-            "970432"=>normalized=="VPB", "970423"=>normalized=="TPB", "970403"=>normalized=="STB",
-            "970426"=>normalized=="MSB", "970452"=>normalized=="KLB", "970437"=>normalized=="HDB",
-            _=>false
+        if (string.IsNullOrWhiteSpace(gateway)) return false;
+        var normalized = CleanBankToken(gateway);
+        if (normalized.Length == 0) return false;
+        if (normalized == bin) return true;
+        var candidates = new[] { Find(bin), directory?.FirstOrDefault(x => x.Bin == bin) }.Where(x => x is not null).Select(x => x!);
+        foreach (var bank in candidates)
+        {
+            var cleanName = CleanBankToken(bank.Name);
+            var cleanCode = CleanBankToken(bank.Code);
+            if (cleanName.Length > 0 && (normalized == cleanName || (normalized.Length >= 4 && cleanName == normalized + "BANK") || (cleanName.Length >= 4 && normalized == cleanName + "BANK")))
+                return true;
+            if (cleanCode.Length > 0 && normalized == cleanCode)
+                return true;
+        }
+        return bin switch
+        {
+            "970422" => normalized is "MB" or "MBB" or "MBBANK",
+            "970436" => normalized is "VCB" or "VIETCOMBANK",
+            "970415" => normalized is "ICB" or "CTG" or "VIETINBANK",
+            "970418" => normalized is "BIDV",
+            "970405" => normalized is "VBA" or "AGRI" or "AGRIBANK",
+            "970407" => normalized is "TCB" or "TECHCOMBANK",
+            "970416" => normalized is "ACB",
+            "970432" => normalized is "VPB" or "VPBANK",
+            "970423" => normalized is "TPB" or "TPBANK",
+            "970403" => normalized is "STB" or "SACOMBANK",
+            "970426" => normalized is "MSB",
+            "970448" => normalized is "OCB",
+            "970452" => normalized is "KLB" or "KIENLONGBANK",
+            "970424" => normalized is "SHBVN" or "SHINHAN" or "SHINHANBANK",
+            "970441" => normalized is "VIB",
+            "970437" => normalized is "HDB" or "HDBANK",
+            "970443" => normalized is "SHB",
+            "970431" => normalized is "EIB" or "EXIMBANK",
+            "970449" => normalized is "LPB" or "LPBANK" or "LIENVIETPOSTBANK",
+            "970440" => normalized is "SEAB" or "SEABANK",
+            "970428" => normalized is "NAB" or "NAMABANK",
+            "970454" => normalized is "VCCB" or "BVBANK" or "VIETCAPITALBANK",
+            "970425" => normalized is "ABB" or "ABBANK",
+            "970409" => normalized is "BAB" or "BACABANK",
+            "970412" => normalized is "PVCB" or "PVCOMBANK",
+            "970414" => normalized is "OJB" or "OCEANBANK" or "MBV",
+            "970438" => normalized is "BVB" or "BAOVIETBANK",
+            "970433" => normalized is "VIETBANK",
+            "970427" => normalized is "VAB" or "VIETABANK",
+            "970430" => normalized is "PGB" or "PGBANK",
+            "970400" => normalized is "SGICB" or "SAIGONBANK",
+            "970429" => normalized is "SCB",
+            "970419" => normalized is "NCB",
+            "970406" => normalized is "DOB" or "DONGABANK" or "VIKKI",
+            "970439" => normalized is "PBVN" or "PUBLICBANK",
+            "970457" => normalized is "WVN" or "WOORI" or "WOORIBANK",
+            "970458" => normalized is "UOB",
+            "970410" => normalized is "SCVN" or "STANDARDCHARTERED",
+            "458761" => normalized is "HSBC",
+            "546034" => normalized is "CAKE",
+            "546035" => normalized is "UBANK",
+            "963388" => normalized is "TIMO",
+            _ => false
         };
     }
 }

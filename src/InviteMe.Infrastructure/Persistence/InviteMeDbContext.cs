@@ -158,7 +158,7 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
                 modifiedProperties.All(x => x is nameof(ReceptionInvitation.ThankYouIdentityId) or nameof(ReceptionInvitation.Version))) continue;
 
             var ownership = entry.Property("ReceptionId");
-            if (entry.Entity is ReceptionInvitation && !CurrentReceptionId.HasValue &&
+            if (entry.Entity is ReceptionInvitation or GuestImportTask && !CurrentReceptionId.HasValue &&
                 (!receptionContext.WeddingId.HasValue || Equals(entry.Property("WeddingId").CurrentValue, receptionContext.WeddingId.Value)))
                 continue;
             if (entry.State == EntityState.Added && CurrentReceptionId.HasValue)
@@ -183,21 +183,22 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
             if (entry.Entity is not InvitationSendJob job || entry.State != EntityState.Modified ||
                 entry.Properties.Any(p => p.IsModified && !deliveryFields.Contains(p.Metadata.Name)))
                 throw new InvalidOperationException("Only delivery state updates may cross reception scopes.");
-            if (entry.Property("ReceptionId").CurrentValue is not Guid receptionId) continue;
-            if (job.Status == "SENDING" && job.LeaseId is { } leaseId)
-                await Adapters.ReceptionDispatchPersistence.Start(this, job.WeddingId, receptionId, job.Id, "INVITATION", leaseId, DateTimeOffset.UtcNow, ct, job.Recipient, job.ProviderName);
+            var receptionId = entry.Property("ReceptionId").CurrentValue as Guid?;
+            if (receptionId is { } rid && job.Status == "SENDING" && job.LeaseId is { } leaseId)
+                await Adapters.ReceptionDispatchPersistence.Start(this, job.WeddingId, rid, job.Id, "INVITATION", leaseId, DateTimeOffset.UtcNow, ct, job.Recipient, job.ProviderName);
             var evidence = await Set<InvitationDeliveryConsumption>().FindAsync([job.Id], ct);
             if (evidence is null)
             {
-                evidence = new() { JobId = job.Id, WeddingId = job.WeddingId, ReceptionId = receptionId,
+                evidence = new() { JobId = job.Id, WeddingId = job.WeddingId, ReceptionId = receptionId ?? Guid.Empty,
                     Channel = job.Channel, CreatedAt = job.CreatedAt,
                     RecipientCorrelation = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(job.Recipient))) };
                 Add(evidence);
             }
             evidence.ProviderName = job.ProviderName; evidence.ProviderMessageId = job.ProviderMessageId;
             evidence.ProviderStatus = job.Status; evidence.ProviderStatusUpdatedAt = job.ProviderStatusUpdatedAt;
-            await Adapters.ReceptionDispatchPersistence.Result(this, job.Id, "INVITATION", null, job.Status, job.ProviderName, job.ProviderMessageId,
-                job.ProviderStatusUpdatedAt, job.LastErrorCode, ct);
+            if (receptionId.HasValue)
+                await Adapters.ReceptionDispatchPersistence.Result(this, job.Id, "INVITATION", null, job.Status, job.ProviderName, job.ProviderMessageId,
+                    job.ProviderStatusUpdatedAt, job.LastErrorCode, ct);
         }
         return await base.SaveChangesAsync(true, ct);
     }

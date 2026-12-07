@@ -50,7 +50,7 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock) 
     private IQueryable<Notification> Visible(Guid userId, Guid? weddingId) =>
         db.Notifications.Where(n => n.RecipientUserId == userId && n.Channel == Notification.InApp
             && (weddingId == null || n.WeddingId == weddingId)
-            && db.Weddings.Any(w => w.Id == n.WeddingId && (w.OwnerUserId == userId
+            && db.Weddings.Any(w => w.Id == n.WeddingId && w.Status != "ARCHIVED" && (w.OwnerUserId == userId
                 || db.WeddingMembers.Any(m => m.WeddingId == w.Id && m.UserId == userId && m.Status == "ACTIVE"))));
 
     private static JsonElement Data(string content)
