@@ -423,9 +423,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         places.ToDictionary(x => x.Id, x =>
         {
             var person = people.FirstOrDefault(p => p.Id == x.ParticipantId);
-            return RsvpPlaceStatus.Of(answer is not null && answer != PlanningRsvp.Maybe && (person is null || attendance(person) != Pending),
-                person is not null && attendance(person) == Attending,
-                person is not null && attendance(person) == Declined);
+            return RsvpPlaceStatus.ForPlace(answer, person is null ? null : attendance(person));
         });
 
     // Seated places that stop being used KEEP their seat: RSVP never moves or removes guests from tables (committee Q8 / F3-E2).
@@ -626,16 +624,14 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var status = rsvp?.Status ?? Pending;
         var threshold = await Threshold(guest, ct);
         var over = rsvp?.OverThreshold(threshold) ?? false;
-        var answered = rsvp is not null && status != PlanningRsvp.Maybe;
         return new(guest.Id, guest.RecipientName, rsvp?.Version ?? 0, rsvp?.Id, status,
             status == PlanningRsvp.Maybe ? rsvp!.MaybePartySize : rsvp?.ConfirmedPartySize ?? 0, threshold, over,
             rsvp is null ? null : RsvpMessages.ThankYou(status, deadline),
             pending?.Reason == PlanningRsvpRequest.ExtraPeopleReason
                 ? $"Đã xác nhận {rsvp?.ConfirmedPartySize ?? 0} người. Phản hồi bổ sung đang chờ chủ tiệc xử lý."
                 : pending is not null ? RsvpMessages.Locked : over ? RsvpMessages.OverLimit(threshold) : null, rsvp?.Note, dietary,
-            places.Select(x => new RsvpPlaceDto(x.Id, x.Position, RsvpPlaceStatus.Of(answered && !people.Any(p => p.Id == x.ParticipantId && p.AttendanceStatus == Pending),
-                people.Any(p => p.Id == x.ParticipantId && p.AttendanceStatus == Attending),
-                people.Any(p => p.Id == x.ParticipantId && p.AttendanceStatus == Declined)), x.ParticipantId)).ToList(),
+            places.Select(x => new RsvpPlaceDto(x.Id, x.Position,
+                RsvpPlaceStatus.ForPlace(rsvp?.Status, people.FirstOrDefault(p => p.Id == x.ParticipantId)?.AttendanceStatus), x.ParticipantId)).ToList(),
             ordered.Select(p => new RsvpParticipantDto(p.Id, p.FullName, p.Role, p.AttendanceStatus)).ToList(),
             locked, deadline, pending is null ? null : ToDto(pending, guest.RecipientName), rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId, response,
             useRequest ? latest!.RequestedAt : rsvp?.UpdatedAt, receipt, rsvp?.MaybePartySize ?? 0);

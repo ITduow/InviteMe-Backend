@@ -355,7 +355,10 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             join answer in db.Set<InviteMe.Domain.Rsvps.PlanningRsvp>() on g.Id equals answer.GuestId into answers
             from answer in answers.DefaultIfEmpty() orderby p.GuestId, p.Position
             select new PlanningSeatingPlace(p.Id, p.GuestId, p.Position, person == null ? null : new PlanningPersonDto(person.Id, person.FullName, person.Role,
-                person.AttendanceStatus == "PENDING" && answer != null && answer.MaybePartySize > 0 ? "MAYBE" : person.AttendanceStatus))).ToListAsync(ct);
+                person.AttendanceStatus == "PENDING" && answer != null && answer.MaybePartySize > 0 ? "MAYBE" : person.AttendanceStatus),
+                // Same rule as RSVP and check-in: extra places of "invited 4, coming 2" are UNUSED even without a person.
+                InviteMe.Application.Features.Rsvps.RsvpPlaceStatus.ForPlace(answer == null ? null : answer.Status,
+                    person == null ? null : person.AttendanceStatus))).ToListAsync(ct);
         var assignments = await (from a in db.Set<PlanningSeatAssignment>().AsNoTracking()
             join t in db.Set<PlanningTable>() on a.TableId equals t.Id where t.WeddingId == weddingId && (scopeIds == null || t.Group != null && scopeIds.Contains(t.Group.Value))
             select new PlanningAssignmentDto(a.PlaceId, a.TableId, a.SeatNumber)).ToListAsync(ct);

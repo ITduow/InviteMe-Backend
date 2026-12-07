@@ -9,7 +9,13 @@ namespace InviteMe.Application.Features.Seating.Planning;
 
 public sealed record PlanningTableDto(Guid Id, string Name, int Capacity, InviteMe.Domain.Guests.PlanningGroupKind? Group = null, string? Side = null, int? Row = null, int? Column = null);
 public sealed record PlanningAssignmentDto(Guid PlaceId, Guid TableId, int SeatNumber);
-public sealed record PlanningSeatingPlace(Guid Id, Guid GuestId, int Position, PlanningPersonDto? Person);
+/// <summary>
+/// One reserved place. PlaceStatus follows the RSVP answer (<see cref="InviteMe.Application.Features.Rsvps.RsvpPlaceStatus.ForPlace"/>):
+/// USED = someone comes on it, UNUSED = nobody will use it (declined, or extra places after "invited 4, coming 2"),
+/// PENDING = not decided yet (no answer or MAYBE). Older clients may ignore it.
+/// </summary>
+public sealed record PlanningSeatingPlace(Guid Id, Guid GuestId, int Position, PlanningPersonDto? Person,
+    string PlaceStatus = InviteMe.Application.Features.Rsvps.RsvpPlaceStatus.Pending);
 public sealed record PlanningSeatingDto(Guid WeddingId, int Version, IReadOnlyList<PlanningTableDto> Tables,
     IReadOnlyList<PlanningGuestDto> Guests, IReadOnlyList<PlanningSeatingPlace> Places, IReadOnlyList<PlanningAssignmentDto> Assignments, int BrideTablesPerRow = 2, int GroomTablesPerRow = 2, IReadOnlyList<InviteMe.Domain.Guests.PlanningGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null);
 public sealed record ChangePlanningSeating(int ExpectedVersion, string Action, Guid? TableId = null,

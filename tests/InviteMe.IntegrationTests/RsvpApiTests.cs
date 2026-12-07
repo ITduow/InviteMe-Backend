@@ -848,6 +848,72 @@ public sealed class RsvpApiTests
 
     // ---------------- seeding & helpers ----------------
 
+    // The seating plan tells which reserved places will really be used, with the same rule as RSVP:
+    // "invited 4, coming 2" leaves 2 UNUSED places, DECLINED leaves UNUSED places, MAYBE / no answer stay PENDING.
+    // Seats already given are never moved or removed by RSVP.
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task SeatingPlanShowsRsvpPlaceStatusWithoutMovingSeats() => WithApi(async (db, factory, owner, _) =>
+    {
+        var eventAt = DateTimeOffset.UtcNow.AddMonths(6);
+        var wedding = await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings",
+            new CreateWeddingInput("RSVP place status", "rsvp-place-status", eventAt, "Test hall", "Test address", 80, eventAt.AddDays(-10))));
+        var w = wedding.Id;
+        using var import = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{w}/guest-planning/imports")
+        {
+            Content = JsonContent.Create(new PlanningImport([
+                new PlanningRow(2, "Gia đình chú Ba", ExpectedPeople: 4),
+                new PlanningRow(3, "Anh Tư", ExpectedPeople: 1),
+                new PlanningRow(4, "Chị Năm", ExpectedPeople: 2),
+                new PlanningRow(5, "Bạn Sáu", ExpectedPeople: 1)]))
+        };
+        import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var imported = await Read<PlanningImportResult>(await owner.SendCheckedImportAsync(import));
+        var family = await Seed(db, imported.Items[0].GuestId);
+        var declined = await Seed(db, imported.Items[1].GuestId);
+        var maybe = await Seed(db, imported.Items[2].GuestId);
+        var silent = await Seed(db, imported.Items[3].GuestId);
+        var seatingUrl = $"/api/weddings/{w}/guest-planning/seating-plan";
+
+        // Before any answer every place is undecided.
+        var plan = (await owner.GetFromJsonAsync<PlanningSeatingDto>(seatingUrl))!;
+        Assert.Equal(8, plan.Places.Count);
+        Assert.All(plan.Places, p => Assert.Equal(RsvpPlaceStatus.Pending, p.PlaceStatus));
+
+        // The couple seats the whole family (4 places) before the family answers.
+        plan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(seatingUrl,
+            new ChangePlanningSeating(plan.Version, "CREATE_TABLE", Name: "Bàn 5", Capacity: 10)));
+        var table = Assert.Single(plan.Tables);
+        var familyPlaces = plan.Places.Where(p => p.GuestId == family.GuestId).OrderBy(p => p.Position).Select(p => p.Id).ToArray();
+        plan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(seatingUrl,
+            new ChangePlanningSeating(plan.Version, "MOVE_PLACES", table.Id, PlaceIds: familyPlaces)));
+        Assert.Equal(4, plan.Assignments.Count);
+
+        using var guest = factory.CreateHttpsClient();
+        await Created(await guest.PostAsJsonAsync(family.Url, new SubmitRsvp(0, "ATTENDING", 2)));
+        await Created(await guest.PostAsJsonAsync(declined.Url, new SubmitRsvp(0, "DECLINED")));
+        await Created(await guest.PostAsJsonAsync(maybe.Url, new SubmitRsvp(0, "MAYBE", 2)));
+
+        plan = (await owner.GetFromJsonAsync<PlanningSeatingDto>(seatingUrl))!;
+        string[] Statuses(Guid guestId) => plan.Places.Where(p => p.GuestId == guestId).OrderBy(p => p.Position).Select(p => p.PlaceStatus).ToArray();
+        Assert.Equal(["USED", "USED", "UNUSED", "UNUSED"], Statuses(family.GuestId));
+        Assert.Equal(["UNUSED"], Statuses(declined.GuestId));
+        Assert.Equal(["PENDING", "PENDING"], Statuses(maybe.GuestId));
+        Assert.Equal(["PENDING"], Statuses(silent.GuestId));
+
+        // RSVP never moves or removes seats: the 2 extra family places keep their seat (the couple decides).
+        Assert.Equal(4, plan.Assignments.Count);
+        Assert.All(familyPlaces, id => Assert.Contains(plan.Assignments, a => a.PlaceId == id && a.TableId == table.Id));
+
+        // The guest's own RSVP view and the seating plan agree place by place.
+        var rsvp = (await guest.GetFromJsonAsync<RsvpDto>(family.Url))!;
+        Assert.Equal(rsvp.Places.OrderBy(p => p.Position).Select(p => p.Status), Statuses(family.GuestId));
+
+        // Changing the answer back updates the seating plan too.
+        await Read<RsvpDto>(await guest.PostAsJsonAsync(family.Url, new SubmitRsvp(rsvp.Version, "ATTENDING", 4)));
+        plan = (await owner.GetFromJsonAsync<PlanningSeatingDto>(seatingUrl))!;
+        Assert.Equal(["USED", "USED", "USED", "USED"], Statuses(family.GuestId));
+    });
+
     private sealed record Seeded(Guid GuestId, string Token, Guid Main)
     {
         public string Url => "/api/rsvp/" + Token;

@@ -45,6 +45,16 @@ public static class RsvpPlaceStatus
     public const string Pending = "PENDING", Used = "USED", Unused = "UNUSED";
     public static string Of(bool answered, bool personAttends, bool personDeclined = false) =>
         personDeclined ? Unused : !answered ? Pending : personAttends ? Used : Unused;
+
+    /// <summary>
+    /// The one rule for a single place, shared by RSVP and seating. <paramref name="rsvpStatus"/> is the invitation's answer
+    /// (null when not answered yet); <paramref name="personAttendance"/> is the attendance of the person on the place
+    /// (null when no person is on it). Example: invited 4, answered "ATTENDING 2" → the 2 places without a coming person are UNUSED.
+    /// </summary>
+    public static string ForPlace(string? rsvpStatus, string? personAttendance) =>
+        Of(rsvpStatus is not null && rsvpStatus != PlanningRsvp.Maybe && personAttendance != "PENDING",
+            personAttendance == PlanningRsvp.Attending,
+            personAttendance == PlanningRsvp.Declined);
 }
 
 /// <summary>A change the guest sent while the RSVP was locked (deadline passed or locked by the couple); it waits for the couple.</summary>
