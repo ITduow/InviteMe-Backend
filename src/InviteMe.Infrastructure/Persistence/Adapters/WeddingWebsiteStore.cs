@@ -119,7 +119,12 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, id, ct);
-        if (!await WeddingMediaPersistenceGuard.DocumentMediaExistsAsync(id, input.Document, mediaStorage, mediaCatalog, ct))
+        var settings = await db.WeddingSettings.SingleOrDefaultAsync(x => x.WeddingId == id, ct);
+        Version(settings?.WebsiteVersion ?? 0, input.ExpectedVersion);
+        var previouslyAcceptedSources = WeddingMediaPersistenceGuard.PreviouslyAcceptedSources(id,
+            [settings?.WebsiteDraftJson, settings?.WebsitePublishedJson], mediaStorage);
+        if (!await WeddingMediaPersistenceGuard.DocumentMediaExistsAsync(id, input.Document, mediaStorage, mediaCatalog,
+                ct, previouslyAcceptedSources))
             throw Rule("WEBSITE_MEDIA_MISSING", "A wedding image was removed while this website was being saved. Choose another image and retry.");
         if (StoryTemplateKey(input.Document) is { } templateKey)
         {
@@ -130,9 +135,7 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
             if (!available)
                 throw Rule("STORY_TEMPLATE_UNAVAILABLE", "This website template is no longer available. Choose an available template before saving.");
         }
-        var settings = await db.WeddingSettings.SingleOrDefaultAsync(x => x.WeddingId == id, ct);
         if (settings is null) { settings = WeddingSettings.Create(id); db.Add(settings); }
-        Version(settings.WebsiteVersion, input.ExpectedVersion);
         var documentJson = input.Document.GetRawText();
         if (StoryBuilderV4Contract.IsDocument(input.Document))
         {

@@ -31,7 +31,8 @@ public interface IWeddingWebsiteStore
 public sealed class WeddingWebsiteHandler(IWeddingWebsiteStore store, IWeddingAccessReader access,
     ICurrentUser user, IWeddingMediaStorage media, IPlanningChangePublisher changes,
     IStoryTemplateStore templates,
-    InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements)
+    InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements,
+    IWeddingMediaCatalog mediaCatalog)
 {
     private async Task<Guid> Owner(Guid id, CancellationToken ct)
     {
@@ -57,7 +58,8 @@ public sealed class WeddingWebsiteHandler(IWeddingWebsiteStore store, IWeddingAc
         if (!await ValidForSave(input.Document, ct))
             throw new ApplicationProblemException(ProblemKind.BadRequest, "WEBSITE_DOCUMENT_INVALID", "Website content is invalid.");
         await ValidateGiftAccounts(id, input.Document, ct);
-        await ValidateMedia(id, input.Document, ct);
+        var currentWebsite = await store.GetAsync(id, ct);
+        await ValidateMedia(id, input.Document, MediaSources(currentWebsite.Document), ct);
         var result = await store.SaveAsync(id, input, ct);
         await changes.PublishAsync(id, new("WeddingWebsiteChanged", id, result.Version), ct);
         return result;
@@ -73,7 +75,7 @@ public sealed class WeddingWebsiteHandler(IWeddingWebsiteStore store, IWeddingAc
             await EnsureTemplateAvailable(doc, ct);
             if (!await ValidForSave(doc, ct)) throw new ApplicationProblemException(ProblemKind.BadRequest, "WEBSITE_DRAFT_INVALID", "Save valid website content before publishing.");
             await ValidateGiftAccounts(id, doc, ct);
-            await ValidateMedia(id, doc, ct);
+            await ValidateMedia(id, doc, MediaSources(doc), ct);
         }
         var result = await store.PublishAsync(id, version, actor, ct);
         await changes.PublishAsync(id, new("WeddingWebsitePublished", id, result.Version), ct);
@@ -114,7 +116,7 @@ public sealed class WeddingWebsiteHandler(IWeddingWebsiteStore store, IWeddingAc
         if (!await ValidForSave(snapshot.Document, ct))
             throw new ApplicationProblemException(ProblemKind.BadRequest, "WEBSITE_DRAFT_INVALID", "Phiên bản cũ không còn hợp lệ với mẫu website hiện tại.");
         await ValidateGiftAccounts(id, snapshot.Document, ct);
-        await ValidateMedia(id, snapshot.Document, ct);
+        await ValidateMedia(id, snapshot.Document, MediaSources(snapshot.Document), ct);
         var result = await store.RestoreVersionAsync(id, versionId, expectedVersion, actor, ct);
         await changes.PublishAsync(id, new("WeddingWebsiteChanged", id, result.Version), ct);
         return result;
@@ -131,7 +133,8 @@ public sealed class WeddingWebsiteHandler(IWeddingWebsiteStore store, IWeddingAc
         return website with { BrandingBadge = await entitlements.BrandingBadgeForSlugAsync(website.Slug, ct) };
     }
 
-    private async Task ValidateMedia(Guid id, JsonElement document, CancellationToken ct)
+    private async Task ValidateMedia(Guid id, JsonElement document, IReadOnlySet<string> previouslyAcceptedSources,
+        CancellationToken ct)
     {
         var v4 = StoryBuilderV4Contract.IsDocument(document);
         var v3 = StoryV3Contract.IsDraft(document);
@@ -149,9 +152,25 @@ public sealed class WeddingWebsiteHandler(IWeddingWebsiteStore store, IWeddingAc
                 throw new ApplicationProblemException(ProblemKind.BadRequest, "WEBSITE_MEDIA_TEMPORARY", $"Upload this temporary image to the wedding library before saving. {location}");
             if (!media.TryGetOwnedFileName(id, source, out var fileName))
                 throw new ApplicationProblemException(ProblemKind.BadRequest, "WEBSITE_MEDIA_NOT_OWNED", $"Website image must belong to this wedding's media library. {location}");
+            // Do not make an unchanged, previously accepted image depend on a live S3 read.
+            // New media is still checked against the wedding catalog or storage below.
+            if (previouslyAcceptedSources.Contains(source) || await mediaCatalog.ContainsAsync(id, fileName, ct))
+                continue;
             await using var stream = await media.OpenReadAsync(id, fileName, ct);
             if (stream is null) throw new ApplicationProblemException(ProblemKind.BadRequest, "WEBSITE_MEDIA_MISSING", $"Website image is no longer available. {location}");
         }
+    }
+
+    private static IReadOnlySet<string> MediaSources(JsonElement? document)
+    {
+        if (document is not { } value) return new HashSet<string>(StringComparer.Ordinal);
+        var v4 = StoryBuilderV4Contract.IsDocument(value);
+        var v3 = StoryV3Contract.IsDraft(value);
+        var references = v4 ? StoryBuilderV4Contract.MediaReferences(value)
+            : v3 ? StoryV3Contract.MediaReferences(value)
+            : WeddingStoryDocumentValidator.IsStory(value) ? WeddingStoryDocumentValidator.MediaReferences(value)
+            : InvitationDocumentValidator.MediaReferences(value);
+        return references.Select(reference => reference.Source).ToHashSet(StringComparer.Ordinal);
     }
 
     public static bool Valid(JsonElement doc) => WeddingStoryDocumentValidator.IsStory(doc)

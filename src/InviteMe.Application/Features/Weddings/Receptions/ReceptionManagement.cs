@@ -1,6 +1,7 @@
 using FluentValidation;
 using InviteMe.Application.Common.Behaviors;
 using InviteMe.Application.Common.Errors;
+using InviteMe.Application.Features.Guests.Planning;
 using InviteMe.Application.Ports.Authentication;
 using InviteMe.Application.Ports.Authorization;
 using InviteMe.Domain.Weddings;
@@ -62,7 +63,7 @@ public sealed class UpdateReceptionValidator : AbstractValidator<UpdateReception
 
 public sealed class ReceptionManagementHandler(IReceptionManagementStore store, IWeddingPermissionService permissions,
     IWeddingAccessReader access, ICurrentUser current, RequestValidation<CreateReception> creates,
-    RequestValidation<UpdateReception> updates)
+    RequestValidation<UpdateReception> updates, IPlanningChangePublisher changes)
 {
     public async Task<IReadOnlyList<ReceptionDto>> ListAsync(Guid weddingId, CancellationToken ct)
     {
@@ -79,19 +80,25 @@ public sealed class ReceptionManagementHandler(IReceptionManagementStore store, 
         var actor = await RequireOwner(weddingId, ct);
         await creates.ValidateAsync(input, ct);
         await updates.ValidateAsync(input.Information(), ct);
-        return await store.CreateAsync(weddingId, input, actor, ct);
+        var created = await store.CreateAsync(weddingId, input, actor, ct);
+        await changes.PublishAsync(weddingId, new("ReceptionCreated", created.Id, created.Version), ct);
+        return created;
     }
     public async Task<ReceptionDto> UpdateAsync(Guid weddingId, Guid receptionId, UpdateReception input, CancellationToken ct)
     {
         var actor = await RequireOwner(weddingId, ct);
         await updates.ValidateAsync(input, ct);
-        return await store.UpdateAsync(weddingId, receptionId, input, actor, ct);
+        var updated = await store.UpdateAsync(weddingId, receptionId, input, actor, ct);
+        await changes.PublishAsync(weddingId, new("ReceptionUpdated", updated.Id, updated.Version), ct);
+        return updated;
     }
     public async Task<ReceptionDto> SetRsvpAsync(Guid weddingId, Guid receptionId, SetReceptionRsvp input, CancellationToken ct)
     {
         var actor = await RequireOwner(weddingId, ct);
         if (input.ExpectedVersion <= 0) throw new ApplicationProblemException(ProblemKind.BusinessRule, "INVALID_VERSION", "Hãy tải lại thông tin tiệc.");
-        return await store.SetRsvpAsync(weddingId, receptionId, input, actor, ct);
+        var updated = await store.SetRsvpAsync(weddingId, receptionId, input, actor, ct);
+        await changes.PublishAsync(weddingId, new("ReceptionRsvpWindowChanged", updated.Id, updated.Version), ct);
+        return updated;
     }
     // No deletion admission is implemented until all downstream cleanup and recovery checks pass.
     public async Task RejectDeletionAsync(Guid weddingId, Guid receptionId, CancellationToken ct)

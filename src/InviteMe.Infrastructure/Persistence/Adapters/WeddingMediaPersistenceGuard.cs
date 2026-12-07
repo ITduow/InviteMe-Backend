@@ -6,12 +6,13 @@ namespace InviteMe.Infrastructure.Persistence.Adapters;
 internal static class WeddingMediaPersistenceGuard
 {
     public static async Task<bool> DocumentMediaExistsAsync(Guid weddingId, JsonElement document,
-        IWeddingMediaStorage storage, IWeddingMediaCatalog catalog, CancellationToken ct)
+        IWeddingMediaStorage storage, IWeddingMediaCatalog catalog, CancellationToken ct,
+        IReadOnlySet<string>? previouslyAcceptedSources = null)
     {
         foreach (var source in StringValues(document).Distinct(StringComparer.Ordinal))
         {
-            if (!storage.TryGetOwnedFileName(weddingId, source, out var fileName) ||
-                await catalog.ContainsAsync(weddingId, fileName, ct)) continue;
+            if (!storage.TryGetOwnedFileName(weddingId, source, out var fileName)) continue;
+            if (previouslyAcceptedSources?.Contains(source) == true || await catalog.ContainsAsync(weddingId, fileName, ct)) continue;
 
             // Older wedding images may predate MediaCatalogJson. Adopt only a file that still
             // exists under this wedding's storage prefix; never resurrect a deleted object.
@@ -20,6 +21,19 @@ internal static class WeddingMediaPersistenceGuard
                 return false;
         }
         return true;
+    }
+
+    public static IReadOnlySet<string> PreviouslyAcceptedSources(Guid weddingId, IEnumerable<string?> documents,
+        IWeddingMediaStorage storage)
+    {
+        var sources = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var json in documents.Where(value => !string.IsNullOrWhiteSpace(value)))
+        {
+            using var document = JsonDocument.Parse(json!);
+            foreach (var source in StringValues(document.RootElement).Distinct(StringComparer.Ordinal))
+                if (storage.TryGetOwnedFileName(weddingId, source, out _)) sources.Add(source);
+        }
+        return sources;
     }
 
     public static async Task<bool> CoverMediaExistsAsync(Guid weddingId, string? source,
