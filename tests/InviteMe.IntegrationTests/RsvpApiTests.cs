@@ -909,7 +909,7 @@ public sealed class RsvpApiTests
         Assert.Equal(rsvp.Places.OrderBy(p => p.Position).Select(p => p.Status), Statuses(family.GuestId));
 
         // Changing the answer back updates the seating plan too.
-        await Read<RsvpDto>(await guest.PostAsJsonAsync(family.Url, new SubmitRsvp(rsvp.Version, "ATTENDING", 4)));
+        await Read<RsvpDto>(await guest.PutAsJsonAsync(family.Url, new SubmitRsvp(rsvp.Version, "ATTENDING", 4)));
         plan = (await owner.GetFromJsonAsync<PlanningSeatingDto>(seatingUrl))!;
         Assert.Equal(["USED", "USED", "USED", "USED"], Statuses(family.GuestId));
     });
