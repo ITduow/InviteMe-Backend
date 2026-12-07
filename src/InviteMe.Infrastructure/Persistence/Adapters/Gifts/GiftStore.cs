@@ -362,14 +362,16 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     private IQueryable<Gift> ReceptionGifts(Guid weddingId)
     {
         var gifts = db.Set<Gift>().Where(x => x.WeddingId == weddingId);
-        if (db.CurrentReceptionId is null) return gifts;
+        if (db.CurrentReceptionId is not { } receptionId) return gifts;
         return gifts.Where(gift =>
-            (gift.GuestId == null && gift.SourceGuestId == null)
-            || db.Set<ReceptionInvitation>().Any(guest =>
-                guest.WeddingId == weddingId && guest.ArchivedAt == null &&
-                (guest.Id == gift.GuestId
-                 || db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(src =>
-                     src.Id == gift.GuestId && src.WeddingId == weddingId && src.PartyId == guest.PartyId))));
+            gift.ReceptionId == receptionId
+            || (gift.ReceptionId == null && gift.GuestId != null && (
+                db.Set<ReceptionInvitation>().Any(guest =>
+                    guest.WeddingId == weddingId && guest.ArchivedAt == null && guest.Id == gift.GuestId)
+                || (gift.DeclaredByGuest && gift.Status == Gift.Pending && db.Set<ReceptionInvitation>().Any(guest =>
+                    guest.WeddingId == weddingId && guest.ArchivedAt == null &&
+                    db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(src =>
+                        src.Id == gift.GuestId && src.WeddingId == weddingId && src.PartyId == guest.PartyId))))));
     }
 
     public Task<int> NeedsReviewAsync(Guid weddingId, CancellationToken ct) =>
@@ -384,10 +386,18 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (db.CurrentReceptionId is not null && input.GuestId is not null && !await db.Set<ReceptionInvitation>().AnyAsync(g =>
             g.Id == input.GuestId && g.WeddingId == weddingId && g.ArchivedAt == null, ct))
             throw Missing("GUEST_NOT_FOUND");
+        var effectiveReceptionId = db.CurrentReceptionId;
+        if (effectiveReceptionId is null && input.GuestId is { } targetGuestId)
+        {
+            effectiveReceptionId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
+                .Where(g => g.Id == targetGuestId && g.WeddingId == weddingId)
+                .Select(g => EF.Property<Guid?>(g, "ReceptionId"))
+                .SingleOrDefaultAsync(ct);
+        }
         var key = string.IsNullOrWhiteSpace(idempotencyKey) ? null : "H:" + idempotencyKey;
         var itemName = input.Method == Gift.Item ? GiftRules.Clean(input.ItemName) : null;
         if (key is not null && await db.Set<Gift>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.IdempotencyKey == key, ct) is { } prior)
-            return (db.CurrentReceptionId is null || prior.GuestId == input.GuestId) && prior.Method == input.Method && (prior.AmountReceived ?? prior.AmountExpected) == input.Amount && prior.ItemName == itemName
+            return prior.ReceptionId == effectiveReceptionId && (db.CurrentReceptionId is null || prior.GuestId == input.GuestId) && prior.Method == input.Method && (prior.AmountReceived ?? prior.AmountExpected) == input.Amount && prior.ItemName == itemName
                    && prior.ProofId == input.ProofId
                    && prior.ItemQuantity == (itemName is null ? null : input.Quantity ?? 1) ? Dto(prior, clock.GetUtcNow())
                 : throw new ApplicationProblemException(ProblemKind.Conflict, "IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was used for a different gift.");
@@ -408,7 +418,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             : atReception && input.Method == Gift.Transfer
                 ? Gift.FromHallTransfer(weddingId, input.GuestId, giver, input.Amount!.Value, message, proof?.Id, actor, now, key)
                 : Gift.Recorded(weddingId, input.GuestId, giver, input.Method, input.Amount!.Value, message, actor, input.ReceivedAt ?? now, now, key);
-        gift.GivenBy(input.ParticipantId);
+        gift.GivenBy(input.ParticipantId).RecordedAtReception(effectiveReceptionId);
         if (proof is not null)
         {
             if (!atReception) gift.AttachProof(proof.Id);
@@ -473,6 +483,8 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             // A present the guest declared: it has arrived. It never has an amount.
             if (amount is not null) throw Rule("GIFT_ITEM_NO_AMOUNT", "Quà hiện vật không có số tiền.");
             gift.ReceiveItem(actor, now);
+        if (db.CurrentReceptionId is { } receptionId)
+            gift.RecordedAtReception(receptionId);
         }
         else
         {
@@ -507,6 +519,8 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (gift.Status != Gift.Pending) throw Rule("GIFT_CLOSED", "Quà mừng này đã được ghi nhận hoặc đã huỷ.");
         var now = clock.GetUtcNow();
         gift.ReceiveItem(actor, now);
+        if (db.CurrentReceptionId is { } receptionId)
+            gift.RecordedAtReception(receptionId);
         db.AuditLogs.Add(Audit(gift, "GIFT_RECEIVED_AT_DESK", actor));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Dto(gift, now);

@@ -1113,6 +1113,10 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("proof_id");
 
+                    b.Property<Guid?>("ReceptionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("reception_id");
+
                     b.Property<Guid?>("RecordedBy")
                         .HasColumnType("uuid")
                         .HasColumnName("recorded_by");
@@ -1152,6 +1156,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("uq_planning_gifts_idempotency")
                         .HasFilter("idempotency_key IS NOT NULL");
+
+                    b.HasIndex("WeddingId", "ReceptionId")
+                        .HasDatabaseName("ix_planning_gifts_wedding_reception");
 
                     b.ToTable("gifts", "inviteme", t =>
                         {
@@ -4970,6 +4977,12 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ProofId")
                         .OnDelete(DeleteBehavior.SetNull)
                         .HasConstraintName("fk_planning_gifts_proof");
+
+                    b.HasOne("InviteMe.Domain.Weddings.WeddingReception", null)
+                        .WithMany()
+                        .HasForeignKey("ReceptionId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_planning_gifts_reception");
 
                     b.HasOne("InviteMe.Infrastructure.Identity.ApplicationUser", null)
                         .WithMany()

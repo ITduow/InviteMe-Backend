@@ -54,11 +54,18 @@ public sealed partial class ReceptionDeletionStore
             }
         }
         var gifts = await db.Set<Gift>().Where(g => g.WeddingId == w &&
-            (g.GuestId.HasValue && ids.Contains(g.GuestId.Value) || g.ParticipantId.HasValue && participantIds.Contains(g.ParticipantId.Value))).ToListAsync(ct);
+            (g.ReceptionId == r || (g.GuestId.HasValue && ids.Contains(g.GuestId.Value)) || (g.ParticipantId.HasValue && participantIds.Contains(g.ParticipantId.Value)))).ToListAsync(ct);
         foreach (var gift in gifts)
         {
-            var source = gift.GuestId ?? participants.Single(p => p.Id == gift.ParticipantId).InvitationId;
-            gift.RetireRecipient(names[source]);
+            if (gift.ReceptionId == r)
+                gift.RetireReception();
+            if ((gift.GuestId.HasValue && ids.Contains(gift.GuestId.Value)) || (gift.ParticipantId.HasValue && participantIds.Contains(gift.ParticipantId.Value)))
+            {
+                var source = gift.GuestId is { } gid && ids.Contains(gid)
+                    ? gid
+                    : participants.Single(p => p.Id == gift.ParticipantId).InvitationId;
+                gift.RetireRecipient(names[source]);
+            }
         }
         var proofs = await db.Set<GiftProof>().Where(p => p.WeddingId == w && p.GuestId.HasValue && ids.Contains(p.GuestId.Value)).ToListAsync(ct);
         foreach (var proof in proofs) proof.RetireGuest(names[proof.GuestId!.Value]);
