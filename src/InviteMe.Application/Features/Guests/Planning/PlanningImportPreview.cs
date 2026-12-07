@@ -18,11 +18,13 @@ public sealed record PlanningImportCandidate(Guid? GuestId, int? SourceRowNumber
     Guid? MatchedMemberId = null);
 public sealed record PlanningImportDifference(string Field, string? Existing, string? Incoming);
 public sealed record ImportGuestReceptionSummary(Guid ReceptionId, string ReceptionType, int ExpectedPeople);
+public sealed record ImportGuestMemberSummary(Guid Id, string FullName, bool IsLeader, IReadOnlyList<Guid> InvitedReceptionIds, string? Phone = null, string? Email = null);
 public sealed record ImportGuestSnapshot(Guid? Id, int? RowNumber, string RecipientName, string? Honorific,
     int ExpectedPeople, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
     int Version = 1, bool Seated = false, bool InvitationSent = false, bool HasRsvp = false,
     int ConfirmedPeople = 0, int ProtectedPlaces = 0, string RelatedHash = "",
-    IReadOnlyList<string>? MemberNames = null, IReadOnlyList<ImportGuestReceptionSummary>? ExistingReceptions = null);
+    IReadOnlyList<string>? MemberNames = null, IReadOnlyList<ImportGuestReceptionSummary>? ExistingReceptions = null,
+    IReadOnlyList<ImportGuestMemberSummary>? MemberDetails = null);
 
 public static class PlanningImportChecks
 {

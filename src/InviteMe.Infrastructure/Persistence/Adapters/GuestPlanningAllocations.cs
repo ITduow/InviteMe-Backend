@@ -7,7 +7,8 @@ namespace InviteMe.Infrastructure.Persistence.Adapters;
 
 public sealed partial class GuestPlanningStore
 {
-    private sealed record ReusedAllocation(int Row, Party Party, Guid ReceptionId, int Count, ReceptionInvitation? Existing, IReadOnlyList<Guest> People, IReadOnlyList<Guest> NewMembers)
+    private sealed record PlannedMemberUpdate(Guest Member, IReadOnlyList<string> SelectedFields, string? FullName, string? Phone, string? Email);
+    private sealed record ReusedAllocation(int Row, Party Party, Guid ReceptionId, int Count, ReceptionInvitation? Existing, IReadOnlyList<Guest> People, IReadOnlyList<Guest> NewMembers, IReadOnlyList<string>? SelectedFields = null, PlanningRow? UpdateValues = null, IReadOnlyList<PlannedMemberUpdate>? MemberUpdates = null)
     {
         public int Delta => Count - (Existing?.ExpectedPeople ?? 0);
     }
@@ -59,10 +60,40 @@ public sealed partial class GuestPlanningStore
                 if (existing is null && await GuestLifecyclePersistence.Published(db, weddingId, party.Id, ct))
                     throw Rule("IMPORT_NEW_RECEPTION_LOCKED", "Nhóm đã phát hành lời mời. Không thể bổ sung tiệc qua import.");
                 var selectedLines = allocation.MemberRowNumbers ?? byLine.Keys.ToArray();
-                var selected = selectedLines.Where(byLine.ContainsKey).Select(n => byLine[n]).DistinctBy(p => p.Id).ToArray();
+                var selectedFromRows = selectedLines.Where(byLine.ContainsKey).Select(n => byLine[n]);
+                var selectedFromExisting = decision.IncludeExistingMemberIds is { Count: > 0 }
+                    ? roster.Where(g => decision.IncludeExistingMemberIds.Contains(g.Id))
+                    : [];
+                var selected = selectedFromRows.Concat(selectedFromExisting).DistinctBy(p => p.Id).ToArray();
                 if (existing is null && selected.Length > allocation.ExpectedPeople)
                     throw Rule("INVALID_IMPORT_MEMBER_ALLOCATION", "Số người được chọn vượt số suất của tiệc.");
-                result.Add(new(row.RowNumber, party, allocation.ReceptionId, existing?.ExpectedPeople ?? allocation.ExpectedPeople, existing, selected, newMembers));
+                if (decision.SelectedFields is { Count: > 0 } && decision.SelectedFields.Any(f => f is "recipientName" or "honorific")
+                    && await GuestLifecyclePersistence.Published(db, weddingId, party.Id, ct))
+                    throw GuestLifecyclePersistence.IdentityLocked();
+                var plannedMemberUpdates = new List<PlannedMemberUpdate>();
+                if (decision.MemberUpdates is { Count: > 0 })
+                {
+                    var published = await GuestLifecyclePersistence.Published(db, weddingId, party.Id, ct);
+                    foreach (var mu in decision.MemberUpdates)
+                    {
+                        if (mu.SelectedFields is not { Count: > 0 }) continue;
+                        var targetMember = roster.FirstOrDefault(g => g.Id == mu.GuestId)
+                            ?? throw Rule("INVALID_UPDATE_TARGET", "Thành viên không thuộc nhóm đã chọn.");
+                        if (mu.SelectedFields.Contains("fullName"))
+                        {
+                            if (published) throw GuestLifecyclePersistence.IdentityLocked();
+                            if (!PlanningText.Valid(mu.FullName, 150, required: true))
+                                throw Rule("INVALID_TEXT", "Họ và tên thành viên không hợp lệ.");
+                        }
+                        if (mu.SelectedFields.Contains("phone") && !PlanningText.ValidPhone(mu.Phone))
+                            throw Rule("INVALID_PHONE", "SĐT cần 7–15 chữ số.");
+                        if (mu.SelectedFields.Contains("email") && !string.IsNullOrWhiteSpace(mu.Email) &&
+                            (!PlanningText.Valid(mu.Email, 254) || !new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(mu.Email)))
+                            throw Rule("INVALID_EMAIL", "Email không đúng định dạng.");
+                        plannedMemberUpdates.Add(new(targetMember, mu.SelectedFields, mu.FullName, mu.Phone, mu.Email));
+                    }
+                }
+                result.Add(new(row.RowNumber, party, allocation.ReceptionId, existing?.ExpectedPeople ?? allocation.ExpectedPeople, existing, selected, newMembers, decision.SelectedFields, decision.UpdateValues, plannedMemberUpdates));
             }
         }
         return result;
@@ -77,6 +108,60 @@ public sealed partial class GuestPlanningStore
             plan.Party.Version++;
             plan.Party.UpdatedAt = DateTimeOffset.UtcNow;
         }
+        var fieldsUpdated = false;
+        if (plan.SelectedFields is { Count: > 0 } && plan.UpdateValues is { } values)
+        {
+            foreach (var field in plan.SelectedFields)
+                switch (field)
+                {
+                    case "recipientName" when !string.IsNullOrWhiteSpace(values.RecipientName):
+                        plan.Party.RecipientName = PlanningText.Clean(values.RecipientName); fieldsUpdated = true; break;
+                    case "honorific":
+                        plan.Party.Honorific = Optional(values.Honorific); fieldsUpdated = true; break;
+                    case "phone":
+                        plan.Party.Phone = Optional(values.Phone); fieldsUpdated = true; break;
+                    case "email":
+                        plan.Party.Email = Optional(values.Email); fieldsUpdated = true; break;
+                    case "note":
+                        plan.Party.Note = Optional(values.Note); fieldsUpdated = true; break;
+                    case "group" when values.Group.HasValue:
+                        plan.Party.Group = values.Group.Value; fieldsUpdated = true; break;
+                    case "side" when !string.IsNullOrWhiteSpace(values.Side):
+                        plan.Party.Side = values.Side; fieldsUpdated = true; break;
+                }
+            if (fieldsUpdated)
+            {
+                plan.Party.Version++;
+                plan.Party.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        }
+        if (plan.MemberUpdates is { Count: > 0 })
+        {
+            foreach (var mu in plan.MemberUpdates)
+            {
+                var updatedAny = false;
+                foreach (var field in mu.SelectedFields)
+                    switch (field)
+                    {
+                        case "fullName" when !string.IsNullOrWhiteSpace(mu.FullName):
+                            mu.Member.FullName = PlanningText.Clean(mu.FullName); updatedAny = true; break;
+                        case "phone":
+                            mu.Member.Phone = Optional(mu.Phone); updatedAny = true; break;
+                        case "email":
+                            mu.Member.Email = Optional(mu.Email); updatedAny = true; break;
+                    }
+                if (updatedAny)
+                {
+                    mu.Member.Version++;
+                    fieldsUpdated = true;
+                }
+            }
+            if (fieldsUpdated)
+            {
+                plan.Party.Version++;
+                plan.Party.UpdatedAt = DateTimeOffset.UtcNow;
+            }
+        }
         var invitation = plan.Existing;
         if (invitation is null)
         {
@@ -85,6 +170,6 @@ public sealed partial class GuestPlanningStore
             db.Entry(invitation).Property("ReceptionId").CurrentValue = plan.ReceptionId == Guid.Empty ? null : plan.ReceptionId;
             if (plan.People.Count > 0 || plan.Party.LeaderGuestId.HasValue) AssignImportSlots(invitation, plan.People);
         }
-        return new(plan.Row, invitation.Id, invitation.ExpectedPeople, plan.Existing is null || identities.Length > 0 ? "UPDATE" : "NO_CHANGE");
+        return new(plan.Row, invitation.Id, invitation.ExpectedPeople, plan.Existing is null || identities.Length > 0 || fieldsUpdated ? "UPDATE" : "NO_CHANGE");
     }
 }

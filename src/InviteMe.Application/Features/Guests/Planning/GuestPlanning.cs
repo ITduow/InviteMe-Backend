@@ -18,11 +18,13 @@ public sealed record PlanningRow(int RowNumber, string? RecipientName, string? H
 public sealed record PlanningImport(IReadOnlyList<PlanningRow?>? Rows, string? PreviewToken = null,
     IReadOnlyList<PlanningImportDecision>? Decisions = null,
     IReadOnlyList<Guid>? DefaultReceptionIds = null);
+public sealed record PlanningImportMemberUpdate(Guid GuestId, IReadOnlyList<string> SelectedFields, string? FullName = null, string? Phone = null, string? Email = null);
 public sealed record PlanningImportDecision(int RowNumber, string Action, Guid? TargetGuestId = null,
     int? ExpectedVersion = null, IReadOnlyList<string>? SelectedFields = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     PlanningRow? UpdateValues = null, bool AllowSharedContact = false, bool AddMissingMembers = false, Guid? TargetMemberId = null,
-    IReadOnlyList<int>? AddMissingMemberRowNumbers = null);
+    IReadOnlyList<int>? AddMissingMemberRowNumbers = null, IReadOnlyList<Guid>? IncludeExistingMemberIds = null,
+    IReadOnlyList<PlanningImportMemberUpdate>? MemberUpdates = null);
 public sealed record PlanningSkippedRow(int RowNumber, string Action = "SKIP");
 public sealed record ImportIssue(int RowNumber, string Field, string Code, string Message);
 public sealed record PlanningImportedRow(int RowNumber, Guid GuestId, int ExpectedPeople, string Action = "CREATE_SEPARATE");
