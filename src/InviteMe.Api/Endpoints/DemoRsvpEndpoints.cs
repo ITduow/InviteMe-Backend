@@ -19,6 +19,10 @@ internal static class DemoRsvpEndpoints
             ICurrentUser user, CancellationToken ct) =>
             job.GetAsOwnerAsync(weddingId, receptionId, user.UserId, ct))
             .WithName("GetDemoRsvpJob").Produces<DemoRsvpProgress>().ProducesProblem(403);
+        group.MapDelete("", (Guid weddingId, Guid receptionId, IDemoRsvpRunner job,
+            ICurrentUser user, CancellationToken ct) =>
+            job.ResetAsOwnerAsync(weddingId, receptionId, user.UserId, ct))
+            .WithName("ResetDemoRsvpData").Produces<DemoRsvpProgress>().ProducesProblem(403).ProducesProblem(409);
         return endpoints;
     }
 }

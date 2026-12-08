@@ -222,7 +222,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
         input = Canonical(input);
         var result = await Submit(wedding, guest, null, input, mode, null, ct);
-        if (InviteMe.Application.Features.Notifications.RsvpNotifications.For(result, input.ExpectedVersion, input.Attendees is { Count: 0 } ? Pending : input.Decision, input.Attendees is { Count: 0 } ? 0 : input.PartySize) is { } note)
+        if (input.Note != InviteMe.Infrastructure.Rsvps.DemoRsvpJob.Marker &&
+            InviteMe.Application.Features.Notifications.RsvpNotifications.For(result, input.ExpectedVersion, input.Attendees is { Count: 0 } ? Pending : input.Decision, input.Attendees is { Count: 0 } ? 0 : input.PartySize) is { } note)
         {
             await notifier.RsvpAsync(wedding.Id, guest.Party!.Group, note.Type, note.Data, ct);
             await db.SaveChangesAsync(ct);
@@ -320,7 +321,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         input = Canonical(input);
         var result = await Submit(wedding, guest, null, input, mode, null, ct);
         // Tell the couple (and co-hosts who see this guest) in the same transaction as the answer.
-        if (InviteMe.Application.Features.Notifications.RsvpNotifications.For(result, input.ExpectedVersion, input.Attendees is { Count: 0 } ? Pending : input.Decision, input.Attendees is { Count: 0 } ? 0 : input.PartySize) is { } note)
+        if (input.Note != InviteMe.Infrastructure.Rsvps.DemoRsvpJob.Marker &&
+            InviteMe.Application.Features.Notifications.RsvpNotifications.For(result, input.ExpectedVersion, input.Attendees is { Count: 0 } ? Pending : input.Decision, input.Attendees is { Count: 0 } ? 0 : input.PartySize) is { } note)
         {
             await notifier.RsvpAsync(wedding.Id, guest.Party!.Group, note.Type, note.Data, ct);
             await db.SaveChangesAsync(ct);

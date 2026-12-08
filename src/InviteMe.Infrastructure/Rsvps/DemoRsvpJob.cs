@@ -4,12 +4,16 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Channels;
+using InviteMe.Application.Common.Behaviors;
 using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Gifts;
 using InviteMe.Application.Features.Guests.Planning;
 using InviteMe.Application.Features.Rsvps;
 using InviteMe.Application.Features.Weddings.Receptions;
 using InviteMe.Application.Ports.Gifts;
+using InviteMe.Application.Ports.Rsvps;
+using InviteMe.Domain.Audit;
+using InviteMe.Domain.CheckIn;
 using InviteMe.Domain.Gifts;
 using InviteMe.Domain.Guests;
 using InviteMe.Domain.Rsvps;
@@ -27,7 +31,7 @@ internal sealed record DemoGuest(Guid Id, string Token, string Decision, int Par
     bool SendGift, long Amount, bool AlreadyResponded, bool AlreadyGifted);
 internal sealed record DemoRun(Guid WeddingId, Guid ReceptionId, Guid Actor, StartDemoRsvp Input, DemoGuest[] Guests);
 
-/// <summary>Owner-operated demo runner. Queue/progress are process-local; persisted RSVP markers and gift keys allow safe reruns.</summary>
+/// <summary>Owner-operated demo runner. Queue/progress are process-local; real guest responses and gifts are skipped untouched, while persisted RSVP markers and gift keys allow safe reruns.</summary>
 public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
     ILogger<DemoRsvpJob> logger) : BackgroundService, IDemoRsvpRunner
 {
@@ -38,6 +42,9 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
     private readonly SemaphoreSlim gate = new(1, 1);
 
     public static int DeclinedCount(int total) => NonAttendingCounts(total).Declined;
+
+    public static int AttendingPartySize(int index, int expectedPeople) =>
+        expectedPeople <= 1 ? 1 : index % 5 == 2 ? expectedPeople - 1 : expectedPeople;
 
     public static (int Declined, int Maybe) NonAttendingCounts(int total)
     {
@@ -85,6 +92,134 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
         return Get(weddingId, receptionId);
     }
 
+    public async Task<DemoRsvpProgress> ResetAsOwnerAsync(Guid weddingId, Guid receptionId, Guid? userId, CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<ReceptionExecutionContext>().Bind(weddingId, receptionId);
+        var db = scope.ServiceProvider.GetRequiredService<InviteMeDbContext>();
+        await RequireOwnerAsync(db, userId, weddingId, ct);
+
+        await gate.WaitAsync(ct);
+        try
+        {
+            if (Get(weddingId, receptionId).Status is "QUEUED" or "RUNNING")
+                throw Problem("DEMO_ALREADY_RUNNING", "Cannot reset demo data while a demo job is queued or running.");
+
+            await using var connection = new NpgsqlConnection(db.Database.GetConnectionString());
+            await connection.OpenAsync(ct);
+            var lockKey = BitConverter.ToInt64(SHA256.HashData(Encoding.UTF8.GetBytes($"demo-rsvp:{weddingId}:{receptionId}")), 0);
+            await using var lockCmd = new NpgsqlCommand("SELECT pg_try_advisory_lock(@key)", connection);
+            lockCmd.Parameters.AddWithValue("key", lockKey);
+            if (await lockCmd.ExecuteScalarAsync(ct) is not true)
+                throw Problem("DEMO_ALREADY_RUNNING", "Another server is running this wedding's demo.");
+
+            try
+            {
+                if (!await db.Set<WeddingReception>().AsNoTracking()
+                    .AnyAsync(x => x.Id == receptionId && x.WeddingId == weddingId && x.Status == WeddingReceptionStatus.ACTIVE, ct))
+                    throw Problem("DEMO_RECEPTION_INVALID", "An active reception is required.");
+
+                var removedRsvps = 0;
+                var removedGifts = 0;
+                await using (var tx = await db.Database.BeginTransactionAsync(ct))
+                {
+                    _ = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE")
+                        .SingleOrDefaultAsync(ct);
+
+                    var invitations = await db.Set<ReceptionInvitation>().Include(x => x.Party)
+                        .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
+                        .ToListAsync(ct);
+                    var invIds = invitations.Select(x => x.Id).ToArray();
+                    var leaderByInvId = invitations.ToDictionary(x => x.Id, x => x.Party?.LeaderGuestId);
+
+                    var checkedInInvIds = invIds.Length == 0
+                        ? []
+                        : (await db.Set<GuestCheckIn>().AsNoTracking()
+                            .Where(x => x.WeddingId == weddingId && invIds.Contains(x.GuestId))
+                            .Select(x => x.GuestId).Distinct().ToListAsync(ct)).ToHashSet();
+
+                    var demoRsvps = invIds.Length == 0
+                        ? []
+                        : await db.Set<RsvpResponse>().AsNoTracking()
+                            .Where(x => x.WeddingId == weddingId && invIds.Contains(x.GuestId)
+                                && !checkedInInvIds.Contains(x.GuestId) && x.Note == Marker)
+                            .Select(x => new { x.Id, x.GuestId })
+                            .ToListAsync(ct);
+
+                    if (demoRsvps.Count > 0)
+                    {
+                        var demoInvIds = demoRsvps.Select(x => x.GuestId).ToArray();
+                        var demoRsvpIds = demoRsvps.Select(x => x.Id).ToArray();
+                        var demoSlots = await db.Set<InvitationSlot>()
+                            .Where(s => demoInvIds.Contains(s.InvitationId) && s.ArchivedAt == null)
+                            .ToListAsync(ct);
+                        var demoSlotIds = demoSlots.Select(s => s.Id).ToArray();
+
+                        if (demoSlotIds.Length > 0)
+                        {
+                            await db.Set<SlotDietaryNote>()
+                                .Where(n => demoSlotIds.Contains(n.ParticipantId) && n.Note == "Ăn chay (dữ liệu demo)")
+                                .ExecuteDeleteAsync(ct);
+                        }
+
+                        foreach (var slot in demoSlots)
+                        {
+                            slot.AttendanceStatus = "PENDING";
+                            if (slot.GuestId is { } personId)
+                            {
+                                var isLeader = leaderByInvId.TryGetValue(slot.InvitationId, out var lid) && lid == personId;
+                                slot.Register(isLeader ? "PRIMARY" : "COMPANION");
+                            }
+                            else
+                            {
+                                slot.ParticipantId = null;
+                                slot.Role = "UNASSIGNED";
+                            }
+                        }
+                        await db.SaveChangesAsync(ct);
+
+                        await db.Database.ExecuteSqlRawAsync("SET LOCAL inviteme.allow_wedding_purge = 'on'", ct);
+                        await db.Set<RsvpResponseHistory>().Where(h => demoRsvpIds.Contains(h.RsvpId)).ExecuteDeleteAsync(ct);
+                        removedRsvps = await db.Set<RsvpResponse>().Where(r => demoRsvpIds.Contains(r.Id)).ExecuteDeleteAsync(ct);
+                    }
+
+                    var keyPrefix = $"H:demo-rsvp-v1:{receptionId:N}:";
+                    removedGifts = await db.Set<Gift>()
+                        .Where(g => g.WeddingId == weddingId && g.Message == Marker
+                            && (g.ReceptionId == receptionId
+                                || (g.IdempotencyKey != null && g.IdempotencyKey.StartsWith(keyPrefix))
+                                || (g.GuestId != null && invIds.Contains(g.GuestId.Value))))
+                        .ExecuteDeleteAsync(ct);
+
+                    if (removedRsvps > 0 || removedGifts > 0)
+                    {
+                        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", receptionId, "DEMO_RSVP_RESET", userId,
+                            metadata: System.Text.Json.JsonSerializer.Serialize(new { removedRsvps, removedGifts })));
+                        await db.SaveChangesAsync(ct);
+                    }
+
+                    await tx.CommitAsync(ct);
+                }
+
+                progress.TryRemove((weddingId, receptionId), out _);
+                var publisher = scope.ServiceProvider.GetRequiredService<IPlanningChangePublisher>();
+                await publisher.PublishAsync(weddingId, new("ReceptionDataChanged", receptionId), ct);
+                if (removedRsvps > 0)
+                    await publisher.PublishAsync(weddingId, new(RsvpHandler.RsvpChanged, receptionId), ct);
+                if (removedGifts > 0)
+                    await publisher.PublishAsync(weddingId, new(GiftRules.ReceivedEvent, receptionId), ct);
+                return Get(weddingId, receptionId);
+            }
+            finally
+            {
+                await using var unlockCmd = new NpgsqlCommand("SELECT pg_advisory_unlock(@key)", connection);
+                unlockCmd.Parameters.AddWithValue("key", lockKey);
+                await unlockCmd.ExecuteScalarAsync(CancellationToken.None);
+            }
+        }
+        finally { gate.Release(); }
+    }
+
     private static async Task RequireOwnerAsync(InviteMeDbContext db, Guid? userId, Guid weddingId, CancellationToken ct)
     {
         if (userId is null || !await db.Weddings.AnyAsync(x => x.Id == weddingId && x.OwnerUserId == userId && x.Status != "DELETING", ct))
@@ -111,55 +246,133 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
             var guests = await db.Set<ReceptionInvitation>().Include(x => x.Party).AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Party!.ArchivedAt == null)
                 .OrderBy(x => x.Id).ToListAsync(ct);
-            if (guests.Count == 0 || guests.Any(x => string.IsNullOrWhiteSpace(x.InvitationToken ?? x.Party?.InvitationToken)))
+            if (guests.Count == 0 || guests.All(x => string.IsNullOrWhiteSpace(x.InvitationToken ?? x.Party?.InvitationToken)))
                 throw Problem("DEMO_GUESTS_INVALID", "Import guests with valid invitation tokens first.");
-            // Validate the selected list in batches, so clicking Run does not issue hundreds of guest GETs.
-            var ids = guests.Select(x => x.Id).ToArray();
+
             var settings = await rsvps.SettingsAsync(weddingId, ct);
-            if (reception.RsvpPhase(DateTimeOffset.UtcNow, settings.RsvpDeadline) != "OPEN" || guests.Any(x => x.ExpectedPeople < 1)
-                || await db.Set<InvitationRsvpLock>().AnyAsync(x => x.WeddingId == weddingId && ids.Contains(x.GuestId), ct)
-                || await db.Set<RsvpChangeRequest>().AnyAsync(x => x.WeddingId == weddingId && ids.Contains(x.GuestId) && x.Status == RsvpChangeRequest.Pending, ct))
-                throw Problem("DEMO_RSVP_NOT_OPEN", "All guests must have allocated places and open RSVP without pending requests.");
+            if (reception.RsvpPhase(DateTimeOffset.UtcNow, settings.RsvpDeadline) != "OPEN" || guests.All(x => x.ExpectedPeople < 1))
+                throw Problem("DEMO_RSVP_NOT_OPEN", "Reception RSVP must be open and guests must have allocated places.");
+
+            // Validate the selected list in batches, skipping invitations that already have real responses, locks or pending requests.
+            var ids = guests.Select(x => x.Id).ToArray();
+            var lockedIds = (await db.Set<InvitationRsvpLock>().AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId))
+                .Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
+            var pendingIds = (await db.Set<RsvpChangeRequest>().AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId) && x.Status == RsvpChangeRequest.Pending)
+                .Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
             var responses = await db.Set<RsvpResponse>().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId)).ToDictionaryAsync(x => x.GuestId, ct);
-            if (responses.Values.Any(x => x.Note != Marker))
-                throw Problem("DEMO_REAL_RESPONSE_EXISTS", "A guest already has a non-demo response; it will not be overwritten.");
-            if (input.RecordGifts && await db.Set<Gift>().AsNoTracking()
-                .AnyAsync(x => x.WeddingId == weddingId && x.GuestId != null && ids.Contains(x.GuestId.Value) && x.Message != Marker, ct))
-                throw Problem("DEMO_REAL_GIFT_EXISTS", "A guest already has a non-demo gift; use a fresh demo reception.");
-            var existingGifts = input.RecordGifts
-                ? (await db.Set<Gift>().AsNoTracking()
-                    .Where(x => x.WeddingId == weddingId && x.GuestId != null && ids.Contains(x.GuestId.Value) && x.Message == Marker)
-                    .Select(x => x.GuestId!.Value).ToListAsync(ct)).ToHashSet()
+
+            var giftRows = input.RecordGifts
+                ? await db.Set<Gift>().AsNoTracking()
+                    .Where(x => x.WeddingId == weddingId && x.GuestId != null && ids.Contains(x.GuestId.Value))
+                    .Select(x => new { GuestId = x.GuestId!.Value, IsDemo = x.Message == Marker })
+                    .ToListAsync(ct)
                 : [];
-            var (declined, maybe) = NonAttendingCounts(guests.Count);
-            var nonAcceptedSlots = SpreadIndices(guests.Count, declined + maybe).OrderBy(x => x)
-                .Select((slot, idx) => (slot, decision: idx % 2 == 0 ? RsvpResponse.Declined : RsvpResponse.Maybe))
-                .ToDictionary(x => x.slot, x => x.decision);
-            var giftTarget = input.RecordGifts ? (int)Math.Round(guests.Count * input.GiftRate, MidpointRounding.AwayFromZero) : 0;
-            var giftSlots = SpreadIndices(guests.Count, giftTarget, offset: 3);
-            var manifest = new List<DemoGuest>();
-            for (var i = 0; i < guests.Count; i++)
+            var demoGifts = giftRows.Where(x => x.IsDemo).Select(x => x.GuestId).ToHashSet();
+            var realGifts = giftRows.Where(x => !x.IsDemo).Select(x => x.GuestId).ToHashSet();
+
+            var unanswered = new List<ReceptionInvitation>();
+            var priorDemo = new List<ReceptionInvitation>();
+            var skippedProtected = 0;
+
+            foreach (var guest in guests)
             {
-                var guest = guests[i];
-                var decision = nonAcceptedSlots.GetValueOrDefault(i, RsvpResponse.Attending);
-                if (responses.TryGetValue(guest.Id, out var state) && state.Status != decision)
-                    throw Problem("DEMO_MANIFEST_CHANGED", "The guest list or demo response changed; use a fresh demo reception.");
-                var partySize = decision switch
+                var token = guest.InvitationToken ?? guest.Party?.InvitationToken;
+                if (string.IsNullOrWhiteSpace(token) || guest.ExpectedPeople < 1
+                    || lockedIds.Contains(guest.Id) || pendingIds.Contains(guest.Id))
                 {
-                    RsvpResponse.Declined => 0,
-                    RsvpResponse.Maybe => 1,
-                    _ => i % 3 == 0 ? Math.Min(2, guest.ExpectedPeople) : 1
-                };
-                manifest.Add(new(guest.Id, (guest.InvitationToken ?? guest.Party!.InvitationToken)!, decision, partySize,
-                    decision == RsvpResponse.Attending && i % 10 == 0 ? "Ăn chay (dữ liệu demo)" : null,
-                    giftSlots.Contains(i),
-                    input.GiftAmounts?.GetValueOrDefault(guest.Party?.Group ?? GuestGroupKind.OTHER, input.DefaultGiftAmount) ?? input.DefaultGiftAmount,
-                    responses.ContainsKey(guest.Id),
-                    existingGifts.Contains(guest.Id)));
+                    skippedProtected++;
+                    continue;
+                }
+                if (responses.TryGetValue(guest.Id, out var existing))
+                {
+                    if (existing.Note != Marker)
+                    {
+                        skippedProtected++;
+                        continue;
+                    }
+                    priorDemo.Add(guest);
+                }
+                else
+                {
+                    unanswered.Add(guest);
+                }
             }
-            var status = new DemoRsvpProgress(weddingId, receptionId, "QUEUED", guests.Count, declined, 0, 0,
-                MaybeTarget: maybe, GiftTarget: giftTarget);
+
+            if (unanswered.Count == 0 && priorDemo.Count == 0)
+            {
+                var noOp = new DemoRsvpProgress(weddingId, receptionId, "COMPLETED", 0, 0, 0, 0,
+                    ElapsedMilliseconds: 0, Skipped: skippedProtected);
+                progress[(weddingId, receptionId)] = noOp;
+                return noOp;
+            }
+
+            var manifest = new List<DemoGuest>();
+            int declined, maybe, giftTarget, skippedTotal;
+
+            if (unanswered.Count > 0)
+            {
+                skippedTotal = skippedProtected + priorDemo.Count;
+                (declined, maybe) = NonAttendingCounts(unanswered.Count);
+                var nonAcceptedSlots = SpreadIndices(unanswered.Count, declined + maybe).OrderBy(x => x)
+                    .Select((slot, idx) => (slot, decision: idx % 2 == 0 ? RsvpResponse.Declined : RsvpResponse.Maybe))
+                    .ToDictionary(x => x.slot, x => x.decision);
+                giftTarget = input.RecordGifts ? (int)Math.Round(unanswered.Count * input.GiftRate, MidpointRounding.AwayFromZero) : 0;
+                var giftSlots = SpreadIndices(unanswered.Count, giftTarget, offset: 3);
+                var actualGiftTarget = 0;
+
+                for (var i = 0; i < unanswered.Count; i++)
+                {
+                    var guest = unanswered[i];
+                    var decision = nonAcceptedSlots.GetValueOrDefault(i, RsvpResponse.Attending);
+                    var partySize = decision switch
+                    {
+                        RsvpResponse.Declined => 0,
+                        RsvpResponse.Maybe => 1,
+                        _ => AttendingPartySize(i, guest.ExpectedPeople)
+                    };
+                    var sendGift = giftSlots.Contains(i) && !realGifts.Contains(guest.Id);
+                    if (sendGift) actualGiftTarget++;
+                    manifest.Add(new(guest.Id, (guest.InvitationToken ?? guest.Party!.InvitationToken)!, decision, partySize,
+                        decision == RsvpResponse.Attending && i % 10 == 0 ? "Ăn chay (dữ liệu demo)" : null,
+                        sendGift,
+                        input.GiftAmounts?.GetValueOrDefault(guest.Party?.Group ?? GuestGroupKind.OTHER, input.DefaultGiftAmount) ?? input.DefaultGiftAmount,
+                        AlreadyResponded: false,
+                        AlreadyGifted: demoGifts.Contains(guest.Id)));
+                }
+                giftTarget = actualGiftTarget;
+            }
+            else
+            {
+                // All eligible guests already have demo responses: idempotent rerun (e.g. adding gifts if previously disabled).
+                skippedTotal = skippedProtected;
+                declined = priorDemo.Count(g => responses[g.Id].Status == RsvpResponse.Declined);
+                maybe = priorDemo.Count(g => responses[g.Id].Status == RsvpResponse.Maybe);
+                giftTarget = input.RecordGifts ? (int)Math.Round(priorDemo.Count * input.GiftRate, MidpointRounding.AwayFromZero) : 0;
+                var giftSlots = SpreadIndices(priorDemo.Count, giftTarget, offset: 3);
+                var actualGiftTarget = 0;
+
+                for (var i = 0; i < priorDemo.Count; i++)
+                {
+                    var guest = priorDemo[i];
+                    var existing = responses[guest.Id];
+                    var sendGift = input.RecordGifts && (giftSlots.Contains(i) || demoGifts.Contains(guest.Id)) && !realGifts.Contains(guest.Id);
+                    if (sendGift) actualGiftTarget++;
+                    manifest.Add(new(guest.Id, (guest.InvitationToken ?? guest.Party!.InvitationToken)!, existing.Status,
+                        existing.Status == RsvpResponse.Declined ? 0 : Math.Max(1, existing.ConfirmedPartySize),
+                        null,
+                        sendGift,
+                        input.GiftAmounts?.GetValueOrDefault(guest.Party?.Group ?? GuestGroupKind.OTHER, input.DefaultGiftAmount) ?? input.DefaultGiftAmount,
+                        AlreadyResponded: true,
+                        AlreadyGifted: demoGifts.Contains(guest.Id)));
+                }
+                giftTarget = actualGiftTarget;
+            }
+
+            var status = new DemoRsvpProgress(weddingId, receptionId, "QUEUED", manifest.Count, declined, 0, 0,
+                MaybeTarget: maybe, GiftTarget: giftTarget, Skipped: skippedTotal);
             progress[(weddingId, receptionId)] = status;
             if (!queue.Writer.TryWrite(new(weddingId, receptionId, actor, input, manifest.ToArray())))
             {
@@ -169,14 +382,6 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
             return status;
         }
         finally { gate.Release(); }
-    }
-
-    private static void CheckState(RsvpDto state)
-    {
-        if (state.Locked || state.PendingRequest is not null || state.MaxPeople < 1)
-            throw Problem("DEMO_RSVP_NOT_OPEN", "All guests must have allocated places and open RSVP without pending requests.");
-        if (state.RsvpId is not null && state.Note != Marker)
-            throw Problem("DEMO_REAL_RESPONSE_EXISTS", "A guest already has a non-demo response; it will not be overwritten.");
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -211,6 +416,7 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
             var timer = Stopwatch.StartNew();
             Guid? lastGiftId = null;
             var giftLock = new object();
+            var rsvpPublishCount = 0;
             var giftPublishCount = 0;
             // Each operation has its own scope/DbContext. Existing wedding row locks still serialize
             // capacity-changing writes, while independent reads and notifications can overlap.
@@ -235,40 +441,77 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
                             && r.Status == WeddingReceptionStatus.ACTIVE
                         select g.Id).AnyAsync(itemCt))
                         throw Problem("DEMO_TARGET_CHANGED", "Demo owner, reception or guest is no longer active.");
-                    var handler = scope.ServiceProvider.GetRequiredService<RsvpHandler>();
+
+                    if (await db.Set<InvitationRsvpLock>().AsNoTracking().AnyAsync(x => x.WeddingId == run.WeddingId && x.GuestId == guest.Id, itemCt)
+                        || await db.Set<RsvpChangeRequest>().AsNoTracking().AnyAsync(x => x.WeddingId == run.WeddingId && x.GuestId == guest.Id && x.Status == RsvpChangeRequest.Pending, itemCt))
+                    {
+                        Set(run, p => p with { Processed = p.Processed + 1, Skipped = p.Skipped + 1 });
+                        return;
+                    }
+
                     if (guest.AlreadyResponded)
                     {
-                        var state = await handler.PublicGetAsync(guest.Token, itemCt);
-                        CheckState(state);
-                        if (state.Status != guest.Decision)
-                            throw Problem("DEMO_RESPONSE_CHANGED", "The response changed after the demo was queued.");
+                        var existing = await db.Set<RsvpResponse>().AsNoTracking()
+                            .SingleOrDefaultAsync(x => x.WeddingId == run.WeddingId && x.GuestId == guest.Id, itemCt);
+                        if (existing is not null && existing.Note != Marker)
+                        {
+                            Set(run, p => p with { Processed = p.Processed + 1, Skipped = p.Skipped + 1 });
+                            return;
+                        }
                     }
                     else
                     {
-                        // Create mode with version 0 rejects a response made after preflight; it never overwrites it.
-                        var result = await handler.PublicCreateAsync(guest.Token,
-                            new(0, guest.Decision, guest.PartySize, Marker, guest.DietaryNote), itemCt);
-                        if (result.Queued) throw Problem("DEMO_RESPONSE_QUEUED", "RSVP changed while the job was running; a host must review it.");
+                        var submit = new SubmitRsvp(0, guest.Decision, guest.PartySize, Marker, guest.DietaryNote);
+                        await scope.ServiceProvider.GetRequiredService<RequestValidation<SubmitRsvp>>().ValidateAsync(submit, itemCt);
+                        try
+                        {
+                            // Use hub-aware submission scoped to guest.Id so multi-reception party tokens never fail with MULTI_RECEPTION_HUB_REQUIRED.
+                            var result = await scope.ServiceProvider.GetRequiredService<IRsvpStore>()
+                                .PublicHubSubmitAsync(guest.Token, guest.Id, submit, RsvpWriteMode.Create, itemCt);
+                            if (result.Queued)
+                            {
+                                Set(run, p => p with { Processed = p.Processed + 1, Skipped = p.Skipped + 1 });
+                                return;
+                            }
+                            if (Interlocked.Increment(ref rsvpPublishCount) % 10 == 0)
+                            {
+                                var publisher = scope.ServiceProvider.GetRequiredService<IPlanningChangePublisher>();
+                                await publisher.PublishAsync(run.WeddingId, new("ReceptionDataChanged", run.ReceptionId), itemCt);
+                                await publisher.PublishAsync(run.WeddingId, new(RsvpHandler.RsvpChanged, result.Rsvp.GuestId, result.Rsvp.Version), itemCt);
+                            }
+                        }
+                        catch (ApplicationProblemException ex) when (ex.Code == "RSVP_ALREADY_EXISTS")
+                        {
+                            // A real guest or host submitted a response while the demo was running; keep their response untouched.
+                            Set(run, p => p with { Processed = p.Processed + 1, Skipped = p.Skipped + 1 });
+                            return;
+                        }
                     }
+
                     rsvpOk = true;
                     var giftAdded = false;
                     if (guest.SendGift)
                     {
                         if (!guest.AlreadyGifted)
                         {
-                            if (await db.Set<Gift>().AsNoTracking().AnyAsync(x => x.WeddingId == run.WeddingId
+                            if (!await db.Set<Gift>().AsNoTracking().AnyAsync(x => x.WeddingId == run.WeddingId
                                 && x.GuestId == guest.Id && x.Message != Marker, itemCt))
-                                throw Problem("DEMO_REAL_GIFT_EXISTS", "A non-demo gift was recorded after the job was queued.");
-                            var input = new RecordGift(Gift.Cash, guest.Amount, guest.Id, Message: Marker);
-                            await new RecordGiftValidator().ValidateAndThrowAsync(input, itemCt);
-                            var gift = await scope.ServiceProvider.GetRequiredService<IGiftStore>().RecordAsync(run.WeddingId, input, run.Actor,
-                                GiftKey(run.ReceptionId, guest.Id), itemCt);
-                            lock (giftLock) lastGiftId = gift.Id;
-                            if (Interlocked.Increment(ref giftPublishCount) % 10 == 0)
-                                await scope.ServiceProvider.GetRequiredService<IPlanningChangePublisher>()
-                                    .PublishAsync(run.WeddingId, new(GiftRules.ReceivedEvent, gift.Id), itemCt);
+                            {
+                                var giftInput = new RecordGift(Gift.Cash, guest.Amount, guest.Id, Message: Marker);
+                                await new RecordGiftValidator().ValidateAndThrowAsync(giftInput, itemCt);
+                                var gift = await scope.ServiceProvider.GetRequiredService<IGiftStore>().RecordAsync(run.WeddingId, giftInput, run.Actor,
+                                    GiftKey(run.ReceptionId, guest.Id), itemCt);
+                                lock (giftLock) lastGiftId = gift.Id;
+                                if (Interlocked.Increment(ref giftPublishCount) % 10 == 0)
+                                    await scope.ServiceProvider.GetRequiredService<IPlanningChangePublisher>()
+                                        .PublishAsync(run.WeddingId, new(GiftRules.ReceivedEvent, gift.Id), itemCt);
+                                giftAdded = true;
+                            }
                         }
-                        giftAdded = true;
+                        else
+                        {
+                            giftAdded = true;
+                        }
                     }
                     Set(run, p => p with
                     {
@@ -291,11 +534,15 @@ public sealed class DemoRsvpJob(IServiceScopeFactory scopes,
                     });
                 }
             });
-            if (lastGiftId is { } finalGiftId)
+
+            await using (var notifyScope = scopes.CreateAsyncScope())
             {
-                await using var notifyScope = scopes.CreateAsyncScope();
-                await notifyScope.ServiceProvider.GetRequiredService<IPlanningChangePublisher>()
-                    .PublishAsync(run.WeddingId, new(GiftRules.ReceivedEvent, finalGiftId), ct);
+                var publisher = notifyScope.ServiceProvider.GetRequiredService<IPlanningChangePublisher>();
+                await publisher.PublishAsync(run.WeddingId, new("ReceptionDataChanged", run.ReceptionId), ct);
+                if (rsvpPublishCount > 0)
+                    await publisher.PublishAsync(run.WeddingId, new(RsvpHandler.RsvpChanged, run.ReceptionId), ct);
+                if (lastGiftId is { } finalGiftId)
+                    await publisher.PublishAsync(run.WeddingId, new(GiftRules.ReceivedEvent, finalGiftId), ct);
             }
             Set(run, p => p with { Status = p.Failed == 0 ? "COMPLETED" : "COMPLETED_WITH_ERRORS", ElapsedMilliseconds = timer.ElapsedMilliseconds });
         }
