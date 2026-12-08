@@ -95,6 +95,9 @@ public sealed class Gift
     /// <summary>Who of the invitation gave it (the main guest or a companion); null = the invitation as a whole.</summary>
     public Guid? ParticipantId { get; private set; }
     public Guid? AccountId { get; private set; }
+    public string? WebsiteRole { get; private set; }
+    public string? WebsiteBankBin { get; private set; }
+    public string? WebsiteAccountNumber { get; private set; }
     /// <summary>Transfer code put in the bank transfer content (QR gifts only), e.g. MC7K2Q9PXA.</summary>
     public string? Code { get; private set; }
     public string Method { get; private set; } = Qr;
@@ -121,13 +124,38 @@ public sealed class Gift
     /// <summary>How the guest sends a declared present, e.g. "gửi Grab ngày 10/11".</summary>
     public string? Note { get; private set; }
 
-    public static Gift ForQr(Guid weddingId, Guid guestId, string giverName, Guid accountId, string code, long amount,
+    private static Gift QrGift(Guid weddingId, Guid? guestId, string giverName, Guid accountId, string code, long amount,
         string? message, bool messagePublic, string idempotencyKey, DateTimeOffset now) => new()
     {
         Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, GiverName = giverName, AccountId = accountId, Code = code,
         Method = Qr, AmountExpected = CheckAmount(amount), Message = message, MessagePublic = messagePublic,
         IdempotencyKey = idempotencyKey, CreatedAt = now, ExpiresAt = now + CodeLifetime
     };
+
+    public static Gift ForQr(Guid weddingId, Guid guestId, string giverName, Guid accountId, string code, long amount,
+        string? message, bool messagePublic, string idempotencyKey, DateTimeOffset now) =>
+        QrGift(weddingId, guestId, giverName, accountId, code, amount, message, messagePublic, idempotencyKey, now);
+
+    public static Gift ForWebsiteQr(GiftBankAccount account, string role, string giverName, string code, long amount,
+        string idempotencyKey, DateTimeOffset now)
+    {
+        if (role is not ("bride" or "groom")) throw new ArgumentOutOfRangeException(nameof(role));
+        if (string.IsNullOrWhiteSpace(giverName) || giverName.Length > GiverNameMaxLength)
+            throw new ArgumentOutOfRangeException(nameof(giverName));
+        var gift = QrGift(account.WeddingId, null, giverName, account.Id, code, amount, null, false, idempotencyKey, now);
+        gift.WebsiteRole = role;
+        gift.WebsiteBankBin = account.BankBin;
+        gift.WebsiteAccountNumber = account.AccountNumber;
+        return gift;
+    }
+
+    public void LinkWebsiteGuest(Guid guestId)
+    {
+        if (WebsiteRole is null || Status != Paid)
+            throw new InvalidOperationException("Only a received website gift can be linked.");
+        GuestId = guestId;
+        SourceGuestId = null;
+    }
 
     /// <summary>Cash envelope or a transfer the couple records by hand: already received.</summary>
     public static Gift Recorded(Guid weddingId, Guid? guestId, string giverName, string method, long amount, string? message,

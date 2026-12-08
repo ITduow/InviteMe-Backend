@@ -69,6 +69,9 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
         b.Property(x => x.SourceParticipantId).HasColumnName("source_participant_id");
         b.Property(x => x.GiverName).HasColumnName("giver_name").HasMaxLength(Gift.GiverNameMaxLength);
         b.Property(x => x.AccountId).HasColumnName("account_id");
+        b.Property(x => x.WebsiteRole).HasColumnName("website_role").HasMaxLength(5);
+        b.Property(x => x.WebsiteBankBin).HasColumnName("website_bank_bin").HasMaxLength(10);
+        b.Property(x => x.WebsiteAccountNumber).HasColumnName("website_account_number").HasMaxLength(30);
         b.Property(x => x.Code).HasColumnName("code").HasMaxLength(20);
         b.Property(x => x.Method).HasColumnName("method").HasMaxLength(20);
         b.Property(x => x.AmountExpected).HasColumnName("amount_expected");

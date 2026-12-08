@@ -9,6 +9,10 @@ namespace InviteMe.Application.Ports.Gifts;
 /// </summary>
 public interface IGiftStore
 {
+    Task<WebsiteGiftResult> CreateWebsiteQrAsync(string slug, string requestKey, CreateWebsiteGift input, CancellationToken ct);
+    Task<WebsiteGiftStatusDto> WebsiteGiftStatusAsync(Guid giftId, string requestKey, CancellationToken ct);
+    Task<GiftDto> LinkWebsiteGuestAsync(Guid weddingId, Guid giftId, Guid guestId, Guid actor, CancellationToken ct);
+    Task<IReadOnlyList<WebsiteGiftGuestOption>> SearchWebsiteGuestsAsync(Guid weddingId, string search, CancellationToken ct);
     Task<GuestGiftPageDto> GuestPageAsync(string token, CancellationToken ct);
     Task<GuestGiftResult> CreateQrGiftAsync(string token, string idempotencyKey, CreateGuestGift input, CancellationToken ct);
     Task<GuestGiftDto> GuestGiftAsync(string token, Guid giftId, CancellationToken ct);
