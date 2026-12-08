@@ -41,6 +41,8 @@ public sealed class ReceptionInvitation
     public string? InvitationToken { get; set; }
     public string? GiftTransferCode { get; set; }
     public Guid? ThankYouIdentityId { get; set; }
+    public DateTimeOffset? HandDeliveredAt { get; set; }
+    public Guid? HandDeliveredBy { get; set; }
     public int Version { get; set; } = 1;
     public DateTimeOffset? ArchivedAt { get; set; }
 }

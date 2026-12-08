@@ -47,6 +47,12 @@ public sealed class GuestPlanningModel :
         guests.Property(x => x.InvitationToken).HasMaxLength(64);
         guests.Property(x => x.GiftTransferCode).HasMaxLength(10);
         guests.Property(x => x.ThankYouIdentityId).HasColumnName("thank_you_identity_id");
+        guests.Property(x => x.HandDeliveredAt).HasColumnName("hand_delivered_at");
+        guests.Property(x => x.HandDeliveredBy).HasColumnName("hand_delivered_by");
+        guests.HasIndex(x => x.HandDeliveredBy);
+        guests.HasOne<InviteMe.Infrastructure.Identity.ApplicationUser>().WithMany()
+            .HasForeignKey(x => x.HandDeliveredBy).OnDelete(DeleteBehavior.SetNull)
+            .HasConstraintName("fk_reception_invitations_hand_delivered_by");
         guests.HasIndex(x => new { x.WeddingId, x.ThankYouIdentityId })
             .HasDatabaseName("ix_reception_invitations_thank_you_identity");
         guests.HasIndex(x => x.GiftTransferCode).IsUnique().HasFilter("\"GiftTransferCode\" IS NOT NULL")
