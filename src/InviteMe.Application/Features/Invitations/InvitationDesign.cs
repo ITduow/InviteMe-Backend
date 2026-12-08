@@ -11,7 +11,7 @@ namespace InviteMe.Application.Features.Invitations;
 
 public sealed record InvitationDesignDto(int Version, JsonElement? Document, string Status = "DRAFT",
     bool HasUnpublishedChanges = false, int WordingVersion = 0, IReadOnlyList<string>? Warnings = null,
-    InviteMe.Application.Features.Music.InvitationMusic? Music = null);
+    InviteMe.Application.Features.Music.InvitationMusic? Music = null, bool EffectivePublished = false);
 public sealed record SaveInvitationDesign(int ExpectedVersion, JsonElement Document);
 public sealed record PublishInvitationDesign(int ExpectedVersion, int ExpectedWordingVersion);
 public sealed record CopyReceptionInvitation(Guid SourceReceptionId, int ExpectedVersion);

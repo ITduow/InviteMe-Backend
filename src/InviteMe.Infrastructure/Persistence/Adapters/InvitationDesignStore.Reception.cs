@@ -30,11 +30,29 @@ public sealed partial class InvitationDesignStore
     private async Task<InvitationDesignDto> GetReceptionAsync(Guid id, CancellationToken ct)
     {
         var row = await ReceptionInvitationPersistence.Find(db, id, ct);
-        if (row is null) return new(0, null, Warnings: []);
+        var weddingState = await (
+            from w in db.Weddings.AsNoTracking()
+            join owner in db.Users.AsNoTracking() on w.OwnerUserId equals owner.Id
+            join ws in db.WeddingSettings.AsNoTracking() on w.Id equals ws.WeddingId into wss
+            from settings in wss.DefaultIfEmpty()
+            where w.Id == id && owner.Status == "ACTIVE"
+            select new
+            {
+                WeddingPublished = settings != null &&
+                    settings.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED &&
+                    settings.InvitationPublishedSnapshotJson != null
+            }).SingleOrDefaultAsync(ct);
+        var ownerActive = weddingState is not null;
+        var weddingPublished = weddingState?.WeddingPublished == true;
+        var effectivePublished = ownerActive && (
+            (row is { Status: InvitationPublicationStatus.PUBLISHED, PublishedSnapshotJson: not null }) ||
+            ((row is null || row.DraftDocumentJson is null) && weddingPublished));
+        if (row is null) return new(0, null, Warnings: [], EffectivePublished: effectivePublished);
         var document = row.DraftDocumentJson is null ? (JsonElement?)null : JsonSerializer.Deserialize<JsonElement>(row.DraftDocumentJson);
         return new(row.Version, document, row.Status.ToString(), await ReceptionChanged(row, ct), row.WordingVersion,
             document is { } doc && InvitationDesignHandler.UsesTemporaryMedia(doc) ? ["Upload temporary images before publishing."] : [],
-            document is { } musicDocument ? await InvitationMusicPersistence.Resolve(db, musicDocument, ct) : null);
+            document is { } musicDocument ? await InvitationMusicPersistence.Resolve(db, musicDocument, ct) : null,
+            EffectivePublished: effectivePublished);
     }
 
     private async Task SaveReceptionAsync(Guid id, SaveInvitationDesign input, CancellationToken ct)

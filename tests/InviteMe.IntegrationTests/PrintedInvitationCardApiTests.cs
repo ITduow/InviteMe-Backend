@@ -592,11 +592,29 @@ public sealed class PrintedInvitationCardApiTests
             .Where(x => x.WeddingId == wedding.Id)
             .ToDictionaryAsync(x => x.Id, x => x.InvitationToken!);
 
+        // 0. Before publishing, both root and reception designs report EffectivePublished == false
+        var initialRootDesign = await Read<InvitationDesignDto>(await owner.GetAsync($"{root}/invitation-design"));
+        Assert.False(initialRootDesign.EffectivePublished);
+        var initialGroomDesign = await Read<InvitationDesignDto>(await owner.GetAsync($"{root}/receptions/{groom.Id}/invitation-design"));
+        Assert.False(initialGroomDesign.EffectivePublished);
+
         // 1. Publish wedding-level design: both receptions inherit it when no reception-specific draft exists
         var weddingDesign = await Read<InvitationDesignDto>(
             await owner.PutAsJsonAsync($"{root}/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Thiệp Chung"))));
-        await Read<InvitationDesignDto>(
+        Assert.False(weddingDesign.EffectivePublished);
+        var publishedWeddingDesign = await Read<InvitationDesignDto>(
             await owner.PostAsJsonAsync($"{root}/invitation-design/publish", new PublishInvitationDesign(weddingDesign.Version, 0)));
+        Assert.True(publishedWeddingDesign.EffectivePublished);
+
+        var inheritedGroomDesign = await Read<InvitationDesignDto>(await owner.GetAsync($"{root}/receptions/{groom.Id}/invitation-design"));
+        Assert.Equal("DRAFT", inheritedGroomDesign.Status);
+        Assert.Null(inheritedGroomDesign.Document);
+        Assert.True(inheritedGroomDesign.EffectivePublished);
+
+        var inheritedBrideDesign = await Read<InvitationDesignDto>(await owner.GetAsync($"{root}/receptions/{bride.Id}/invitation-design"));
+        Assert.Equal("DRAFT", inheritedBrideDesign.Status);
+        Assert.Null(inheritedBrideDesign.Document);
+        Assert.True(inheritedBrideDesign.EffectivePublished);
 
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync($"/api/guest-invitations/{tokens[groomGuest.Id]}")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync($"/api/guest-invitations/{tokens[brideGuest.Id]}")).StatusCode);
@@ -609,6 +627,16 @@ public sealed class PrintedInvitationCardApiTests
         var brideDraft = await Read<InvitationDesignDto>(
             await owner.PutAsJsonAsync($"{root}/receptions/{bride.Id}/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Nháp Riêng Nhà Gái"))));
         Assert.Equal("DRAFT", brideDraft.Status);
+        Assert.NotNull(brideDraft.Document);
+        Assert.False(brideDraft.EffectivePublished);
+
+        var brideDesignAfterDraft = await Read<InvitationDesignDto>(await owner.GetAsync($"{root}/receptions/{bride.Id}/invitation-design"));
+        Assert.Equal("DRAFT", brideDesignAfterDraft.Status);
+        Assert.NotNull(brideDesignAfterDraft.Document);
+        Assert.False(brideDesignAfterDraft.EffectivePublished);
+
+        var groomDesignStillInherited = await Read<InvitationDesignDto>(await owner.GetAsync($"{root}/receptions/{groom.Id}/invitation-design"));
+        Assert.True(groomDesignStillInherited.EffectivePublished);
 
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync($"/api/guest-invitations/{tokens[brideGuest.Id]}")).StatusCode);
         var brideExportBlocked = await owner.PostAsJsonAsync($"{root}/receptions/{bride.Id}/invitations/print-cards", new ExportPrintedInvitationCards());
@@ -619,10 +647,100 @@ public sealed class PrintedInvitationCardApiTests
         Assert.Equal(HttpStatusCode.OK, (await owner.PostAsJsonAsync($"{root}/receptions/{groom.Id}/invitations/print-cards", new ExportPrintedInvitationCards())).StatusCode);
 
         // 3. Publish Bride's reception-specific design: both public invitation and print-cards succeed (200 OK)
-        await Read<InvitationDesignDto>(
+        var publishedBrideDesign = await Read<InvitationDesignDto>(
             await owner.PostAsJsonAsync($"{root}/receptions/{bride.Id}/invitation-design/publish", new PublishInvitationDesign(brideDraft.Version, 0)));
+        Assert.Equal("PUBLISHED", publishedBrideDesign.Status);
+        Assert.True(publishedBrideDesign.EffectivePublished);
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync($"/api/guest-invitations/{tokens[brideGuest.Id]}")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await owner.PostAsJsonAsync($"{root}/receptions/{bride.Id}/invitations/print-cards", new ExportPrintedInvitationCards())).StatusCode);
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task ReceptionScopedCoHostReadsInheritedEffectivePublishedAndExportsPrintCardsWithoutRootDesignAccess() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(
+            db.Database.GetConnectionString()!,
+            additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
+        using var owner = await CoHostPermissionTests.SignIn(factory, "print-rec-cohost-owner");
+        using var cohost = await CoHostPermissionTests.SignIn(factory, "print-rec-cohost-member");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "print-rec-cohost-inherited");
+        var root = $"/api/weddings/{wedding.Id}";
+
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.GROOM)));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.BRIDE)));
+
+        using var guestReq = new HttpRequestMessage(HttpMethod.Post, $"{root}/receptions/{groom.Id}/guest-planning/guests")
+        {
+            Content = JsonContent.Create(new CreatePlanningGuest("Khách Nhà Trai", Group: GuestGroupKind.FRIENDS, Phone: "0906000001"))
+        };
+        guestReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var groomGuest = await Read<PlanningGuestDto>(await owner.SendAsync(guestReq), HttpStatusCode.Created);
+
+        // Invite co-host scoped ONLY to groom reception (WeddingMember.ReceptionGrantsJson != null, no unscoped wedding-level grants)
+        var cohostAccount = (await cohost.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
+        var inviteResp = await owner.PostAsJsonAsync(
+            $"{root}/co-host-invitations",
+            new CreateCoHostInvitationInput(
+                cohostAccount.Email,
+                [new CoHostPermissionScopeInput("GUEST_VIEW", [], WeddingWide: true, ReceptionId: groom.Id)]));
+        Assert.Equal(HttpStatusCode.Accepted, inviteResp.StatusCode);
+        var inviteToken = DatabaseApiFactory.GetInvitationToken(cohostAccount.Email);
+        Assert.Equal(HttpStatusCode.NoContent, (await cohost.PostAsJsonAsync("/api/co-host-invitations/accept", new { token = inviteToken })).StatusCode);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var cohostStore = scope.ServiceProvider.GetRequiredService<ICoHostStore>();
+            await cohostStore.UpdateScopesAsync(
+                wedding.Id,
+                cohostAccount.Id,
+                [
+                    new CoHostGrant(WeddingPermission.GUEST_VIEW, WeddingWide: true, [], groom.Id),
+                    new CoHostGrant(WeddingPermission.INVITATION_SEND, WeddingWide: true, [], groom.Id)
+                ],
+                wedding.OwnerUserId,
+                CancellationToken.None);
+        }
+
+        var member = await db.WeddingMembers.AsNoTracking()
+            .SingleAsync(m => m.WeddingId == wedding.Id && m.UserId == cohostAccount.Id);
+        Assert.NotNull(member.ReceptionGrantsJson);
+
+        // Unscoped root invitation-design returns 403 Forbidden for reception-scoped co-host
+        var rootDesignBefore = await cohost.GetAsync($"{root}/invitation-design");
+        Assert.Equal(HttpStatusCode.Forbidden, rootDesignBefore.StatusCode);
+
+        // Before publishing wedding-level design, groom reception design returns 200 OK with EffectivePublished == false
+        var groomDesignBefore = await Read<InvitationDesignDto>(
+            await cohost.GetAsync($"{root}/receptions/{groom.Id}/invitation-design"),
+            HttpStatusCode.OK);
+        Assert.Equal("DRAFT", groomDesignBefore.Status);
+        Assert.Null(groomDesignBefore.Document);
+        Assert.False(groomDesignBefore.EffectivePublished);
+
+        // Publish wedding-level design (groom has no custom draft, so groom inherits wedding publication)
+        var savedWeddingDesign = await Read<InvitationDesignDto>(
+            await owner.PutAsJsonAsync($"{root}/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Thiệp Chung Đã Xuất Bản"))));
+        await Read<InvitationDesignDto>(
+            await owner.PostAsJsonAsync($"{root}/invitation-design/publish", new PublishInvitationDesign(savedWeddingDesign.Version, 0)));
+
+        // Unscoped root invitation-design is STILL 403 Forbidden, while reception-scoped invitation-design exposes EffectivePublished == true
+        var rootDesignAfter = await cohost.GetAsync($"{root}/invitation-design");
+        Assert.Equal(HttpStatusCode.Forbidden, rootDesignAfter.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await cohost.GetAsync($"{root}/receptions/{bride.Id}/invitation-design")).StatusCode);
+
+        var groomDesignAfter = await Read<InvitationDesignDto>(
+            await cohost.GetAsync($"{root}/receptions/{groom.Id}/invitation-design"),
+            HttpStatusCode.OK);
+        Assert.Equal("DRAFT", groomDesignAfter.Status);
+        Assert.Null(groomDesignAfter.Document);
+        Assert.True(groomDesignAfter.EffectivePublished);
+
+        // Co-host exports printed QR cards for groom reception without needing root design access
+        var exported = await Read<PrintedInvitationCardBatchDto>(
+            await cohost.PostAsJsonAsync($"{root}/receptions/{groom.Id}/invitations/print-cards", new ExportPrintedInvitationCards()),
+            HttpStatusCode.OK);
+        Assert.Equal([groomGuest.Id], exported.Cards.Select(c => c.GuestId).ToArray());
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

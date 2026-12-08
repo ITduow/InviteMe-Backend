@@ -17,15 +17,30 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
     {
         if (db.CurrentReceptionId.HasValue) return await GetReceptionAsync(id, ct);
         var row = await db.WeddingSettings.AsNoTracking().Where(x => x.WeddingId == id)
-            .Select(x => new { x.InvitationDesignVersion, x.InvitationDraftDocumentJson, x.InvitationDesignStatus }).SingleOrDefaultAsync(ct);
+            .Select(x => new
+            {
+                x.InvitationDesignVersion,
+                x.InvitationDraftDocumentJson,
+                x.InvitationDesignStatus,
+                HasPublishedSnapshot = x.InvitationPublishedSnapshotJson != null
+            }).SingleOrDefaultAsync(ct);
+        var ownerActive = await (
+            from w in db.Weddings.AsNoTracking()
+            join u in db.Users.AsNoTracking() on w.OwnerUserId equals u.Id
+            where w.Id == id && u.Status == "ACTIVE"
+            select u.Id).AnyAsync(ct);
         var wordingVersion = await WordingVersion(id, ct);
-        if (row is null) return new(0, null, WordingVersion: wordingVersion, Warnings: []);
+        if (row is null) return new(0, null, WordingVersion: wordingVersion, Warnings: [], EffectivePublished: false);
+        var effectivePublished = ownerActive &&
+            row.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED &&
+            row.HasPublishedSnapshot;
         JsonElement? document = row.InvitationDraftDocumentJson is null ? null : JsonSerializer.Deserialize<JsonElement>(row.InvitationDraftDocumentJson);
         return new(row.InvitationDesignVersion, document, row.InvitationDesignStatus.ToString(),
             await PublicationJson.InvitationChanged(db, id, ct), wordingVersion,
             document is { } doc && InvitationDesignHandler.UsesTemporaryMedia(doc)
                 ? ["Thiết kế có ảnh tạm từ Studio dev. Tải lại ảnh vào thư viện wedding trước khi publish."] : [],
-            document is { } musicDocument ? await InvitationMusicPersistence.Resolve(db, musicDocument, ct) : null);
+            document is { } musicDocument ? await InvitationMusicPersistence.Resolve(db, musicDocument, ct) : null,
+            EffectivePublished: effectivePublished);
     }
     public async Task<InvitationDesignDto> SaveAsync(Guid id, SaveInvitationDesign input, CancellationToken ct)
     {
