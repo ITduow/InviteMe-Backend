@@ -13,6 +13,42 @@ public sealed class SeatingArrangementTests
     }
 
     [Fact]
+    public void FullPlanKeepsOneHundredSeatsAndReportsFiveNewUnrespondedPlaces()
+    {
+        var source = Source(10, Enumerable.Repeat((1, GuestGroupKind.FAMILY), 105).ToArray());
+        var assigned = source.Places.Take(100).Select((place, index) =>
+            new PlanningAssignmentDto(place.Id, source.Tables[index / 10].Id, index % 10 + 1)).ToArray();
+        source = source with { Assignments = assigned, CanvasLayout = new(false, new(), new(), null, [], "GROOM") };
+
+        var preview = SeatingArranger.Preview(source, new(0));
+
+        Assert.Equal(100, preview.PreservedCount);
+        Assert.Equal(0, preview.NewlyAssignedCount);
+        Assert.Empty(preview.ReleasedAssignments);
+        Assert.Equal(5, preview.Unassigned.Sum(p => p.PlaceIds.Count));
+        Assert.Equal(assigned.OrderBy(a => a.PlaceId), preview.Assignments);
+    }
+
+    [Fact]
+    public void DeclinedPlacesStayOutOfTheQueueAndCheckedInPlacesKeepTheirSeats()
+    {
+        var source = Source(1, (3, GuestGroupKind.FAMILY));
+        var tableId = source.Tables[0].Id;
+        var checkedIn = new PlanningAssignmentDto(source.Places[0].Id, tableId, 1);
+        var releasable = new PlanningAssignmentDto(source.Places[1].Id, tableId, 2);
+        var preview = SeatingArranger.Preview(source with
+        {
+            Assignments = [checkedIn, releasable],
+            Places = [source.Places[0] with { IsCheckedIn = true, IsDeclined = true },
+                source.Places[1] with { IsDeclined = true }, source.Places[2] with { IsDeclined = true }]
+        }, new(0));
+
+        Assert.Equal(checkedIn, Assert.Single(preview.Assignments));
+        Assert.Equal(releasable, Assert.Single(preview.ReleasedAssignments));
+        Assert.Empty(preview.Unassigned);
+    }
+
+    [Fact]
     public void ExistingTablesFitTwentySixPlacesInWholeRelationshipGroupsDeterministically()
     {
         var source=Source(3,(4,GuestGroupKind.RELATIVES),(3,GuestGroupKind.RELATIVES),(2,GuestGroupKind.RELATIVES),

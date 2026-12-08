@@ -45,9 +45,21 @@ public sealed record PlanningGuestDto(Guid Id, int Version, string RecipientName
 public sealed record PlanningGuestDetail(PlanningGuestDto Guest, IReadOnlyList<PlanningPlaceDto> Places);
 public sealed record UpdatePlanningGuest(int ExpectedVersion, string RecipientName, string? Honorific, string Side,
     GuestGroupKind Group, string? Phone, string? Note, string? Email);
+public static class GuestPlanningLimits
+{
+    public const int MaxPartyPlacesPerReception = 12;
+    public const string PartyPlacesLimitMessage = "Mỗi nhóm chỉ được cấp tối đa 12 suất tại một tiệc.";
+}
+
 public sealed record CreatePlanningGuest(string RecipientName, string? Honorific = null, 
     int ExpectedPeople = 0, string Side = "UNSPECIFIED", GuestGroupKind Group = GuestGroupKind.OTHER, string? Phone = null,
-    string? Note = null, string? Email = null);
+    string? Note = null, string? Email = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ManualGuestInvitations? Invitations = null);
+public sealed record ManualGuestInvitations(IReadOnlyList<string> Companions, IReadOnlyList<ManualReceptionInvitation> Receptions);
+public sealed record ManualReceptionInvitation(Guid ReceptionId, IReadOnlyList<int> CompanionIndexes, int UnnamedPlaces)
+{
+    public int Places => 1 + CompanionIndexes.Count + UnnamedPlaces;
+}
 public sealed record CreatePlanningGuestOutcome(PlanningGuestDto Guest, bool Replayed = false);
 public sealed record ArchivePlanningGuestResult(Guid Id, int Version, DateTimeOffset ArchivedAt);
 public sealed record PlanningGroupList(bool IsWeddingWide, IReadOnlyList<GuestGroupKind> Items);
@@ -70,10 +82,11 @@ public sealed class UpdatePlanningGuestValidator : AbstractValidator<UpdatePlann
 }
 public sealed record PlanningGuestPage(IReadOnlyList<PlanningGuestDto> Items, int Page, int PageSize, int TotalItems);
 public sealed record PlanningCapacityDto(int? Remaining, int? Limit, int Allocated = 0);
+public sealed record ManualGuestCapacityDto(int? WeddingRemaining, int? PlanRemaining, IReadOnlyDictionary<Guid, int?> ReceptionRemaining);
 
 public sealed record WeddingGuestReceptionStatusDto(Guid ReceptionId, string ReceptionType, Guid? ReceptionInvitationId,
     int ExpectedPeople, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, string? InvitationPath,
-    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0);
+    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0, int UnregisteredSlots = 0);
 public sealed record WeddingGuestMemberDto(string Key, string FullName, string Role, IReadOnlyDictionary<Guid, string> StatusByReception);
 public sealed record WeddingGuestRowDto(Guid Id, int Version, string RecipientName, string? Honorific,
     string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
@@ -95,6 +108,7 @@ public sealed record UpdateParty(int ExpectedVersion, string RecipientName, stri
 public interface IGuestPlanningStore
 {
     Task<PlanningCapacityDto> CapacityAsync(Guid weddingId, CancellationToken ct);
+    Task<ManualGuestCapacityDto> ManualCapacityAsync(Guid weddingId, CancellationToken ct) => throw new NotSupportedException();
     Task<IReadOnlyList<PlanningImportTaskDto>> ImportTasksAsync(Guid weddingId, CancellationToken ct) => throw new NotSupportedException();
     Task ResolveImportTaskAsync(Guid weddingId, Guid taskId, bool resolved, CancellationToken ct) => throw new NotSupportedException();
     Task<PlanningImportPreview> CheckImportAsync(Guid weddingId, PlanningImport input, CancellationToken ct) => throw new NotSupportedException();
@@ -231,6 +245,25 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         if (!Guid.TryParse(idempotencyKey, out var key) || key == Guid.Empty)
             throw new ValidationException([new("Idempotency-Key", "Idempotency-Key must be a non-empty UUID.")]);
         await creates.ValidateAsync(input, ct);
+        if (input.Invitations is { } invitations)
+        {
+            if (!scope.IsWeddingWide || scope.IsReceptionRestricted)
+                throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                    InviteMe.Application.Common.Errors.ProblemKind.Forbidden, "GUEST_RECEPTION_SCOPE_REQUIRED",
+                    "Cần quyền quản lý khách toàn đám cưới để tạo nhóm cho nhiều tiệc.");
+            if (invitations.Companions is null || invitations.Companions.Count >= InviteMe.Domain.Rsvps.WeddingRsvpSettings.MaxPartySize
+                || invitations.Companions.Any(name => !PlanningText.Valid(name, 150, required: true)))
+                throw new ValidationException([new("Invitations.Companions", "Nhóm có tối đa 50 thành viên và mỗi người cần họ tên.")]);
+            if (invitations.Receptions is not { Count: > 0 and <= 3 } receptions
+                || receptions.Any(r => r is null || r.ReceptionId == Guid.Empty || r.CompanionIndexes is null
+                    || r.UnnamedPlaces is < 0 or >= GuestPlanningLimits.MaxPartyPlacesPerReception
+                    || r.CompanionIndexes.Count >= GuestPlanningLimits.MaxPartyPlacesPerReception
+                    || r.Places > GuestPlanningLimits.MaxPartyPlacesPerReception
+                    || r.CompanionIndexes.Distinct().Count() != r.CompanionIndexes.Count
+                    || r.CompanionIndexes.Any(i => i < 0 || i >= invitations.Companions.Count))
+                || receptions.Select(r => r.ReceptionId).Distinct().Count() != receptions.Count)
+                throw new ValidationException([new("Invitations.Receptions", "Chọn tiệc hợp lệ và cấp từ 1 đến 12 suất cho mỗi tiệc.")]);
+        }
         if (!scope.IsWeddingWide && !scope.GroupIds.Contains(input.Group))
         {
             throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
@@ -302,6 +335,16 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
     {
         await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
         return await store.CapacityAsync(weddingId, ct);
+    }
+
+    public async Task<ManualGuestCapacityDto> ManualCapacityAsync(Guid weddingId, CancellationToken ct)
+    {
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
+        var capacity = await store.ManualCapacityAsync(weddingId, ct);
+        return capacity with
+        {
+            ReceptionRemaining = capacity.ReceptionRemaining.Where(entry => scope.AllowsReception(entry.Key)).ToDictionary()
+        };
     }
 
     public async Task<PlanningGroupList> ListGroupsAsync(Guid weddingId, CancellationToken ct)
