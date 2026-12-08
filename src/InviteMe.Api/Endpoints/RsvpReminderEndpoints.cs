@@ -29,6 +29,12 @@ internal static class RsvpReminderEndpoints
             .WithName(prefix + "SendRsvpReminders")
             .Produces<RsvpReminderSendResult>(StatusCodes.Status202Accepted).ProducesValidationProblem()
             .ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+        reminders.MapPost("/{reminderId:guid}/retry", async (Guid weddingId, Guid reminderId, RsvpReminderHandler h, CancellationToken ct) =>
+                Results.Ok(await h.RetryAsync(weddingId, reminderId, ct)))
+            .WithName(prefix + "RetryRsvpReminder")
+            .Produces<RsvpReminderRetryResult>()
+            .ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
         reminders.MapGet("", (Guid weddingId, RsvpReminderHandler h, CancellationToken ct, Guid? guestId = null, string? status = null,
                 string? kind = null, int page = 1, int pageSize = 25) =>
                 h.HistoryAsync(weddingId, new RsvpReminderHistoryFilter(guestId, status, kind), new PageRequest(page, pageSize), ct))

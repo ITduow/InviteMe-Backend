@@ -117,6 +117,35 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
         return queued;
     }
 
+    public async Task<RsvpReminderRetryResult> RetryAsync(Guid weddingId, Guid reminderId, DateTimeOffset now, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id = {weddingId} FOR UPDATE")
+            .SingleOrDefaultAsync(ct) ?? throw Missing("WEDDING_NOT_FOUND");
+        if (!wedding.CanEdit)
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, RsvpReminderRules.WeddingClosed, "Wedding is closed.");
+        await db.RequireActiveReceptionAsync(weddingId, ct);
+
+        var reminder = await db.Set<RsvpReminder>().SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Id == reminderId, ct)
+            ?? throw Missing(RsvpReminderRules.ReminderNotFound);
+        if (reminder.Status != RsvpReminder.Failed)
+            throw new ApplicationProblemException(ProblemKind.Conflict, RsvpReminderRules.ReminderNotFailed,
+                "Only failed RSVP reminders can be retried.");
+
+        var context = await ContextAsync(weddingId, ct);
+        var guest = context.Guests.FirstOrDefault(g => g.Id == reminder.GuestId);
+        var sendAt = RsvpReminderRules.NextSendingTime(now, RsvpReminderRules.Zone(context.Timezone));
+        var blocker = RsvpReminderRules.RetryBlocker(context, guest, reminder.Kind, sendAt);
+        if (blocker is not null)
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, RsvpReminderRules.ReminderNotEligible,
+                "This guest is no longer eligible for an RSVP reminder email.");
+
+        reminder.Retry(sendAt, guest!.Email);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return new(reminder.Id, reminder.Status, reminder.NextAttemptAt);
+    }
+
     public async Task<IReadOnlyList<RsvpReminderJob>> ClaimDueAsync(Guid leaseId, DateTimeOffset now, Guid? weddingId, int limit, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);

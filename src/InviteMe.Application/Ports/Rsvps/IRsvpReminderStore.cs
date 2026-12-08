@@ -13,6 +13,8 @@ public interface IRsvpReminderStore
     Task<IReadOnlyList<Guid>> AutoWeddingsAsync(DateTimeOffset now, CancellationToken ct);
     /// <summary>Inserts the reminders that do not exist yet (one per guest and kind) and returns the guests actually queued.</summary>
     Task<IReadOnlyList<Guid>> EnqueueAsync(Guid weddingId, IReadOnlyList<RsvpReminderEnqueue> items, DateTimeOffset now, CancellationToken ct);
+    /// <summary>Moves one FAILED reminder back to PENDING when its wedding and guest are still eligible.</summary>
+    Task<RsvpReminderRetryResult> RetryAsync(Guid weddingId, Guid reminderId, DateTimeOffset now, CancellationToken ct);
     /// <summary>Leases due reminders (FOR UPDATE SKIP LOCKED) so two workers never send the same one.</summary>
     Task<IReadOnlyList<RsvpReminderJob>> ClaimDueAsync(Guid leaseId, DateTimeOffset now, Guid? weddingId, int limit, CancellationToken ct);
     Task<bool> CanDispatchAsync(Guid reminderId, Guid leaseId, DateTimeOffset now, CancellationToken ct);

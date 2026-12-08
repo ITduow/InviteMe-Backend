@@ -212,6 +212,73 @@ public sealed class RsvpReminderApiTests
         Assert.Equal(0, (await RunNow(owner, path, null)).Scheduled);
     });
 
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task FailedRemindersCanBeRetriedThroughHttpApi() => WithApi(async (db, factory, sender, owner, ownerId) =>
+    {
+        var now = DateTimeOffset.UtcNow;
+        var w = await Wedding(db, ownerId, "reminder-retry", deadline: now.AddDays(2));
+        var guests = await Import(db, owner, w, ("An", "an@example.test"), ("Bình", "binh@example.test"));
+        await InvitationEmailed(db, w, ownerId, guests["An"], guests["Bình"]);
+        var path = $"/api/weddings/{w}/rsvps/reminders";
+
+        Assert.Equal(2, (await Read<RsvpReminderSendResult>(await owner.PostAsJsonAsync(path + "/send",
+            new SendRsvpReminders([guests["An"], guests["Bình"]])))).Queued);
+
+        // Permanently fail An's manual reminder (AttemptCount = 3, Status = FAILED); Bình succeeds.
+        sender.FailNext = true;
+        for (var i = 0; i < RsvpReminder.MaxAttempts; i++)
+        {
+            sender.FailNext = true;
+            await RunNow(owner, path, now.AddMinutes(i * 15));
+        }
+
+        var anFailed = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>($"{path}?guestId={guests["An"]}"))!.Items);
+        var binhSent = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>($"{path}?guestId={guests["Bình"]}"))!.Items);
+        Assert.Equal((RsvpReminder.Failed, RsvpReminder.MaxAttempts), (anFailed.Status, anFailed.AttemptCount));
+        Assert.Equal(RsvpReminder.Sent, binhSent.Status);
+
+        // Missing reminder or non-failed reminder are rejected with 404 / 409.
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsync($"{path}/{Guid.NewGuid()}/retry", null)).StatusCode);
+        var alreadySent = await owner.PostAsync($"{path}/{binhSent.Id}/retry", null);
+        Assert.Equal(HttpStatusCode.Conflict, alreadySent.StatusCode);
+        Assert.Equal(RsvpReminderRules.ReminderNotFailed,
+            JsonDocument.Parse(await alreadySent.Content.ReadAsStringAsync()).RootElement.GetProperty("code").GetString());
+
+        // Email server down -> 422 EMAIL_NOT_CONFIGURED.
+        sender.Available = false;
+        var noEmail = await owner.PostAsync($"{path}/{anFailed.Id}/retry", null);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, noEmail.StatusCode);
+        Assert.Equal(RsvpReminderRules.EmailNotConfigured,
+            JsonDocument.Parse(await noEmail.Content.ReadAsStringAsync()).RootElement.GetProperty("code").GetString());
+        sender.Available = true;
+
+        // Viewer cannot retry; retry on FAILED reminder moves it back to PENDING and delivers on next run.
+        using var viewer = await SignIn(factory, "reminder-retry-viewer");
+        await CoHostPermissionTests.AddCoHostAsync(owner, viewer, w, "RSVP_VIEW");
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsync($"{path}/{anFailed.Id}/retry", null)).StatusCode);
+
+        var retried = await Read<RsvpReminderRetryResult>(await owner.PostAsync($"{path}/{anFailed.Id}/retry", null));
+        Assert.Equal((anFailed.Id, RsvpReminder.Pending), (retried.ReminderId, retried.Status));
+
+        var run = await RunNow(owner, path, retried.SendAt);
+        Assert.Equal(1, run.Sent);
+        var anAfter = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>($"{path}?guestId={guests["An"]}&kind=MANUAL"))!.Items);
+        Assert.Equal((RsvpReminder.Sent, 1), (anAfter.Status, anAfter.AttemptCount));
+
+        // If a reminder fails again and the guest responds meanwhile, retry returns RSVP_REMINDER_NOT_ELIGIBLE.
+        var r2 = RsvpReminder.Create(w, guests["An"], RsvpReminder.Auto1Day, "an@example.test", now, null, now);
+        for (var i = 0; i < RsvpReminder.MaxAttempts; i++) { r2.Claim(Guid.NewGuid(), now.AddMinutes(5)); r2.MarkFailed("SMTP", true, now); }
+        db.Set<RsvpReminder>().Add(r2);
+        await db.SaveChangesAsync();
+        using var guestClient = Client(factory);
+        await Read<RsvpDto>(await guestClient.PostAsJsonAsync("/api/rsvp/" + await Token(db, guests["An"]), new SubmitRsvp(0, "ATTENDING", 1)));
+
+        var ineligible = await owner.PostAsync($"{path}/{r2.Id}/retry", null);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, ineligible.StatusCode);
+        Assert.Equal(RsvpReminderRules.ReminderNotEligible,
+            JsonDocument.Parse(await ineligible.Content.ReadAsStringAsync()).RootElement.GetProperty("code").GetString());
+    });
+
     // ---------------- helpers ----------------
 
     /// <summary>Etc/GMT zone in which the current UTC time is about 12:00, so tests never hit the 21:00-08:00 pause.</summary>
