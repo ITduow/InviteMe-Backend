@@ -1475,6 +1475,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var createdInvitation = invitation is null;
         if (invitation is null)
         {
+            if (input.UseAllocatedSlotsOnly)
+                throw Rule("PARTY_NO_AVAILABLE_SLOTS", "Hãy cấp suất tại tiệc này trước khi gán thành viên.");
             if (!input.Invited) throw Missing("GUEST_NOT_FOUND");
             await GuestCapacity.RequireForReceptionsAsync(db, weddingId, new Dictionary<Guid, int> { [input.ReceptionId] = 1 }, ct);
             await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, 1, ct);
@@ -1526,6 +1528,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             }
             if (slot is null)
             {
+                if (input.UseAllocatedSlotsOnly)
+                    throw Rule("PARTY_NO_AVAILABLE_SLOTS", "Tiệc đã gán hết suất. Cấp thêm suất trước khi chọn người mới.");
                 if (slots.Count >= GuestPlanningLimits.MaxPartyPlacesPerReception)
                     throw Rule("PARTY_SIZE_LIMIT", GuestPlanningLimits.PartyPlacesLimitMessage);
                 await GuestCapacity.RequireForReceptionsAsync(db, weddingId, new Dictionary<Guid, int> { [input.ReceptionId] = 1 }, ct);

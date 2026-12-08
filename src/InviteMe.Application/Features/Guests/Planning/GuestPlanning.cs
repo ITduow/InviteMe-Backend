@@ -86,8 +86,10 @@ public sealed record ManualGuestCapacityDto(int? WeddingRemaining, int? PlanRema
 
 public sealed record WeddingGuestReceptionStatusDto(Guid ReceptionId, string ReceptionType, Guid? ReceptionInvitationId,
     int ExpectedPeople, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, string? InvitationPath,
-    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0, int UnregisteredSlots = 0);
-public sealed record WeddingGuestMemberDto(string Key, string FullName, string Role, IReadOnlyDictionary<Guid, string> StatusByReception);
+    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0, int UnregisteredSlots = 0, int? RemovableSlots = null);
+public sealed record PartyMemberReceptionLink(Guid ReceptionId, string? TableName, int? SeatNumber, bool CheckedIn);
+public sealed record WeddingGuestMemberDto(string Key, string FullName, string Role, IReadOnlyDictionary<Guid, string> StatusByReception,
+    IReadOnlyList<PartyMemberReceptionLink>? ReceptionLinks = null);
 public sealed record WeddingGuestRowDto(Guid Id, int Version, string RecipientName, string? Honorific,
     string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
     int TotalSlots, int TotalConfirmed,
@@ -101,7 +103,8 @@ public sealed record WeddingGuestListSummaryDto(int TotalGuests, int TotalInvita
 public sealed record WeddingGuestListPage(WeddingGuestListSummaryDto Summary,
     IReadOnlyList<WeddingGuestRowDto> Items, int Page, int PageSize, int TotalItems);
 public sealed record SetWeddingGuestReceptions(IReadOnlyList<PlanningImportReceptionAllocation> Allocations, int? ExpectedVersion = null, IReadOnlyDictionary<Guid, int>? ReceptionVersions = null);
-public sealed record ToggleMemberReception(string MemberKey, Guid ReceptionId, bool Invited, string? AttendanceStatus = null, int? ExpectedVersion = null);
+public sealed record ToggleMemberReception(string MemberKey, Guid ReceptionId, bool Invited, string? AttendanceStatus = null, int? ExpectedVersion = null,
+    bool UseAllocatedSlotsOnly = false);
 
 public sealed record UpdateParty(int ExpectedVersion, string RecipientName, string? Honorific, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note, Guid? LeaderGuestId);
 

@@ -15,7 +15,31 @@ public sealed partial class GuestPlanningStore
         PartyRow(weddingId, partyId, ct, groupScope, receptionScope);
     private async Task<WeddingGuestRowDto> PartyRow(Guid weddingId, Guid partyId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null)
-        => (await ListWeddingGuestsAsync(weddingId, 1, int.MaxValue, null, null, null, null, null, ct, groupScope, receptionScope)).Items.SingleOrDefault(p => p.Id == partyId) ?? throw Missing("GUEST_NOT_FOUND");
+    {
+        var row = (await ListWeddingGuestsAsync(weddingId, 1, int.MaxValue, null, null, null, null, null, ct, groupScope, receptionScope))
+            .Items.SingleOrDefault(p => p.Id == partyId) ?? throw Missing("GUEST_NOT_FOUND");
+        var visible = row.Receptions.Select(r => r.ReceptionId).ToArray();
+        var slots = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
+            .Where(s => s.WeddingId == weddingId && s.PartyId == partyId && s.ArchivedAt == null
+                && EF.Property<Guid?>(s, "ReceptionId") != null && visible.Contains(EF.Property<Guid?>(s, "ReceptionId")!.Value))
+            .Select(s => new { s.Id, s.GuestId, s.ParticipantId, s.AttendanceStatus, ReceptionId = EF.Property<Guid?>(s, "ReceptionId")!.Value }).ToListAsync(ct);
+        var ids = slots.Select(s => s.Id).ToArray();
+        var seats = await (from a in db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters().AsNoTracking()
+            join t in db.Set<InviteMe.Domain.Seating.SeatingTable>().IgnoreQueryFilters() on a.TableId equals t.Id
+            where ids.Contains(a.PlaceId) && t.WeddingId == weddingId
+            select new { a.PlaceId, t.Name, a.SeatNumber }).ToDictionaryAsync(s => s.PlaceId, ct);
+        var checkedIds = await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
+            .Where(c => c.WeddingId == weddingId && ids.Contains(c.PlaceId)).Select(c => c.PlaceId).ToHashSetAsync(ct);
+        return row with
+        {
+            Receptions = row.Receptions.Select(r => r with { RemovableSlots = slots.Count(s => s.ReceptionId == r.ReceptionId
+                && s.ParticipantId == null && s.GuestId == null && s.AttendanceStatus == "PENDING"
+                && !seats.ContainsKey(s.Id) && !checkedIds.Contains(s.Id)) }).ToArray(),
+            Members = row.Members.Select(m => m with { ReceptionLinks = slots.Where(s => s.GuestId?.ToString() == m.Key)
+                .Select(s => new PartyMemberReceptionLink(s.ReceptionId, seats.GetValueOrDefault(s.Id)?.Name,
+                    seats.GetValueOrDefault(s.Id)?.SeatNumber, checkedIds.Contains(s.Id))).ToArray() }).ToArray()
+        };
+    }
 
     public async Task<WeddingGuestRowDto> UpdatePartyAsync(Guid weddingId, Guid partyId, UpdateParty input, Guid actorId, CancellationToken ct)
     {
