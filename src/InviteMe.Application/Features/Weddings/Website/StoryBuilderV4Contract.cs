@@ -81,6 +81,24 @@ public static class StoryBuilderV4Contract
             sections.EnumerateArray().Any(section => IsVisible(section) && GetText(section, "type") == "wishes"));
     }
 
+    public static bool WebsiteGiftEnabled(JsonElement document) =>
+        IsDocument(document) &&
+        Field(document, "content", out var content) && Field(content, "gift", out var gift) &&
+        Field(gift, "enabled", out var enabled) && enabled.ValueKind == JsonValueKind.True &&
+        Field(document, "pages", out var pages) && pages.ValueKind == JsonValueKind.Array &&
+        pages.EnumerateArray().Any(page => IsVisible(page) &&
+            Field(page, "sections", out var sections) && sections.ValueKind == JsonValueKind.Array &&
+            sections.EnumerateArray().Any(section => IsVisible(section) && GetText(section, "type") == "gift"));
+
+    public static Guid? PublishedGiftAccount(JsonElement document, string role)
+    {
+        if (!WebsiteGiftEnabled(document) || !Field(document.GetProperty("content").GetProperty("gift"), "selectedAccounts", out var accounts) ||
+            accounts.ValueKind != JsonValueKind.Array) return null;
+
+        var selection = accounts.EnumerateArray().FirstOrDefault(account => GetText(account, "role") == role);
+        return Guid.TryParse(GetText(selection, "accountId"), out var id) ? id : null;
+    }
+
     public static bool WishInteractionEnabled(JsonElement document, string interaction)
     {
         if (interaction is not ("allowLikes" or "allowComments") || !IsDocument(document) ||

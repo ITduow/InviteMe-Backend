@@ -11,6 +11,7 @@ using InviteMe.Application.Features.Weddings.CoHosts;
 using InviteMe.Application.Ports.Authentication;
 using InviteMe.Domain.Gifts;
 using InviteMe.Domain.Guests;
+using InviteMe.Domain.Weddings;
 using InviteMe.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -28,6 +29,97 @@ namespace InviteMe.IntegrationTests;
 public sealed class GiftApiTests
 {
     private const string Password = "Test-only-Pass123!", WebhookKey = "test-key-123", BankHubKey = "bankhub-key-456";
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task PublishedWebsiteQrVerifiesAccountAmountAndPrivateStatus() => WithApi(async (db, factory, owner, ownerId) =>
+    {
+        var weddingId = await Wedding(db, ownerId, "public-website-gifts");
+        var groom = GiftBankAccount.Create(weddingId, "970422", "MBBank", "0000000001", "GROOM", null, DateTimeOffset.UtcNow);
+        var bride = GiftBankAccount.Create(weddingId, "970422", "MBBank", "0000000002", "BRIDE", null, DateTimeOffset.UtcNow);
+        groom.LinkBankHub("linked-groom-account");
+        var settings = WeddingSettings.Create(weddingId);
+        settings.SaveWebsiteDraft($$$$"""
+            {"kind":"wedding-website","schemaVersion":4,"pages":[{"sections":[{"type":"gift"}]}],
+             "content":{"gift":{"enabled":true,"selectedAccounts":[{"role":"groom","accountId":"{{{{groom.Id}}}}"},{"role":"bride","accountId":"{{{{bride.Id}}}}"}]}}}
+            """);
+        db.AddRange(groom, bride, settings);
+        await db.SaveChangesAsync();
+        using var guest = Client(factory);
+        using var sepay = Client(factory);
+        const string website = "/api/public/weddings/public-website-gifts";
+        var host = $"/api/weddings/{weddingId}/gifts";
+        var key = new string('a', 64);
+        var input = new CreateWebsiteGift("groom", "  Nguyễn Văn A  ", 500_000, "970422", "0000000001");
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(guest, website + "/gifts", input, key)).StatusCode);
+        settings.PublishWebsite();
+        await db.SaveChangesAsync();
+        var publicSite = await guest.GetFromJsonAsync<JsonElement>(website);
+        var accounts = publicSite.GetProperty("document").GetProperty("content").GetProperty("gift").GetProperty("publicAccounts");
+        Assert.True(accounts[0].GetProperty("reconciliationEnabled").GetBoolean());
+        Assert.False(accounts[1].GetProperty("reconciliationEnabled").GetBoolean());
+        Assert.False(accounts[0].TryGetProperty("accountId", out _));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Send(guest, website + "/gifts", input with { GiverName = " " }, key)).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await Send(guest, website + "/gifts", input with { Role = "bride" }, key)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(guest, website + "/gifts", input with { AccountNumber = "0000000002" }, key)).StatusCode);
+        var created = await Send(guest, website + "/gifts", input, key);
+        Assert.True(created.Headers.CacheControl?.NoStore);
+        var first = await Read<WebsiteGiftQrDto>(created, HttpStatusCode.Created);
+        var replay = await Read<WebsiteGiftQrDto>(await Send(guest, website + "/gifts", input, key), HttpStatusCode.OK);
+        Assert.Equal(first, replay);
+        Assert.Contains("amount=500000&addInfo=" + first.TransferContent, first.QrImageUrl);
+        Assert.Equal(HttpStatusCode.Conflict, (await Send(guest, website + "/gifts", input with { Amount = 300_000 }, key)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await WebsiteStatus(guest, first.Id, new string('b', 64))).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await BankHub(sepay, "101", first.TransferContent, 500_000, account: bride.AccountNumber)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await BankHub(sepay, "102", first.TransferContent, 500_000, gateway: "Vietcombank")).StatusCode);
+        Assert.Equal(Gift.Pending, (await Read<WebsiteGiftStatusDto>(await WebsiteStatus(guest, first.Id, key), HttpStatusCode.OK)).Status);
+
+        Assert.Equal(HttpStatusCode.OK, (await BankHub(sepay, "103", first.TransferContent, 490_000)).StatusCode);
+        Assert.Equal("REVIEW", (await Read<WebsiteGiftStatusDto>(await WebsiteStatus(guest, first.Id, key), HttpStatusCode.OK)).Status);
+        Assert.Equal(0, (await owner.GetFromJsonAsync<GiftSummaryDto>(host + "/summary"))!.TotalReceived);
+        var review = Assert.Single((await owner.GetFromJsonAsync<GiftTransactionDto[]>(host + "/transactions"))!);
+        Assert.Equal((first.Id, "AMOUNT_MISMATCH", "Nguyễn Văn A", 500_000L),
+            (review.GiftId, review.ReviewReason, review.WebsiteGiverName, review.WebsiteAmountExpected));
+        var confirmed = await Read<GiftDto>(await owner.PostAsJsonAsync(host + $"/transactions/{review.Id}/assign",
+            new AssignGiftTransaction(first.Id)), HttpStatusCode.OK);
+        Assert.Null(confirmed.GuestId);
+        Assert.Equal((490_000L, "groom"), (confirmed.AmountReceived, confirmed.WebsiteRole));
+        var status = await WebsiteStatus(guest, first.Id, key);
+        Assert.True(status.Headers.CacheControl?.NoStore);
+        using var body = JsonDocument.Parse(await status.Content.ReadAsStringAsync());
+        Assert.Equal(Gift.Paid, Assert.Single(body.RootElement.EnumerateObject()).Value.GetString());
+
+        var secondKey = new string('c', 64);
+        var second = await Read<WebsiteGiftQrDto>(await Send(guest, website + "/gifts", input, secondKey), HttpStatusCode.Created);
+        var lateAt = second.ExpiresAt.AddMinutes(1);
+        Assert.Equal(HttpStatusCode.OK, (await BankHub(sepay, "104", second.TransferContent, 500_000, at: lateAt)).StatusCode);
+        Assert.Equal("LATE", Assert.Single((await owner.GetFromJsonAsync<GiftTransactionDto[]>(host + "/transactions"))!).ReviewReason);
+        Assert.Equal(HttpStatusCode.OK, (await BankHub(sepay, "105", second.TransferContent, 500_000)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await BankHub(sepay, "105", second.TransferContent, 500_000)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await BankHub(sepay, "106", second.TransferContent, 500_000)).StatusCode);
+        Assert.Equal(Gift.Paid, (await Read<WebsiteGiftStatusDto>(await WebsiteStatus(guest, second.Id, secondKey), HttpStatusCode.OK)).Status);
+        Assert.Equal(990_000L, (await owner.GetFromJsonAsync<GiftSummaryDto>(host + "/summary"))!.TotalReceived);
+        Assert.Equal(1, await db.Set<GiftTransaction>().CountAsync(x => x.ProviderTransactionId == 105));
+
+        var guests = await Import(db, owner, weddingId, "Nguyễn Văn An");
+        var recipient = Assert.Single((await owner.GetFromJsonAsync<WebsiteGiftGuestOption[]>(host + "/website-guests?search=Nguy"))!);
+        Assert.Equal(guests["Nguyễn Văn An"].Id, recipient.GuestId);
+        var linked = await Read<GiftDto>(await owner.PutAsJsonAsync(host + $"/{second.Id}/website-guest",
+            new LinkWebsiteGiftGuest(recipient.GuestId)), HttpStatusCode.OK);
+        Assert.Equal(recipient.GuestId, linked.GuestId);
+        Assert.Equal("Nguyễn Văn A", linked.GiverName);
+        Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync($"/api/gifts/{guests["Nguyễn Văn An"].Token}/{second.Id}")).StatusCode);
+        settings.UnpublishWebsite();
+        await db.SaveChangesAsync();
+        Assert.Equal(HttpStatusCode.NotFound, (await Send(guest, website + "/gifts", input, new string('d', 64))).StatusCode);
+        Assert.Equal(Gift.Paid, (await Read<WebsiteGiftStatusDto>(await WebsiteStatus(guest, second.Id, secondKey), HttpStatusCode.OK)).Status);
+    });
+
+    private static async Task<HttpResponseMessage> WebsiteStatus(HttpClient guest, Guid giftId, string key)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/public/website-gifts/{giftId}/status");
+        request.Headers.Add("X-Gift-Status-Key", key);
+        return await guest.SendAsync(request);
+    }
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task GuestQrGiftIsPaidBySePayOnceAndTheBookReconciles() => WithApi(async (db, factory, owner, ownerId) =>
@@ -484,11 +576,13 @@ public sealed class GiftApiTests
     }
 
     private static async Task<HttpResponseMessage> BankHub(HttpClient sepay, string transactionId, string content, long amount,
-        string? key = "Apikey " + BankHubKey, string transferType = "credit", string account = "0000000001")
+        string? key = "Apikey " + BankHubKey, string transferType = "credit", string account = "0000000001",
+        string gateway = "MBBank", DateTimeOffset? at = null)
     {
         var body = JsonSerializer.Serialize(new
         {
-            gateway = "MBBank", transaction_date = "2026-10-29 12:24:06", account_number = account, bank_account_xid = "587eabfb-f086-11f0",
+            gateway, transaction_date = (at ?? DateTimeOffset.UtcNow).ToOffset(TimeSpan.FromHours(7)).ToString("yyyy-MM-dd HH:mm:ss"),
+            account_number = account, bank_account_xid = "587eabfb-f086-11f0",
             va = (string?)null, payment_code = (string?)null, content, transfer_type = transferType, amount, reference_code = "FT26302123",
             accumulated = 0, transaction_id = transactionId
         });

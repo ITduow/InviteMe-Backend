@@ -1135,6 +1135,21 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(20)")
                         .HasColumnName("status");
 
+                    b.Property<string>("WebsiteAccountNumber")
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("website_account_number");
+
+                    b.Property<string>("WebsiteBankBin")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasColumnName("website_bank_bin");
+
+                    b.Property<string>("WebsiteRole")
+                        .HasMaxLength(5)
+                        .HasColumnType("character varying(5)")
+                        .HasColumnName("website_role");
+
                     b.Property<Guid>("WeddingId")
                         .HasColumnType("uuid")
                         .HasColumnName("wedding_id");
