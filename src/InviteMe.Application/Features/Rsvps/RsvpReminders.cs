@@ -55,6 +55,7 @@ public sealed record RsvpReminderPreviewDto(DateTimeOffset SendAt, IReadOnlyList
     IReadOnlyList<RsvpReminderSkipDto> Skipped);
 public sealed record RsvpReminderSendResult(int Queued, DateTimeOffset SendAt, IReadOnlyList<RsvpReminderCandidateDto> QueuedGuests,
     IReadOnlyList<RsvpReminderSkipDto> Skipped);
+public sealed record RsvpReminderRetryResult(Guid ReminderId, string Status, DateTimeOffset SendAt);
 /// <summary>Recipient is only filled for users who may view guests (GUEST_VIEW).</summary>
 public sealed record RsvpReminderDto(Guid Id, Guid GuestId, string RecipientName, string Kind, string Channel, string? Recipient,
     string Status, int AttemptCount, DateTimeOffset NextAttemptAt, DateTimeOffset? SentAt, string? LastErrorCode,
@@ -97,7 +98,8 @@ public static class RsvpReminderRules
     public const string DeadlinePassed = "DEADLINE_PASSED", Responded = "ALREADY_RESPONDED", Locked = "LOCKED", NoEmail = "NO_EMAIL",
         InvitationNotSent = "INVITATION_NOT_SENT", ManualUsed = "MANUAL_ALREADY_USED", AlreadyScheduled = "ALREADY_SCHEDULED",
         RecentlyReminded = "RECENTLY_REMINDED", GuestNotFound = "GUEST_NOT_FOUND", WeddingClosed = "WEDDING_CLOSED", AutoDisabled = "AUTO_DISABLED",
-        EmailNotConfigured = "EMAIL_NOT_CONFIGURED";
+        EmailNotConfigured = "EMAIL_NOT_CONFIGURED", ReminderNotFound = "RSVP_REMINDER_NOT_FOUND",
+        ReminderNotFailed = "RSVP_REMINDER_NOT_FAILED", ReminderNotEligible = "RSVP_REMINDER_NOT_ELIGIBLE";
     private static readonly TimeZoneInfo Vietnam = TimeZoneInfo.CreateCustomTimeZone("UTC+07", TimeSpan.FromHours(7), "UTC+07", "UTC+07");
 
     public static TimeZoneInfo Zone(string? id)
@@ -144,6 +146,20 @@ public static class RsvpReminderRules
         if (!guest.InvitationEmailSent) return InvitationNotSent;
         if (guest.Reminders.Any(r => r.Kind == kind)) return kind == RsvpReminder.Manual ? ManualUsed : AlreadyScheduled;
         if (guest.Reminders.Any(r => Active(r) && (at - r.At).Duration() < MinGap)) return RecentlyReminded;
+        return null;
+    }
+
+    /// <summary>Why a failed reminder may not be retried at <paramref name="sendAt"/>; null = allowed.</summary>
+    public static string? RetryBlocker(RsvpReminderContext context, RsvpReminderGuest? guest, string kind, DateTimeOffset sendAt)
+    {
+        if (!context.CanEdit) return WeddingClosed;
+        if (guest is null) return GuestNotFound;
+        if (kind != RsvpReminder.Manual && !context.AutoEnabled) return AutoDisabled;
+        if (context.RsvpDeadline is { } d && sendAt >= d) return DeadlinePassed;
+        if (guest.Responded) return Responded;
+        if (guest.Locked) return Locked;
+        if (!HasEmail(guest.Email) || string.IsNullOrEmpty(guest.Token)) return NoEmail;
+        if (!guest.InvitationEmailSent) return InvitationNotSent;
         return null;
     }
 
@@ -233,6 +249,23 @@ public sealed class RsvpReminderHandler(IRsvpReminderStore store, IWeddingPermis
         skipped.AddRange(eligible.Where(g => !queuedSet.Contains(g.Id)).Select(g => new RsvpReminderSkipDto(g.Id, g.RecipientName, RsvpReminderRules.ManualUsed)));
         if (queued.Count > 0) await changes.PublishAsync(weddingId, new(RemindersChanged, weddingId), ct);
         return new(queued.Count, sendAt, eligible.Where(g => queuedSet.Contains(g.Id)).Select(Candidate).ToList(), skipped);
+    }
+
+    public async Task<RsvpReminderRetryResult> RetryAsync(Guid weddingId, Guid reminderId, CancellationToken ct)
+    {
+        await permissions.RequireWeddingWideAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
+        var context = await store.ContextAsync(weddingId, ct);
+        if (!context.CanEdit)
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, RsvpReminderRules.WeddingClosed, "Wedding is closed.");
+        if (InviteMe.Application.Features.Billing.PlanRules.Limit(
+                await plans.LimitsAsync(weddingId, ct), InviteMe.Application.Features.Billing.PlanQuota.ReminderRounds) == 0)
+            await plans.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.ReminderRounds, 1, ct);
+        if (!EmailReady)
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, RsvpReminderRules.EmailNotConfigured,
+                "Chưa cấu hình máy chủ email (Smtp) nên chưa gửi nhắc được.");
+        var result = await store.RetryAsync(weddingId, reminderId, clock.GetUtcNow(), ct);
+        await changes.PublishAsync(weddingId, new(RemindersChanged, weddingId), ct);
+        return result;
     }
 
     public async Task<PagedResult<RsvpReminderDto>> HistoryAsync(Guid weddingId, RsvpReminderHistoryFilter filter, PageRequest page, CancellationToken ct)

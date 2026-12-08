@@ -126,4 +126,43 @@ public sealed class RsvpReminderTests
         Assert.Equal(maybe.Subject, silent.Subject);
         Assert.Null(RsvpReminderRules.Blocker(Guest() with { Maybe = true }, RsvpReminder.Auto3Days, Local(27, 12), Local(30, 12)));
     }
+
+    [Fact]
+    public void FailedReminderCanBeRetriedOnceResetAndEligibilityStillApplies()
+    {
+        var now = Local(28, 10);
+        var retryAt = Local(28, 11);
+        var failed = RsvpReminder.Create(Guid.NewGuid(), Guid.NewGuid(), RsvpReminder.Manual, "old@example.test", now, Guid.NewGuid(), now);
+        for (var i = 0; i < RsvpReminder.MaxAttempts; i++)
+        {
+            failed.Claim(Guid.NewGuid(), now.AddMinutes(5));
+            failed.MarkFailed("SMTP_DELIVERY_FAILED", transient: true, now);
+        }
+        Assert.Equal((RsvpReminder.Failed, 3, "SMTP_DELIVERY_FAILED"), (failed.Status, failed.AttemptCount, failed.LastErrorCode));
+
+        Assert.True(failed.Retry(retryAt, " new@example.test "));
+        Assert.Equal((RsvpReminder.Pending, 0, retryAt, "new@example.test", null),
+            (failed.Status, failed.AttemptCount, failed.NextAttemptAt, failed.Recipient, failed.LastErrorCode));
+        Assert.Null(failed.LeaseId);
+        Assert.Null(failed.LeaseUntil);
+        Assert.Null(failed.SentAt);
+
+        Assert.False(failed.Retry(retryAt));
+        failed.Claim(Guid.NewGuid(), retryAt.AddMinutes(5));
+        failed.MarkSent(retryAt);
+        Assert.False(failed.Retry(retryAt));
+
+        var deadline = Local(30, 12);
+        var open = new RsvpReminderContext(Guid.NewGuid(), "W", true, deadline, "Asia/Ho_Chi_Minh", true, [Guest()]);
+        Assert.Null(RsvpReminderRules.RetryBlocker(open, Guest(), RsvpReminder.Manual, Local(28, 10)));
+        Assert.Equal(RsvpReminderRules.WeddingClosed, RsvpReminderRules.RetryBlocker(open with { CanEdit = false }, Guest(), RsvpReminder.Manual, Local(28, 10)));
+        Assert.Equal(RsvpReminderRules.GuestNotFound, RsvpReminderRules.RetryBlocker(open, null, RsvpReminder.Manual, Local(28, 10)));
+        Assert.Equal(RsvpReminderRules.AutoDisabled, RsvpReminderRules.RetryBlocker(open with { AutoEnabled = false }, Guest(), RsvpReminder.Auto3Days, Local(28, 10)));
+        Assert.Null(RsvpReminderRules.RetryBlocker(open with { AutoEnabled = false }, Guest(), RsvpReminder.Manual, Local(28, 10)));
+        Assert.Equal(RsvpReminderRules.DeadlinePassed, RsvpReminderRules.RetryBlocker(open, Guest(), RsvpReminder.Manual, deadline));
+        Assert.Equal(RsvpReminderRules.Responded, RsvpReminderRules.RetryBlocker(open, Guest(responded: true), RsvpReminder.Manual, Local(28, 10)));
+        Assert.Equal(RsvpReminderRules.Locked, RsvpReminderRules.RetryBlocker(open, Guest(locked: true), RsvpReminder.Manual, Local(28, 10)));
+        Assert.Equal(RsvpReminderRules.NoEmail, RsvpReminderRules.RetryBlocker(open, Guest(email: " "), RsvpReminder.Manual, Local(28, 10)));
+        Assert.Equal(RsvpReminderRules.InvitationNotSent, RsvpReminderRules.RetryBlocker(open, Guest(invited: false), RsvpReminder.Manual, Local(28, 10)));
+    }
 }

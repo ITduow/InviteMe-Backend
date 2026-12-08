@@ -66,4 +66,19 @@ public sealed class RsvpReminder
     }
 
     public void Cancel(string reason) { Status = Cancelled; LastErrorCode = reason; LeaseId = null; LeaseUntil = null; }
+
+    /// <summary>Moves a failed reminder back to PENDING with reset attempts so the worker can deliver it again.</summary>
+    public bool Retry(DateTimeOffset sendAt, string? recipient = null)
+    {
+        if (Status != Failed) return false;
+        if (!string.IsNullOrWhiteSpace(recipient)) Recipient = recipient.Trim();
+        Status = Pending;
+        AttemptCount = 0;
+        NextAttemptAt = sendAt;
+        LeaseId = null;
+        LeaseUntil = null;
+        LastErrorCode = null;
+        SentAt = null;
+        return true;
+    }
 }
