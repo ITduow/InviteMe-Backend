@@ -49,7 +49,6 @@ public sealed class ThankYouTemplateTests
         const string template = "{{GuestName}}, cảm ơn {{GuestName}}!";
         var renderer = new ThankYouTemplateRenderer();
         Assert.Equal($"{name}, cảm ơn {name}!", renderer.Render(template, name));
-        Assert.Equal("{{GuestName}}, cảm ơn {{GuestName}}!", template);
     }
 
     [Theory]

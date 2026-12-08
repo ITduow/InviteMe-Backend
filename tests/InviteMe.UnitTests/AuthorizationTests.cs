@@ -129,6 +129,69 @@ public sealed class AuthorizationTests
         await service.RequireGuestAsync(wedding, WeddingPermission.GUEST_VIEW, Guid.NewGuid(), default);
     }
 
+    [Fact]
+    public async Task ReceptionScopedAccessAndServiceEnforcePerPermissionReceptions()
+    {
+        var owner = Guid.NewGuid();
+        var cohost = Guid.NewGuid();
+        var wedding = Guid.NewGuid();
+        var groom = Guid.NewGuid();
+        var bride = Guid.NewGuid();
+
+        var access = new WeddingAccess(
+            owner,
+            IsActiveMember: true,
+            Permissions: new HashSet<WeddingPermission> { WeddingPermission.GUEST_VIEW, WeddingPermission.SEATING_VIEW },
+            WeddingWidePermissions: new HashSet<WeddingPermission> { WeddingPermission.GUEST_VIEW, WeddingPermission.SEATING_VIEW },
+            GroupPermissions: null,
+            ReceptionIds: new HashSet<Guid> { groom, bride },
+            PermissionReceptionIds: new Dictionary<WeddingPermission, IReadOnlySet<Guid>>
+            {
+                [WeddingPermission.GUEST_VIEW] = new HashSet<Guid> { groom },
+                [WeddingPermission.SEATING_VIEW] = new HashSet<Guid> { bride }
+            });
+
+        Assert.True(access.AllowsReception(groom));
+        Assert.True(access.AllowsReception(bride));
+        Assert.False(access.AllowsReception(Guid.NewGuid()));
+        Assert.Equal([groom], access.ReceptionsFor(WeddingPermission.GUEST_VIEW));
+        Assert.Equal([bride], access.ReceptionsFor(WeddingPermission.SEATING_VIEW));
+        Assert.Empty(access.ReceptionsFor(WeddingPermission.CHECKIN_MANAGE)!);
+
+        var service = new WeddingPermissionService(new CurrentUser(cohost), new AccessReader(access));
+        var guestScope = await service.RequireScopeAsync(wedding, WeddingPermission.GUEST_VIEW, default);
+        Assert.True(guestScope.IsReceptionRestricted);
+        Assert.True(guestScope.AllowsReception(groom));
+        Assert.False(guestScope.AllowsReception(bride));
+
+        var unrestricted = new WeddingPermissionScope(true, new HashSet<GuestGroupKind>());
+        Assert.False(unrestricted.IsReceptionRestricted);
+        Assert.True(unrestricted.AllowsReception(Guid.NewGuid()));
+    }
+
+    [Fact]
+    public void CoHostReceptionGrantsReadsAndScrubsDeletedReceptions()
+    {
+        var groom = Guid.NewGuid();
+        var bride = Guid.NewGuid();
+        Assert.Empty(InviteMe.Infrastructure.Persistence.Adapters.CoHostReceptionGrants.Read(null));
+        Assert.Null(InviteMe.Infrastructure.Persistence.Adapters.CoHostReceptionGrants.WithoutReception(null, groom));
+        Assert.Null(InviteMe.Infrastructure.Persistence.Adapters.CoHostReceptionGrants.WithoutReception("   ", groom));
+
+        var json = System.Text.Json.JsonSerializer.Serialize(new[]
+        {
+            new InviteMe.Application.Features.Weddings.CoHosts.CoHostGrant(WeddingPermission.GUEST_VIEW, true, [], groom),
+            new InviteMe.Application.Features.Weddings.CoHosts.CoHostGrant(WeddingPermission.SEATING_VIEW, true, [], bride)
+        }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+
+        var afterBrideDeleted = InviteMe.Infrastructure.Persistence.Adapters.CoHostReceptionGrants.WithoutReception(json, bride);
+        Assert.NotNull(afterBrideDeleted);
+        var remaining = Assert.Single(InviteMe.Infrastructure.Persistence.Adapters.CoHostReceptionGrants.Read(afterBrideDeleted));
+        Assert.Equal((WeddingPermission.GUEST_VIEW, (Guid?)groom), (remaining.Permission, remaining.ReceptionId));
+
+        Assert.Null(InviteMe.Infrastructure.Persistence.Adapters.CoHostReceptionGrants.WithoutReception(afterBrideDeleted, groom));
+    }
+
     private sealed record CurrentUser(Guid? UserId) : ICurrentUser;
     private sealed class AccessReader(WeddingAccess? result = null, GuestGroupKind? guestGroup = null) : IWeddingAccessReader
     {

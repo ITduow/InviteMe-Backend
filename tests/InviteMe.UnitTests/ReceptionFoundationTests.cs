@@ -17,13 +17,11 @@ public sealed class ReceptionFoundationTests
         .UseNpgsql("Host=localhost;Database=model_only;Username=unused;Password=unused").Options);
 
     [Fact]
-    public void LegacyClassificationPreservesIdentityAndDeletionIsOneWay()
+    public void ReceptionCreationValidatesInputsAndDeletionIsOneWay()
     {
-        var id = Guid.NewGuid(); var wedding = Guid.NewGuid(); var now = DateTimeOffset.UtcNow;
-        var reception = WeddingReception.CreateLegacy(id, wedding, now);
-        reception.Classify(WeddingReceptionType.BRIDE, now);
-        Assert.Equal((id, wedding, WeddingReceptionType.BRIDE, true), (reception.Id, reception.WeddingId, reception.Type, reception.IsLegacy));
-        Assert.Throws<InvalidOperationException>(() => reception.Classify(WeddingReceptionType.JOINT, now));
+        var wedding = Guid.NewGuid(); var now = DateTimeOffset.UtcNow;
+        var reception = WeddingReception.Create(wedding, WeddingReceptionType.BRIDE, now);
+        Assert.Equal((wedding, WeddingReceptionType.BRIDE, WeddingReceptionStatus.ACTIVE), (reception.WeddingId, reception.Type, reception.Status));
         reception.BeginDeletion(now);
         Assert.Equal(WeddingReceptionStatus.DELETING, reception.Status);
         Assert.Throws<InvalidOperationException>(() => reception.Configure(null, null, "UTC", null, null, null, null, now));

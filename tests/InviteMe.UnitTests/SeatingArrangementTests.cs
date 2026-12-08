@@ -75,4 +75,31 @@ public sealed class SeatingArrangementTests
         var bride=source with {Guests=[source.Guests[0] with {Side="BRIDE"}]};
         Assert.Equal(3,SeatingArranger.Preview(bride,new(0)).NewlyAssignedCount);
     }
+
+    [Fact]
+    public void JointReceptionWithBothSidesPlacesBrideAndGroomPartiesOnMatchingSideTables()
+    {
+        var brideTableId = Guid.NewGuid();
+        var groomTableId = Guid.NewGuid();
+        var brideGuest = new PlanningGuestDto(Guid.NewGuid(), 1, "Nhà gái", null, 4, "BRIDE", GuestGroupKind.RELATIVES, null, null);
+        var groomGuest = new PlanningGuestDto(Guid.NewGuid(), 1, "Nhà trai", null, 4, "GROOM", GuestGroupKind.RELATIVES, null, null);
+        var places = Enumerable.Range(1, 4).Select(n => new PlanningSeatingPlace(Guid.NewGuid(), brideGuest.Id, n, null))
+            .Concat(Enumerable.Range(1, 4).Select(n => new PlanningSeatingPlace(Guid.NewGuid(), groomGuest.Id, n, null)))
+            .ToArray();
+        var source = new PlanningSeatingDto(
+            Guid.NewGuid(),
+            0,
+            [
+                new PlanningTableDto(groomTableId, "Bàn Trai 1", 10, null, "GROOM", 1, 1),
+                new PlanningTableDto(brideTableId, "Bàn Gái 1", 10, null, "BRIDE", 1, 1)
+            ],
+            [brideGuest, groomGuest],
+            places,
+            []);
+
+        var result = SeatingArranger.Preview(source, new(0));
+        Assert.Equal(8, result.NewlyAssignedCount);
+        Assert.All(result.Assignments.Where(a => places.Take(4).Any(p => p.Id == a.PlaceId)), a => Assert.Equal(brideTableId, a.TableId));
+        Assert.All(result.Assignments.Where(a => places.Skip(4).Any(p => p.Id == a.PlaceId)), a => Assert.Equal(groomTableId, a.TableId));
+    }
 }

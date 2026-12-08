@@ -165,6 +165,57 @@ public sealed class GiftTests
         Assert.Contains("'=cmd,CASH,PAID", csv);
     }
 
+    [Fact]
+    public void ReceptionScopedDeskGiftsDeclaredItemsAndRetirementKeepFinancialRecordsIntact()
+    {
+        var weddingId = Guid.NewGuid();
+        var groomReceptionId = Guid.NewGuid();
+        var guestId = Guid.NewGuid();
+        var participantId = Guid.NewGuid();
+        var actor = Guid.NewGuid();
+        var proofId = Guid.NewGuid();
+
+        var envelope = Gift.Envelope(weddingId, guestId, "", "Mừng trăm năm hạnh phúc", actor, Now, "env-1")
+            .GivenBy(participantId)
+            .RecordedAtReception(groomReceptionId);
+        Assert.Equal((Gift.Cash, Gift.Claimed, groomReceptionId, participantId), (envelope.Method, envelope.Status, envelope.ReceptionId, envelope.ParticipantId));
+
+        envelope.RetireReception();
+        Assert.Null(envelope.ReceptionId);
+
+        envelope.RetireRecipient("Gia đình chú Tư");
+        Assert.Null(envelope.GuestId);
+        Assert.Null(envelope.ParticipantId);
+        Assert.Equal((guestId, participantId, "Gia đình chú Tư"), (envelope.SourceGuestId, envelope.SourceParticipantId, envelope.GiverName));
+
+        var transfer = Gift.FromHallTransfer(weddingId, null, "Bạn Hùng", 500_000, null, null, actor, Now, "tr-1")
+            .RecordedAtReception(groomReceptionId);
+        transfer.AttachProof(proofId);
+        Assert.Equal(proofId, transfer.ProofId);
+        Assert.Throws<InvalidOperationException>(() => transfer.AttachProof(Guid.NewGuid()));
+
+        var declared = Gift.DeclaredItem(weddingId, guestId, "Chị Mai", "Bộ bình trà", 1, "Chúc mừng", true, "Mang tới sảnh", "decl-1", Now);
+        Assert.True(declared.DeclaredByGuest);
+        Assert.Equal(Gift.Pending, declared.Status);
+        declared.RecordedAtReception(groomReceptionId);
+        declared.ReceiveItem(actor, Now.AddHours(2));
+        Assert.Equal((Gift.Paid, Gift.Manual, groomReceptionId), (declared.Status, declared.Confirmation, declared.ReceptionId));
+        Assert.Throws<InvalidOperationException>(() => declared.ReceiveItem(actor, Now.AddHours(3)));
+        Assert.Throws<InvalidOperationException>(() => declared.CancelByGuest());
+
+        var withdrawn = Gift.DeclaredItem(weddingId, guestId, "Chị Mai", "Khung ảnh", 1, null, false, null, "decl-2", Now);
+        Assert.True(withdrawn.CancelByGuest());
+        Assert.False(withdrawn.CancelByGuest());
+        Assert.Equal(Gift.Cancelled, withdrawn.Status);
+
+        var summary = GiftBook.Summarize(
+        [
+            new(Guid.NewGuid(), null, "Phong bì quầy", Gift.Cash, Gift.Claimed, null, null, null, null, false, null, false, null, Now, Now, null),
+            new(Guid.NewGuid(), null, "QR chờ đối soát", Gift.Qr, Gift.Claimed, null, "MCABCDEFGH", 300_000, null, false, null, false, null, Now, Now, null)
+        ], needsReview: 0, accounts: 1);
+        Assert.Equal((1, 1, 2), (summary.EnvelopesToCount, summary.Claimed, summary.Waiting));
+    }
+
     private static Gift NewGift(long amount) =>
         Gift.ForQr(Guid.NewGuid(), Guid.NewGuid(), "An", Guid.NewGuid(), "MCABCDEFGH", amount, null, false, "k", Now);
 }

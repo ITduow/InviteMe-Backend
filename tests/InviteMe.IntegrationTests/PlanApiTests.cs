@@ -242,7 +242,7 @@ public sealed class PlanApiTests
             new ChangePlanningSeating(version, "CREATE_TABLE", Name: "Bàn 6", Capacity: 10))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync($"/api/weddings/{w}/gifts/export")).StatusCode);
         Assert.True((await guest.GetFromJsonAsync<GiftPageView>($"/api/gifts/{token}"))!.QrEnabled);
-        Assert.NotEqual(HttpStatusCode.Forbidden, (await owner.PostAsJsonAsync($"{planning}/check-ins", new CheckInGuests(null, Guid.NewGuid(), [Guid.NewGuid()]))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync($"{planning}/check-ins", new CheckInGuests(null, Guid.NewGuid(), [Guid.NewGuid()]))).StatusCode);
     });
 
     private sealed record GiftPageView(bool QrEnabled);

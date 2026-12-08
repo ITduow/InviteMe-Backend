@@ -224,13 +224,11 @@ public sealed class RsvpReminderApiTests
         Assert.Equal(2, (await Read<RsvpReminderSendResult>(await owner.PostAsJsonAsync(path + "/send",
             new SendRsvpReminders([guests["An"], guests["Bình"]])))).Queued);
 
-        // Permanently fail An's manual reminder (AttemptCount = 3, Status = FAILED); Bình succeeds.
-        sender.FailNext = true;
+        // Permanently fail An's manual reminder across 3 transient attempts (+0m, +6m > +5m, +12m > +10m); Bình succeeds regardless of GUID order.
+        sender.FailRecipient = "an@example.test";
         for (var i = 0; i < RsvpReminder.MaxAttempts; i++)
-        {
-            sender.FailNext = true;
-            await RunNow(owner, path, now.AddMinutes(i * 15));
-        }
+            await RunNow(owner, path, now.AddMinutes(i * 6));
+        sender.FailRecipient = null;
 
         var anFailed = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>($"{path}?guestId={guests["An"]}"))!.Items);
         var binhSent = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>($"{path}?guestId={guests["Bình"]}"))!.Items);

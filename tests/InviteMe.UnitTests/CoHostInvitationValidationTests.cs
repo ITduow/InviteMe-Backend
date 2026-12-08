@@ -52,25 +52,32 @@ public sealed class CoHostInvitationValidationTests
         Assert.False(validator.Validate(input).IsValid);
     }
     [Fact]
-    public void CheckInPermissionMustBeWeddingWideOnInvitationAndScopeUpdate()
+    public void ReceptionScopedGrantsValidateReceptionIdsAndRejectMixedOrDuplicateScopes()
     {
-        var groupId = GuestGroupKind.RELATIVES;
-        var invitation = new CreateCoHostInvitationInput("cohost@example.com", [
-            new("CHECKIN_MANAGE", [groupId])
-        ]);
-        var update = new UpdateCoHostScopesInput([
-            new("CHECKIN_MANAGE", [groupId])
-        ]);
+        var groom = Guid.NewGuid();
+        var bride = Guid.NewGuid();
+        bool ValidInvite(params CoHostPermissionScopeInput[] grants) =>
+            validator.Validate(new CreateCoHostInvitationInput("cohost@example.com", grants)).IsValid;
+        bool ValidUpdate(params CoHostPermissionScopeInput[] grants) =>
+            updateValidator.Validate(new UpdateCoHostScopesInput(grants)).IsValid;
 
-        Assert.False(validator.Validate(invitation).IsValid);
-        Assert.False(updateValidator.Validate(update).IsValid);
-        var validInvitation = new CreateCoHostInvitationInput("cohost@example.com", [
-            new("CHECKIN_MANAGE", [], WeddingWide: true)
-        ]);
-        var validUpdate = new UpdateCoHostScopesInput([
-            new("CHECKIN_MANAGE", [], WeddingWide: true)
-        ]);
-        Assert.True(validator.Validate(validInvitation).IsValid);
-        Assert.True(updateValidator.Validate(validUpdate).IsValid);
+        Assert.False(ValidInvite(new CoHostPermissionScopeInput("GUEST_VIEW", [], WeddingWide: true, ReceptionId: Guid.Empty)));
+        Assert.False(ValidUpdate(new CoHostPermissionScopeInput("GUEST_VIEW", [], WeddingWide: true, ReceptionId: Guid.Empty)));
+
+        // Same permission on two different receptions is valid; duplicating the same (Permission, ReceptionId) or mixing with wedding-wide is rejected.
+        Assert.True(ValidInvite(
+            new("GUEST_VIEW", [GuestGroupKind.RELATIVES], ReceptionId: groom),
+            new("GUEST_VIEW", [], WeddingWide: true, ReceptionId: bride),
+            new("CHECKIN_MANAGE", [], WeddingWide: true, ReceptionId: groom)));
+        Assert.True(ValidUpdate(
+            new("GUEST_VIEW", [GuestGroupKind.RELATIVES], ReceptionId: groom),
+            new("GUEST_VIEW", [], WeddingWide: true, ReceptionId: bride)));
+
+        Assert.False(ValidInvite(
+            new("GUEST_VIEW", [], WeddingWide: true, ReceptionId: groom),
+            new("GUEST_VIEW", [GuestGroupKind.FRIENDS], ReceptionId: groom)));
+        Assert.False(ValidUpdate(
+            new("GUEST_VIEW", [], WeddingWide: true, ReceptionId: groom),
+            new("GUEST_VIEW", [], WeddingWide: true)));
     }
 }

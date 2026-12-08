@@ -25,6 +25,9 @@ internal sealed class RecordingChannelSender : IInvitationChannelSender
     /// <summary>Set to true to make the next send fail once with an unexpected transport error.</summary>
     public bool FailNext { get; set; }
 
+    /// <summary>When set, every send to this recipient fails with a transport error regardless of claim order.</summary>
+    public string? FailRecipient { get; set; }
+
     public bool IsAvailable(string channel) => Available && (channel is "EMAIL" or "SMS");
 
     public string ProviderNameFor(string channel) => channel == "SMS" ? "TEST_SMS" : "SMTP";
@@ -34,6 +37,8 @@ internal sealed class RecordingChannelSender : IInvitationChannelSender
         ct.ThrowIfCancellationRequested();
         lock (_gate)
         {
+            if (FailRecipient is { } target && string.Equals(message.Recipient, target, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("mail server down");
             if (FailNext)
             {
                 FailNext = false;

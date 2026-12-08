@@ -74,9 +74,12 @@ public sealed class ReceptionGuestRsvpApiTests
         Assert.Equal(HttpStatusCode.Forbidden, (await ChangeExpected(5, increased.Version)).StatusCode);
         await Read<PlanningImportResult>(await ChangeExpected(2, increased.Version), HttpStatusCode.Created);
         Assert.Equal(48, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
-        var retained = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == legacyId);
+        var retained = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.Id == legacyId)
+            .Select(x => new { x.ExpectedPeople, x.Version, x.InvitationToken, ReceptionId = EF.Property<Guid?>(x, "ReceptionId") })
+            .SingleAsync();
         Assert.Equal((46, 7, new string('b', 64)), (retained.ExpectedPeople, retained.Version, retained.InvitationToken));
-        Assert.Null(db.Entry(retained).Property<Guid?>("ReceptionId").CurrentValue);
+        Assert.Null(retained.ReceptionId);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
