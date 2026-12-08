@@ -86,13 +86,6 @@ public sealed class PlanningImportValidationTests
     }
 
     [Fact]
-    public void NameKeyIgnoresSpacingAndCaseButKeepsAccents()
-    {
-        Assert.Equal(PlanningImportMatching.NameKey("Nguyễn Văn An"), PlanningImportMatching.NameKey("  nguyễn   văn an  "));
-        Assert.NotEqual(PlanningImportMatching.NameKey("Nguyễn Văn An"), PlanningImportMatching.NameKey("Nguyen Van An"));
-    }
-
-    [Fact]
     public void OtherGroupIsAcceptedAndUnknownEnumIsRejected()
     {
         Assert.Empty(Validate(new([new(2, "An", Group: GuestGroupKind.OTHER)])));

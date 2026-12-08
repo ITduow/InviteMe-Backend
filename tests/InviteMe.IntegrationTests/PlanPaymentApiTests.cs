@@ -105,7 +105,7 @@ public sealed class PlanPaymentApiTests
             HttpStatusCode.OK)).PlanCode);
         Assert.Equal(1, await db.Set<Subscription>().CountAsync(x => x.WeddingId == w && x.Status == Subscription.Active));
         var afterRefund = await Read<PlanOrderDto>(await owner.PostAsJsonAsync(orders, new CreatePlanOrder("BASIC")), HttpStatusCode.Created);
-        await admin.PutAsJsonAsync($"/api/admin/weddings/{w}/plan", new GrantPlan("FREE"));
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/admin/weddings/{w}/plan", new GrantPlan("FREE"))).StatusCode);
         Assert.Equal(PlanOrder.Cancelled, (await owner.GetFromJsonAsync<PlanOrderDto>($"{orders}/{afterRefund.Id}"))!.Status);
 
         // Editing prices and limits; a price change cancels unpaid orders priced with the old price.
@@ -116,7 +116,8 @@ public sealed class PlanPaymentApiTests
             new UpdatePlan("Cơ bản+", 349_000, Plan.Active, basicPlan.Limits with { GuestPlaces = 350 })), HttpStatusCode.OK);
         Assert.Equal((349_000m, (int?)350), (edited.Price, edited.Limits.GuestPlaces));
         Assert.Equal(PlanOrder.Cancelled, (await owner.GetFromJsonAsync<PlanOrderDto>($"{orders}/{oldPrice.Id}"))!.Status);
-        await Webhook(sepay, 70006, oldPrice.Code, 299_000); // paid at the old price after the change: an admin decides
+        Assert.Equal(HttpStatusCode.OK, (await Webhook(sepay, 70006, oldPrice.Code, 299_000)).StatusCode); // paid at the old price after the change: an admin decides
+        Assert.Equal(3, (await admin.GetFromJsonAsync<PagedResult<AdminPlanPaymentDto>>("/api/admin/plan-payments?status=REVIEW"))!.TotalCount);
         Assert.Equal(Plan.Free, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.PlanCode);
         Assert.Equal(349_000, (await Read<PlanOrderDto>(await owner.PostAsJsonAsync(orders, new CreatePlanOrder("BASIC")), HttpStatusCode.Created)).Amount);
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "PLAN_FREE_LOCKED", await admin.PutAsJsonAsync("/api/admin/plans/FREE",

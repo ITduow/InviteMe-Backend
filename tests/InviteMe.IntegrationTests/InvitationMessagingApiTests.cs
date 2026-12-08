@@ -473,13 +473,11 @@ public sealed class InvitationMessagingApiTests
     private sealed class InvitationAi : IAiTextGenerator
     {
         public AiTextRequest? LastRequest { get; private set; }
-        public List<AiTextRequest> Requests { get; } = [];
         public string Text { get; set; } = """{"emailContent":"Chúng mình rất vui được mời bạn đến chung vui trong ngày đặc biệt này.","smsContent":"Chúng mình mong được đón bạn."}""";
         public string SmsText { get; set; } = "Trân trọng kính mời";
         public Task<AiTextResult> GenerateAsync(AiTextRequest request, CancellationToken ct)
         {
             LastRequest = request;
-            Requests.Add(request);
             return Task.FromResult(new AiTextResult(request.Purpose switch
             {
                 "WEDDING_INVITATION_SMS" => SmsText,

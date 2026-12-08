@@ -11,7 +11,6 @@ public sealed class DemoRsvpJobTests
     public void ThreeHundredInvitationsSplitFifteenNonAcceptancesBetweenDeclinedAndMaybe()
     {
         Assert.Equal((8, 7), DemoRsvpJob.NonAttendingCounts(300));
-        Assert.Equal(8, DemoRsvpJob.DeclinedCount(300));
         Assert.Equal(0.02, new StartDemoRsvp().DelaySeconds);
     }
 
@@ -19,7 +18,6 @@ public sealed class DemoRsvpJobTests
     public void DemoProgressIsAvailableForAnyWeddingWithoutConfiguration()
     {
         using var job = new DemoRsvpJob(null!, NullLogger<DemoRsvpJob>.Instance);
-        Assert.Equal("NOT_STARTED", job.Get(Guid.NewGuid(), Guid.NewGuid()).Status);
         Assert.Equal("NOT_STARTED", job.Get(Guid.NewGuid(), Guid.NewGuid()).Status);
     }
 

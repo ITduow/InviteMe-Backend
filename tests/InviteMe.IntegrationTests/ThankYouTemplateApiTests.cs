@@ -163,8 +163,7 @@ public sealed class ThankYouTemplateApiTests
     }
 
     private static string Root(Guid weddingId) => $"/api/weddings/{weddingId}/ai/thank-you-templates";
-    private static Task<ThankYouTemplateDto> Generate(Fixture f) => GenerateCore(f);
-    private static async Task<ThankYouTemplateDto> GenerateCore(Fixture f) => await Read<ThankYouTemplateDto>(
+    private static async Task<ThankYouTemplateDto> Generate(Fixture f) => await Read<ThankYouTemplateDto>(
         await f.Owner.PostAsJsonAsync(f.Root + "/generate", new GenerateThankYouTemplate()));
     private static async Task<T> Read<T>(HttpResponseMessage response)
     {

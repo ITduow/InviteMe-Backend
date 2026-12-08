@@ -67,9 +67,10 @@ public sealed class GiftApiTests
         Assert.Equal(1, await db.Set<GiftTransaction>().CountAsync(x => x.ProviderTransactionId == 40532));
 
         // A second payment with the same code, a transfer without code and money going out.
-        await Webhook(sepay, 40533, gift.Code!, 500_000);
-        await Webhook(sepay, 40534, null, 300_000, content: "chuc mung hanh phuc");
-        await Webhook(sepay, 40535, null, 100_000, transferType: "out");
+        Assert.Equal(HttpStatusCode.OK, (await Webhook(sepay, 40533, gift.Code!, 500_000)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Webhook(sepay, 40534, null, 300_000, content: "chuc mung hanh phuc")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Webhook(sepay, 40535, null, 100_000, transferType: "out")).StatusCode);
+        Assert.Equal(1, await db.Set<GiftTransaction>().CountAsync(x => x.ProviderTransactionId == 40535 && x.Status == GiftTransaction.Ignored));
         var review = (await owner.GetFromJsonAsync<List<GiftTransactionDto>>(path + "/transactions"))!;
         Assert.Equal(new[] { GiftTransaction.Duplicate, GiftTransaction.Unmatched }, review.Select(x => x.Status).OrderBy(x => x).ToArray());
         var unmatched = review.Single(x => x.Status == GiftTransaction.Unmatched);

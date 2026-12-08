@@ -501,6 +501,26 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal(brideGuest.Id, brideDeskGifts[0].GuestId);
         Assert.Equal(2_000_000L, brideDeskGifts[0].AmountReceived);
 
+        // 7b-search. Reception Gift Desk guest search (/receptions/{receptionId}/gifts/guests/search) scopes strictly to that reception
+        // and enforces GIFT_RECORD permission.
+        var shortDeskSearch = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDeskGuestSearchDto>>(
+            await owner.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/guests/search?q=N"));
+        Assert.Empty(shortDeskSearch);
+
+        var groomDeskSearch = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDeskGuestSearchDto>>(
+            await owner.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/guests/search?q=nam"));
+        Assert.Equal([groomGuest.Id], groomDeskSearch.Select(x => x.GuestId));
+        var groomSearchBrideOnly = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDeskGuestSearchDto>>(
+            await owner.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/guests/search?q=Khách Riêng"));
+        Assert.Empty(groomSearchBrideOnly);
+
+        var brideDeskSearch = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDeskGuestSearchDto>>(
+            await owner.GetAsync($"{basePath}/receptions/{bride.Id}/gifts/guests/search?q=Khách Riêng"));
+        Assert.Single(brideDeskSearch, x => x.RecipientName == "Khách Riêng Nhà Gái");
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await cohost.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/guests/search?q=nam")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await cohost.GetAsync($"{basePath}/receptions/{bride.Id}/gifts/guests/search?q=nam")).StatusCode);
+
         // 7c. Multi-reception guest pre-declares a physical gift item on shared partyToken: visible on BOTH desks while PENDING,
         // and once Bride desk clicks /receive, it belongs ONLY to Bride desk (removed from Groom desk)!
         using (var declareReq = new HttpRequestMessage(HttpMethod.Post, $"/api/gifts/{partyToken}/items")
