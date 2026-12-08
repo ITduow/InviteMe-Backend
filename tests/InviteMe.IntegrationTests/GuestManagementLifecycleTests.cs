@@ -1,9 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using InviteMe.Application.Features.Guests.Planning;
+using InviteMe.Application.Features.Billing;
 using InviteMe.Application.Features.Rsvps;
 using InviteMe.Application.Features.Weddings.Receptions;
 using InviteMe.Domain.Guests;
+using InviteMe.Domain.Billing;
+using InviteMe.Domain.Weddings;
 using InviteMe.Domain.Seating;
 using Microsoft.EntityFrameworkCore;
 
@@ -12,6 +15,121 @@ namespace InviteMe.IntegrationTests;
 [Trait("Category", "PostgreSQL")]
 public sealed class GuestManagementLifecycleTests
 {
+    [PostgreSqlFact]
+    public Task ManualGuestFlowsAllowTwelvePlacesPerReceptionAndCanReuseReservedPlaces() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
+        using var owner = await CoHostPermissionTests.SignIn(factory, "manual-party-limit");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "manual-party-limit");
+        var root = $"/api/weddings/{wedding.Id}";
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 50)));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.BRIDE, MaxCapacity: 50)));
+        var planning = root + "/guest-planning";
+        async Task<HttpResponseMessage> Create(string path, CreatePlanningGuest input)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(input) };
+            request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+            return await owner.SendAsync(request);
+        }
+
+        var scopedPath = root + $"/receptions/{groom.Id}/guest-planning/guests";
+        var scoped = await Read<PlanningGuestDto>(await Create(scopedPath, new("Scoped leader", ExpectedPeople: 12)));
+        Assert.Equal(12, scoped.ExpectedPeople);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Create(scopedPath, new("Too many", ExpectedPeople: 13))).StatusCode);
+        var scopedParty = planning + $"/wedding-guests/{scoped.PartyId}";
+        var member = await Read<PartyMemberDto>(await owner.PostAsJsonAsync(scopedParty + "/members", new CreatePartyMember(Guid.NewGuid(), "Uses a reserved slot")));
+        var reused = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(scopedParty + "/member-reception", new ToggleMemberReception(member.Id.ToString(), groom.Id, true, "PENDING")));
+        Assert.Equal(12, reused.TotalSlots);
+        Assert.Equal(10, reused.Receptions.Single(r => r.ReceptionId == groom.Id).UnregisteredSlots);
+
+        var names = Enumerable.Range(1, 11).Select(i => $"Companion {i}").ToArray();
+        var indexes = Enumerable.Range(0, 11).ToArray();
+        var draft = new ManualGuestInvitations(names, [new(groom.Id, indexes, 0), new(bride.Id, [], 11)]);
+        var created = await Read<PlanningGuestDto>(await Create(planning + "/guests", new("Wedding leader", Invitations: draft)));
+        var invalid = draft with { Receptions = [new(groom.Id, indexes, 1)] };
+        Assert.Equal(HttpStatusCode.BadRequest, (await Create(planning + "/guests", new("Invalid draft", Invitations: invalid))).StatusCode);
+        var partyPath = planning + $"/wedding-guests/{created.PartyId}";
+        var row = (await owner.GetFromJsonAsync<WeddingGuestRowDto>(partyPath))!;
+        Assert.Equal(24, row.TotalSlots);
+        Assert.All(row.Receptions, r => Assert.Equal(12, r.ExpectedPeople));
+
+        await Problem("PARTY_SIZE_LIMIT", await owner.PutAsJsonAsync(partyPath + "/receptions",
+            new SetWeddingGuestReceptions([new(groom.Id, 13), new(bride.Id, 12)], row.Version)));
+        var newMember = await Read<PartyMemberDto>(await owner.PostAsJsonAsync(partyPath + "/members", new CreatePartyMember(Guid.NewGuid(), "Member 13")));
+        await Problem("PARTY_SIZE_LIMIT", await owner.PutAsJsonAsync(partyPath + "/member-reception",
+            new ToggleMemberReception(newMember.Id.ToString(), groom.Id, true, "PENDING")));
+        var latest = (await owner.GetFromJsonAsync<WeddingGuestRowDto>(partyPath))!;
+        Assert.Equal(13, latest.Members.Count);
+        Assert.Equal(24, latest.TotalSlots);
+    });
+
+    [PostgreSqlFact]
+    public Task ManualAvailabilitySharesBothLimitsAndRevalidatesConcurrentSaves() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
+        using var owner = await CoHostPermissionTests.SignIn(factory, "manual-capacity-owner");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "manual-capacity");
+        wedding.UpdateSetup(wedding.Title, wedding.Slug, 7, null);
+        await db.SaveChangesAsync();
+        await PlanApiTests.UseBasicPlan(db, wedding.Id);
+        var basic = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Basic);
+        basic.Update(basic.Name, basic.Price, (PlanLimits.Parse(basic.LimitsJson) with { GuestPlaces = 6 }).ToJson(), basic.Status);
+        await db.SaveChangesAsync();
+        var path = $"/api/weddings/{wedding.Id}";
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(path + "/receptions", new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 4)));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(path + "/receptions", new CreateReception(WeddingReceptionType.BRIDE, MaxCapacity: 3)));
+        var root = path + "/guest-planning";
+        async Task<HttpResponseMessage> Save(string name, ManualReceptionInvitation[] receptions, Guid key, string[]? companions = null)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, root + "/guests")
+            {
+                Content = JsonContent.Create(new CreatePlanningGuest(name, Invitations: new(companions ?? [], receptions)))
+            };
+            request.Headers.Add("Idempotency-Key", key.ToString());
+            return await owner.SendAsync(request);
+        }
+
+        var initial = (await owner.GetFromJsonAsync<ManualGuestCapacityDto>(root + "/manual-capacity"))!;
+        Assert.Equal((7, 6, 4, 3), (initial.WeddingRemaining, initial.PlanRemaining, initial.ReceptionRemaining[groom.Id], initial.ReceptionRemaining[bride.Id]));
+        var firstKey = Guid.NewGuid();
+        var first = new ManualReceptionInvitation[] { new(groom.Id, [0], 2) };
+        var created = await Read<PlanningGuestDto>(await Save("Leader", first, firstKey, ["Named companion"]));
+        var replayed = await Read<PlanningGuestDto>(await Save("Leader", first, firstKey, ["Named companion"]));
+        Assert.Equal(created.Id, replayed.Id);
+        var party = (await owner.GetFromJsonAsync<WeddingGuestRowDto>(root + $"/wedding-guests/{created.PartyId}"))!;
+        Assert.Equal(4, party.TotalSlots);
+        Assert.Contains(party.Members, member => member.FullName == "Named companion" && member.StatusByReception.ContainsKey(groom.Id));
+        var updated = (await owner.GetFromJsonAsync<ManualGuestCapacityDto>(root + "/manual-capacity"))!;
+        Assert.Equal((3, 2, 0, 3), (updated.WeddingRemaining, updated.PlanRemaining, updated.ReceptionRemaining[groom.Id], updated.ReceptionRemaining[bride.Id]));
+        var scoped = (await owner.GetFromJsonAsync<ManualGuestCapacityDto>(path + $"/receptions/{bride.Id}/guest-planning/manual-capacity"))!;
+        Assert.Equal((3, 2), (scoped.WeddingRemaining, scoped.PlanRemaining));
+        Assert.Equal((bride.Id, 3), (Assert.Single(scoped.ReceptionRemaining).Key, scoped.ReceptionRemaining[bride.Id]));
+
+        var rejected = new ManualReceptionInvitation[] { new(bride.Id, [], 2) };
+        var quota = await Save("Over plan", rejected, Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.Forbidden, quota.StatusCode);
+        Assert.Contains("PLAN_LIMIT_REACHED", await quota.Content.ReadAsStringAsync());
+        wedding.UpdateSetup(wedding.Title, wedding.Slug, 6, null);
+        basic.Update(basic.Name, basic.Price, (PlanLimits.Parse(basic.LimitsJson) with { GuestPlaces = 7 }).ToJson(), basic.Status);
+        await db.SaveChangesAsync();
+        var capacity = await Save("Over wedding capacity", rejected, Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, capacity.StatusCode);
+        Assert.Contains("weddingCapacity", await capacity.Content.ReadAsStringAsync());
+
+        await Read<ReceptionDto>(await owner.PutAsJsonAsync(path + $"/receptions/{groom.Id}",
+            new UpdateReception(groom.Version, groom.StartsAt, groom.EndsAt, groom.Timezone, null, null, null, 5)));
+        var contenders = new ManualReceptionInvitation[] { new(groom.Id, [], 0), new(bride.Id, [], 0) };
+        var race = await Task.WhenAll(Save("Concurrent A", contenders, Guid.NewGuid()), Save("Concurrent B", contenders, Guid.NewGuid()));
+        var winner = await Read<PlanningGuestDto>(Assert.Single(race, response => response.StatusCode == HttpStatusCode.Created));
+        Assert.Single(race, response => response.StatusCode == HttpStatusCode.UnprocessableEntity);
+        Assert.Equal(2, await db.Set<Party>().CountAsync(p => p.WeddingId == wedding.Id));
+        var winnerParty = (await owner.GetFromJsonAsync<WeddingGuestRowDto>(root + $"/wedding-guests/{winner.PartyId}"))!;
+        Assert.Equal(2, winnerParty.TotalSlots);
+        Assert.Equal(2, winnerParty.Receptions.Count(r => r.ReceptionInvitationId is not null));
+    });
+
     [PostgreSqlFact]
     public Task PartyDrawerCanIncreaseOneSlotToTwoAndHonorsTheMemberLimit() => SchemaV2MigrationTests.InDatabase(async db =>
     {

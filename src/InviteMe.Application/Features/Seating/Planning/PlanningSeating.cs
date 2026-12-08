@@ -9,7 +9,8 @@ namespace InviteMe.Application.Features.Seating.Planning;
 
 public sealed record PlanningTableDto(Guid Id, string Name, int Capacity, InviteMe.Domain.Guests.GuestGroupKind? Group = null, string? Side = null, int? Row = null, int? Column = null);
 public sealed record PlanningAssignmentDto(Guid PlaceId, Guid TableId, int SeatNumber);
-public sealed record PlanningSeatingPlace(Guid Id, Guid GuestId, int Position, PlanningPersonDto? Person);
+public sealed record PlanningSeatingPlace(Guid Id, Guid GuestId, int Position, PlanningPersonDto? Person,
+    bool IsDeclined = false, bool IsCheckedIn = false);
 public sealed record PlanningSeatingDto(Guid WeddingId, int Version, IReadOnlyList<PlanningTableDto> Tables,
     IReadOnlyList<PlanningGuestDto> Guests, IReadOnlyList<PlanningSeatingPlace> Places, IReadOnlyList<PlanningAssignmentDto> Assignments, int BrideTablesPerRow = 2, int GroomTablesPerRow = 2, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null);
 public sealed record ChangePlanningSeating(int ExpectedVersion, string Action, Guid? TableId = null,
@@ -107,7 +108,8 @@ public sealed class PlanningSeatingHandler(IPlanningSeatingStore store, IWedding
     {
         await RequireGenerationAccess(weddingId, ct);
         var result = await store.ArrangeAsync(weddingId, input, ct);
-        await changes.PublishAsync(weddingId, new("PlanningSeatingChanged", weddingId, result.Version), ct);
+        if (result.Version != input.ExpectedVersion)
+            await changes.PublishAsync(weddingId, new("PlanningSeatingChanged", weddingId, result.Version), ct);
         return result;
     }
     public async Task<SeatingGenerationPreview> GeneratePreviewAsync(Guid weddingId, GenerateSeating input, CancellationToken ct)

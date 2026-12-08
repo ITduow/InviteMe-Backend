@@ -7,13 +7,14 @@ public sealed record ArrangeSeating(int ExpectedVersion, string? SourceFingerpri
 public sealed record UnarrangedParty(Guid GuestId, IReadOnlyList<Guid> PlaceIds, string Code);
 public sealed record SeatingArrangementPreview(int SourceVersion, string SourceFingerprint, string AlgorithmVersion,
     IReadOnlyList<PlanningAssignmentDto> Assignments, int NewlyAssignedCount, int PreservedCount,
-    IReadOnlyList<UnarrangedParty> Unassigned, IReadOnlyList<string> Warnings);
+    IReadOnlyList<UnarrangedParty> Unassigned, IReadOnlyList<string> Warnings,
+    IReadOnlyList<PlanningAssignmentDto> ReleasedAssignments);
 
-// One policy for existing tables: keep fixed seats, fit whole parties, then reduce group mixing.
+// Keep the occupied seats of eligible guests and fit whole parties into existing tables.
 // The bounded search improves a deterministic greedy baseline; it never adds or moves tables.
 public static class SeatingArranger
 {
-    public const string AlgorithmVersion = "existing-party-pack-v2";
+    public const string AlgorithmVersion = "existing-party-pack-v3";
     private sealed record Party(Guid Id, GuestGroupKind Group, string Side, string GroupKey, PlanningSeatingPlace[] Pending, Guid? PinnedTable);
 
     public static SeatingArrangementPreview Preview(PlanningSeatingDto source, ArrangeSeating input, int nodeLimit = 100000)
@@ -24,32 +25,46 @@ public static class SeatingArranger
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "NO_TABLES", "Create tables first.");
         var guests = source.Guests.ToDictionary(g => g.Id);
         var places = source.Places.ToDictionary(p => p.Id);
-        var fixedPlaces = source.Assignments.Select(a => a.PlaceId).ToHashSet();
+        var declined = source.Places.Where(p => !p.IsCheckedIn && (p.IsDeclined || p.Person?.AttendanceStatus == "DECLINED"))
+            .Select(p => p.Id).ToHashSet();
+        var released = source.Assignments.Where(a => declined.Contains(a.PlaceId)).OrderBy(a => a.PlaceId).ToArray();
+        var preserved = source.Assignments.Where(a => !declined.Contains(a.PlaceId)).ToArray();
+        var fixedPlaces = preserved.Select(a => a.PlaceId).ToHashSet();
         var priority = source.PositionPriority ?? SeatingPlanner.DefaultPositionPriority;
         var ranks = priority.Select((group, rank) => (group, rank)).ToDictionary(x => x.group, x => x.rank);
+        var mode = source.CanvasLayout?.ReceptionMode;
+        var useSavedGrouping = mode is not null;
+        var singleHall = mode is "BRIDE" or "GROOM";
         var tables = source.Tables.Where(t => t.Side is "BRIDE" or "GROOM" && t.Row.HasValue && t.Column.HasValue)
             .OrderBy(t => t.Row)
-            .ThenBy(t => t.Side == "BRIDE" ? source.BrideTablesPerRow - t.Column : t.Column - 1)
+            .ThenBy(t => !singleHall && t.Side == "BRIDE" ? source.BrideTablesPerRow - t.Column : t.Column - 1)
             .ThenBy(t => t.Side, StringComparer.Ordinal).ThenBy(t => t.Id).ToArray();
         var hasBothSides = tables.Any(t => t.Side == "BRIDE") && tables.Any(t => t.Side == "GROOM");
         string Key(Guid placeId) => places.TryGetValue(placeId, out var place) && guests.TryGetValue(place.GuestId, out var guest)
-            ? guest.Group == GuestGroupKind.OTHER
+            ? useSavedGrouping
+                ? $"{guest.Side}:{guest.Group}"
+                : guest.Group == GuestGroupKind.OTHER
                 ? $"unknown:{guest.Id}"
                 : hasBothSides && guest.Side is "BRIDE" or "GROOM"
                     ? $"{guest.Side}:{guest.Group}"
                     : guest.Group.ToString()
             : $"unknown:{placeId}";
-        var used = tables.Select(t => source.Assignments.Count(a => a.TableId == t.Id)).ToArray();
-        var groups = tables.Select(t => source.Assignments.Where(a => a.TableId == t.Id).Select(a => Key(a.PlaceId))
+        var occupiedByTable = preserved.ToLookup(a => a.TableId);
+        var originalByTable = source.Assignments.ToLookup(a => a.TableId);
+        var used = tables.Select(t => occupiedByTable[t.Id].Count()).ToArray();
+        var groups = tables.Select(t => occupiedByTable[t.Id].Select(a => Key(a.PlaceId))
             .GroupBy(key => key).ToDictionary(g => g.Key, g => g.Count())).ToArray();
+        // A table emptied by this proposal still carries its original cohort during the search.
+        var originalGroups = tables.Select(t => originalByTable[t.Id].Select(a => Key(a.PlaceId)).Distinct().ToArray()).ToArray();
+        var occupiedByParty = preserved.Where(a => places.ContainsKey(a.PlaceId)).ToLookup(a => places[a.PlaceId].GuestId);
         var rejected = new List<UnarrangedParty>();
         var parties = new List<Party>();
         foreach (var all in source.Places.GroupBy(p => p.GuestId).OrderBy(g => g.Key))
         {
-            var pending = all.Where(p => !fixedPlaces.Contains(p.Id)).OrderBy(p => p.Position).ThenBy(p => p.Id).ToArray();
+            var pending = all.Where(p => !declined.Contains(p.Id) && !fixedPlaces.Contains(p.Id)).OrderBy(p => p.Position).ThenBy(p => p.Id).ToArray();
             if (pending.Length == 0) continue;
             var guest = guests[all.Key];
-            var pinned = source.Assignments.Where(a => all.Any(p => p.Id == a.PlaceId)).Select(a => a.TableId).Distinct().ToArray();
+            var pinned = occupiedByParty[all.Key].Select(a => a.TableId).Distinct().ToArray();
             var code = pinned.Length > 1 ? "PARTY_ALREADY_SPLIT" : null;
             if (code is not null) { rejected.Add(new(all.Key, pending.Select(p => p.Id).ToArray(), code)); continue; }
             parties.Add(new(all.Key, guest.Group, guest.Side, Key(pending[0].Id), pending, pinned.Length == 1 ? pinned[0] : null));
@@ -58,11 +73,20 @@ public static class SeatingArranger
             .ThenBy(p => p.GroupKey, StringComparer.Ordinal).ThenBy(p => p.Id).ToArray();
         var choices = Enumerable.Repeat(-1, ordered.Length).ToArray();
         var sideMismatches = 0;
-        int SideMismatch(int index, Party party) => hasBothSides && party.Side is "BRIDE" or "GROOM" && tables[index].Side != party.Side ? 1 : 0;
+        int SideMismatch(int index, Party party) => !singleHall && hasBothSides && party.Side is "BRIDE" or "GROOM" && tables[index].Side != party.Side ? 1 : 0;
+        bool MatchesSavedGrouping(int index, Party party)
+        {
+            var table = tables[index];
+            if (!singleHall && party.Side is "BRIDE" or "GROOM" && table.Side != party.Side) return false;
+            if (groups[index].Count > 0) return groups[index].Count == 1 && groups[index].ContainsKey(party.GroupKey);
+            if (originalGroups[index].Length == 1) return originalGroups[index][0] == party.GroupKey;
+            return table.Group is null || table.Group == party.Group;
+        }
         int Penalty() => groups.Sum(g => Math.Max(0, g.Count - 1)) + sideMismatches;
         int[] Candidates(Party party) => Enumerable.Range(0, tables.Length)
             .Where(i => (party.PinnedTable is null || tables[i].Id == party.PinnedTable)
-                && tables[i].Capacity - used[i] >= party.Pending.Length)
+                && tables[i].Capacity - used[i] >= party.Pending.Length
+                && (!useSavedGrouping || MatchesSavedGrouping(i, party)))
             .OrderBy(i => SideMismatch(i, party))
             .ThenBy(i => groups[i].Count == 0 || groups[i].ContainsKey(party.GroupKey) ? 0 : 1)
             .ThenBy(i => tables[i].Capacity - used[i]).ThenBy(i => i).ToArray();
@@ -101,7 +125,7 @@ public static class SeatingArranger
             if (!limited) Search(p + 1, seated);
         }
         if (bestPlaced != remaining[0] || bestPenalty > 0) Search(0, 0);
-        var assignments = source.Assignments.ToList();
+        var assignments = preserved.ToList();
         for (var p = 0; p < ordered.Length; p++)
         {
             var party = ordered[p];
@@ -111,10 +135,10 @@ public static class SeatingArranger
             var seats = Enumerable.Range(1, table.Capacity).Where(n => !occupied.Contains(n)).ToArray();
             assignments.AddRange(party.Pending.Select((place, i) => new PlanningAssignmentDto(place.Id, table.Id, seats[i])));
         }
-        var warnings = new List<string> { "PLANNED_PLACES" };
+        var warnings = new List<string>();
         if (source.Tables.Any(t => t.Side is null || t.Row is null || t.Column is null)) warnings.Add("TABLES_NEED_POSITIONS");
         if (limited) warnings.Add("SEARCH_LIMIT_REACHED");
         return new(source.Version, SeatingSnapshot.Fingerprint(source), AlgorithmVersion, assignments.OrderBy(a => a.PlaceId).ToArray(),
-            bestPlaced, source.Assignments.Count, rejected.OrderBy(p => p.GuestId).ToArray(), warnings);
+            bestPlaced, preserved.Length, rejected.OrderBy(p => p.GuestId).ToArray(), warnings, released);
     }
 }

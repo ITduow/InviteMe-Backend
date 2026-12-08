@@ -3,7 +3,9 @@ using System.Data;
 using InviteMe.Application.Features.Guests.Planning;
 using InviteMe.Application.Features.Seating.Planning;
 using InviteMe.Application.Ports.Authentication;
+using InviteMe.Domain.CheckIn;
 using InviteMe.Domain.Guests;
+using InviteMe.Domain.Rsvps;
 using InviteMe.Domain.Seating;
 using Microsoft.EntityFrameworkCore;
 using static InviteMe.Infrastructure.Persistence.Adapters.PlanningPersistence;
@@ -242,18 +244,22 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         if (input.AlgorithmVersion != SeatingArranger.AlgorithmVersion || !string.Equals(input.SourceFingerprint, SeatingSnapshot.Fingerprint(source), StringComparison.OrdinalIgnoreCase))
             throw Conflict("SEATING_SOURCE_CHANGED");
         var proposal = SeatingArranger.Preview(source, input);
-        if (proposal.NewlyAssignedCount == 0) throw Rule("NO_SEATING_CHANGES", "No unassigned places fit the existing tables.");
+        if (proposal.NewlyAssignedCount == 0 && proposal.ReleasedAssignments.Count == 0) return source;
         var fixedIds = source.Assignments.Select(a => a.PlaceId).ToHashSet();
         var additions = proposal.Assignments.Where(a => !fixedIds.Contains(a.PlaceId)).ToArray();
+        var releasedIds = proposal.ReleasedAssignments.Select(a => a.PlaceId).ToArray();
+        if (releasedIds.Length > 0)
+            await db.Set<SeatAssignment>().Where(a => releasedIds.Contains(a.PlaceId)).ExecuteDeleteAsync(ct);
         db.AddRange(additions.Select(a => new SeatAssignment {PlaceId = a.PlaceId, TableId = a.TableId, SeatNumber = a.SeatNumber}));
-        var affectedIds = additions.Select(a => a.TableId).Distinct().ToArray();
+        var affectedIds = additions.Concat(proposal.ReleasedAssignments).Select(a => a.TableId).Distinct().ToArray();
         var guests = source.Guests.ToDictionary(g => g.Id);
         var places = source.Places.ToDictionary(p => p.Id);
         foreach (var table in await db.Set<SeatingTable>().Where(t => t.WeddingId == weddingId && affectedIds.Contains(t.Id)).ToListAsync(ct))
         {
             var groups = proposal.Assignments.Where(a => a.TableId == table.Id).Select(a =>
                 places.TryGetValue(a.PlaceId, out var place) && guests.TryGetValue(place.GuestId, out var guest) ? (GuestGroupKind?)guest.Group : null).Distinct().ToArray();
-            table.Group = groups.Length == 1 ? groups[0] : null;
+            if (groups.Length > 0 || source.CanvasLayout?.ReceptionMode is null)
+                table.Group = groups.Length == 1 ? groups[0] : null;
         }
         var plan = await db.Set<SeatingPlan>().SingleOrDefaultAsync(p => p.WeddingId == weddingId, ct);
         if (plan is null) { plan = new() {WeddingId = weddingId}; db.Add(plan); }
@@ -355,10 +361,13 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id where g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || scopeIds.Contains(g.Party!.Group))
             join person in db.Set<InvitationSlot>() on p.ParticipantId equals (Guid?)person.Id into people
             from person in people.DefaultIfEmpty()
-            join answer in db.Set<InviteMe.Domain.Rsvps.RsvpResponse>() on g.Id equals answer.GuestId into answers
+            join answer in db.Set<RsvpResponse>() on g.Id equals answer.GuestId into answers
             from answer in answers.DefaultIfEmpty() orderby p.InvitationId, p.Position
             select new PlanningSeatingPlace(p.Id, p.InvitationId, p.Position, person == null ? null : new PlanningPersonDto(person.Id, (person.Guest == null ? (person.DisplayLabel == "" ? "Khách đi cùng" : person.DisplayLabel) : person.Guest.FullName), person.Role,
-                person.AttendanceStatus))).ToListAsync(ct);
+                person.AttendanceStatus),
+                person == null ? answer != null && answer.Status == RsvpResponse.Declined && answer.MaybePartySize == 0
+                    : person.AttendanceStatus == RsvpResponse.Declined,
+                db.Set<GuestCheckIn>().Any(checkIn => checkIn.PlaceId == p.Id))).ToListAsync(ct);
         var visiblePlaceIds = scopeIds is null ? null : places.Select(p => p.Id).ToHashSet();
         var rawAssignments = await (from a in db.Set<SeatAssignment>().AsNoTracking()
             join t in db.Set<SeatingTable>() on a.TableId equals t.Id where t.WeddingId == weddingId && (scopeIds == null || t.Group != null && scopeIds.Contains(t.Group.Value))

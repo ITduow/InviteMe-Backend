@@ -52,7 +52,7 @@ internal static class GuestCapacity
     }
 
     internal static async Task RequireForReceptionsAsync(InviteMeDbContext db, Guid weddingId,
-        IReadOnlyDictionary<Guid, int> deltasByReception, CancellationToken ct)
+        IReadOnlyDictionary<Guid, int> deltasByReception, CancellationToken ct, bool distinguishWeddingCapacity = false)
     {
         if (deltasByReception.Values.All(d => d <= 0)) return;
         var remainingByReception = await RemainingByReceptionAsync(db, weddingId, ct);
@@ -72,10 +72,10 @@ internal static class GuestCapacity
             }
         }
         var totalDelta = deltasByReception.Values.Where(d => d > 0).Sum();
-        await RequireWeddingCapacityAsync(db, weddingId, totalDelta, ct);
+        await RequireWeddingCapacityAsync(db, weddingId, totalDelta, ct, distinguishWeddingCapacity);
     }
 
-    internal static async Task Require(InviteMeDbContext db, Guid weddingId, int delta, CancellationToken ct)
+    internal static async Task Require(InviteMeDbContext db, Guid weddingId, int delta, CancellationToken ct, bool distinguishWeddingCapacity = false)
     {
         if (delta <= 0) return;
         var remaining = await Remaining(db, weddingId, ct);
@@ -87,10 +87,10 @@ internal static class GuestCapacity
             { Extensions = new Dictionary<string, object?> { ["feature"] = "receptionCapacity", ["limit"] = limit, ["used"] = limit - available, ["requested"] = delta } };
         }
         if (db.CurrentReceptionId.HasValue)
-            await RequireWeddingCapacityAsync(db, weddingId, delta, ct);
+            await RequireWeddingCapacityAsync(db, weddingId, delta, ct, distinguishWeddingCapacity);
     }
 
-    private static async Task RequireWeddingCapacityAsync(InviteMeDbContext db, Guid weddingId, int delta, CancellationToken ct)
+    private static async Task RequireWeddingCapacityAsync(InviteMeDbContext db, Guid weddingId, int delta, CancellationToken ct, bool distinguishWeddingCapacity)
     {
         if (delta <= 0) return;
         var weddingLimit = await db.Weddings.Where(w => w.Id == weddingId).Select(w => w.MaxCapacity).SingleAsync(ct);
@@ -101,7 +101,7 @@ internal static class GuestCapacity
         {
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_EXCEEDED",
                 $"Đám cưới không đủ sức chứa tổng: còn {Math.Max(0, available)} suất, cần thêm {delta} suất, vượt {delta - available} suất. Vui lòng giảm số suất hoặc tăng sức chứa đám cưới.")
-            { Extensions = new Dictionary<string, object?> { ["feature"] = "receptionCapacity", ["limit"] = max, ["used"] = used, ["requested"] = delta } };
+            { Extensions = new Dictionary<string, object?> { ["feature"] = distinguishWeddingCapacity ? "weddingCapacity" : "receptionCapacity", ["limit"] = max, ["used"] = used, ["requested"] = delta } };
         }
     }
 }
