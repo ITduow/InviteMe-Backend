@@ -255,7 +255,11 @@ public sealed class PlanApiTests
         using var owner = await SignIn(factory, "reception-plan");
         var w = await CreateFreeWedding(owner, "reception-plan");
         var path = $"/api/weddings/{w}/receptions";
-        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM))).StatusCode);
+        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 51)),
+            "guestPlaces", 50, 0, 51, Plan.Basic);
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 50)), HttpStatusCode.Created);
+        var capacityUpdate = new UpdateReception(groom.Version, groom.StartsAt, groom.EndsAt, groom.Timezone, null, null, null, 51);
+        await AssertLimit(await owner.PutAsJsonAsync($"{path}/{groom.Id}", capacityUpdate), "guestPlaces", 50, 0, 51, Plan.Basic);
         // The same type again is a duplicate, not a plan problem.
         Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM))).StatusCode);
         await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.BRIDE)), "receptions", 1, 1, 1, Plan.Basic);
@@ -263,6 +267,8 @@ public sealed class PlanApiTests
         Assert.Equal(((int?)1, 1), (plan.Limits.Receptions, plan.Usage.Receptions));
 
         await UseBasicPlan(db, w);
+        var updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"{path}/{groom.Id}", capacityUpdate), HttpStatusCode.OK);
+        Assert.Equal(51, updated.MaxCapacity);
         Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.BRIDE))).StatusCode);
         await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.JOINT)), "receptions", 2, 2, 1, Plan.Premium);
 

@@ -55,7 +55,7 @@ public static class RsvpPlaceStatus
 
 /// <summary>A change the guest sent while the RSVP was locked (deadline passed or locked by the couple); it waits for the couple.</summary>
 public sealed record RsvpRequestDto(Guid Id, Guid GuestId, string RecipientName, string Reason, string Status, SubmitRsvp Change,
-    DateTimeOffset RequestedAt, DateTimeOffset? ResolvedAt);
+    DateTimeOffset RequestedAt, DateTimeOffset? ResolvedAt, IReadOnlyList<RsvpAttendee>? ExtraAttendees = null);
 
 /// <summary>
 /// Current RSVP of one invitation (planning guest). Status: PENDING (no selected answer), ATTENDING, MAYBE, DECLINED.

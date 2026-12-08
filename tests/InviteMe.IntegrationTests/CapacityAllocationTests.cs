@@ -59,7 +59,7 @@ public sealed class CapacityAllocationTests
         var free = await db.Set<InviteMe.Domain.Billing.Plan>().SingleAsync(p => p.Code == "FREE");
         db.Add(InviteMe.Domain.Billing.Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
-        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM", maxCapacity = 120 }), HttpStatusCode.Created);
+        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }), HttpStatusCode.Created);
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
         var guest = await Create(owner, root, "Anh An", 2);
         foreach (var n in new[] { 10, 10, 10, 10, 8 }) await Create(owner, root, "Filler " + Guid.NewGuid().ToString("N"), n);

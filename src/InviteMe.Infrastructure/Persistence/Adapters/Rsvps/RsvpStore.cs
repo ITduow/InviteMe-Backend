@@ -1024,7 +1024,19 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             .Where(x => x.GuestId == guest.Id && x.Status != RsvpChangeRequest.Superseded)
             .OrderByDescending(x => x.RequestedAt).FirstOrDefaultAsync(ct);
         var useRequest = latest is not null && (latest.Status == RsvpChangeRequest.Pending || rsvp is null || latest.RequestedAt > rsvp.UpdatedAt);
-        var response = useRequest ? ReadChange(latest!.Payload) : rsvp?.ResponsePayload is { } payload ? ReadChange(payload) : null;
+        var appliedResponse = rsvp?.ResponsePayload is { } payload ? ReadChange(payload) : null;
+        var response = useRequest ? ReadChange(latest!.Payload) : appliedResponse;
+        var pendingRequest = pending is null ? null : ToDto(pending, guest.Party!.RecipientName);
+        if (pendingRequest is { Reason: RsvpChangeRequest.ExtraPeopleReason, Change.Attendees: { } requestedAttendees }
+            && appliedResponse?.Attendees is { } appliedAttendees)
+        {
+            // The stored response contains the active attendees that fit when this request was received.
+            var appliedCount = appliedAttendees.Count(a => a.Decision != Declined);
+            pendingRequest = pendingRequest with
+            {
+                ExtraAttendees = requestedAttendees.Where(a => a.Decision != Declined).Skip(appliedCount).ToArray()
+            };
+        }
         var receipt = useRequest ? latest!.Reason switch
         {
             RsvpChangeRequest.LateReason => "Phản hồi của bạn đã được gửi sau hạn xác nhận. Gia đình đã nhận thông tin và sẽ liên hệ nếu cần điều chỉnh.",
@@ -1045,7 +1057,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                 people.Any(p => p.Id == x.ParticipantId && p.AttendanceStatus == Attending),
                 people.Any(p => p.Id == x.ParticipantId && p.AttendanceStatus == Declined)), x.ParticipantId)).ToList(),
             ordered.Select(p => new RsvpParticipantDto(p.Id, p.Guest?.FullName ?? "", p.Role, p.AttendanceStatus, p.GuestId)).ToList(),
-            locked, deadline, pending is null ? null : ToDto(pending, guest.Party!.RecipientName), rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId, response,
+            locked, deadline, pendingRequest, rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId, response,
             useRequest ? latest!.RequestedAt : rsvp?.UpdatedAt, receipt, rsvp?.MaybePartySize ?? 0, phase);
     }
 

@@ -785,6 +785,7 @@ public sealed class RsvpApiTests
         Assert.Equal(3, extra.Response!.Attendees!.Count);
         Assert.NotNull(extra.Response.Attendees[1].ParticipantId);
         Assert.Null(extra.Response.Attendees[2].ParticipantId);
+        Assert.Equal("Bình", Assert.Single(extra.PendingRequest!.ExtraAttendees!).FullName);
         Assert.DoesNotContain("duyệt", extra.Message!, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Gia đình sẽ liên hệ", extra.ReceiptNotice);
         var requestId = extra.PendingRequest!.Id;

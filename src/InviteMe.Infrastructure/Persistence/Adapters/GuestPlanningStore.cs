@@ -39,6 +39,10 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             if (receipt.RequestHash != hash) throw Conflict("IDEMPOTENCY_KEY_REUSED");
             return JsonSerializer.Deserialize<PartyMemberDto>(receipt.ResultJson)!;
         }
+        var count = await db.Set<Guest>().CountAsync(
+            g => g.WeddingId == weddingId && g.PartyId == partyId && g.ArchivedAt == null, ct);
+        if (count >= WeddingRsvpSettings.MaxPartySize)
+            throw Rule("PARTY_MEMBER_LIMIT_REACHED", $"Một nhóm khách tối đa {WeddingRsvpSettings.MaxPartySize} thành viên.");
         var person = new Guest { Id = Guid.NewGuid(), WeddingId = weddingId, PartyId = partyId, FullName = input.FullName };
         var result = new PartyMemberDto(person.Id, partyId, person.FullName);
         memberParty.Version++; memberParty.UpdatedAt = DateTimeOffset.UtcNow;

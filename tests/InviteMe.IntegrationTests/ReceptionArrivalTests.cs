@@ -33,7 +33,7 @@ public sealed class ReceptionArrivalTests
         Assert.Equal(0, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.WeddingId == wedding.Id));
         var blocked = await owner.PostAsJsonAsync(path + $"/{row.Id}/admit", new AdmitArrival(row.Version));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, blocked.StatusCode);
-        rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(root, new UpdateReception(rec.Version, null, null, "Asia/Ho_Chi_Minh", null, null, null, 3)));
+        rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(root, new UpdateReception(rec.Version, null, null, "Asia/Ho_Chi_Minh", null, null, null, null)));
         var quota = await owner.PostAsJsonAsync(path + $"/{row.Id}/admit", new AdmitArrival(row.Version));
         Assert.Equal(HttpStatusCode.Forbidden, quota.StatusCode);
         Assert.Contains("PLAN_LIMIT_REACHED", await quota.Content.ReadAsStringAsync());

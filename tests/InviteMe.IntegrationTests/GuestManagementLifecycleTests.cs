@@ -13,6 +13,45 @@ namespace InviteMe.IntegrationTests;
 public sealed class GuestManagementLifecycleTests
 {
     [PostgreSqlFact]
+    public Task PartyDrawerCanIncreaseOneSlotToTwoAndHonorsTheMemberLimit() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
+        using var owner = await CoHostPermissionTests.SignIn(factory, "party-slot-owner");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "party-slot-limit");
+        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(InviteMe.Domain.Weddings.WeddingReceptionType.GROOM, MaxCapacity: 2)));
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{reception.Id}/guest-planning/guests")
+        {
+            Content = JsonContent.Create(new CreatePlanningGuest("Party leader", ExpectedPeople: 1))
+        };
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
+        var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == created.Id);
+        var root = $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}";
+        var row = await Read<WeddingGuestRowDto>(await owner.GetAsync(root));
+        var slots = new SetWeddingGuestReceptions([new(reception.Id, 2)], row.Version,
+            row.Receptions.ToDictionary(r => r.ReceptionId, r => r.Version));
+        var updated = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/receptions", slots));
+        Assert.Equal(2, updated.TotalSlots);
+        var conflict = await owner.PutAsJsonAsync(root + "/receptions", slots);
+        Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Contains("GUEST_VERSION_CONFLICT", await conflict.Content.ReadAsStringAsync());
+        await Problem("RECEPTION_CAPACITY_EXCEEDED", await owner.PutAsJsonAsync(root + "/receptions",
+            new SetWeddingGuestReceptions([new(reception.Id, 3)], updated.Version)));
+
+        db.AddRange(Enumerable.Range(1, 48).Select(i => new Guest
+        {
+            Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyId = invitation.PartyId, FullName = $"Member {i}"
+        }));
+        await db.SaveChangesAsync();
+        var lastMember = new CreatePartyMember(Guid.NewGuid(), "Member 50");
+        var added = await Read<PartyMemberDto>(await owner.PostAsJsonAsync(root + "/members", lastMember));
+        var retried = await Read<PartyMemberDto>(await owner.PostAsJsonAsync(root + "/members", lastMember));
+        Assert.Equal(added.Id, retried.Id);
+        await Problem("PARTY_MEMBER_LIMIT_REACHED", await owner.PostAsJsonAsync(root + "/members", new CreatePartyMember(Guid.NewGuid(), "Member 51")));
+    });
+
+    [PostgreSqlFact]
     public Task GroupMatrixAndEditsFollowPublicationAndEachReceptionLock() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();

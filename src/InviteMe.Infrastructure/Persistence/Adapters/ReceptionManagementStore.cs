@@ -27,6 +27,7 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
         if (await db.Set<WeddingReception>().AnyAsync(x => x.WeddingId == weddingId && x.Type == input.Type, ct)) throw Duplicate();
         // The wedding row is locked above, so two requests cannot both pass the plan limit.
         await entitlements.RequireQuotaAsync(weddingId, PlanQuota.Receptions, 1, ct);
+        await RequireCapacityWithinPlan(weddingId, input.MaxCapacity, ct);
         var row = WeddingReception.Create(weddingId, input.Type, clock.GetUtcNow());
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
             input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), input.DefaultPartySlots, input.AllowExtraSlotRequests);
@@ -48,6 +49,7 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
             throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_DELETING", "Reception is being deleted.");
         if (row.Version != input.ExpectedVersion)
             throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_CONCURRENCY_CONFLICT", "Reception changed. Reload before saving.");
+        await RequireCapacityWithinPlan(weddingId, input.MaxCapacity, ct);
         ValidateDeadline(row, input.RsvpDeadline ?? await CommonDeadline(weddingId, ct), input.StartsAt);
         var guests = await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true);
         var receptionGuestIds = await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().IgnoreQueryFilters()
@@ -77,6 +79,17 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RSVP_WINDOW_UPDATED", actorId));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Dto(row, await CommonDeadline(weddingId, ct));
+    }
+    private async Task RequireCapacityWithinPlan(Guid weddingId, int? requested, CancellationToken ct)
+    {
+        if (requested is not { } capacity) return;
+        var plan = await entitlements.GetAsync(weddingId, ct);
+        if (plan.Limits.GuestPlaces is not { } limit || capacity <= limit) return;
+        var plans = await entitlements.PlansAsync(ct);
+        var currentPrice = plans.FirstOrDefault(p => p.Code == plan.PlanCode)?.Price;
+        var required = PlanRules.RequiredPlan(plans, l => l.GuestPlaces is null || l.GuestPlaces >= capacity, currentPrice);
+        throw PlanRules.Limit(PlanRules.Name(PlanQuota.GuestPlaces), limit, plan.Usage.GuestPlaces, capacity, required,
+            $"Gói hiện tại giới hạn {limit} suất. Nâng cấp gói để đặt sức chứa {capacity} người.");
     }
     private async Task LockWedding(Guid weddingId, Guid actorId, CancellationToken ct)
     {
