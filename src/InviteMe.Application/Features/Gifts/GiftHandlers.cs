@@ -19,25 +19,6 @@ namespace InviteMe.Application.Features.Gifts;
 public sealed record GiftWebhookOptions(string? ApiKey);
 
 /// <summary>Guest08: the guest chooses an amount and a wish, gets a VietQR code to their couple's account, and may say "đã chuyển".</summary>
-public sealed class WebsiteGiftHandler(IGiftStore store, RequestValidation<CreateWebsiteGift> validation, IPlanningChangePublisher changes)
-{
-    private static bool ValidKey(string? requestKey) => requestKey is { Length: 64 } && requestKey.All(Uri.IsHexDigit);
-
-    public async Task<WebsiteGiftResult> CreateAsync(string slug, string? requestKey, CreateWebsiteGift input, CancellationToken ct)
-    {
-        if (!ValidKey(requestKey))
-            throw new ValidationException([new FluentValidation.Results.ValidationFailure("Idempotency-Key", "A 64 character hexadecimal request key is required.")]);
-        await validation.ValidateAsync(input, ct);
-        var result = await store.CreateWebsiteQrAsync(slug, requestKey!, input, ct);
-        if (result.Created) await changes.PublishAsync(result.WeddingId, new(GiftRules.ChangedEvent, result.Gift.Id), ct);
-        return result;
-    }
-
-    public Task<WebsiteGiftStatusDto> StatusAsync(Guid giftId, string? requestKey, CancellationToken ct) =>
-        ValidKey(requestKey) ? store.WebsiteGiftStatusAsync(giftId, requestKey!, ct)
-            : throw new ApplicationProblemException(ProblemKind.NotFound, "GIFT_NOT_FOUND", "Gift not found.");
-}
-
 public sealed class GiftGuestHandler(IGiftStore store, RequestValidation<CreateGuestGift> validation, IPlanningChangePublisher changes,
     IGiftProofStorage proofs, InviteMe.Application.Features.Weddings.Setup.ImageUploadLimit limit,
     RequestValidation<DeclareGuestItem> declareValidation)
@@ -259,21 +240,6 @@ public sealed class GiftHostHandler(IGiftStore store, IWeddingPermissionService 
         return await Received(weddingId, await store.ConfirmAsync(weddingId, giftId, input.Amount, user.UserId!.Value, ct), ct);
     }
 
-    public async Task<GiftDto> LinkWebsiteGuestAsync(Guid weddingId, Guid giftId, LinkWebsiteGiftGuest input, CancellationToken ct)
-    {
-        await Require(weddingId, WeddingPermission.GIFT_EDIT, ct);
-        var gift = await store.LinkWebsiteGuestAsync(weddingId, giftId, input.GuestId, user.UserId!.Value, ct);
-        await changes.PublishAsync(weddingId, new(GiftRules.ChangedEvent, gift.Id), ct);
-        return gift;
-    }
-
-    public async Task<IReadOnlyList<WebsiteGiftGuestOption>> SearchWebsiteGuestsAsync(Guid weddingId, string? search, CancellationToken ct)
-    {
-        await Require(weddingId, WeddingPermission.GIFT_EDIT, ct);
-        var query = search?.Trim();
-        return query is { Length: >= 2 and <= 100 } ? await store.SearchWebsiteGuestsAsync(weddingId, query, ct) : [];
-    }
-
     public async Task<GiftDto> CancelAsync(Guid weddingId, Guid giftId, CancellationToken ct)
     {
         await Require(weddingId, WeddingPermission.GIFT_EDIT, ct);
@@ -486,7 +452,6 @@ public static class GiftBook
             .Where(g => filter.Status is null || g.Status == filter.Status)
             .Where(g => filter.Method is null || g.Method == filter.Method)
             .Where(g => filter.GuestId is null || g.GuestId == filter.GuestId)
-            .Where(g => !filter.WebsiteOnly || g.WebsiteRole is not null)
             .Where(g => string.IsNullOrEmpty(search) || g.GiverName.Contains(search, StringComparison.OrdinalIgnoreCase)
                         || (g.Code?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)
                         || (g.ItemName?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false))

@@ -18,8 +18,8 @@ namespace InviteMe.Infrastructure.Persistence.Adapters.Gifts;
 /// notification (SePay webhook) or the couple confirms it. Writes on a gift lock its row (FOR UPDATE) so the webhook
 /// and a manual confirmation cannot both pay it.
 /// </summary>
-public sealed partial class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe.Application.Features.Billing.IWeddingEntitlements plans,
-    InviteMe.Infrastructure.Notifications.WeddingNotifier notifier, IBankDirectory bankDirectory, BankHubWebhookOptions bankHubOptions) : IGiftStore
+public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe.Application.Features.Billing.IWeddingEntitlements plans,
+    InviteMe.Infrastructure.Notifications.WeddingNotifier notifier, IBankDirectory bankDirectory) : IGiftStore
 {
     internal const long GiftCodeReservationLock = 7496205636109L;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -54,7 +54,7 @@ public sealed partial class GiftStore(InviteMeDbContext db, TimeProvider clock, 
         var ownedGuestIds = await OwnedGuestIdsAsync(guest, matchedByPartyToken, ct);
         // The guest's own QR codes and the presents they declared; what the desk wrote down for them stays with the couple.
         var gifts = await db.Set<Gift>().AsNoTracking()
-            .Where(x => x.WebsiteRole == null && x.GuestId != null && ownedGuestIds.Contains(x.GuestId.Value) && (x.Method == Gift.Qr || x.DeclaredByGuest))
+            .Where(x => x.GuestId != null && ownedGuestIds.Contains(x.GuestId.Value) && (x.Method == Gift.Qr || x.DeclaredByGuest))
             .OrderByDescending(x => x.CreatedAt).ToListAsync(ct);
         return new(recipientName, wedding.Title, visible, GiftRules.SuggestedAmounts, Gift.MinAmount, Gift.MaxAmount,
             gifts.Select(g => GuestDto(g, accounts.FirstOrDefault(a => a.Id == g.AccountId))).ToList(), enabled, cards);
@@ -157,8 +157,7 @@ public sealed partial class GiftStore(InviteMeDbContext db, TimeProvider clock, 
     {
         var (wedding, guest, _, matchedByPartyToken) = await GuestOrParty(token, ct, requireInvitation: true);
         var ownedGuestIds = await OwnedGuestIdsAsync(guest!, matchedByPartyToken, ct);
-        var gift = await db.Set<Gift>().AsNoTracking().SingleOrDefaultAsync(x => x.Id == giftId && x.WebsiteRole == null &&
-            x.GuestId != null && ownedGuestIds.Contains(x.GuestId.Value), ct)
+        var gift = await db.Set<Gift>().AsNoTracking().SingleOrDefaultAsync(x => x.Id == giftId && x.GuestId != null && ownedGuestIds.Contains(x.GuestId.Value), ct)
             ?? throw Missing("GIFT_NOT_FOUND");
         return GuestDto(gift, (await Accounts(wedding.Id, ct)).FirstOrDefault(a => a.Id == gift.AccountId));
     }
@@ -170,8 +169,7 @@ public sealed partial class GiftStore(InviteMeDbContext db, TimeProvider clock, 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var gift = await LockGift(wedding.Id, giftId, ct);
         // "Đã chuyển" is for transfers: a declared present waits for the couple or the desk.
-        if (gift is null || gift.WebsiteRole is not null || gift.GuestId is null ||
-            !ownedGuestIds.Contains(gift.GuestId.Value) || gift.Method != Gift.Qr) throw Missing("GIFT_NOT_FOUND");
+        if (gift is null || gift.GuestId is null || !ownedGuestIds.Contains(gift.GuestId.Value) || gift.Method != Gift.Qr) throw Missing("GIFT_NOT_FOUND");
         var changed = gift.Claim(clock.GetUtcNow());
         if (changed)
             await notifier.GiftAsync(wedding.Id, NotificationTypes.GiftClaimed,
@@ -234,10 +232,7 @@ public sealed partial class GiftStore(InviteMeDbContext db, TimeProvider clock, 
     public async Task<IReadOnlyList<GiftBankAccountDto>> AccountsAsync(Guid weddingId, CancellationToken ct)
     {
         await RequireWedding(weddingId, ct);
-        var accounts = await Accounts(weddingId, ct);
-        return !accounts.Any(x => x.BankHubLinked) || string.IsNullOrWhiteSpace(bankHubOptions.ApiKey) ||
-            !(await plans.LimitsAsync(weddingId, ct)).GiftQr
-            ? accounts : accounts.Select(account => account with { WebsiteReconciliationEnabled = account.BankHubLinked }).ToList();
+        return await Accounts(weddingId, ct);
     }
 
     public async Task<GiftBankAccountDto> AddAccountAsync(Guid weddingId, SaveGiftAccount input, Guid actor, CancellationToken ct)
@@ -455,8 +450,7 @@ public sealed partial class GiftStore(InviteMeDbContext db, TimeProvider clock, 
         var ownedGuestIds = await OwnedGuestIdsAsync(guest!, matchedByPartyToken, ct);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var gift = await LockGift(wedding.Id, giftId, ct);
-        if (gift is null || gift.WebsiteRole is not null || gift.GuestId is null ||
-            !ownedGuestIds.Contains(gift.GuestId.Value) || gift.Method != Gift.Qr) throw Missing("GIFT_NOT_FOUND");
+        if (gift is null || gift.GuestId is null || !ownedGuestIds.Contains(gift.GuestId.Value) || gift.Method != Gift.Qr) throw Missing("GIFT_NOT_FOUND");
         if (gift.Status is Gift.Paid or Gift.Cancelled) throw Rule("GIFT_CLOSED", "Quà mừng này đã được ghi nhận hoặc đã huỷ.");
         if (gift.ProofId is not null) throw new ApplicationProblemException(ProblemKind.Conflict, "GIFT_PROOF_EXISTS", "Bạn đã gửi ảnh chuyển khoản cho quà mừng này.");
         var now = clock.GetUtcNow();
@@ -483,13 +477,6 @@ public sealed partial class GiftStore(InviteMeDbContext db, TimeProvider clock, 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var gift = await LockGift(weddingId, giftId, ct) ?? throw Missing("GIFT_NOT_FOUND");
         if (gift.Status is Gift.Paid or Gift.Cancelled) throw Rule("GIFT_CLOSED", "Quà mừng này đã được ghi nhận hoặc đã huỷ.");
-        if (gift.WebsiteRole is not null)
-        {
-            if (await db.Set<GiftTransaction>().AnyAsync(x => x.GiftId == gift.Id && x.Status == GiftTransaction.Unmatched, ct))
-                throw Rule("WEBSITE_GIFT_REVIEW_REQUIRED", "Confirm using the bank transaction in the reconciliation list.");
-            if (amount is null)
-                throw Rule("GIFT_AMOUNT_REQUIRED", "Enter the amount received in the bank account.");
-        }
         var now = clock.GetUtcNow();
         if (gift.Method == Gift.Item)
         {
@@ -563,24 +550,15 @@ public sealed partial class GiftStore(InviteMeDbContext db, TimeProvider clock, 
         query = status == GiftHostHandler.NeedsReview
             ? query.Where(x => x.Status == GiftTransaction.Unmatched || x.Status == GiftTransaction.Duplicate)
             : query.Where(x => x.Status == status);
-        var transactions = await query.OrderByDescending(x => x.TransactionAt).ThenBy(x => x.Id).Take(500).ToListAsync(ct);
-        var giftIds = transactions.Select(x => x.GiftId).OfType<Guid>().Distinct().ToArray();
-        var websiteGifts = await db.Set<Gift>().AsNoTracking().Where(x => x.WeddingId == weddingId &&
-            giftIds.Contains(x.Id) && x.WebsiteRole != null).ToDictionaryAsync(x => x.Id, ct);
-        return transactions.Select(transaction =>
-        {
-            var dto = Dto(transaction);
-            return transaction.GiftId is { } giftId && websiteGifts.TryGetValue(giftId, out var gift)
-                ? dto with { ReviewReason = WebsiteReviewReason(transaction, gift), WebsiteGiverName = gift.GiverName,
-                    WebsiteAmountExpected = gift.AmountExpected }
-                : dto;
-        }).ToList();
+        return (await query.OrderByDescending(x => x.TransactionAt).ThenBy(x => x.Id).Take(500).ToListAsync(ct)).Select(Dto).ToList();
     }
 
     public async Task<GiftDto> AssignAsync(Guid weddingId, Guid transactionId, AssignGiftTransaction input, Guid actor, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var transaction = await LockGiftTransaction(weddingId, transactionId, ct);
+        var transaction = await db.Set<GiftTransaction>()
+            .FromSqlInterpolated($"SELECT * FROM inviteme.gift_transactions WHERE id = {transactionId} AND wedding_id = {weddingId} FOR UPDATE")
+            .SingleOrDefaultAsync(ct) ?? throw Missing("GIFT_TRANSACTION_NOT_FOUND");
         if (transaction.Status is not (GiftTransaction.Unmatched or GiftTransaction.Duplicate))
             throw Rule("GIFT_TRANSACTION_RESOLVED", "Giao dịch này đã được xử lý.");
         var now = clock.GetUtcNow();
@@ -589,8 +567,6 @@ public sealed partial class GiftStore(InviteMeDbContext db, TimeProvider clock, 
         {
             gift = await LockGift(weddingId, giftId, ct) ?? throw Missing("GIFT_NOT_FOUND");
             if (gift.Status is Gift.Paid or Gift.Cancelled) throw Rule("GIFT_CLOSED", "Quà mừng này đã được ghi nhận hoặc đã huỷ.");
-            if (gift.WebsiteRole is not null && !await WebsiteReceivingAccountMatches(gift, transaction, ct))
-                throw Rule("WEBSITE_GIFT_ACCOUNT_MISMATCH", "The transfer did not reach the account on this QR.");
             gift.MarkPaid(transaction.Amount, Gift.Manual, actor, transaction.TransactionAt);
         }
         else
@@ -608,20 +584,14 @@ public sealed partial class GiftStore(InviteMeDbContext db, TimeProvider clock, 
 
     public async Task DismissAsync(Guid weddingId, Guid transactionId, Guid actor, CancellationToken ct)
     {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        var transaction = await LockGiftTransaction(weddingId, transactionId, ct);
+        var transaction = await db.Set<GiftTransaction>().SingleOrDefaultAsync(x => x.Id == transactionId && x.WeddingId == weddingId, ct)
+            ?? throw Missing("GIFT_TRANSACTION_NOT_FOUND");
         if (transaction.Status is not (GiftTransaction.Unmatched or GiftTransaction.Duplicate))
             throw Rule("GIFT_TRANSACTION_RESOLVED", "Giao dịch này đã được xử lý.");
         transaction.Dismiss(actor, clock.GetUtcNow());
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_transactions", transaction.Id, "GIFT_TRANSFER_DISMISSED", actor));
         await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
     }
-
-    private async Task<GiftTransaction> LockGiftTransaction(Guid weddingId, Guid transactionId, CancellationToken ct) =>
-        await db.Set<GiftTransaction>()
-            .FromSqlInterpolated($"SELECT * FROM inviteme.gift_transactions WHERE id = {transactionId} AND wedding_id = {weddingId} FOR UPDATE")
-            .SingleOrDefaultAsync(ct) ?? throw Missing("GIFT_TRANSACTION_NOT_FOUND");
 
     // ---------- webhook ----------
 
@@ -683,18 +653,14 @@ public sealed partial class GiftStore(InviteMeDbContext db, TimeProvider clock, 
             }
         }
         else if (code is not null && !code.StartsWith("MG", StringComparison.Ordinal) && await db.Set<Gift>()
-                     .FromSqlInterpolated($"SELECT * FROM inviteme.gifts WHERE code = {code} FOR UPDATE").SingleOrDefaultAsync(ct) is { } gift &&
-                 (gift.WebsiteRole is not null
-                     ? await WebsiteReceivingAccountMatches(gift, transaction, ct)
-                     : await db.Set<GiftBankAccount>().AnyAsync(x => x.WeddingId == gift.WeddingId && x.AccountNumber == transaction.AccountNumber, ct)))
+                     .FromSqlInterpolated($"SELECT * FROM inviteme.gifts WHERE code = {code} FOR UPDATE").SingleOrDefaultAsync(ct) is { } gift
+                 && await db.Set<GiftBankAccount>().AnyAsync(x => x.WeddingId == gift.WeddingId && x.AccountNumber == transaction.AccountNumber, ct))
         {
             if (gift.Status == Gift.Paid) transaction.Resolve(GiftTransaction.Duplicate, gift.WeddingId, gift.Id);
-            else if (gift.WebsiteRole is not null && WebsiteReviewReason(transaction, gift) is not null)
-                transaction.Resolve(GiftTransaction.Unmatched, gift.WeddingId, gift.Id);
             else if (gift.Status == Gift.Cancelled) transaction.Resolve(GiftTransaction.Unmatched, gift.WeddingId, null);
             else
             {
-                // The invitation QR flow has always accepted late transfers; website QR exceptions go to review.
+                // Paid even after the 24h code lifetime: the money is in the couple's account anyway.
                 gift.MarkPaid(payload.TransferAmount, Gift.Auto, null, transaction.TransactionAt);
                 transaction.Resolve(GiftTransaction.Matched, gift.WeddingId, gift.Id);
                 db.AuditLogs.Add(Audit(gift, "GIFT_PAID_BY_BANK", null, transaction.Id));
@@ -797,7 +763,7 @@ public sealed partial class GiftStore(InviteMeDbContext db, TimeProvider clock, 
 
     private static GiftDto Dto(Gift g, DateTimeOffset now) => new(g.Id, g.GuestId, g.GiverName, g.Method, g.DisplayStatus(now),
         g.Confirmation, g.Code, g.AmountExpected, g.AmountReceived, g.AmountMismatch, g.Message, g.MessagePublic, g.AccountId, g.CreatedAt,
-        g.ClaimedAt, g.PaidAt, g.ItemName, g.ItemQuantity, g.ItemValue, g.ProofId is not null, g.ParticipantId, g.DeclaredByGuest, g.Note, g.WebsiteRole);
+        g.ClaimedAt, g.PaidAt, g.ItemName, g.ItemQuantity, g.ItemValue, g.ProofId is not null, g.ParticipantId, g.DeclaredByGuest, g.Note);
 
     private static GiftBankAccountDto Dto(GiftBankAccount a) =>
         new(a.Id, a.BankBin, a.BankName, a.AccountNumber, a.AccountName, a.Label, a.BankHubAccountXid is not null, a.ShowInInvitation);

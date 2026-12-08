@@ -1,7 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using InviteMe.Application.Features.Billing;
-using InviteMe.Application.Features.Gifts;
 using InviteMe.Application.Features.Weddings.Setup;
 using InviteMe.Application.Features.Weddings.Website;
 using InviteMe.Domain.Audit;
@@ -13,7 +11,7 @@ using static InviteMe.Infrastructure.Persistence.Adapters.PlanningPersistence;
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
 public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStorage mediaStorage, IWeddingMediaCatalog mediaCatalog,
-    TimeProvider clock, IWeddingEntitlements plans, BankHubWebhookOptions bankHubOptions) : IWeddingWebsiteStore
+    TimeProvider clock) : IWeddingWebsiteStore
 {
     private const int MaxSavedVersions = 20;
     private static readonly TimeSpan AutoSnapshotInterval = TimeSpan.FromMinutes(5);
@@ -404,11 +402,8 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
         }).Where(item => item.AccountId != Guid.Empty && item.Role is "groom" or "bride").ToArray();
         var accountIds = selections.Select(item => item.AccountId).Distinct().ToArray();
         var accounts = await db.Set<GiftBankAccount>().AsNoTracking().Where(account => account.WeddingId == weddingId && accountIds.Contains(account.Id))
-            .Select(account => new { account.Id, account.BankBin, account.BankName, account.AccountName, account.AccountNumber, account.Label,
-                BankHubLinked = account.BankHubAccountXid != null })
+            .Select(account => new { account.Id, account.BankBin, account.BankName, account.AccountName, account.AccountNumber, account.Label })
             .ToDictionaryAsync(account => account.Id, ct);
-        var trackingAvailable = accounts.Values.Any(account => account.BankHubLinked) &&
-            !string.IsNullOrWhiteSpace(bankHubOptions.ApiKey) && (await plans.LimitsAsync(weddingId, ct)).GiftQr;
         var publicAccounts = new JsonArray();
         foreach (var selection in selections)
         {
@@ -426,7 +421,6 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
                 ["accountName"] = account.AccountName,
                 ["accountNumber"] = account.AccountNumber,
                 ["label"] = account.Label,
-                ["reconciliationEnabled"] = trackingAvailable && account.BankHubLinked,
             });
         }
         gift["publicAccounts"] = publicAccounts;

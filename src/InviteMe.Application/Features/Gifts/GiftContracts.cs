@@ -11,7 +11,7 @@ namespace InviteMe.Application.Features.Gifts;
 
 /// <summary>BankHubLinked = linked through SePay Bank Hub: transfers into it are confirmed automatically.</summary>
 public sealed record GiftBankAccountDto(Guid Id, string BankBin, string BankName, string AccountNumber, string AccountName, string? Label,
-    bool BankHubLinked = false, bool ShowInInvitation = true, bool WebsiteReconciliationEnabled = false);
+    bool BankHubLinked = false, bool ShowInInvitation = true);
 public sealed record ManualGiftQrDto(string Role, string BankBin, string BankName, string AccountNumber, string AccountName, string QrImageUrl);
 public sealed record UploadedGiftQrDto(string Role, string ImageUrl);
 public sealed record GuestGiftQrDto(GiftBankAccountDto Account, string QrImageUrl, string TransferContent);
@@ -33,20 +33,6 @@ public sealed record GuestGiftPageDto(string RecipientName, string WeddingTitle,
 /// <summary>Amount in VND (10,000 – 100,000,000). AccountId is required when the couple has two accounts.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CreateGuestGift(long Amount, string? Message = null, Guid? AccountId = null, bool MessagePublic = false);
-
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record CreateWebsiteGift(string Role, string GiverName, long Amount, string BankBin, string AccountNumber);
-
-public sealed record WebsiteGiftStatusDto(string Status);
-
-public sealed record WebsiteGiftQrDto(Guid Id, string Status, long Amount, string? QrImageUrl, string TransferContent,
-    DateTimeOffset ExpiresAt);
-
-public sealed record WebsiteGiftResult(WebsiteGiftQrDto Gift, bool Created, Guid WeddingId);
-
-[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record LinkWebsiteGiftGuest(Guid GuestId);
-public sealed record WebsiteGiftGuestOption(Guid GuestId, string Name, string? ReceptionType, string? PhoneTail);
 
 /// <summary>
 /// One gift of the guest. While PENDING the guest scans QrImageUrl (VietQR) or transfers by hand to Account with
@@ -117,14 +103,12 @@ public sealed record ConfirmGift(long? Amount = null);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssignGiftTransaction(Guid? GiftId = null, Guid? GuestId = null, string? GiverName = null, string? Message = null);
 
-public sealed record GiftLedgerFilter(string? Status = null, string? Method = null, string? Search = null, Guid? GuestId = null,
-    bool WebsiteOnly = false);
+public sealed record GiftLedgerFilter(string? Status = null, string? Method = null, string? Search = null, Guid? GuestId = null);
 
 public sealed record GiftDto(Guid Id, Guid? GuestId, string GiverName, string Method, string Status, string? Confirmation, string? Code,
     long? AmountExpected, long? AmountReceived, bool AmountMismatch, string? Message, bool MessagePublic, Guid? AccountId,
     DateTimeOffset CreatedAt, DateTimeOffset? ClaimedAt, DateTimeOffset? PaidAt, string? ItemName = null, int? ItemQuantity = null,
-    long? ItemValue = null, bool HasProof = false, Guid? ParticipantId = null, bool DeclaredByGuest = false, string? Note = null,
-    string? WebsiteRole = null);
+    long? ItemValue = null, bool HasProof = false, Guid? ParticipantId = null, bool DeclaredByGuest = false, string? Note = null);
 
 /// <summary>
 /// Gift book totals. Received = PAID gifts. Waiting = QR gifts not paid yet (PENDING/CLAIMED, not expired);
@@ -136,8 +120,7 @@ public sealed record GiftSummaryDto(long TotalReceived, int ReceivedCount, long 
 
 /// <summary>A bank notification. Status: MATCHED, UNMATCHED (no known code), DUPLICATE (gift already paid), IGNORED.</summary>
 public sealed record GiftTransactionDto(Guid Id, string Status, long Amount, string? Code, string Content, string Gateway,
-    string AccountNumber, string? ReferenceCode, DateTimeOffset TransactionAt, DateTimeOffset ReceivedAt, Guid? GiftId,
-    string? ReviewReason = null, string? WebsiteGiverName = null, long? WebsiteAmountExpected = null);
+    string AccountNumber, string? ReferenceCode, DateTimeOffset TransactionAt, DateTimeOffset ReceivedAt, Guid? GiftId);
 
 public sealed record GiftExportFile(byte[] Content, string FileName);
 
@@ -289,19 +272,6 @@ public static class GiftBanks
 }
 
 // ---------- validation ----------
-
-public sealed class CreateWebsiteGiftValidator : AbstractValidator<CreateWebsiteGift>
-{
-    public CreateWebsiteGiftValidator()
-    {
-        RuleFor(x => x.Role).Must(role => role is "bride" or "groom");
-        RuleFor(x => x.GiverName).Must(name => !string.IsNullOrWhiteSpace(name) &&
-            name.Trim().Length <= Gift.GiverNameMaxLength && !name.Any(char.IsControl));
-        RuleFor(x => x.Amount).InclusiveBetween(Gift.MinAmount, Gift.MaxAmount);
-        RuleFor(x => x.BankBin).NotEmpty().MaximumLength(10);
-        RuleFor(x => x.AccountNumber).NotEmpty().MaximumLength(30);
-    }
-}
 
 public sealed class CreateGuestGiftValidator : AbstractValidator<CreateGuestGift>
 {

@@ -13,48 +13,18 @@ namespace InviteMe.Api.Endpoints;
 internal static class GiftEndpoints
 {
     public const string GuestRateLimitPolicy = "gift-guest";
-    private const string WebsiteCreatePolicy = "gift-website-create";
-    private const string WebsiteStatusPolicy = "gift-website-status";
     private static readonly JsonSerializerOptions WebhookJson = new(JsonSerializerDefaults.Web);
 
     public static IServiceCollection AddGiftApi(this IServiceCollection services)
     {
-        services.Configure<RateLimiterOptions>(options =>
-        {
-            AddGiftLimit(options, GuestRateLimitPolicy, 30);
-            AddGiftLimit(options, WebsiteCreatePolicy, 15);
-            AddGiftLimit(options, WebsiteStatusPolicy, 120);
-        });
+        services.Configure<RateLimiterOptions>(options => options.AddPolicy(GuestRateLimitPolicy, context =>
+            RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 })));
         return services;
     }
 
-    private static void AddGiftLimit(RateLimiterOptions options, string policy, int requests) =>
-        options.AddPolicy(policy, context =>
-            RateLimitPartition.GetFixedWindowLimiter(context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = requests, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
-
     public static IEndpointRouteBuilder MapGifts(this IEndpointRouteBuilder endpoints)
     {
-        var website = endpoints.MapGroup("/api/public").AllowAnonymous().WithTags("Gifts (Wedding website)");
-        website.MapPost("/weddings/{slug}/gifts", async (string slug, CreateWebsiteGift input,
-                [Microsoft.AspNetCore.Mvc.FromHeader(Name = "Idempotency-Key")] string? key,
-                WebsiteGiftHandler handler, HttpContext http, CancellationToken ct) =>
-            {
-                http.Response.Headers.CacheControl = "private, no-store";
-                var result = await handler.CreateAsync(slug, key, input, ct);
-                return Results.Json(result.Gift, statusCode: result.Created ? StatusCodes.Status201Created : StatusCodes.Status200OK);
-            }).WithName("CreateWebsiteGift").RequireRateLimiting(WebsiteCreatePolicy)
-            .Produces<WebsiteGiftQrDto>(StatusCodes.Status201Created).Produces<WebsiteGiftQrDto>()
-            .ProducesValidationProblem().ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status409Conflict);
-        website.MapGet("/website-gifts/{giftId:guid}/status", (Guid giftId,
-                [Microsoft.AspNetCore.Mvc.FromHeader(Name = "X-Gift-Status-Key")] string? key,
-                WebsiteGiftHandler handler, HttpContext http, CancellationToken ct) =>
-            {
-                http.Response.Headers.CacheControl = "private, no-store";
-                return handler.StatusAsync(giftId, key, ct);
-            }).WithName("GetWebsiteGiftStatus").RequireRateLimiting(WebsiteStatusPolicy)
-            .Produces<WebsiteGiftStatusDto>().ProducesProblem(StatusCodes.Status404NotFound);
-
         // Guest (opens the personal invitation link; same token as /invite/{token} and RSVP).
         var guest = endpoints.MapGroup("/api/gifts/{token}").AllowAnonymous().RequireRateLimiting(GuestRateLimitPolicy).WithTags("Gifts (Guest)");
         guest.MapGet("", (string token, GiftGuestHandler h, CancellationToken ct) => h.PageAsync(token, ct))
@@ -135,8 +105,8 @@ internal static class GiftEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity).ProducesProblem(StatusCodes.Status502BadGateway)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
         host.MapGet("", (Guid weddingId, GiftHostHandler h, CancellationToken ct, string? status = null, string? method = null, string? search = null,
-                Guid? guestId = null, int page = 1, int pageSize = 25, bool websiteOnly = false) =>
-                h.LedgerAsync(weddingId, new GiftLedgerFilter(status, method, search, guestId, websiteOnly), new PageRequest(page, pageSize), ct))
+                Guid? guestId = null, int page = 1, int pageSize = 25) =>
+                h.LedgerAsync(weddingId, new GiftLedgerFilter(status, method, search, guestId), new PageRequest(page, pageSize), ct))
             .WithName("ListGifts").Produces<PagedResult<GiftDto>>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden);
         // Reception desk: photo of a guest's transfer screen (camera or file), then RecordGift { method: TRANSFER, proofId }.
         host.MapPost("/proofs", async (Guid weddingId, Microsoft.AspNetCore.Http.IFormFile? image, GiftHostHandler h, CancellationToken ct) =>
@@ -188,13 +158,6 @@ internal static class GiftEndpoints
                 h.ConfirmAsync(weddingId, giftId, input ?? new ConfirmGift(), ct))
             .WithName("ConfirmGift").Produces<GiftDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
-        host.MapPut("/{giftId:guid}/website-guest", (Guid weddingId, Guid giftId, LinkWebsiteGiftGuest input, GiftHostHandler h, CancellationToken ct) =>
-                h.LinkWebsiteGuestAsync(weddingId, giftId, input, ct))
-            .WithName("LinkWebsiteGiftGuest").Produces<GiftDto>().ProducesProblem(StatusCodes.Status403Forbidden)
-            .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
-        host.MapGet("/website-guests", (Guid weddingId, string? search, GiftHostHandler h, CancellationToken ct) =>
-                h.SearchWebsiteGuestsAsync(weddingId, search, ct))
-            .WithName("SearchWebsiteGiftGuests").Produces<IReadOnlyList<WebsiteGiftGuestOption>>().ProducesProblem(StatusCodes.Status403Forbidden);
         // Reception desk (owner or co-host with GIFT_RECORD): a present the guest declared on the invitation was handed over.
         host.MapPost("/{giftId:guid}/receive", (Guid weddingId, Guid giftId, GiftHostHandler h, CancellationToken ct) => h.ReceiveAsync(weddingId, giftId, ct))
             .WithName("ReceiveDeclaredGift").Produces<GiftDto>().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status404NotFound)
