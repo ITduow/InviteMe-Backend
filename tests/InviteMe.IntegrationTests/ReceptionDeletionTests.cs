@@ -515,6 +515,7 @@ public sealed class ReceptionDeletionTests
         var account = GiftBankAccount.Create(w, "970422", "MBBank", "1234567", "Synthetic owner", null, now); account.LinkBankHub("synthetic-account"); db.Add(account);
         db.Add(GiftBankHub.Create(w, "synthetic-company", now));
         var gift = Gift.Recorded(w, target.Id, target.RecipientName, "CASH", 100_000, "Retained", wedding.OwnerUserId, now, now); db.Add(gift);
+        var walkInDeskGift = Gift.Recorded(w, null, "Khách Vãng Lai Nhà Gái", "CASH", 250_000, "Walk-in retained", wedding.OwnerUserId, now, now).RecordedAtReception(bride.Id); db.Add(walkInDeskGift);
         var transaction = GiftTransaction.Create("SEPAY", 80001, "MBBank", "1234567", null, "Synthetic evidence", "in", 100_000, "proof", now, "{\"synthetic\":true}", now);
         transaction.Resolve(GiftTransaction.Matched, w, gift.Id); db.Add(transaction); await db.SaveChangesAsync();
         var proof = GiftProof.FromGuest(w, target.Id, gift.Id, "synthetic-proof.jpg", "image/jpeg", 100, now); db.Add(proof); await db.SaveChangesAsync(); gift.AttachProof(proof.Id);
@@ -551,6 +552,9 @@ public sealed class ReceptionDeletionTests
         Assert.False(await db.Set<RsvpResponseHistory>().AnyAsync(h => h.ActorGuestId == target.Id));
         var retained = await db.Set<Gift>().AsNoTracking().SingleAsync(g => g.Id == gift.Id);
         Assert.Equal((100_000L, proof.Id, target.Id), (retained.AmountReceived, retained.ProofId, retained.SourceGuestId)); Assert.Null(retained.GuestId);
+        var retainedWalkInGift = await db.Set<Gift>().AsNoTracking().SingleAsync(g => g.Id == walkInDeskGift.Id);
+        Assert.Equal((250_000L, "Khách Vãng Lai Nhà Gái"), (retainedWalkInGift.AmountReceived, retainedWalkInGift.GiverName));
+        Assert.Null(retainedWalkInGift.ReceptionId); Assert.Null(retainedWalkInGift.GuestId);
         var retainedProof = await db.Set<GiftProof>().AsNoTracking().SingleAsync(p => p.Id == proof.Id); Assert.Null(retainedProof.GuestId); Assert.Equal(target.Id, retainedProof.SourceGuestId);
         var retainedLetter = await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.Id == sent.Id); Assert.Null(retainedLetter.GuestId); Assert.Equal(target.Id, retainedLetter.SourceGuestId); Assert.Equal("Immutable historical letter", retainedLetter.LetterSnapshot);
         Assert.Equal(ThankYouSendJob.Pending, (await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.Id == otherJob.Id)).Status);

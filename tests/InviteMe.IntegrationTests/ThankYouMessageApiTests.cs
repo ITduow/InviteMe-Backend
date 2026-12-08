@@ -240,7 +240,7 @@ public sealed class ThankYouMessageApiTests
     private static Task WithApi(Func<InviteMeDbContext, Fixture, Task> test) => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
-        var ai = new TestAi(); var sender = new RecordingChannelSender();
+        var ai = new TestAi();
         await using var source = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         await using var factory = source.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
@@ -248,7 +248,6 @@ public sealed class ThankYouMessageApiTests
                 (x.ImplementationType == typeof(InviteMe.Infrastructure.Notifications.ThankYouDeliveryWorker) ||
                  x.ImplementationType == typeof(InviteMe.Infrastructure.Notifications.InvitationDeliveryWorker))).ToArray()) services.Remove(registration);
             services.RemoveAll<IAiTextGenerator>(); services.AddSingleton<IAiTextGenerator>(ai);
-            services.RemoveAll<IInvitationChannelSender>(); services.AddSingleton<IInvitationChannelSender>(sender);
         }));
         using var owner = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
         await SignIn(owner, "thank-you-shared-owner");

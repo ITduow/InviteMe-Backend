@@ -113,6 +113,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", input));
         var response = await Post(owner, root + "/guest-planning/imports", input with { PreviewToken = preview.PreviewToken });
         output.WriteLine($"Shrink import HTTP {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        Assert.Contains(response.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.UnprocessableEntity });
         var actual = await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id);
         output.WriteLine($"Actual attendance before=1; after={actual}; remaining places={await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == g.Id)}");
         // Either reject the shrink or preserve checked-in places; never silently erase a real arrival.
@@ -157,6 +158,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         await tx.CommitAsync();
         var responses = await Task.WhenAll(first, second);
         Assert.Equal(2, waiting);
+        Assert.Equal(new[] { HttpStatusCode.OK, HttpStatusCode.Forbidden }, responses.Select(r => r.StatusCode).OrderBy(s => (int)s).ToArray());
         var tables = await db.Set<SeatingTable>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wedding.Id);
         output.WriteLine($"Limit=1; both requests reached DB wedding lock; HTTP={(int)responses[0].StatusCode},{(int)responses[1].StatusCode}; persisted tables={tables}");
         Assert.Equal(1, tables);
@@ -186,7 +188,6 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         Assert.False(answer.OverLimit);
         Assert.Equal("EXTRA_PEOPLE", answer.PendingRequest?.Reason);
         Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
-        Assert.Equal(2, await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == g.Id));
         Assert.Equal(2, await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == g.Id));
         var addition = await Post(owner, root + "/guest-planning/walk-ins", new AddWalkIn(g.Id, null, 1));
         Assert.Equal(HttpStatusCode.Forbidden, addition.StatusCode);

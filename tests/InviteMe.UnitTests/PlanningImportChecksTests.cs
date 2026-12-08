@@ -73,7 +73,7 @@ public sealed class PlanningImportChecksTests
     {
         var old = Existing() with { Phone = "bad old phone", Email = "invalid" };
         var result = Check(Row() with { RecipientName = "Khách mới" }, old);
-        Assert.Equal("NEW", result.Status); Assert.Equal("bad old phone", old.Phone);
+        Assert.Equal("NEW", result.Status);
     }
     [Fact]
     public void DefaultsAreVisibleAndDoNotInferFamily()

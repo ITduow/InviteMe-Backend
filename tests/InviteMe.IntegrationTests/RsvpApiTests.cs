@@ -913,10 +913,10 @@ public sealed class RsvpApiTests
         var ownerId = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!.Id;
         await test(db, factory, owner, ownerId);
     });
-    private static async Task<HttpClient> SignIn(DatabaseApiFactory factory, string name, bool register = true)
+    private static async Task<HttpClient> SignIn(DatabaseApiFactory factory, string name)
     {
         var c = factory.CreateHttpsClient();
-        if (register) await Read<AccountDto>(await c.PostAsJsonAsync("/api/auth/register", new RegisterAccount(name + "@example.test", Password, name)));
+        await Read<AccountDto>(await c.PostAsJsonAsync("/api/auth/register", new RegisterAccount(name + "@example.test", Password, name)));
         var token = await Read<TokenDto>(await c.PostAsJsonAsync("/api/auth/login", new LoginAccount(name + "@example.test", Password)));
         c.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.AccessToken); return c;
     }

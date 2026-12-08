@@ -44,7 +44,8 @@ public sealed class PlanningImportPreviewApiTests
         var preview = await Check(input);
         Assert.Equal(5, preview.Rows.Count); Assert.Empty(preview.Errors);
         Assert.Equal(11, preview.ProposedPlaces); Assert.Empty(await db.Set<ReceptionInvitation>().ToListAsync());
-        var missingCheck = await Send(input, Guid.NewGuid()); Assert.False(missingCheck.IsSuccessStatusCode);
+        var missingCheck = await Send(input, Guid.NewGuid());
+        Assert.True(missingCheck.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity);
         var key = Guid.NewGuid(); var body = Commit(input, preview);
         var response = await Send(body, key); Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var first = (await response.Content.ReadFromJsonAsync<PlanningImportResult>())!;
@@ -55,6 +56,7 @@ public sealed class PlanningImportPreviewApiTests
         Assert.Equal(HttpStatusCode.Conflict, (await Send(body with { Decisions = body.Decisions!.Select(x => x with { Action = "SKIP" }).ToArray() }, key)).StatusCode);
         var again = await Check(input); Assert.All(again.Rows, row => Assert.Equal("NEED_DECISION", row.Status));
         var skipped = await Send(Commit(input, again, 2, 3, 4, 5, 6), Guid.NewGuid());
+        Assert.True(skipped.IsSuccessStatusCode);
         var skipResult = (await skipped.Content.ReadFromJsonAsync<PlanningImportResult>())!;
         Assert.Equal((0, 5, 0), (skipResult.CreatedGuestCount, skipResult.SkippedCount, skipResult.CreatedPlaceCount));
         Assert.Equal(5, await db.Set<ReceptionInvitation>().CountAsync());
@@ -62,7 +64,8 @@ public sealed class PlanningImportPreviewApiTests
         var changedPreview = await Check(changed);
         Assert.Contains("SAME_NAME_AND_CONTACT_CHANGED", changedPreview.Rows[0].Reasons);
         Assert.Contains(changedPreview.Rows[0].Matches[0].Differences, x => x.Field == "expectedPeople");
-        Assert.False((await Send(Commit(changed, changedPreview) with { Decisions = [] }, Guid.NewGuid())).IsSuccessStatusCode);
+        var missingDecisions = await Send(Commit(changed, changedPreview) with { Decisions = [] }, Guid.NewGuid());
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, missingDecisions.StatusCode);
         var changedResponse = await Send(Commit(changed, changedPreview, 2), Guid.NewGuid()); Assert.Equal(HttpStatusCode.Created, changedResponse.StatusCode);
         Assert.Equal(2, (await changedResponse.Content.ReadFromJsonAsync<PlanningImportResult>())!.CreatedPlaceCount);
         Assert.Equal(4, (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == first.Items[0].GuestId)).ExpectedPeople);

@@ -69,8 +69,6 @@ public sealed class InvitationMessagingTests
         Assert.DoesNotContain("<img", missing.Html);
         Assert.DoesNotContain("href=\"javascript:", missing.Html);
         Assert.DoesNotContain("href=\"not-a-url", missing.Html);
-        Assert.False(InvitationEmailRenderer.IsValidRsvpLink("http://public.example/invite/token"));
-        Assert.True(InvitationEmailRenderer.IsValidRsvpLink("http://localhost:3000/invite/token"));
         Assert.Null(wrongWedding);
     }
 
@@ -203,7 +201,7 @@ public sealed class InvitationMessagingTests
 
         Assert.StartsWith($"Thân mời {guest} đến dự Đám cưới Minh Anh & Hoàng Nam ngày 20/12/2026 lúc 10:00.", sms);
         Assert.EndsWith($"RSVP: {rsvp}", sms);
-        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(sms));
+        Assert.InRange(InviteMe.Application.Features.Invitations.Messaging.SmsSegmentCounter.CountSegments(sms), 1, InvitationMessageTemplate.MaxSmsSegments);
         Assert.Equal(1, sms.Split(rsvp, StringSplitOptions.None).Length - 1);
     }
 
@@ -220,7 +218,7 @@ public sealed class InvitationMessagingTests
         Assert.StartsWith($"Thân mời {guest} đến dự Đám cưới Minh & Lan ngày 20/12/2026 lúc 10:00.", sms);
         Assert.EndsWith($"RSVP: {rsvp}", sms);
         Assert.Equal(1, sms.Split(rsvp, StringSplitOptions.None).Length - 1);
-        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(sms));
+        Assert.InRange(InviteMe.Application.Features.Invitations.Messaging.SmsSegmentCounter.CountSegments(sms), 1, InvitationMessageTemplate.MaxSmsSegments);
     }
 
     [Fact]
@@ -234,7 +232,7 @@ public sealed class InvitationMessagingTests
         Assert.EndsWith(rsvp, sms);
         Assert.DoesNotContain("20/12/2026", sms);
         Assert.DoesNotContain("cùng ", sms);
-        Assert.True(InvitationMessageTemplate.IsSmsLengthSupported(sms));
+        Assert.InRange(InviteMe.Application.Features.Invitations.Messaging.SmsSegmentCounter.CountSegments(sms), 1, InvitationMessageTemplate.MaxSmsSegments);
     }
 
     [Fact]

@@ -216,8 +216,8 @@ public sealed class WeddingWebsiteValidationTests
         Assert.Equal(0, store.Saves);
     }
 
-    private static WeddingWebsiteHandler Create(Store store, bool isOwner, bool imageRegistered = true) =>
-        new(store, new Access(isOwner), new User(), new Media(), new Changes(), new TemplateStore(), new AllowAllEntitlements(), new Catalog(imageRegistered));
+    private static WeddingWebsiteHandler Create(Store store, bool isOwner) =>
+        new(store, new Access(isOwner), new User(), new Media(), new Changes(), new TemplateStore(), new AllowAllEntitlements(), new Catalog());
 
     private sealed class TemplateStore : IStoryTemplateStore
     {
@@ -233,9 +233,9 @@ public sealed class WeddingWebsiteValidationTests
         public Task<PublicStoryTemplateDto?> GetPublishedForStoryAsync(string key, CancellationToken ct) => throw new NotImplementedException();
     }
 
-    private sealed class Catalog(bool registered) : IWeddingMediaCatalog
+    private sealed class Catalog : IWeddingMediaCatalog
     {
-        public Task<bool> ContainsAsync(Guid id, string key, CancellationToken ct) => Task.FromResult(registered && key == "known.png");
+        public Task<bool> ContainsAsync(Guid id, string key, CancellationToken ct) => throw new NotSupportedException();
         public Task<UploadedWeddingMedia> AddAsync(Guid id, StoredWeddingImage image, CancellationToken ct) => throw new NotSupportedException();
         public Task<IReadOnlyList<UploadedWeddingMedia>> ListAsync(Guid id, CancellationToken ct) => throw new NotSupportedException();
         public Task<WeddingMediaDeleteResult> DeleteAsync(Guid weddingId, Guid mediaId,
@@ -261,7 +261,7 @@ public sealed class WeddingWebsiteValidationTests
     private sealed class Media : IWeddingMediaStorage
     {
         public Task<StoredWeddingImage> SaveAsync(Guid id, Stream content, string extension, CancellationToken ct) => throw new NotSupportedException();
-        public Task<Stream?> OpenReadAsync(Guid id, string fileName, CancellationToken ct) => Task.FromResult<Stream?>(new MemoryStream([1]));
+        public Task<Stream?> OpenReadAsync(Guid id, string fileName, CancellationToken ct) => throw new NotSupportedException();
         public Task DeleteAsync(Guid id, string fileName, CancellationToken ct) => Task.CompletedTask;
         public Task DeleteWeddingAsync(Guid id, CancellationToken ct) => Task.CompletedTask;
         public bool TryGetOwnedFileName(Guid id, string? reference, out string fileName)

@@ -11,11 +11,12 @@ namespace InviteMe.IntegrationTests;
 
 public sealed class ApiFactory : WebApplicationFactory<Program>
 {
+    static ApiFactory() => Environment.SetEnvironmentVariable("INVITEME_SKIP_DOTENV", "true");
+
     public static readonly byte[] SigningKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
     public const string DefaultSessionStamp = "test-session-stamp";
     private readonly ConcurrentDictionary<Guid, AccountIdentity> _profiles = new();
-
-    public string MediaDirectory { get; } = Path.Combine(Path.GetTempPath(), "InviteMe-ApiFactory-Media", Guid.NewGuid().ToString("N"));
+    private readonly string _mediaDirectory = Path.Combine(Path.GetTempPath(), "InviteMe-ApiFactory-Media", Guid.NewGuid().ToString("N"));
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
@@ -34,7 +35,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             ["OPENAI_API_KEY"] = "",
             ["Smtp:Host"] = "",
             ["WeddingMedia:Provider"] = "Local",
-            ["WeddingMedia:LocalDirectory"] = MediaDirectory
+            ["WeddingMedia:LocalDirectory"] = _mediaDirectory
         }));
         builder.ConfigureServices(services =>
         {
@@ -43,17 +44,32 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             // E-mail and SMS always succeed and never leave the test process.
             services.RemoveAll<IInvitationChannelSender>();
             services.AddSingleton<IInvitationChannelSender>(new RecordingChannelSender());
+            services.RemoveAll<InviteMe.Application.Features.Weddings.Setup.IWeddingMediaStorage>();
+            services.AddSingleton<InviteMe.Application.Features.Weddings.Setup.IWeddingMediaStorage, InviteMe.Infrastructure.Media.LocalWeddingMediaStorage>();
             services.RemoveAll<IAvatarStorage>();
             services.AddSingleton<IAvatarStorage, InviteMe.Infrastructure.Media.LocalAvatarStorage>();
+            services.RemoveAll<InviteMe.Application.Features.Gifts.IGiftProofStorage>();
+            services.AddSingleton<InviteMe.Application.Features.Gifts.IGiftProofStorage, InviteMe.Infrastructure.Media.LocalGiftProofStorage>();
         });
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        base.Dispose(disposing);
+        CleanupMediaDirectory();
     }
 
     public override async ValueTask DisposeAsync()
     {
         await base.DisposeAsync();
-        if (Directory.Exists(MediaDirectory))
+        CleanupMediaDirectory();
+    }
+
+    private void CleanupMediaDirectory()
+    {
+        if (Directory.Exists(_mediaDirectory))
         {
-            Directory.Delete(MediaDirectory, recursive: true);
+            Directory.Delete(_mediaDirectory, recursive: true);
         }
     }
 
