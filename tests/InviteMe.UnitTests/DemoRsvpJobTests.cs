@@ -22,6 +22,21 @@ public sealed class DemoRsvpJobTests
     }
 
     [Fact]
+    public void AttendingMultiPersonInvitationsBringFullInvitedPlacesMostOfTheTime()
+    {
+        for (var i = 0; i < 10; i++)
+            Assert.Equal(1, DemoRsvpJob.AttendingPartySize(i, 1));
+
+        var twoPerson = Enumerable.Range(0, 10).Select(i => DemoRsvpJob.AttendingPartySize(i, 2)).ToArray();
+        Assert.Equal(8, twoPerson.Count(x => x == 2));
+        Assert.Equal(2, twoPerson.Count(x => x == 1));
+
+        var fourPerson = Enumerable.Range(0, 10).Select(i => DemoRsvpJob.AttendingPartySize(i, 4)).ToArray();
+        Assert.Equal(8, fourPerson.Count(x => x == 4));
+        Assert.Equal(2, fourPerson.Count(x => x == 3));
+    }
+
+    [Fact]
     public async Task InvalidInputIsRejectedBeforeQueueOrDatabaseAccess()
     {
         var wedding = Guid.NewGuid();
