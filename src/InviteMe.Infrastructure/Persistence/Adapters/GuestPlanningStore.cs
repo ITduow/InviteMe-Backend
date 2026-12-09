@@ -572,6 +572,10 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             throw Missing("GUEST_NOT_FOUND");
         await db.Entry(guest).Reference(x => x.Party).LoadAsync(ct);
         await db.Entry(guest).Collection(x => x.Slots).LoadAsync(ct);
+        if (db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue is { } archiveRecId &&
+            await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking().AnyAsync(r =>
+                r.Id == archiveRecId && r.WeddingId == weddingId && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.FINALIZED, ct))
+            throw Rule("RECEPTION_FINALIZED", "Tiệc đã kết thúc; không thể lưu trữ khách thuộc tiệc này.");
         if (await GuestLifecyclePersistence.Published(db, weddingId, guest.PartyId, ct)) throw GuestLifecyclePersistence.IdentityLocked();
         var scopeIds = groupScope?.ToArray();
         if (scopeIds is not null && !scopeIds.Contains(guest.Party!.Group)) throw Missing("GUEST_NOT_FOUND");
@@ -1385,7 +1389,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         if (published && existingByRec.Keys.Except(desiredByRec.Keys).Any()) throw GuestLifecyclePersistence.IdentityLocked();
         var addedRecIds = desiredByRec.Keys.Except(existingByRec.Keys).ToArray();
         if (addedRecIds.Length > 0 && await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AnyAsync(r =>
-            r.WeddingId == weddingId && addedRecIds.Contains(r.Id) && r.EndsAt <= DateTimeOffset.UtcNow, ct))
+            r.WeddingId == weddingId && addedRecIds.Contains(r.Id)
+            && (r.Status != InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE || r.EndsAt <= DateTimeOffset.UtcNow), ct))
             throw Rule("RECEPTION_CLOSED", "Không thể mời thêm khách vào tiệc đã kết thúc.");
         foreach (var (recId, pg) in existingByRec)
         {
@@ -1526,7 +1531,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         }
         if (invitation is not null && input.ExpectedVersion is { } expected && invitation.Version != expected) throw Conflict("GUEST_VERSION_CONFLICT");
         if (invitation is null && await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AnyAsync(x =>
-            x.Id == input.ReceptionId && x.WeddingId == weddingId && x.EndsAt <= DateTimeOffset.UtcNow, ct))
+            x.Id == input.ReceptionId && x.WeddingId == weddingId
+            && (x.Status != InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE || x.EndsAt <= DateTimeOffset.UtcNow), ct))
             throw Rule("RECEPTION_CLOSED", "Tiệc đã kết thúc hoặc đang được xóa; không thể chỉnh phân bổ tại tiệc này.");
         var createdInvitation = invitation is null;
         if (invitation is null)

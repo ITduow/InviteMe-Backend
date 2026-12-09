@@ -5,7 +5,7 @@ namespace InviteMe.Domain.Weddings;
 [JsonConverter(typeof(JsonStringEnumConverter<WeddingReceptionType>))]
 public enum WeddingReceptionType { UNCLASSIFIED, GROOM, BRIDE, JOINT }
 [JsonConverter(typeof(JsonStringEnumConverter<WeddingReceptionStatus>))]
-public enum WeddingReceptionStatus { ACTIVE, DELETING }
+public enum WeddingReceptionStatus { ACTIVE, DELETING, FINALIZED }
 
 // Operational event, deliberately independent from Wedding Setup and Story WeddingEvent.
 public sealed class WeddingReception
@@ -43,6 +43,8 @@ public sealed class WeddingReception
     public int? MaxCapacity { get; private set; }
     public int DefaultPartySlots { get; private set; } = 1;
     public bool AllowExtraSlotRequests { get; private set; } = true;
+    public DateTimeOffset? FinalizedAt { get; private set; }
+    public Guid? FinalizedBy { get; private set; }
     public int Version { get; private set; } = 1;
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
@@ -93,7 +95,21 @@ public sealed class WeddingReception
 
     public void RefreshInheritedDeadline(DateTimeOffset now) { RequireActive(); Advance(now); }
 
+    public void Finalize(Guid actorId, DateTimeOffset now)
+    {
+        RequireActive();
+        if (actorId == Guid.Empty) throw new ArgumentException("Actor is required.", nameof(actorId));
+        Status = WeddingReceptionStatus.FINALIZED;
+        FinalizedAt = now.ToUniversalTime();
+        FinalizedBy = actorId;
+        Advance(now);
+    }
+
     public void BeginDeletion(DateTimeOffset now) { RequireActive(); Status = WeddingReceptionStatus.DELETING; Advance(now); }
-    private void RequireActive() { if (Status != WeddingReceptionStatus.ACTIVE) throw new InvalidOperationException("Reception is deleting."); }
+    private void RequireActive()
+    {
+        if (Status == WeddingReceptionStatus.FINALIZED) throw new InvalidOperationException("Tiệc đã kết thúc.");
+        if (Status != WeddingReceptionStatus.ACTIVE) throw new InvalidOperationException("Reception is deleting.");
+    }
     private void Advance(DateTimeOffset now) { Version++; UpdatedAt = now.ToUniversalTime(); }
 }

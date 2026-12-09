@@ -21,6 +21,9 @@ internal static class ReceptionManagementEndpoints
         });
         group.MapPut("/{receptionId:guid}", (Guid weddingId, Guid receptionId, UpdateReception input, ReceptionManagementHandler handler, CancellationToken ct) => handler.UpdateAsync(weddingId, receptionId, input, ct));
         group.MapPut("/{receptionId:guid}/rsvp-window", (Guid weddingId, Guid receptionId, SetReceptionRsvp input, ReceptionManagementHandler handler, CancellationToken ct) => handler.SetRsvpAsync(weddingId, receptionId, input, ct));
+        group.MapGet("/{receptionId:guid}/finalization-preview", (Guid weddingId, Guid receptionId, ReceptionManagementHandler handler, CancellationToken ct) => handler.PreviewFinalizeAsync(weddingId, receptionId, ct));
+        group.MapPost("/{receptionId:guid}/finalize", (Guid weddingId, Guid receptionId, FinalizeReception input, ReceptionManagementHandler handler, CancellationToken ct) => handler.FinalizeAsync(weddingId, receptionId, input, ct));
+        group.MapGet("/{receptionId:guid}/summary", (Guid weddingId, Guid receptionId, ReceptionManagementHandler handler, CancellationToken ct) => handler.GetSummaryAsync(weddingId, receptionId, ct));
         group.MapDelete("/{receptionId:guid}", async (Guid weddingId, Guid receptionId, ReceptionManagementHandler handler, CancellationToken ct) =>
         {
             await handler.RejectDeletionAsync(weddingId, receptionId, ct);

@@ -8,17 +8,21 @@ using Npgsql;
 
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
-public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider clock, IWeddingEntitlements entitlements) : IReceptionManagementStore
+public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeProvider clock, IWeddingEntitlements entitlements) : IReceptionManagementStore
 {
     public async Task<IReadOnlyList<ReceptionDto>> ListAsync(Guid weddingId, CancellationToken ct)
     {
         var common = await CommonDeadline(weddingId, ct);
-        return (await db.Set<WeddingReception>().AsNoTracking().Where(x => x.WeddingId == weddingId).OrderBy(x => x.Type).ToListAsync(ct)).Select(row => Dto(row, common)).ToArray();
+        var rows = await db.Set<WeddingReception>().AsNoTracking().Where(x => x.WeddingId == weddingId).OrderBy(x => x.Type).ToListAsync(ct);
+        var names = await FinalizerNames(rows, ct);
+        return rows.Select(row => Dto(row, common, row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null)).ToArray();
     }
     public async Task<ReceptionDto?> GetAsync(Guid weddingId, Guid receptionId, CancellationToken ct)
     {
         var row = await db.Set<WeddingReception>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == receptionId, ct);
-        return row is null ? null : Dto(row, await CommonDeadline(weddingId, ct));
+        if (row is null) return null;
+        var names = await FinalizerNames([row], ct);
+        return Dto(row, await CommonDeadline(weddingId, ct), row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null);
     }
     public async Task<ReceptionDto> CreateAsync(Guid weddingId, CreateReception input, Guid actorId, CancellationToken ct)
     {
@@ -45,6 +49,8 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
         await LockWedding(weddingId, actorId, ct);
         var row = await db.Set<WeddingReception>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == receptionId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Reception was not found.");
+        if (row.Status == WeddingReceptionStatus.FINALIZED)
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_FINALIZED", "Tiệc đã kết thúc; không thể chỉnh sửa cài đặt.");
         if (row.Status != WeddingReceptionStatus.ACTIVE)
             throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_DELETING", "Reception is being deleted.");
         if (row.Version != input.ExpectedVersion)
@@ -72,6 +78,8 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
         await LockWedding(weddingId, actorId, ct);
         var row = await db.Set<WeddingReception>().SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Id == receptionId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Không tìm thấy tiệc.");
+        if (row.Status == WeddingReceptionStatus.FINALIZED)
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_FINALIZED", "Tiệc đã kết thúc; không thể thay đổi cài đặt RSVP.");
         if (row.Version != input.ExpectedVersion) throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_CONCURRENCY_CONFLICT", "Cài đặt tiệc đã thay đổi. Hãy tải lại trước khi lưu.");
         try { row.ConfigureRsvp(input.OpensAt, input.Deadline, input.Locked, clock.GetUtcNow(), await CommonDeadline(weddingId, ct)); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
@@ -105,6 +113,15 @@ public sealed class ReceptionManagementStore(InviteMeDbContext db, TimeProvider 
         if (deadline is not null && (deadline <= row.RsvpOpensAt || deadline > startsAt))
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "RSVP_WINDOW_INVALID", "Hạn RSVP phải sau giờ mở và trước hoặc bằng giờ bắt đầu tiệc. Hãy chỉnh hạn chung hoặc đặt hạn riêng cho tiệc này.");
     }
-    private ReceptionDto Dto(WeddingReception row, DateTimeOffset? common) => new(row.Id, row.WeddingId, row.Type, row.Status,
-        row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline ?? common, row.MaxCapacity, row.Version, row.DefaultPartySlots, row.AllowExtraSlotRequests, row.RsvpOpensAt, row.RsvpLocked, row.RsvpPhase(clock.GetUtcNow(), common), row.RsvpDeadline, common, row.RsvpDeadline is null);
+    private async Task<Dictionary<Guid, string>> FinalizerNames(IEnumerable<WeddingReception> rows, CancellationToken ct)
+    {
+        var ids = rows.Select(r => r.FinalizedBy).Where(id => id.HasValue).Select(id => id!.Value).Distinct().ToArray();
+        if (ids.Length == 0) return [];
+        return await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => string.IsNullOrWhiteSpace(u.FullName) ? (u.Email ?? "") : u.FullName, ct);
+    }
+
+    private ReceptionDto Dto(WeddingReception row, DateTimeOffset? common, string? finalizedByName = null) => new(row.Id, row.WeddingId, row.Type, row.Status,
+        row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline ?? common, row.MaxCapacity, row.Version, row.DefaultPartySlots, row.AllowExtraSlotRequests, row.RsvpOpensAt, row.RsvpLocked, row.RsvpPhase(clock.GetUtcNow(), common), row.RsvpDeadline, common, row.RsvpDeadline is null,
+        row.FinalizedAt, row.FinalizedBy, finalizedByName);
 }
