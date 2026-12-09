@@ -43,8 +43,8 @@ public sealed class PlanningRowValidator : AbstractValidator<PlanningRow>
             .Must(x => PlanningText.Valid(x, 254)).WithErrorCode("INVALID_EMAIL")
             .When(x => !string.IsNullOrWhiteSpace(x.Email));
         RuleFor(x => x.Note).Must(x => PlanningText.Valid(x, 2000)).WithErrorCode("INVALID_TEXT");
-        RuleFor(x => x.ExpectedPeople).Must(x => (x ?? 1) is >= 1 and <= 10).WithErrorCode("INVALID_EXPECTED_PEOPLE")
-            .WithMessage("Tổng người dự kiến phải là số nguyên từ 1 đến 10.");
+        RuleFor(x => x.ExpectedPeople).Must(x => (x ?? 1) is >= 1 and <= GuestPlanningLimits.MaxPartyPlacesPerReception).WithErrorCode("INVALID_EXPECTED_PEOPLE")
+            .WithMessage($"Tổng người dự kiến phải là số nguyên từ 1 đến {GuestPlanningLimits.MaxPartyPlacesPerReception}.");
         RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE");
         RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value)).WithErrorCode("INVALID_GROUP");
         RuleFor(x => x.Members).Must(members => members is null || members.All(m => m is not null && m.RowNumber > 0 &&
@@ -54,9 +54,9 @@ public sealed class PlanningRowValidator : AbstractValidator<PlanningRow>
         When(x => x.ReceptionAllocations is not null, () =>
         {
             RuleFor(x => x.ReceptionAllocations!)
-                .Must(list => list.All(a => a is not null && a.ReceptionId != Guid.Empty && a.ExpectedPeople is >= 1 and <= 10))
+                .Must(list => list.All(a => a is not null && a.ReceptionId != Guid.Empty && a.ExpectedPeople is >= 1 and <= GuestPlanningLimits.MaxPartyPlacesPerReception))
                 .WithErrorCode("INVALID_RECEPTION_ALLOCATION")
-                .WithMessage("Phân bổ tiệc không hợp lệ (số suất từ 1 đến 10).")
+                .WithMessage($"Phân bổ tiệc không hợp lệ (số suất từ 1 đến {GuestPlanningLimits.MaxPartyPlacesPerReception}).")
                 .Must(list => list.Where(a => a is not null).Select(a => a.ReceptionId).Distinct().Count() == list.Count)
                 .WithErrorCode("DUPLICATE_RECEPTION_ALLOCATION")
                 .WithMessage("Không được phân bổ trùng tiệc trên cùng một dòng.")

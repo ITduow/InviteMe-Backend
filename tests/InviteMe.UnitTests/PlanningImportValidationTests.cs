@@ -7,9 +7,9 @@ public sealed class PlanningImportValidationTests
 {
     [Theory]
     [InlineData(1, true)]
-    [InlineData(10, true)]
+    [InlineData(12, true)]
     [InlineData(0, false)]
-    [InlineData(11, false)]
+    [InlineData(13, false)]
     [InlineData(500, false)]
     public void ExplicitCountsShareLimitsAndManualZeroUsesReceptionDefault(int count, bool valid)
     {
