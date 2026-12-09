@@ -1,6 +1,8 @@
+using System.Text.Json;
 using FluentValidation;
 using InviteMe.Application.Common.Behaviors;
 using InviteMe.Application.Common.Errors;
+using InviteMe.Application.Features.Invitations;
 using InviteMe.Application.Ports.Authentication;
 using InviteMe.Application.Ports.Authorization;
 using InviteMe.Domain.Guests;
@@ -19,6 +21,14 @@ public sealed record ExportPrintedInvitationCards(
     GuestGroupKind? Group = null,
     string? DeliveryFilter = null);
 
+/// <summary>Read-only effective published Studio invitation design and wording presets for live printed-card preview.</summary>
+public sealed record PrintedInvitationDesignPreviewDto(
+    Guid WeddingId,
+    Guid ReceptionId,
+    bool Published,
+    JsonElement? Document,
+    IReadOnlyList<WordingPreset> WordingPresets);
+
 /// <summary>One guest party's printed invitation card payload with personal RSVP/check-in QR SVG.</summary>
 public sealed record PrintedInvitationCardDto(
     Guid GuestId,
@@ -29,7 +39,9 @@ public sealed record PrintedInvitationCardDto(
     bool OnlineSent,
     DateTimeOffset? HandDeliveredAt,
     string InvitationUrl,
-    string QrSvg);
+    string QrSvg,
+    string WordingContent = "",
+    string RecipientLabel = "");
 
 /// <summary>Reception metadata and exported printed QR cards.</summary>
 public sealed record PrintedInvitationCardBatchDto(
@@ -42,6 +54,7 @@ public sealed record PrintedInvitationCardBatchDto(
     string Timezone,
     string? VenueName,
     string? VenueAddress,
+    JsonElement Document,
     IReadOnlyList<PrintedInvitationCardDto> Cards);
 
 /// <summary>Payload to mark or unmark physical hand-delivery on one or more reception invitations.</summary>
@@ -57,6 +70,11 @@ public sealed record InvitationHandDeliveryResultDto(
 
 public interface IPrintedInvitationCardStore
 {
+    Task<PrintedInvitationDesignPreviewDto> GetDesignPreviewAsync(
+        Guid weddingId,
+        Guid receptionId,
+        CancellationToken ct);
+
     Task<PrintedInvitationCardBatchDto> ExportAsync(
         Guid weddingId,
         Guid receptionId,
@@ -121,6 +139,19 @@ public sealed class PrintedInvitationCardHandler(
     private Guid Actor => currentUser.UserId is { } id && id != Guid.Empty
         ? id
         : throw new ApplicationProblemException(ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Authentication is required.");
+
+    public async Task<PrintedInvitationDesignPreviewDto> GetDesignPreviewAsync(
+        Guid weddingId,
+        Guid receptionId,
+        CancellationToken ct)
+    {
+        _ = Actor;
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
+        if (!scope.AllowsReception(receptionId))
+            throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Wedding permission is required.");
+
+        return await store.GetDesignPreviewAsync(weddingId, receptionId, ct);
+    }
 
     public async Task<PrintedInvitationCardBatchDto> ExportAsync(
         Guid weddingId,

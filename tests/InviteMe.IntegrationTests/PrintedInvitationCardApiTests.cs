@@ -994,6 +994,222 @@ public sealed class PrintedInvitationCardApiTests
         Assert.Equal(planBefore.Usage.SmsInvites, planAfter.Usage.SmsInvites);
     });
 
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task DesignPreviewAndExportReturnEffectivePublishedSnapshotAndRenderedWordingWithoutLeakingUnpublishedDrafts() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var factory = new DatabaseApiFactory(
+            db.Database.GetConnectionString()!,
+            additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
+        using var owner = await CoHostPermissionTests.SignIn(factory, "print-design-preview-owner");
+        using var cohost = await CoHostPermissionTests.SignIn(factory, "print-design-preview-cohost");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "print-design-preview-test");
+        var root = $"/api/weddings/{wedding.Id}";
+
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.GROOM)));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.BRIDE)));
+
+        async Task<PlanningGuestDto> CreateGuest(Guid receptionId, string name, string? honorific, GuestGroupKind group, string phone)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{root}/receptions/{receptionId}/guest-planning/guests")
+            {
+                Content = JsonContent.Create(new CreatePlanningGuest(name, Honorific: honorific, Group: group, Phone: phone))
+            };
+            request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+            return await Read<PlanningGuestDto>(await owner.SendAsync(request), HttpStatusCode.Created);
+        }
+
+        var elderGuest = await CreateGuest(groom.Id, "Nguyễn Văn An", "Bác", GuestGroupKind.RELATIVES, "0907000001");
+        var friendGuest = await CreateGuest(groom.Id, "Phạm Hoàng Bình", "Bạn", GuestGroupKind.FRIENDS, "0907000002");
+        var brideGuest = await CreateGuest(bride.Id, "Trần Thị Cúc", "Bác", GuestGroupKind.RELATIVES, "0907000003");
+
+        // Clear elderGuest tokens so we can prove design-preview never mints tokens or writes export audit logs.
+        await db.Set<ReceptionInvitation>()
+            .IgnoreQueryFilters()
+            .Where(x => x.Id == elderGuest.Id)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.InvitationToken, (string?)null));
+        await db.Set<Party>()
+            .Where(x => x.Id == elderGuest.PartyId)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.InvitationToken, (string?)null));
+
+        static string ReadDesignTitle(JsonElement doc) =>
+            doc.GetProperty("nodes").GetProperty("ROOT").GetProperty("props").GetProperty("title").GetString()!;
+
+        var groomPreviewPath = $"{root}/receptions/{groom.Id}/invitations/print-cards/design-preview";
+        var bridePreviewPath = $"{root}/receptions/{bride.Id}/invitations/print-cards/design-preview";
+        var groomExportPath = $"{root}/receptions/{groom.Id}/invitations/print-cards";
+        var brideExportPath = $"{root}/receptions/{bride.Id}/invitations/print-cards";
+
+        // 1. Before publish: design-preview returns 200 OK with Published == false, Document == null, WordingPresets empty
+        var unpublishedResp = await owner.GetAsync(groomPreviewPath);
+        Assert.Equal(HttpStatusCode.OK, unpublishedResp.StatusCode);
+        Assert.True(unpublishedResp.Headers.CacheControl?.NoStore == true, "Expected Cache-Control: no-store on design-preview response.");
+        var unpublishedPreview = await Read<PrintedInvitationDesignPreviewDto>(unpublishedResp);
+        Assert.Equal(wedding.Id, unpublishedPreview.WeddingId);
+        Assert.Equal(groom.Id, unpublishedPreview.ReceptionId);
+        Assert.False(unpublishedPreview.Published);
+        Assert.Null(unpublishedPreview.Document);
+        Assert.Empty(unpublishedPreview.WordingPresets);
+
+        // 2. Publish wedding-level design with custom wording presets ("Bác" -> "chúng cháu", "Bạn" -> "chúng mình")
+        var weddingPresets = InvitationWording.Defaults().ToArray();
+        weddingPresets[1] = weddingPresets[1] with
+        {
+            SenderPronoun = "chúng cháu",
+            Content = "Kính mời {{recipientLabel}} tới dự tiệc cưới cùng {{senderPronoun}}."
+        };
+        weddingPresets[3] = weddingPresets[3] with
+        {
+            SenderPronoun = "chúng mình",
+            Content = "Mời {{recipientLabel}} ghé chung vui với {{senderPronoun}} nhé!"
+        };
+        var savedWeddingWording = await Read<WordingSettingsDto>(
+            await owner.PutAsJsonAsync($"{root}/invitation-wording", new SaveWordingSettings(0, weddingPresets)));
+        var savedWeddingDesign = await Read<InvitationDesignDto>(
+            await owner.PutAsJsonAsync($"{root}/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Thiệp Cưới Chung V1"))));
+        var publishedWeddingDesign = await Read<InvitationDesignDto>(
+            await owner.PostAsJsonAsync($"{root}/invitation-design/publish", new PublishInvitationDesign(savedWeddingDesign.Version, savedWeddingWording.Version)));
+
+        var groomInheritedPreview = await Read<PrintedInvitationDesignPreviewDto>(await owner.GetAsync(groomPreviewPath), HttpStatusCode.OK);
+        Assert.True(groomInheritedPreview.Published);
+        Assert.NotNull(groomInheritedPreview.Document);
+        Assert.Equal("Thiệp Cưới Chung V1", ReadDesignTitle(groomInheritedPreview.Document!.Value));
+        Assert.Contains(groomInheritedPreview.WordingPresets, p => p.SenderPronoun == "chúng cháu" && p.Content.Contains("tới dự tiệc cưới cùng", StringComparison.Ordinal));
+
+        var brideInheritedPreview = await Read<PrintedInvitationDesignPreviewDto>(await owner.GetAsync(bridePreviewPath), HttpStatusCode.OK);
+        Assert.True(brideInheritedPreview.Published);
+        Assert.NotNull(brideInheritedPreview.Document);
+        Assert.Equal("Thiệp Cưới Chung V1", ReadDesignTitle(brideInheritedPreview.Document!.Value));
+
+        // Verify 0 tokens minted and 0 INVITATION_PRINT_CARDS_EXPORTED audit logs written by design-preview
+        var elderTokenAfterPreview = await db.Set<ReceptionInvitation>()
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(x => x.Id == elderGuest.Id)
+            .Select(x => x.InvitationToken)
+            .SingleAsync();
+        Assert.Null(elderTokenAfterPreview);
+        Assert.Equal(0, await db.AuditLogs.AsNoTracking().CountAsync(a =>
+            a.WeddingId == wedding.Id && a.Action == "INVITATION_PRINT_CARDS_EXPORTED"));
+
+        // 3. Save a new UNPUBLISHED wedding-level draft edit (and unpublished wording edit):
+        //    bride (no reception draft) design-preview and POST /print-cards still return the PUBLISHED wedding snapshot!
+        await Read<InvitationDesignDto>(
+            await owner.PutAsJsonAsync($"{root}/invitation-design", new SaveInvitationDesign(publishedWeddingDesign.Version, PublicationLifecycleTests.Design("Nháp Chung Chưa Publish V2"))));
+        var unpublishedWeddingPresets = weddingPresets.Select(p => p with { Content = "NHÁP CHƯA PUBLISH {{recipientLabel}}" }).ToArray();
+        await Read<WordingSettingsDto>(
+            await owner.PutAsJsonAsync($"{root}/invitation-wording", new SaveWordingSettings(savedWeddingWording.Version, unpublishedWeddingPresets)));
+
+        var brideAfterUnpublishedWeddingDraft = await Read<PrintedInvitationDesignPreviewDto>(await owner.GetAsync(bridePreviewPath), HttpStatusCode.OK);
+        Assert.True(brideAfterUnpublishedWeddingDraft.Published);
+        Assert.Equal("Thiệp Cưới Chung V1", ReadDesignTitle(brideAfterUnpublishedWeddingDraft.Document!.Value));
+        Assert.DoesNotContain(brideAfterUnpublishedWeddingDraft.WordingPresets, p => p.Content.Contains("NHÁP CHƯA PUBLISH", StringComparison.Ordinal));
+
+        var brideBatch = await Read<PrintedInvitationCardBatchDto>(
+            await owner.PostAsJsonAsync(brideExportPath, new ExportPrintedInvitationCards()),
+            HttpStatusCode.OK);
+        Assert.Equal("Thiệp Cưới Chung V1", ReadDesignTitle(brideBatch.Document));
+        var brideCard = Assert.Single(brideBatch.Cards);
+        Assert.Equal(brideGuest.Id, brideCard.GuestId);
+        Assert.Equal("bác Trần Thị Cúc", brideCard.RecipientLabel);
+        Assert.Equal("Kính mời bác Trần Thị Cúc tới dự tiệc cưới cùng chúng cháu.", brideCard.WordingContent);
+
+        // 4. Save a new UNPUBLISHED reception-level draft on groom (never published custom reception design):
+        //    groom design-preview returns Published == false and POST /print-cards returns 422 INVITATION_NOT_PUBLISHED
+        var groomDraftV1 = await Read<InvitationDesignDto>(
+            await owner.PutAsJsonAsync($"{root}/receptions/{groom.Id}/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Nháp Riêng Nhà Trai V1"))));
+        var groomUnpublishedPreview = await Read<PrintedInvitationDesignPreviewDto>(await owner.GetAsync(groomPreviewPath), HttpStatusCode.OK);
+        Assert.False(groomUnpublishedPreview.Published);
+        Assert.Null(groomUnpublishedPreview.Document);
+        Assert.Empty(groomUnpublishedPreview.WordingPresets);
+
+        var groomBlockedExport = await owner.PostAsJsonAsync(groomExportPath, new ExportPrintedInvitationCards());
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, groomBlockedExport.StatusCode);
+        Assert.Equal("INVITATION_NOT_PUBLISHED", (await groomBlockedExport.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+
+        // 5. Publish groom's custom reception design & reception wording, then save another UNPUBLISHED edit to groom's draft:
+        //    Both groom design-preview and POST /print-cards return groom's PUBLISHED Document and rendered per-guest wording!
+        var groomPresets = InvitationWording.Defaults().ToArray();
+        groomPresets[1] = groomPresets[1] with
+        {
+            SenderPronoun = "chúng cháu",
+            Content = "Nhà trai trân trọng kính mời {{recipientLabel}} dự tiệc cùng {{senderPronoun}}."
+        };
+        groomPresets[3] = groomPresets[3] with
+        {
+            SenderPronoun = "chúng mình",
+            Content = "Nhà trai thân mời {{recipientLabel}} đến chung vui cùng {{senderPronoun}}!"
+        };
+        var savedGroomWording = await Read<WordingSettingsDto>(
+            await owner.PutAsJsonAsync($"{root}/receptions/{groom.Id}/invitation-wording", new SaveWordingSettings(0, groomPresets)));
+        var groomPublishedTarget = await Read<InvitationDesignDto>(
+            await owner.PutAsJsonAsync($"{root}/receptions/{groom.Id}/invitation-design", new SaveInvitationDesign(groomDraftV1.Version, PublicationLifecycleTests.Design("Thiệp Nhà Trai Đã Publish V1"))));
+        var publishedGroomDesign = await Read<InvitationDesignDto>(
+            await owner.PostAsJsonAsync($"{root}/receptions/{groom.Id}/invitation-design/publish", new PublishInvitationDesign(groomPublishedTarget.Version, savedGroomWording.Version)));
+
+        // Newer unpublished edits on groom reception draft & wording
+        await Read<InvitationDesignDto>(
+            await owner.PutAsJsonAsync($"{root}/receptions/{groom.Id}/invitation-design", new SaveInvitationDesign(publishedGroomDesign.Version, PublicationLifecycleTests.Design("Nháp Nhà Trai Chưa Publish V2"))));
+        var unpublishedGroomPresets = groomPresets.Select(p => p with { Content = "NHÁP NHÀ TRAI CHƯA PUBLISH {{recipientLabel}}" }).ToArray();
+        await Read<WordingSettingsDto>(
+            await owner.PutAsJsonAsync($"{root}/receptions/{groom.Id}/invitation-wording", new SaveWordingSettings(savedGroomWording.Version, unpublishedGroomPresets)));
+
+        var groomPublishedPreview = await Read<PrintedInvitationDesignPreviewDto>(await owner.GetAsync(groomPreviewPath), HttpStatusCode.OK);
+        Assert.True(groomPublishedPreview.Published);
+        Assert.NotNull(groomPublishedPreview.Document);
+        Assert.Equal("Thiệp Nhà Trai Đã Publish V1", ReadDesignTitle(groomPublishedPreview.Document!.Value));
+        Assert.DoesNotContain(groomPublishedPreview.WordingPresets, p => p.Content.Contains("NHÁP NHÀ TRAI CHƯA PUBLISH", StringComparison.Ordinal));
+
+        var groomBatch = await Read<PrintedInvitationCardBatchDto>(
+            await owner.PostAsJsonAsync(groomExportPath, new ExportPrintedInvitationCards()),
+            HttpStatusCode.OK);
+        Assert.Equal("Thiệp Nhà Trai Đã Publish V1", ReadDesignTitle(groomBatch.Document));
+        Assert.Equal(2, groomBatch.Cards.Count);
+
+        var elderCard = groomBatch.Cards.Single(c => c.GuestId == elderGuest.Id);
+        Assert.Equal("bác Nguyễn Văn An", elderCard.RecipientLabel);
+        Assert.Equal("Nhà trai trân trọng kính mời bác Nguyễn Văn An dự tiệc cùng chúng cháu.", elderCard.WordingContent);
+
+        var friendCard = groomBatch.Cards.Single(c => c.GuestId == friendGuest.Id);
+        Assert.Equal("bạn Phạm Hoàng Bình", friendCard.RecipientLabel);
+        Assert.Equal("Nhà trai thân mời bạn Phạm Hoàng Bình đến chung vui cùng chúng mình!", friendCard.WordingContent);
+
+        // 6. Reception-scoped co-host with INVITATION_SEND only on groom (and GUEST_VIEW on bride)
+        //    gets 200 OK on groom design-preview and 403 WEDDING_ACCESS_DENIED on bride design-preview.
+        var cohostAccount = (await cohost.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
+        var inviteResp = await owner.PostAsJsonAsync(
+            $"{root}/co-host-invitations",
+            new CreateCoHostInvitationInput(
+                cohostAccount.Email,
+                [new CoHostPermissionScopeInput("GUEST_VIEW", [], WeddingWide: true, ReceptionId: groom.Id)]));
+        Assert.Equal(HttpStatusCode.Accepted, inviteResp.StatusCode);
+        var inviteToken = DatabaseApiFactory.GetInvitationToken(cohostAccount.Email);
+        Assert.Equal(HttpStatusCode.NoContent, (await cohost.PostAsJsonAsync("/api/co-host-invitations/accept", new { token = inviteToken })).StatusCode);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var cohostStore = scope.ServiceProvider.GetRequiredService<ICoHostStore>();
+            await cohostStore.UpdateScopesAsync(
+                wedding.Id,
+                cohostAccount.Id,
+                [
+                    new CoHostGrant(WeddingPermission.INVITATION_SEND, WeddingWide: true, [], groom.Id),
+                    new CoHostGrant(WeddingPermission.GUEST_VIEW, WeddingWide: true, [], bride.Id)
+                ],
+                wedding.OwnerUserId,
+                CancellationToken.None);
+        }
+
+        var cohostGroomPreview = await Read<PrintedInvitationDesignPreviewDto>(await cohost.GetAsync(groomPreviewPath), HttpStatusCode.OK);
+        Assert.True(cohostGroomPreview.Published);
+        Assert.Equal("Thiệp Nhà Trai Đã Publish V1", ReadDesignTitle(cohostGroomPreview.Document!.Value));
+
+        var cohostBrideResp = await cohost.GetAsync(bridePreviewPath);
+        Assert.Equal(HttpStatusCode.Forbidden, cohostBrideResp.StatusCode);
+        var cohostBrideError = await cohostBrideResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("WEDDING_ACCESS_DENIED", cohostBrideError.GetProperty("code").GetString());
+    });
+
     private static async Task<T> Read<T>(HttpResponseMessage response, HttpStatusCode? expected = null)
     {
         var body = await response.Content.ReadAsStringAsync();

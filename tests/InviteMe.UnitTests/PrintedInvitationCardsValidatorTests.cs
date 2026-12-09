@@ -1,5 +1,7 @@
+using System.Text.Json;
 using InviteMe.Application.Common.Behaviors;
 using InviteMe.Application.Common.Errors;
+using InviteMe.Application.Features.Invitations;
 using InviteMe.Application.Features.Invitations.PrintedCards;
 using InviteMe.Application.Ports.Authentication;
 using InviteMe.Application.Ports.Authorization;
@@ -141,10 +143,53 @@ public sealed class PrintedInvitationCardsValidatorTests
         Assert.Null(store.LastGroupScope);
     }
 
+    [Fact]
+    public async Task HandlerGetDesignPreviewEnforcesAuthenticationAndReceptionScope()
+    {
+        var actorId = Guid.NewGuid();
+        var weddingId = Guid.NewGuid();
+        var allowedReceptionId = Guid.NewGuid();
+        var deniedReceptionId = Guid.NewGuid();
+        var store = new RecordingPrintedCardStore();
+        var permissions = new StubPermissionService();
+
+        // 1. Unauthenticated caller -> 401 AUTHENTICATION_REQUIRED
+        var unauthenticatedHandler = CreateHandler(store, permissions, null);
+        var unauth = await Assert.ThrowsAsync<ApplicationProblemException>(() =>
+            unauthenticatedHandler.GetDesignPreviewAsync(weddingId, allowedReceptionId, CancellationToken.None));
+        Assert.Equal(ProblemKind.Unauthenticated, unauth.Kind);
+        Assert.Equal("AUTHENTICATION_REQUIRED", unauth.Code);
+
+        // 2. Missing INVITATION_SEND -> 403 WEDDING_ACCESS_DENIED
+        permissions.Grant(WeddingPermission.GUEST_EDIT, weddingWide: true);
+        var handler = CreateHandler(store, permissions, actorId);
+        var missingSend = await Assert.ThrowsAsync<ApplicationProblemException>(() =>
+            handler.GetDesignPreviewAsync(weddingId, allowedReceptionId, CancellationToken.None));
+        Assert.Equal(ProblemKind.Forbidden, missingSend.Kind);
+        Assert.Equal("WEDDING_ACCESS_DENIED", missingSend.Code);
+
+        // 3. Reception-scoped INVITATION_SEND allows allowedReceptionId and denies deniedReceptionId
+        permissions.GrantForReceptions(
+            WeddingPermission.INVITATION_SEND,
+            weddingWide: true,
+            new HashSet<Guid> { allowedReceptionId });
+
+        var deniedScope = await Assert.ThrowsAsync<ApplicationProblemException>(() =>
+            handler.GetDesignPreviewAsync(weddingId, deniedReceptionId, CancellationToken.None));
+        Assert.Equal(ProblemKind.Forbidden, deniedScope.Kind);
+        Assert.Equal("WEDDING_ACCESS_DENIED", deniedScope.Code);
+
+        var preview = await handler.GetDesignPreviewAsync(weddingId, allowedReceptionId, CancellationToken.None);
+        Assert.Equal(weddingId, preview.WeddingId);
+        Assert.Equal(allowedReceptionId, preview.ReceptionId);
+        Assert.True(preview.Published);
+        Assert.Equal(allowedReceptionId, store.LastPreviewReceptionId);
+    }
+
     private static PrintedInvitationCardHandler CreateHandler(
         RecordingPrintedCardStore store,
         StubPermissionService permissions,
-        Guid actorId) =>
+        Guid? actorId) =>
         new(
             store,
             permissions,
@@ -160,6 +205,13 @@ public sealed class PrintedInvitationCardsValidatorTests
 
         public void Grant(WeddingPermission permission, bool weddingWide, params GuestGroupKind[] groups) =>
             _scopes[permission] = new WeddingPermissionScope(weddingWide, groups.ToHashSet());
+
+        public void GrantForReceptions(
+            WeddingPermission permission,
+            bool weddingWide,
+            IReadOnlySet<Guid> receptionIds,
+            params GuestGroupKind[] groups) =>
+            _scopes[permission] = new WeddingPermissionScope(weddingWide, groups.ToHashSet(), receptionIds);
 
         public Task<bool> HasPermissionAsync(Guid weddingId, WeddingPermission permission, CancellationToken cancellationToken) =>
             Task.FromResult(_scopes.ContainsKey(permission));
@@ -181,7 +233,25 @@ public sealed class PrintedInvitationCardsValidatorTests
 
     private sealed class RecordingPrintedCardStore : IPrintedInvitationCardStore
     {
+        private static readonly JsonElement SampleDocument =
+            JsonDocument.Parse("{\"schemaVersion\":1,\"nodes\":{}}").RootElement.Clone();
+
         public IReadOnlySet<GuestGroupKind>? LastGroupScope { get; private set; }
+        public Guid? LastPreviewReceptionId { get; private set; }
+
+        public Task<PrintedInvitationDesignPreviewDto> GetDesignPreviewAsync(
+            Guid weddingId,
+            Guid receptionId,
+            CancellationToken ct)
+        {
+            LastPreviewReceptionId = receptionId;
+            return Task.FromResult(new PrintedInvitationDesignPreviewDto(
+                weddingId,
+                receptionId,
+                true,
+                SampleDocument,
+                InvitationWording.Defaults()));
+        }
 
         public Task<PrintedInvitationCardBatchDto> ExportAsync(
             Guid weddingId,
@@ -202,6 +272,7 @@ public sealed class PrintedInvitationCardsValidatorTests
                 "Asia/Ho_Chi_Minh",
                 null,
                 null,
+                SampleDocument,
                 []));
         }
 
