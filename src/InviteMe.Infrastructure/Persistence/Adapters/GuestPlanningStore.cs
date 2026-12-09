@@ -402,8 +402,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             if (prior.RequestHash != hash || db.Entry(prior).Property<Guid?>("ReceptionId").CurrentValue != db.CurrentReceptionId)
                 throw Conflict("IDEMPOTENCY_KEY_REUSED");
             var priorResult = ReadCreateResult(prior.ResultJson);
-            var priorGuest = await Guests(guests
-                .Where(x => x.WeddingId == weddingId && x.Id == priorResult.GuestId && x.ArchivedAt == null)).SingleOrDefaultAsync(ct)
+            var priorGuest = await SingleOrDefaultGuestAsync(weddingId, guests
+                .Where(x => x.WeddingId == weddingId && x.Id == priorResult.GuestId && x.ArchivedAt == null), ct)
                 ?? throw Missing("GUEST_NOT_FOUND");
             return new(priorGuest with { PossibleDuplicate = priorResult.PossibleDuplicate }, true);
         }
@@ -526,7 +526,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 metadata: JsonSerializer.Serialize(new { invitation.ExpectedPeople, invitation.Party!.Side, invitation.Party.Group })));
         var guest = created[0];
         await db.SaveChangesAsync(ct);
-        var result = await Guests(guests.Where(x => x.WeddingId == weddingId && x.Id == guest.Id)).SingleAsync(ct);
+        var result = await SingleGuestAsync(weddingId, guests.Where(x => x.WeddingId == weddingId && x.Id == guest.Id), ct);
         batch.ResultJson = JsonSerializer.Serialize(new { guestId = guest.Id, possibleDuplicate });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -668,7 +668,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guestId, "GUEST_UPDATED", actorId, metadata:
             JsonSerializer.Serialize(new { previousVersion = input.ExpectedVersion, version = guest.Version, fields = new[] { "recipientName", "honorific", "side", "group", "phone", "email", "note" } })));
         await db.SaveChangesAsync(ct);
-        var result = await Guests(db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == guestId)).SingleAsync(ct);
+        var result = await SingleGuestAsync(weddingId, db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == guestId), ct);
         await tx.CommitAsync(ct);
         return result;
     }
@@ -691,8 +691,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         if (guest.ArchivedAt is null)
         {
             if (guest.Version != expectedVersion + 1) throw Conflict("GUEST_NOT_ARCHIVED");
-            var replay = await Guests(db.Set<ReceptionInvitation>().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && x.Id == guestId)).SingleAsync(ct);
+            var replay = await SingleGuestAsync(weddingId, db.Set<ReceptionInvitation>().AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.Id == guestId), ct);
             return replay;
         }
         if (guest.Version != expectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
@@ -762,8 +762,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guestId, "GUEST_RESTORED", actorId,
             metadata: JsonSerializer.Serialize(new { previousVersion = expectedVersion, version = guest.Version })));
         await db.SaveChangesAsync(ct);
-        var result = await Guests(db.Set<ReceptionInvitation>().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.Id == guestId)).SingleAsync(ct);
+        var result = await SingleGuestAsync(weddingId, db.Set<ReceptionInvitation>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.Id == guestId), ct);
         await tx.CommitAsync(ct);
         return result;
     }
@@ -982,10 +982,46 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         source.Select(g => new PlanningGuestDto(g.Id, g.Version, g.Party!.RecipientName, g.Party.Honorific,
             g.Slots.Count(s => s.ArchivedAt == null), g.Party.Side, g.Party.Group, g.Party.Phone, g.Party.Note, g.Party.Email,
             g.InvitationToken == null ? null : "/invite/" + g.InvitationToken, g.ArchivedAt, false, null, EF.Property<Guid?>(g, "ReceptionId"), null, null, g.PartyId,
-            db.InvitationSendJobs.IgnoreQueryFilters().Any(j => j.WeddingId == g.WeddingId &&
-                (j.ReceptionInvitationId == g.Id || j.PartyId == g.PartyId) &&
-                (j.SentAt != null || j.ProviderAcceptedAt != null || j.Status == "SENT" || j.Status == "DELIVERED")),
-            g.HandDeliveredAt != null, g.HandDeliveredAt));
+            false, g.HandDeliveredAt != null, g.HandDeliveredAt));
+
+    private async Task<IReadOnlyList<PlanningGuestDto>> PopulateInvitationSentAsync(Guid weddingId, List<PlanningGuestDto> items, CancellationToken ct)
+    {
+        if (items.Count == 0) return items;
+        var invIds = items.Select(x => x.Id).ToArray();
+        var partyIds = items.Where(x => x.PartyId.HasValue).Select(x => x.PartyId!.Value).Distinct().ToArray();
+        var sentJobs = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
+            .Where(j => j.WeddingId == weddingId &&
+                ((j.ReceptionInvitationId != null && invIds.Contains(j.ReceptionInvitationId.Value)) ||
+                 (j.PartyId != null && partyIds.Contains(j.PartyId.Value))) &&
+                (j.SentAt != null || j.ProviderAcceptedAt != null || j.Status == "SENT" || j.Status == "DELIVERED"))
+            .Select(j => new { j.ReceptionInvitationId, j.PartyId })
+            .ToListAsync(ct);
+        if (sentJobs.Count == 0) return items;
+        var sentInvIds = sentJobs.Where(j => j.ReceptionInvitationId.HasValue).Select(j => j.ReceptionInvitationId!.Value).ToHashSet();
+        var sentPartyIds = sentJobs.Where(j => j.PartyId.HasValue).Select(j => j.PartyId!.Value).ToHashSet();
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            if (sentInvIds.Contains(item.Id) || (item.PartyId is { } pid && sentPartyIds.Contains(pid)))
+                items[i] = item with { InvitationSent = true };
+        }
+        return items;
+    }
+
+    private async Task<PlanningGuestDto?> SingleOrDefaultGuestAsync(Guid weddingId, IQueryable<ReceptionInvitation> source, CancellationToken ct)
+    {
+        var item = await Guests(source).SingleOrDefaultAsync(ct);
+        if (item is null) return null;
+        var populated = await PopulateInvitationSentAsync(weddingId, [item], ct);
+        return populated[0];
+    }
+
+    private async Task<PlanningGuestDto> SingleGuestAsync(Guid weddingId, IQueryable<ReceptionInvitation> source, CancellationToken ct)
+    {
+        var item = await Guests(source).SingleAsync(ct);
+        var populated = await PopulateInvitationSentAsync(weddingId, [item], ct);
+        return populated[0];
+    }
 
     private static string? Optional(string? value) => string.IsNullOrWhiteSpace(value) ? null : PlanningText.Clean(value);
 
@@ -1045,7 +1081,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         if (side is not null) query = query.Where(x => x.Party!.Side == side);
         if (group is not null) query = query.Where(x => x.Party!.Group == group);
         var count = await query.CountAsync(ct);
-        return new(await Guests(query.OrderBy(x => x.Party!.RecipientName).ThenBy(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize)).ToListAsync(ct), page, pageSize, count);
+        var items = await Guests(query.OrderBy(x => x.Party!.RecipientName).ThenBy(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize)).ToListAsync(ct);
+        return new(await PopulateInvitationSentAsync(weddingId, items, ct), page, pageSize, count);
     }
 
     public async Task<PlanningGuestDetail> DetailAsync(Guid weddingId, Guid guestId, CancellationToken ct)
@@ -1055,7 +1092,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     {
         var query = db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Id == guestId);
         if (!includeArchived) query = query.Where(x => x.ArchivedAt == null);
-        var guest = await Guests(query).SingleOrDefaultAsync(ct) ?? throw Missing("GUEST_NOT_FOUND");
+        var guest = await SingleOrDefaultGuestAsync(weddingId, query, ct) ?? throw Missing("GUEST_NOT_FOUND");
         var places = await (from place in db.Set<InvitationSlot>().AsNoTracking() where place.InvitationId == guestId
             join p in db.Set<InvitationSlot>() on place.ParticipantId equals (Guid?)p.Id into people
             from p in people.DefaultIfEmpty() orderby place.Position
