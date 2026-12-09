@@ -5,6 +5,7 @@ using InviteMe.Application.Features.Rsvps;
 using InviteMe.Application.Ports.Rsvps;
 using InviteMe.Domain.Audit;
 using InviteMe.Domain.CheckIn;
+using InviteMe.Domain.Common;
 using InviteMe.Domain.Guests;
 using InviteMe.Domain.Rsvps;
 using InviteMe.Domain.Seating;
@@ -222,7 +223,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
         input = Canonical(input);
         var result = await Submit(wedding, guest, null, input, mode, null, ct);
-        if (input.Note != InviteMe.Infrastructure.Rsvps.DemoRsvpJob.Marker &&
+        if (input.Note != DemoMarkers.Rsvp &&
             InviteMe.Application.Features.Notifications.RsvpNotifications.For(result, input.ExpectedVersion, input.Attendees is { Count: 0 } ? Pending : input.Decision, input.Attendees is { Count: 0 } ? 0 : input.PartySize) is { } note)
         {
             await notifier.RsvpAsync(wedding.Id, guest.Party!.Group, note.Type, note.Data, ct);
@@ -321,7 +322,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         input = Canonical(input);
         var result = await Submit(wedding, guest, null, input, mode, null, ct);
         // Tell the couple (and co-hosts who see this guest) in the same transaction as the answer.
-        if (input.Note != InviteMe.Infrastructure.Rsvps.DemoRsvpJob.Marker &&
+        if (input.Note != DemoMarkers.Rsvp &&
             InviteMe.Application.Features.Notifications.RsvpNotifications.For(result, input.ExpectedVersion, input.Attendees is { Count: 0 } ? Pending : input.Decision, input.Attendees is { Count: 0 } ? 0 : input.PartySize) is { } note)
         {
             await notifier.RsvpAsync(wedding.Id, guest.Party!.Group, note.Type, note.Data, ct);
@@ -447,10 +448,16 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
         // Only accepted people become ATTENDING participants and receive places.
         // Include slots allocated in this transaction, before they have database rows.
+        if (input.Note != DemoMarkers.Rsvp)
+        {
+            await db.Set<GuestCheckIn>()
+                .Where(x => x.GuestId == guest.Id && x.ExceptionReason == DemoMarkers.CheckIn)
+                .ExecuteDeleteAsync(ct);
+        }
         var places = guest.Slots.Where(x => x.ArchivedAt == null).OrderBy(x => x.Position).ToList();
         var participants = places.Where(x => x.ParticipantId != null).ToList();
         var checkedInPlaceIds = await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().AsNoTracking()
-            .Where(x => x.GuestId == guest.Id).Select(x => x.PlaceId).ToHashSetAsync(ct);
+            .Where(x => x.GuestId == guest.Id && x.ExceptionReason != DemoMarkers.CheckIn).Select(x => x.PlaceId).ToHashSetAsync(ct);
         var (confirm, maybe) = Headcount(input);
         var before = Before(rsvp, places);
         var priorNames = participants.ToDictionary(p => p.Id, p => p.FullName);
@@ -664,7 +671,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                     ?? throw Rule("RSVP_INVALID_PARTICIPANT", "Member does not belong to this party.");
                 if (places.Any(p => p.Id != slot.Id && p.GuestId == linkedId && claimed.Contains(p.Id)))
                     throw Rule("RSVP_INVALID_PARTICIPANT", "A person can attend a reception only once.");
-                if (slot.GuestId != linkedId && slot.GuestId != null && await db.Set<GuestCheckIn>().AnyAsync(c => c.PlaceId == slot.Id, ct))
+                if (slot.GuestId != linkedId && slot.GuestId != null && await db.Set<GuestCheckIn>().AnyAsync(c => c.PlaceId == slot.Id && c.ExceptionReason != DemoMarkers.CheckIn, ct))
                     throw Rule("RSVP_ALREADY_CHECKED_IN", "A checked-in occupant cannot be replaced.");
                 if (slot.GuestId != linkedId)
                 {
@@ -684,7 +691,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var response = responseByIndex.ToList();
         foreach (var slot in places.Where(p => !claimed.Contains(p.Id)))
         {
-            if (slot.ParticipantId != null && await db.Set<GuestCheckIn>().AnyAsync(c => c.PlaceId == slot.Id, ct))
+            if (slot.ParticipantId != null && await db.Set<GuestCheckIn>().AnyAsync(c => c.PlaceId == slot.Id && c.ExceptionReason != DemoMarkers.CheckIn, ct))
                 throw Rule("RSVP_ALREADY_CHECKED_IN", "A checked-in occupant cannot be omitted.");
             var oldDietary = await db.Set<SlotDietaryNote>().SingleOrDefaultAsync(n => n.ParticipantId == slot.Id, ct);
             if (oldDietary is not null) db.Remove(oldDietary);
@@ -959,12 +966,19 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             var policy = await db.Set<ReceptionRsvpPolicy>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.ReceptionId == receptionId, ct);
             if ((policy?.Version ?? 0) != input.ExpectedVersion) throw Conflict("CONCURRENCY_CONFLICT");
             if (policy is null) { policy = new ReceptionRsvpPolicy { WeddingId = weddingId, ReceptionId = receptionId }; db.Add(policy); }
+            var oldScopedPolicy = policy.RsvpCheckInPolicy;
             var scopedNextPolicy = input.RsvpCheckInPolicy ?? policy.RsvpCheckInPolicy;
             var scopedNextWalkIns = input.AllowWalkIns ?? policy.AllowWalkIns;
             if ((policy.RsvpCheckInPolicy != scopedNextPolicy || policy.AllowWalkIns != scopedNextWalkIns) &&
-                (policy.CheckInPolicyLocked || await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId, ct)))
+                (policy.CheckInPolicyLocked || await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId && x.ExceptionReason != DemoMarkers.CheckIn, ct)))
                 throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
             policy.Update(input.PlusOneLimit, scopedNextPolicy, scopedNextWalkIns);
+            if (oldScopedPolicy == WeddingRsvpSettings.CheckInOptional && scopedNextPolicy == WeddingRsvpSettings.CheckInRequired)
+            {
+                await db.Set<GuestCheckIn>()
+                    .Where(x => x.WeddingId == weddingId && x.ExceptionReason == DemoMarkers.CheckIn && x.OriginalRsvpStatus != RsvpResponse.Attending)
+                    .ExecuteDeleteAsync(ct);
+            }
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_rsvp_policies", receptionId, "RSVP_POLICY_CHANGED", actor));
             await db.SaveChangesAsync(ct);
             await tx.CommitAsync(ct);
@@ -978,12 +992,18 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var nextPolicy = input.RsvpCheckInPolicy ?? oldPolicy;
         var nextWalkIns = input.AllowWalkIns ?? oldWalkIns;
         if ((oldPolicy != nextPolicy || oldWalkIns != nextWalkIns) &&
-            (await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId, ct) ||
+            (await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId && x.ExceptionReason != DemoMarkers.CheckIn, ct) ||
              await db.AuditLogs.AnyAsync(x => x.WeddingId == weddingId &&
                  (((x.EntityType == "guest_check_ins" || x.EntityType == "planning_check_ins") && x.Action == "GUEST_CHECKED_IN") ||
                   ((x.EntityType == "reception_invitations" || x.EntityType == "planning_guests") && (x.Action == "GUEST_WALK_IN" || x.Action == "INVITED_COMPANIONS_ADDED"))), ct)))
             throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
         settings.Update(input.PlusOneLimit, nextPolicy, nextWalkIns);
+        if (oldPolicy == WeddingRsvpSettings.CheckInOptional && nextPolicy == WeddingRsvpSettings.CheckInRequired)
+        {
+            await db.Set<GuestCheckIn>()
+                .Where(x => x.WeddingId == weddingId && x.ExceptionReason == DemoMarkers.CheckIn && x.OriginalRsvpStatus != RsvpResponse.Attending)
+                .ExecuteDeleteAsync(ct);
+        }
         if (oldPolicy != nextPolicy || oldWalkIns != nextWalkIns)
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_rsvp_settings", weddingId, "CHECKIN_POLICY_CHANGED", actor, null,
                 JsonSerializer.Serialize(new { oldPolicy, newPolicy = nextPolicy, oldWalkIns, newWalkIns = nextWalkIns }, SnapshotJson)));
