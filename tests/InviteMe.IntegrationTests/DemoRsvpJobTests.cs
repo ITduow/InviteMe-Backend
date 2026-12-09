@@ -663,6 +663,174 @@ public sealed class DemoRsvpJobTests
             Assert.Equal((7, 7, 0, 1), (done3.Total, done3.Processed, done3.Failed, done3.Skipped));
         });
 
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task OptionalDemoCheckInFirstThenDemoRsvpSecondPrunesDeclinedAndUnassignedSlotsAndSyncsSummary() =>
+        SchemaV2MigrationTests.InDatabase(async db =>
+        {
+            await db.Database.MigrateAsync();
+            await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration:
+                new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
+            using var owner = await CoHostPermissionTests.SignIn(factory, "demo-opt-then-rsvp-owner");
+            var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "demo-opt-then-rsvp");
+            await PlanApiTests.UseBasicPlan(db, wedding.Id);
+
+            var reception = await Read<ReceptionDto>(
+                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.JOINT)),
+                HttpStatusCode.Created);
+            var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
+
+            await Read<RsvpSettingsDto>(
+                await owner.PutAsJsonAsync(root + "/rsvp-settings",
+                    new SaveRsvpSettings(0, 0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                HttpStatusCode.OK);
+
+            // 30 invitations x 2 places = 60 places; NonAttendingCounts(30) => (1 DECLINED, 1 MAYBE) + 28 ATTENDING (several with partySize = 1).
+            for (var i = 0; i < 30; i++)
+                await CreateGuest(owner, wedding.Id, reception.Id, new($"Khách check-in trước {i}", ExpectedPeople: 2));
+
+            // 1. Run OPTIONAL Demo Check-in FIRST (ArrivalRate = 1.0 checks in all 60 active slots across all 30 unanswered invitations).
+            Assert.Equal(HttpStatusCode.Accepted,
+                (await owner.PostAsJsonAsync(root + "/demo-check-in", new StartDemoCheckIn(0.0, ArrivalRate: 1.0))).StatusCode);
+            var checkInFirst = await Wait<DemoCheckInProgress>(owner, root + "/demo-check-in", p => p.Status, p => p.ErrorCode);
+            Assert.Equal(60, checkInFirst.CheckedInPlaces);
+
+            // 2. Open RSVP window and run Demo RSVP SECOND.
+            reception = await Read<ReceptionDto>(
+                await owner.PutAsJsonAsync(root + "/rsvp-window",
+                    new SetReceptionRsvp(reception.Version, DateTimeOffset.UtcNow.AddMinutes(-5), null, false)),
+                HttpStatusCode.OK);
+
+            Assert.Equal(HttpStatusCode.Accepted,
+                (await owner.PostAsJsonAsync(root + "/demo-rsvp", new StartDemoRsvp(0.0))).StatusCode);
+            var rsvpSecond = await Wait<DemoRsvpProgress>(owner, root + "/demo-rsvp", p => p.Status, p => p.ErrorCode);
+            Assert.Equal((30, 1, 1, 0), (rsvpSecond.Total, rsvpSecond.DeclinedTarget, rsvpSecond.MaybeTarget, rsvpSecond.Failed));
+
+            // 3. Verify 0 DECLINED invitations and 0 DECLINED or UNASSIGNED slots remain checked in, and ParticipantIds match live slots.
+            var checkInRows = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
+                .Where(c => c.WeddingId == wedding.Id)
+                .ToListAsync();
+            var slotsById = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
+                .Where(s => s.WeddingId == wedding.Id)
+                .ToDictionaryAsync(s => s.Id);
+            var rsvpsByGuestId = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
+                .Where(r => r.WeddingId == wedding.Id)
+                .ToDictionaryAsync(r => r.GuestId);
+
+            Assert.NotEmpty(checkInRows);
+            Assert.True(checkInRows.Count < 60);
+            foreach (var row in checkInRows)
+            {
+                Assert.True(rsvpsByGuestId.TryGetValue(row.GuestId, out var rsvp));
+                Assert.NotEqual(RsvpResponse.Declined, rsvp!.Status);
+
+                var slot = slotsById[row.PlaceId];
+                Assert.Null(slot.ArchivedAt);
+                Assert.NotEqual("UNASSIGNED", slot.Role);
+                Assert.NotNull(slot.ParticipantId);
+                Assert.NotEqual(RsvpResponse.Declined, slot.AttendanceStatus);
+                Assert.Equal(slot.ParticipantId, row.ParticipantId);
+            }
+
+            var summary = await Read<CheckInSummaryDto>(
+                await owner.GetAsync(root + "/guest-planning/check-ins/summary"),
+                HttpStatusCode.OK);
+            Assert.Equal(0, summary.CheckedInExceptions);
+            Assert.Equal(checkInRows.Count, summary.CheckedIn);
+        });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task DemoCheckInWorkerReevaluatesLiveRealRsvpAndLivePolicySwitchMidRun() =>
+        SchemaV2MigrationTests.InDatabase(async db =>
+        {
+            await db.Database.MigrateAsync();
+            await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration:
+                new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
+            using var owner = await CoHostPermissionTests.SignIn(factory, "demo-live-drift-owner");
+            var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "demo-live-drift");
+            await PlanApiTests.UseBasicPlan(db, wedding.Id);
+
+            var reception = await Read<ReceptionDto>(
+                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.JOINT)),
+                HttpStatusCode.Created);
+            var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
+
+            reception = await Read<ReceptionDto>(
+                await owner.PutAsJsonAsync(root + "/rsvp-window",
+                    new SetReceptionRsvp(reception.Version, DateTimeOffset.UtcNow.AddMinutes(-5), null, false)),
+                HttpStatusCode.OK);
+            var optSettings = await Read<RsvpSettingsDto>(
+                await owner.PutAsJsonAsync(root + "/rsvp-settings",
+                    new SaveRsvpSettings(0, 0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                HttpStatusCode.OK);
+
+            var created = new List<PlanningGuestDto>();
+            for (var i = 0; i < 6; i++)
+                created.Add(await CreateGuest(owner, wedding.Id, reception.Id, new($"Khách mid-run {i}", ExpectedPeople: 2)));
+
+            // StartCheckInAsync orders invitations by Id ascending: the highest-Id guests run last (~2.0s - 2.5s at DelaySeconds = 0.5).
+            var ordered = created.OrderBy(g => g.Id).ToList();
+            var shrunkDemoGuest = ordered[^2];
+            var shrunkDemoToken = shrunkDemoGuest.InvitationPath!.Split('/')[^1];
+            var lateRealGuest = ordered[^1];
+            var lateRealToken = lateRealGuest.InvitationPath!.Split('/')[^1];
+
+            Assert.Equal(HttpStatusCode.Accepted,
+                (await owner.PostAsJsonAsync(root + "/demo-check-in", new StartDemoCheckIn(DelaySeconds: 0.5, ArrivalRate: 1.0))).StatusCode);
+
+            // Wait until the job enters RUNNING and processes the first guest.
+            using (var pollTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(15)))
+            {
+                while (true)
+                {
+                    var live = (await owner.GetFromJsonAsync<DemoCheckInProgress>(root + "/demo-check-in", pollTimeout.Token))!;
+                    if (live.Processed >= 1 || live.Status is not ("QUEUED" or "RUNNING"))
+                        break;
+                    await Task.Delay(30, pollTimeout.Token);
+                }
+            }
+
+            using var anon = factory.CreateHttpsClient();
+
+            // Mid-run change 1: second-last queued invitation receives a Demo-marked ATTENDING RSVP shrinking 2 -> 1 place.
+            await Read<RsvpDto>(
+                await anon.PostAsJsonAsync($"/api/rsvp/{shrunkDemoToken}",
+                    new SubmitRsvp(0, RsvpResponse.Attending, 1, DemoMarkers.Rsvp)),
+                HttpStatusCode.Created);
+
+            // Mid-run change 2: last queued invitation receives a REAL non-demo ATTENDING RSVP shrinking 2 -> 1 place (must be skipped!).
+            await Read<RsvpDto>(
+                await anon.PostAsJsonAsync($"/api/rsvp/{lateRealToken}",
+                    new SubmitRsvp(0, RsvpResponse.Attending, 1, "Khách thật phản hồi giữa chừng")),
+                HttpStatusCode.Created);
+
+            // Mid-run change 3: owner switches RsvpCheckInPolicy from OPTIONAL -> REQUIRED while remaining unanswered guests are still queued.
+            await Read<RsvpSettingsDto>(
+                await owner.PutAsJsonAsync(root + "/rsvp-settings",
+                    new SaveRsvpSettings(optSettings.Version, 0, WeddingRsvpSettings.CheckInRequired, AllowWalkIns: false)),
+                HttpStatusCode.OK);
+
+            var finished = await Wait<DemoCheckInProgress>(owner, root + "/demo-check-in", p => p.Status, p => p.ErrorCode);
+            Assert.Equal("COMPLETED", finished.Status);
+
+            var finalCheckIns = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
+                .Where(c => c.WeddingId == wedding.Id)
+                .ToListAsync();
+
+            // 1) Real-responded late guest was skipped cleanly (0 demo check-in rows).
+            Assert.DoesNotContain(finalCheckIns, c => c.GuestId == lateRealGuest.Id);
+            // 2) Remaining unanswered NOT_RESPONDED guests were skipped under live REQUIRED policy (0 unconfirmed rows).
+            Assert.DoesNotContain(finalCheckIns, c => c.OriginalRsvpStatus != RsvpResponse.Attending);
+            // 3) shrunkDemoGuest (2 -> 1 ATTENDING) checked in ONLY its 1 live ATTENDING slot with its live ParticipantId!
+            var keptCheckIn = Assert.Single(finalCheckIns);
+            Assert.Equal(shrunkDemoGuest.Id, keptCheckIn.GuestId);
+            Assert.Equal(CheckInMethod.Normal, keptCheckIn.CheckInMethod);
+            Assert.Equal(RsvpResponse.Attending, keptCheckIn.OriginalRsvpStatus);
+            var shrunkAttendingSlot = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
+                .SingleAsync(s => s.InvitationId == shrunkDemoGuest.Id && s.ArchivedAt == null && s.AttendanceStatus == RsvpResponse.Attending);
+            Assert.Equal(shrunkAttendingSlot.Id, keptCheckIn.PlaceId);
+            Assert.Equal(shrunkAttendingSlot.ParticipantId, keptCheckIn.ParticipantId);
+        });
+
     private static async Task InsertCheckInRow(InviteMeDbContext db, Guid weddingId, Guid receptionId, Guid guestId,
         Guid placeId, Guid? participantId, Guid actorId, string method, string originalRsvpStatus, string? exceptionReason)
     {

@@ -17,6 +17,7 @@ using InviteMe.Domain.Guests;
 using InviteMe.Domain.Rsvps;
 using InviteMe.Domain.Weddings;
 using InviteMe.Infrastructure.Persistence;
+using InviteMe.Infrastructure.Persistence.Adapters;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -521,6 +522,7 @@ public sealed partial class DemoRsvpJob(
             SetRsvp(run, p => p with { Status = "RUNNING" });
             var timer = Stopwatch.StartNew();
             var rsvpPublishCount = 0;
+            var prunedDemoCheckIns = 0;
 
             await Parallel.ForEachAsync(
                 run.Guests.Select((guest, index) => (guest, index)),
@@ -553,6 +555,7 @@ public sealed partial class DemoRsvpJob(
                             return;
                         }
 
+                        string effectiveStatus;
                         if (guest.AlreadyResponded)
                         {
                             var existing = await db.Set<RsvpResponse>().AsNoTracking()
@@ -562,6 +565,7 @@ public sealed partial class DemoRsvpJob(
                                 SetRsvp(run, p => p with { Processed = p.Processed + 1, Skipped = p.Skipped + 1 });
                                 return;
                             }
+                            effectiveStatus = existing?.Status ?? guest.Decision;
                         }
                         else
                         {
@@ -576,6 +580,7 @@ public sealed partial class DemoRsvpJob(
                                     SetRsvp(run, p => p with { Processed = p.Processed + 1, Skipped = p.Skipped + 1 });
                                     return;
                                 }
+                                effectiveStatus = result.Rsvp.Status;
                                 if (Interlocked.Increment(ref rsvpPublishCount) % 10 == 0)
                                 {
                                     var publisher = scope.ServiceProvider.GetRequiredService<IPlanningChangePublisher>();
@@ -589,6 +594,10 @@ public sealed partial class DemoRsvpJob(
                                 return;
                             }
                         }
+
+                        var pruned = await ReconcileDemoCheckInsAfterRsvpAsync(db, run.WeddingId, guest.Id, effectiveStatus, itemCt);
+                        if (pruned > 0)
+                            Interlocked.Add(ref prunedDemoCheckIns, pruned);
 
                         SetRsvp(run, p => p with
                         {
@@ -618,6 +627,8 @@ public sealed partial class DemoRsvpJob(
                 await publisher.PublishAsync(run.WeddingId, new("ReceptionDataChanged", run.ReceptionId), ct);
                 if (rsvpPublishCount > 0)
                     await publisher.PublishAsync(run.WeddingId, new(RsvpHandler.RsvpChanged, run.ReceptionId), ct);
+                if (prunedDemoCheckIns > 0)
+                    await publisher.PublishAsync(run.WeddingId, new("GuestCheckInVoided", run.ReceptionId), ct);
             }
 
             SetRsvp(run, p => p with
@@ -630,6 +641,71 @@ public sealed partial class DemoRsvpJob(
         {
             await AdvisoryUnlockAsync(connection, lockKey);
         }
+    }
+
+    private static async Task<int> ReconcileDemoCheckInsAfterRsvpAsync(
+        InviteMeDbContext db,
+        Guid weddingId,
+        Guid guestId,
+        string rsvpStatus,
+        CancellationToken ct)
+    {
+        var demoCheckIns = await db.Set<GuestCheckIn>().AsNoTracking()
+            .Where(c => c.WeddingId == weddingId && c.GuestId == guestId && c.ExceptionReason == DemoMarkers.CheckIn)
+            .Select(c => new { c.Id, c.PlaceId, c.ParticipantId, c.OriginalRsvpStatus, c.CheckInMethod })
+            .ToListAsync(ct);
+        if (demoCheckIns.Count == 0)
+            return 0;
+
+        var policy = (await ReceptionPolicyPersistence.Read(db, weddingId, ct)).RsvpCheckInPolicy;
+        if (rsvpStatus == RsvpResponse.Declined
+            || (rsvpStatus != RsvpResponse.Attending && policy == WeddingRsvpSettings.CheckInRequired))
+        {
+            return await db.Set<GuestCheckIn>()
+                .Where(c => c.WeddingId == weddingId && c.GuestId == guestId && c.ExceptionReason == DemoMarkers.CheckIn)
+                .ExecuteDeleteAsync(ct);
+        }
+
+        var expectedAttendance = rsvpStatus == RsvpResponse.Attending ? RsvpResponse.Attending : RsvpResponse.Maybe;
+        var validSlots = await (from place in db.Set<InvitationSlot>().AsNoTracking()
+                                where place.InvitationId == guestId && place.ArchivedAt == null && place.ParticipantId != null
+                                join participant in db.Set<InvitationSlot>().AsNoTracking()
+                                    on place.ParticipantId equals (Guid?)participant.Id
+                                where participant.ArchivedAt == null && participant.AttendanceStatus == expectedAttendance
+                                select new { place.Id, place.ParticipantId })
+            .ToDictionaryAsync(x => x.Id, x => x.ParticipantId, ct);
+
+        var invalidIds = demoCheckIns
+            .Where(c => !validSlots.ContainsKey(c.PlaceId))
+            .Select(c => c.Id)
+            .ToArray();
+
+        var removed = 0;
+        if (invalidIds.Length > 0)
+        {
+            removed = await db.Set<GuestCheckIn>()
+                .Where(c => invalidIds.Contains(c.Id) && c.ExceptionReason == DemoMarkers.CheckIn)
+                .ExecuteDeleteAsync(ct);
+        }
+
+        var expectedMethod = rsvpStatus == RsvpResponse.Attending ? CheckInMethod.Normal : CheckInMethod.CounterVerified;
+        foreach (var keep in demoCheckIns.Where(c => validSlots.ContainsKey(c.PlaceId)))
+        {
+            var liveParticipantId = validSlots[keep.PlaceId];
+            if (keep.ParticipantId != liveParticipantId
+                || keep.OriginalRsvpStatus != rsvpStatus
+                || keep.CheckInMethod != expectedMethod)
+            {
+                await db.Set<GuestCheckIn>()
+                    .Where(c => c.Id == keep.Id && c.ExceptionReason == DemoMarkers.CheckIn)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(c => c.ParticipantId, liveParticipantId)
+                        .SetProperty(c => c.OriginalRsvpStatus, rsvpStatus)
+                        .SetProperty(c => c.CheckInMethod, expectedMethod), ct);
+            }
+        }
+
+        return removed;
     }
 
     private static async Task RequireOwnerAsync(InviteMeDbContext db, Guid? userId, Guid weddingId, CancellationToken ct)
