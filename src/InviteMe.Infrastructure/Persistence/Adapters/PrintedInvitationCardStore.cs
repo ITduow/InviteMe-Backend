@@ -2,6 +2,7 @@ using System.Text.Json;
 using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Guests.Access;
 using InviteMe.Application.Features.Guests.Planning;
+using InviteMe.Application.Features.Invitations;
 using InviteMe.Application.Features.Invitations.PrintedCards;
 using InviteMe.Application.Ports.Invitations;
 using InviteMe.Domain.Audit;
@@ -21,6 +22,39 @@ public sealed class PrintedInvitationCardStore(
     TimeProvider clock,
     IPlanningChangePublisher? publisher = null) : IPrintedInvitationCardStore
 {
+    public async Task<PrintedInvitationDesignPreviewDto> GetDesignPreviewAsync(
+        Guid weddingId,
+        Guid receptionId,
+        CancellationToken ct)
+    {
+        using var enteredScope = db.ReceptionContext is { Enabled: true } rc && rc.ReceptionId != receptionId
+            ? rc.EnterReadScope(weddingId, receptionId)
+            : null;
+
+        var wedding = await db.Weddings.AsNoTracking()
+            .SingleOrDefaultAsync(w => w.Id == weddingId, ct)
+            ?? throw Missing("WEDDING_NOT_FOUND");
+
+        var receptionExists = await db.Set<WeddingReception>().AsNoTracking()
+            .AnyAsync(r => r.WeddingId == weddingId && r.Id == receptionId && r.Status == WeddingReceptionStatus.ACTIVE, ct);
+        if (!receptionExists)
+            throw Missing("RECEPTION_NOT_FOUND");
+
+        if (wedding.Status is not ("DRAFT" or "PUBLISHED"))
+            return new PrintedInvitationDesignPreviewDto(weddingId, receptionId, false, null, []);
+
+        var resolved = await ResolvePublishedSnapshotAsync(weddingId, receptionId, wedding.OwnerUserId, ct);
+        if (resolved is null)
+            return new PrintedInvitationDesignPreviewDto(weddingId, receptionId, false, null, []);
+
+        return new PrintedInvitationDesignPreviewDto(
+            weddingId,
+            receptionId,
+            true,
+            resolved.Value.Document,
+            resolved.Value.WordingPresets);
+    }
+
     public async Task<PrintedInvitationCardBatchDto> ExportAsync(
         Guid weddingId,
         Guid receptionId,
@@ -48,31 +82,11 @@ public sealed class PrintedInvitationCardStore(
 
         // Match GuestAccessStore / InvitationDesignStore.FindReceptionPublicAsync publication predicate
         // so every exported /invite/{token} QR link is guaranteed to resolve 200 OK on scan.
-        var ownerActive = await db.Users.AsNoTracking()
-            .AnyAsync(u => u.Id == wedding.OwnerUserId && u.Status == "ACTIVE", ct);
-        var recDesign = await db.Set<ReceptionInvitationDesign>().AsNoTracking()
-            .Where(i => i.WeddingId == weddingId && i.ReceptionId == receptionId)
-            .Select(i => new
-            {
-                i.Status,
-                HasPublished = i.PublishedSnapshotJson != null,
-                HasDraft = i.DraftDocumentJson != null
-            })
-            .SingleOrDefaultAsync(ct);
-        var recPublished = recDesign is { Status: InvitationPublicationStatus.PUBLISHED, HasPublished: true };
-        var inheritsWeddingPublished = (recDesign is null || !recDesign.HasDraft) &&
-            await db.WeddingSettings.AsNoTracking().AnyAsync(x =>
-                x.WeddingId == weddingId &&
-                x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED &&
-                x.InvitationPublishedSnapshotJson != null, ct);
-
-        if (!ownerActive || (!recPublished && !inheritsWeddingPublished))
-        {
-            throw new ApplicationProblemException(
+        var resolvedSnapshot = await ResolvePublishedSnapshotAsync(weddingId, receptionId, wedding.OwnerUserId, ct)
+            ?? throw new ApplicationProblemException(
                 ProblemKind.BusinessRule,
                 "INVITATION_NOT_PUBLISHED",
                 "Publish the invitation before exporting printed QR cards.");
-        }
 
         var baseQuery = db.Set<ReceptionInvitation>()
             .Include(x => x.Party)
@@ -192,6 +206,9 @@ public sealed class PrintedInvitationCardStore(
 
             var invitationUrl = $"{frontendBase}{GuestAccessHandler.InvitationPath}{g.InvitationToken}";
             var qrSvg = qrCodeRenderer.RenderSvg(invitationUrl);
+            var renderedWording = InvitationWording.Render(
+                resolvedSnapshot.WordingPresets,
+                new WordingRecipient(g.Id, g.Party.RecipientName, g.Party.Honorific));
             cards.Add(new PrintedInvitationCardDto(
                 GuestId: g.Id,
                 Honorific: g.Party.Honorific,
@@ -201,7 +218,9 @@ public sealed class PrintedInvitationCardStore(
                 OnlineSent: IsOnlineSent(g),
                 HandDeliveredAt: g.HandDeliveredAt,
                 InvitationUrl: invitationUrl,
-                QrSvg: qrSvg));
+                QrSvg: qrSvg,
+                WordingContent: renderedWording.Content,
+                RecipientLabel: renderedWording.RecipientLabel));
         }
 
         db.AuditLogs.Add(AuditLog.ForEntity(
@@ -225,7 +244,70 @@ public sealed class PrintedInvitationCardStore(
             Timezone: string.IsNullOrWhiteSpace(reception.Timezone) ? "Asia/Ho_Chi_Minh" : reception.Timezone,
             VenueName: reception.VenueName,
             VenueAddress: reception.VenueAddress,
+            Document: resolvedSnapshot.Document,
             Cards: cards);
+    }
+
+    private async Task<(JsonElement Document, IReadOnlyList<WordingPreset> WordingPresets)?> ResolvePublishedSnapshotAsync(
+        Guid weddingId,
+        Guid receptionId,
+        Guid ownerUserId,
+        CancellationToken ct)
+    {
+        var ownerActive = await db.Users.AsNoTracking()
+            .AnyAsync(u => u.Id == ownerUserId && u.Status == "ACTIVE", ct);
+        if (!ownerActive)
+            return null;
+
+        var recDesign = await db.Set<ReceptionInvitationDesign>().AsNoTracking()
+            .Where(i => i.WeddingId == weddingId && i.ReceptionId == receptionId)
+            .Select(i => new
+            {
+                i.Status,
+                i.PublishedSnapshotJson,
+                HasDraft = i.DraftDocumentJson != null
+            })
+            .SingleOrDefaultAsync(ct);
+
+        string? snapshotJson = null;
+        if (recDesign is { Status: InvitationPublicationStatus.PUBLISHED, PublishedSnapshotJson: not null })
+        {
+            snapshotJson = recDesign.PublishedSnapshotJson;
+        }
+        else if (recDesign is null || !recDesign.HasDraft)
+        {
+            snapshotJson = await db.WeddingSettings.AsNoTracking()
+                .Where(x => x.WeddingId == weddingId &&
+                            x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED &&
+                            x.InvitationPublishedSnapshotJson != null)
+                .Select(x => x.InvitationPublishedSnapshotJson)
+                .SingleOrDefaultAsync(ct);
+        }
+
+        if (string.IsNullOrWhiteSpace(snapshotJson))
+            return null;
+
+        var snapshot = JsonSerializer.Deserialize<JsonElement>(snapshotJson);
+        var document = snapshot.GetProperty("document").Clone();
+
+        IReadOnlyList<WordingPreset> wordingPresets = InvitationWording.Defaults();
+        if (snapshot.TryGetProperty("wording", out var wordingEl) && wordingEl.ValueKind == JsonValueKind.Array)
+        {
+            try
+            {
+                var parsed = wordingEl.Deserialize<WordingPreset[]>(PublicationJson.Web);
+                if (parsed is not null && InvitationWording.ConfigurationError(parsed.Cast<WordingPreset?>().ToArray()) is null)
+                {
+                    wordingPresets = parsed;
+                }
+            }
+            catch (JsonException)
+            {
+                // Keep default wording presets when snapshot wording cannot be deserialized.
+            }
+        }
+
+        return (document, wordingPresets);
     }
 
     public async Task<InvitationHandDeliveryResultDto> SetHandDeliveryAsync(

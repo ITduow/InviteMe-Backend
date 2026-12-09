@@ -13,6 +13,23 @@ internal static class PrintedInvitationCardEndpoints
             .AddEndpointFilter<ReceptionScopeFilter>()
             .WithTags("Reception Invitations");
 
+        group.MapGet("/print-cards/design-preview", async (
+                Guid weddingId,
+                Guid receptionId,
+                PrintedInvitationCardHandler handler,
+                HttpContext http,
+                CancellationToken ct) =>
+            {
+                http.Response.Headers.CacheControl = "no-store";
+                return Results.Ok(await handler.GetDesignPreviewAsync(weddingId, receptionId, ct));
+            })
+            .WithName("GetPrintedInvitationDesignPreview")
+            .WithSummary("Get the effective published invitation design and wording presets for printed card preview.")
+            .Produces<PrintedInvitationDesignPreviewDto>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         group.MapPost("/print-cards", async (
                 Guid weddingId,
                 Guid receptionId,
