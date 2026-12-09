@@ -8,6 +8,7 @@ using InviteMe.Application.Features.Guests.Reception;
 using InviteMe.Application.Features.Rsvps;
 using InviteMe.Domain.Audit;
 using InviteMe.Domain.CheckIn;
+using InviteMe.Domain.Common;
 using InviteMe.Domain.Guests;
 using InviteMe.Domain.Rsvps;
 using InviteMe.Domain.Seating;
@@ -101,14 +102,15 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                                        Attending = participant != null && participant.AttendanceStatus == Attending,
                                        Declined = participant != null && participant.AttendanceStatus == "DECLINED",
                                        Undecided = participant != null && (participant.AttendanceStatus == "PENDING" || participant.AttendanceStatus == "MAYBE"),
-                                       AlreadyCheckedIn = db.Set<GuestCheckIn>().Any(x => x.PlaceId == place.Id)
+                                       AlreadyRealCheckedIn = db.Set<GuestCheckIn>().Any(x => x.PlaceId == place.Id && x.ExceptionReason != DemoMarkers.CheckIn),
+                                       HasDemoCheckIn = db.Set<GuestCheckIn>().Any(x => x.PlaceId == place.Id && x.ExceptionReason == DemoMarkers.CheckIn)
                                    }).ToListAsync(ct);
         if (currentPlaces.Count != placeIds.Count || requestedIds.Length != placeIds.Count)
             throw Rule("PLACE_NOT_IN_INVITATION", "Some places do not belong to this invitation.");
-        var toCheckIn = new List<(Guid Id, Guid? ParticipantId, string Status)>();
+        var toCheckIn = new List<(Guid Id, Guid? ParticipantId, string Status, bool HasDemoCheckIn)>();
         foreach (var place in currentPlaces)
         {
-            if (place.AlreadyCheckedIn) continue;
+            if (place.AlreadyRealCheckedIn) continue;
             var status = RsvpPlaceStatus.Of(answered && !place.Undecided, place.Attending, place.Declined);
             if (status == RsvpPlaceStatus.Unused)
                 throw Rule(rsvp?.Status == RsvpResponse.Declined ? "RSVP_DECLINED" : "RSVP_PLACE_NOT_ATTENDING",
@@ -117,12 +119,12 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                         : "This invited place is not attending and cannot be checked in.");
             if (status == RsvpPlaceStatus.Pending && policy == WeddingRsvpSettings.CheckInRequired)
                 throw Rule("RSVP_CONFIRMATION_REQUIRED", "This wedding requires an RSVP response before check-in.");
-            toCheckIn.Add((place.Id, place.ParticipantId, status));
+            toCheckIn.Add((place.Id, place.ParticipantId, status, place.HasDemoCheckIn));
         }
         // Unanswered / MAYBE places arriving under OPTIONAL were not yet counted in ATTENDING capacity:
         // - Hard-block when physically arrived people already fill MaxCapacity.
         // - Soft-block (require capacityOverrideReason) when committed RSVPs fill MaxCapacity but physical seats remain.
-        var pendingNew = toCheckIn.Count(x => x.Status == RsvpPlaceStatus.Pending);
+        var pendingNew = toCheckIn.Count(x => x.Status == RsvpPlaceStatus.Pending && !x.HasDemoCheckIn);
         string? usedCapacityOverride = null;
         if (pendingNew > 0)
         {
@@ -178,7 +180,16 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 VALUES
                     ({Guid.NewGuid()}, {weddingId}, {guestId}, {place.Id}, {place.ParticipantId}, {now}, {actor}, NULL,
                      {CheckInKind.Invited}, {method}, {rawRsvpStatus}, {db.CurrentReceptionId})
-                ON CONFLICT ("PlaceId") DO NOTHING
+                ON CONFLICT ("PlaceId") DO UPDATE SET
+                    "ParticipantId" = EXCLUDED."ParticipantId",
+                    "CheckedInAt" = EXCLUDED."CheckedInAt",
+                    "CheckedInBy" = EXCLUDED."CheckedInBy",
+                    "ExceptionReason" = NULL,
+                    "Kind" = EXCLUDED."Kind",
+                    "CheckInMethod" = EXCLUDED."CheckInMethod",
+                    "OriginalRsvpStatus" = EXCLUDED."OriginalRsvpStatus",
+                    reception_id = EXCLUDED.reception_id
+                WHERE inviteme.guest_check_ins."ExceptionReason" = {DemoMarkers.CheckIn}
                 """, ct);
             if (rows == 0) continue;
             inserted.Add(place.Id);
@@ -223,7 +234,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             RsvpPlaceStatus.Of(x.RsvpStatus is RsvpResponse.Attending or RsvpResponse.Declined && !x.Undecided, x.Attending, x.Declined), x.CheckIn is not null,
             x.CheckIn?.Kind == CheckInKind.WalkIn, x.CheckIn?.Kind, x.CheckIn?.CheckInMethod,
             x.CheckIn?.OriginalRsvpStatus, x.Assigned,
-            x.CheckIn?.ExceptionReason is not null)).ToList();
+            x.CheckIn?.ExceptionReason is not null && x.CheckIn.ExceptionReason != DemoMarkers.CheckIn)).ToList();
     }
 
     public async Task<CheckInExportData> ExportDataAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope)
@@ -348,7 +359,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 seat.TableName,
                 seat.SeatNumber,
                 c.OriginalRsvpStatus,
-                c.ExceptionReason);
+                c.ExceptionReason == DemoMarkers.CheckIn ? null : c.ExceptionReason);
         }).ToList();
 
         var arrivalQuery = db.Set<ReceptionArrivalRecord>().AsNoTracking()

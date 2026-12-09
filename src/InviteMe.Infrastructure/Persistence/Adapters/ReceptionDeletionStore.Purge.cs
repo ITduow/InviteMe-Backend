@@ -1,6 +1,7 @@
 using InviteMe.Domain.AI;
 using InviteMe.Domain.Audit;
 using InviteMe.Domain.CheckIn;
+using InviteMe.Domain.Common;
 using InviteMe.Domain.Gifts;
 using InviteMe.Domain.Guests;
 using InviteMe.Domain.Invitations;
@@ -55,7 +56,18 @@ public sealed partial class ReceptionDeletionStore
         }
         var gifts = await db.Set<Gift>().Where(g => g.WeddingId == w &&
             (g.ReceptionId == r || (g.GuestId.HasValue && ids.Contains(g.GuestId.Value)) || (g.ParticipantId.HasValue && participantIds.Contains(g.ParticipantId.Value)))).ToListAsync(ct);
-        foreach (var gift in gifts)
+        var candidateDemoGiftIds = gifts.Where(g => DemoMarkers.IsDemoGift(g.Message)).Select(g => g.Id).ToArray();
+        HashSet<Guid> matchedGiftIds = candidateDemoGiftIds.Length == 0
+            ? []
+            : (await db.Set<GiftTransaction>().AsNoTracking()
+                .Where(t => t.GiftId.HasValue && candidateDemoGiftIds.Contains(t.GiftId.Value))
+                .Select(t => t.GiftId!.Value)
+                .ToListAsync(ct)).ToHashSet();
+        var demoGifts = gifts.Where(g => DemoMarkers.IsDemoGift(g.Message) && !matchedGiftIds.Contains(g.Id)).ToList();
+        if (demoGifts.Count > 0)
+            db.RemoveRange(demoGifts);
+        var realGifts = demoGifts.Count == 0 ? gifts : gifts.Except(demoGifts).ToList();
+        foreach (var gift in realGifts)
         {
             if (gift.ReceptionId == r)
                 gift.RetireReception();
@@ -138,7 +150,7 @@ public sealed partial class ReceptionDeletionStore
         await db.Set<ReceptionRsvpPolicy>().Where(p => p.WeddingId == w && p.ReceptionId == r).ExecuteDeleteAsync(ct);
         await db.Set<ReceptionInvitationDesign>().Where(i => i.WeddingId == w && i.ReceptionId == r).ExecuteDeleteAsync(ct);
         db.AuditLogs.Add(AuditLog.ForEntity(w, "wedding_receptions", r, "RECEPTION_PURGED", op.RequestedBy,
-            metadata: System.Text.Json.JsonSerializer.Serialize(new { operationId = op.Id, retainedFinancialRecords = gifts.Count, retainedThankYouJobs = thanks.Count })));
+            metadata: System.Text.Json.JsonSerializer.Serialize(new { operationId = op.Id, retainedFinancialRecords = realGifts.Count, retainedThankYouJobs = thanks.Count })));
         await db.Set<WeddingReception>().Where(x => x.WeddingId == w && x.Id == r).ExecuteDeleteAsync(ct);
     }
 }
