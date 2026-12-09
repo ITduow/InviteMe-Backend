@@ -181,6 +181,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                     ({Guid.NewGuid()}, {weddingId}, {guestId}, {place.Id}, {place.ParticipantId}, {now}, {actor}, NULL,
                      {CheckInKind.Invited}, {method}, {rawRsvpStatus}, {db.CurrentReceptionId})
                 ON CONFLICT ("PlaceId") DO UPDATE SET
+                    "ParticipantId" = EXCLUDED."ParticipantId",
                     "CheckedInAt" = EXCLUDED."CheckedInAt",
                     "CheckedInBy" = EXCLUDED."CheckedInBy",
                     "ExceptionReason" = NULL,
