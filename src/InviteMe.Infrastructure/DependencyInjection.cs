@@ -159,6 +159,7 @@ public static class DependencyInjection
             configuration["Frontend:Url"] ?? "http://localhost:3000",
             configuration["InvitationMessaging:PublicApiUrl"] ?? "http://localhost:5000"));
         services.AddScoped<InviteMe.Application.Features.Invitations.IInvitationDesignStore, InvitationDesignStore>();
+        services.AddScoped<InviteMe.Application.Features.Invitations.PrintedCards.IPrintedInvitationCardStore, PrintedInvitationCardStore>();
         services.AddScoped<InviteMe.Application.Features.Music.IMusicTrackStore, MusicTrackStore>();
         services.AddHttpClient<InviteMe.Application.Features.Music.IMusicFileStorage, MusicFileStorage>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Website.IWeddingWebsiteStore, WeddingWebsiteStore>();

@@ -1749,6 +1749,14 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
 
+                    b.Property<DateTimeOffset?>("HandDeliveredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("hand_delivered_at");
+
+                    b.Property<Guid?>("HandDeliveredBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("hand_delivered_by");
+
                     b.Property<string>("InvitationToken")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -1778,6 +1786,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasDatabaseName("uq_reception_invitations_gift_transfer_code")
                         .HasFilter("\"GiftTransferCode\" IS NOT NULL");
+
+                    b.HasIndex("HandDeliveredBy");
 
                     b.HasIndex("InvitationToken")
                         .IsUnique()
@@ -5147,6 +5157,12 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("InviteMe.Domain.Guests.ReceptionInvitation", b =>
                 {
+                    b.HasOne("InviteMe.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("HandDeliveredBy")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_reception_invitations_hand_delivered_by");
+
                     b.HasOne("InviteMe.Domain.Weddings.Wedding", null)
                         .WithMany()
                         .HasForeignKey("WeddingId")

@@ -41,7 +41,8 @@ public sealed record PlanningPlaceDto(Guid Id, PlanningPersonDto? Person);
 public sealed record PlanningGuestDto(Guid Id, int Version, string RecipientName, string? Honorific,
     int ExpectedPeople, string Side, GuestGroupKind Group, string? Phone, string? Note, string? Email = null,
     string? InvitationPath = null, DateTimeOffset? ArchivedAt = null, bool PossibleDuplicate = false, string? RsvpStatus = null,
-    Guid? ReceptionId = null, Guid? ThankYouIdentityId = null, string? ThankYouSendStatus = null, Guid? PartyId = null);
+    Guid? ReceptionId = null, Guid? ThankYouIdentityId = null, string? ThankYouSendStatus = null, Guid? PartyId = null,
+    bool InvitationSent = false, bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null);
 public sealed record PlanningGuestDetail(PlanningGuestDto Guest, IReadOnlyList<PlanningPlaceDto> Places);
 public sealed record UpdatePlanningGuest(int ExpectedVersion, string RecipientName, string? Honorific, string Side,
     GuestGroupKind Group, string? Phone, string? Note, string? Email);
@@ -86,7 +87,8 @@ public sealed record ManualGuestCapacityDto(int? WeddingRemaining, int? PlanRema
 
 public sealed record WeddingGuestReceptionStatusDto(Guid ReceptionId, string ReceptionType, Guid? ReceptionInvitationId,
     int ExpectedPeople, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, string? InvitationPath,
-    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0, int UnregisteredSlots = 0);
+    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0, int UnregisteredSlots = 0,
+    bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null);
 public sealed record WeddingGuestMemberDto(string Key, string FullName, string Role, IReadOnlyDictionary<Guid, string> StatusByReception);
 public sealed record WeddingGuestRowDto(Guid Id, int Version, string RecipientName, string? Honorific,
     string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
@@ -139,7 +141,8 @@ public interface IGuestPlanningStore
     Task<PartyMemberDto> CreatePartyMemberAsync(Guid weddingId, Guid partyId, CreatePartyMember input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
     Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize, string? search,
         string? side, GuestGroupKind? group, Guid? receptionId, string? status, CancellationToken ct,
-        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null,
+        string? delivery = null) => throw new NotSupportedException();
     Task<WeddingGuestRowDto> SetWeddingGuestReceptionsAsync(Guid weddingId, Guid weddingGuestId,
         SetWeddingGuestReceptions input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
     Task<WeddingGuestRowDto> ToggleMemberReceptionAsync(Guid weddingId, Guid weddingGuestId,
@@ -394,7 +397,8 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
     }
 
     public async Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize,
-        string? search, string? side, GuestGroupKind? group, Guid? receptionId, string? status, CancellationToken ct)
+        string? search, string? side, GuestGroupKind? group, Guid? receptionId, string? status, CancellationToken ct,
+        string? delivery = null)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
         if (page < 1) page = 1;
@@ -406,7 +410,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
             return new(new(0, 0, 0, 0, 0, 0, 0, 0), [], page, pageSize, 0);
         var effectiveGroup = scope.IsWeddingWide ? group : group ?? (scope.GroupIds.Count == 1 ? scope.GroupIds.Single() : null);
         var result = await store.ListWeddingGuestsAsync(weddingId, page, pageSize, search, side, effectiveGroup,
-            receptionId, status, ct, scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds);
+            receptionId, status, ct, scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds, delivery);
         if (!await permissions.HasPermissionAsync(weddingId, WeddingPermission.INVITATION_SEND, ct))
             return result with
             {

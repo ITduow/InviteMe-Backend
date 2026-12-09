@@ -82,10 +82,11 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             .Select(p => new { p.Id, p.PartyId, p.FullName, p.Phone, p.Email, p.Version, p.ArchivedAt }).ToListAsync(ct);
         var partyHashes = guestRows.GroupBy(row => row.Guest.PartyId).ToDictionary(group => group.Key,
             group => PlanningImportChecks.Hash(new {
-                invitations = group.OrderBy(row => row.Guest.Id).Select(row => new { row.Guest.Id, row.Guest.Version, row.Guest.ArchivedAt,
+                invitations = group.OrderBy(row => row.Guest.Id).Select(row => new { row.Guest.Id, row.Guest.Version, row.Guest.ArchivedAt, row.Guest.HandDeliveredAt,
                     row.ReceptionId, slots = row.Guest.Slots.OrderBy(slot => slot.Id).Select(slot => new { slot.Id, slot.GuestId, slot.AttendanceStatus, slot.ArchivedAt }) }),
                 members = roster.Where(p => p.PartyId == group.Key).OrderBy(p => p.Id)
             }));
+        var handDeliveredParties = guestRows.Where(row => row.Guest.HandDeliveredAt != null).Select(row => row.Guest.PartyId).ToHashSet();
         var guests = db.ReceptionContext?.Enabled == true
             ? guestRows.GroupBy(row => row.Guest.PartyId).Select(group => group.OrderByDescending(row => row.ReceptionId == db.CurrentReceptionId)
                 .ThenBy(row => row.Guest.Id).First().Guest).ToList()
@@ -174,11 +175,13 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             var memberDetails = partyMemberDetails.GetValueOrDefault(g.PartyId, []);
             var inCurrentReception = !db.CurrentReceptionId.HasValue ||
                 (invitationReceptionById.TryGetValue(g.Id, out var recId) && recId == db.CurrentReceptionId.Value);
+            var onlineSent = gj.Any(x => x.SentAt != null || x.ProviderAcceptedAt != null || x.Status is "PENDING" or "SENDING");
+            var handDelivered = g.HandDeliveredAt != null || (db.ReceptionContext?.Enabled == true && handDeliveredParties.Contains(g.PartyId));
             return new ImportGuestSnapshot(g.Id, null, g.Party!.RecipientName, g.Party.Honorific, g.Slots.Count(s => s.ArchivedAt == null),
                 g.Party.Side, g.Party.Group, g.Party.Phone, g.Party.Email, g.Party.Note, g.Version, sp.Length > 0 || partyIdsWithSeats.Contains(g.PartyId),
-                gj.Any(x => x.SentAt != null || x.ProviderAcceptedAt != null || x.Status is "PENDING" or "SENDING"), rsvp != null,
+                onlineSent || handDelivered, rsvp != null,
                 Math.Max(rsvp?.ConfirmedPartySize ?? 0, pp.Count(x => x.AttendanceStatus == "ATTENDING")), protectedPlaces,
-                PlanningImportChecks.Hash(new { gp, pp, sp, cp, rsvp, partyHash = partyHashes.GetValueOrDefault(g.PartyId), jobs = gj.Select(x => new { x.Id, x.Status, x.SentAt, x.ProviderAcceptedAt }) }),
+                PlanningImportChecks.Hash(new { gp, pp, sp, cp, rsvp, g.HandDeliveredAt, partyHash = partyHashes.GetValueOrDefault(g.PartyId), jobs = gj.Select(x => new { x.Id, x.Status, x.SentAt, x.ProviderAcceptedAt }) }),
                 members, existingRecs, memberDetails, g.PartyId, inCurrentReception, false);
         }).ToList();
         if (unallocatedWgs.Count > 0)
@@ -978,7 +981,11 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     private IQueryable<PlanningGuestDto> Guests(IQueryable<ReceptionInvitation> source) =>
         source.Select(g => new PlanningGuestDto(g.Id, g.Version, g.Party!.RecipientName, g.Party.Honorific,
             g.Slots.Count(s => s.ArchivedAt == null), g.Party.Side, g.Party.Group, g.Party.Phone, g.Party.Note, g.Party.Email,
-            g.InvitationToken == null ? null : "/invite/" + g.InvitationToken, g.ArchivedAt, false, null, EF.Property<Guid?>(g, "ReceptionId"), null, null, g.PartyId));
+            g.InvitationToken == null ? null : "/invite/" + g.InvitationToken, g.ArchivedAt, false, null, EF.Property<Guid?>(g, "ReceptionId"), null, null, g.PartyId,
+            db.InvitationSendJobs.IgnoreQueryFilters().Any(j => j.WeddingId == g.WeddingId &&
+                (j.ReceptionInvitationId == g.Id || j.PartyId == g.PartyId) &&
+                (j.SentAt != null || j.ProviderAcceptedAt != null || j.Status == "SENT" || j.Status == "DELIVERED")),
+            g.HandDeliveredAt != null, g.HandDeliveredAt));
 
     private static string? Optional(string? value) => string.IsNullOrWhiteSpace(value) ? null : PlanningText.Clean(value);
 
@@ -1105,7 +1112,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
 
     public async Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize,
         string? search, string? side, GuestGroupKind? group, Guid? receptionId, string? status,
-        CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null)
+        CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null,
+        string? delivery = null)
     {
         var receptions = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
             .Where(r => r.WeddingId == weddingId && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE)
@@ -1138,6 +1146,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 g.PartyId,
                 ExpectedPeople = g.Slots.Count(s => s.ArchivedAt == null),
                 g.InvitationToken, g.Version,
+                g.HandDeliveredAt,
                 ReceptionId = EF.Property<Guid?>(g, "ReceptionId")
             })
             .ToListAsync(ct);
@@ -1180,7 +1189,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             var recStatuses = receptions.Select(rec =>
             {
                 var pg = guestPgs.FirstOrDefault(x => x.ReceptionId == rec.Id);
-                if (pg is null) return new WeddingGuestReceptionStatusDto(rec.Id, rec.Type.ToString(), null, 0, null, 0, 0, null, false, "NOT_INVITED", rec.RsvpDeadline ?? commonDeadline);
+                if (pg is null) return new WeddingGuestReceptionStatusDto(rec.Id, rec.Type.ToString(), null, 0, null, 0, 0, null, false, "NOT_INVITED", rec.RsvpDeadline ?? commonDeadline, HandDelivered: false, HandDeliveredAt: null);
                 rsvps.TryGetValue(pg.Id, out var rsvp);
                 var slots = placesByPg[pg.Id].ToList();
                 var yes = slots.Count(s => s.AttendanceStatus == "ATTENDING");
@@ -1192,7 +1201,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 return new WeddingGuestReceptionStatusDto(rec.Id, rec.Type.ToString(), pg.Id, pg.ExpectedPeople, answer, yes, maybe,
                     pg.InvitationToken == null ? null : "/invite/" + pg.InvitationToken, sentPgIds.Contains(pg.Id) || sentPartyIds.Contains(w.Id), phase, rec.RsvpDeadline ?? commonDeadline,
                     slots.Count(s => s.GuestId == null), slots.Count(s => s.GuestId == null && s.AttendanceStatus == "ATTENDING"), pg.Version, locks.Contains(pg.Id), declined,
-                    slots.Count(s => s.ParticipantId == null));
+                    slots.Count(s => s.ParticipantId == null), pg.HandDeliveredAt != null, pg.HandDeliveredAt);
             }).ToArray();
 
             // Build deduplicated member matrix across receptions, using real identities only
@@ -1271,6 +1280,16 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 "MAYBE" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.MaybePartySize > 0)),
                 "DECLINED" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.DeclinedPartySize > 0)),
                 _ => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.RsvpStatus == status)),
+            };
+        }
+        if (!string.IsNullOrWhiteSpace(delivery))
+        {
+            filtered = delivery.Trim() switch
+            {
+                "DELIVERY_NONE" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && !r.InvitationSent && !r.HandDelivered)),
+                "DELIVERY_HAND" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && r.HandDelivered)),
+                "DELIVERY_ONLINE" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && r.InvitationSent)),
+                _ => throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_DELIVERY_FILTER", "Unsupported delivery filter."),
             };
         }
         if (!string.IsNullOrWhiteSpace(search))
