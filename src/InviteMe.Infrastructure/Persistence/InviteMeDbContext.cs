@@ -206,8 +206,17 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
     public async Task RequireActiveReceptionAsync(Guid weddingId, CancellationToken ct)
     {
         if (CurrentReceptionId is not { } receptionId) return;
-        if (receptionContext!.WeddingId != weddingId || !await Set<WeddingReception>().AnyAsync(x =>
-            x.Id == receptionId && x.WeddingId == weddingId && x.Status == WeddingReceptionStatus.ACTIVE, ct))
+        if (receptionContext!.WeddingId != weddingId)
+            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                InviteMe.Application.Common.Errors.ProblemKind.NotFound, "RECEPTION_UNAVAILABLE", "Reception is unavailable.");
+        var status = await Set<WeddingReception>().AsNoTracking()
+            .Where(x => x.Id == receptionId && x.WeddingId == weddingId)
+            .Select(x => (WeddingReceptionStatus?)x.Status)
+            .SingleOrDefaultAsync(ct);
+        if (status == WeddingReceptionStatus.FINALIZED)
+            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                InviteMe.Application.Common.Errors.ProblemKind.BusinessRule, "RECEPTION_FINALIZED", "Tiệc đã kết thúc; dữ liệu chỉ được xem.");
+        if (status != WeddingReceptionStatus.ACTIVE)
             throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
                 InviteMe.Application.Common.Errors.ProblemKind.NotFound, "RECEPTION_UNAVAILABLE", "Reception is unavailable.");
     }

@@ -1,0 +1,136 @@
+using InviteMe.Domain.Guests;
+using InviteMe.Domain.Weddings;
+
+namespace InviteMe.Application.Features.Weddings.Receptions;
+
+public sealed record FinalizeReception(int ExpectedVersion);
+
+public sealed record ReceptionFinalizationPreviewDto(
+    Guid ReceptionId,
+    WeddingReceptionType Type,
+    int Version,
+    int PendingRsvpChangeRequests,
+    int PendingRsvpExtraPlaces,
+    int PendingArrivalRecords,
+    int PendingArrivalPeople,
+    int PendingInvitationJobs);
+
+public sealed record PostReceptionHeaderDto(
+    Guid Id,
+    Guid WeddingId,
+    WeddingReceptionType Type,
+    WeddingReceptionStatus Status,
+    DateTimeOffset? StartsAt,
+    DateTimeOffset? EndsAt,
+    string Timezone,
+    string? VenueName,
+    string? VenueAddress,
+    DateTimeOffset? FinalizedAt,
+    Guid? FinalizedBy,
+    string? FinalizedByName,
+    int Version);
+
+public sealed record PostReceptionOverviewDto(
+    int? MaxCapacity,
+    int InvitedParties,
+    int InvitedPlaces,
+    int NamedInvitedPlaces,
+    int UnnamedInvitedPlaces,
+    int RsvpConfirmedPlaces,
+    int CheckedInTotal,
+    int ExceptionAdmittedPeople,
+    int ActualEnteredTotal,
+    double? CapacityUtilizationRate,
+    int VarianceVsConfirmed,
+    double? ConfirmedCheckInRate);
+
+public sealed record PostReceptionRsvpDto(
+    int AttendingPlaces,
+    int MaybePlaces,
+    int DeclinedPlaces,
+    int NotRespondedPlaces,
+    int AttendingParties,
+    int MaybeParties,
+    int DeclinedParties,
+    int NotRespondedParties,
+    int ConfirmedAndCheckedIn,
+    int ConfirmedWithoutCheckIn,
+    double? ConfirmedCheckInRate,
+    int UnplannedArrivalsFromMaybe,
+    int UnplannedArrivalsFromNotResponded,
+    int UnplannedArrivalsFromDeclined,
+    int OnlineParties,
+    int OnlinePlaces,
+    int ManualParties,
+    int ManualPlaces,
+    int NotRespondedSourceParties,
+    int NotRespondedSourcePlaces,
+    int PendingChangeRequests,
+    int PendingExtraPlaces);
+
+public sealed record PostReceptionCheckInDto(
+    int OfficialCheckInsTotal,
+    int InvitedPrimary,
+    int InvitedCompanion,
+    int WalkIn,
+    int CounterVerified,
+    int UnassignedSlotCheckIns,
+    int MethodNormal,
+    int MethodCounterVerified,
+    int ConvertedOfficialArrivalsExcluded,
+    int ExceptionEntryRecords,
+    int ExceptionEntryPeople,
+    int WaitingRecords,
+    int WaitingPeople,
+    int NotAdmittedRecords,
+    int NotAdmittedPeople);
+
+public sealed record PostReceptionTableRowDto(
+    Guid TableId,
+    string Name,
+    string? Side,
+    GuestGroupKind? Group,
+    int Capacity,
+    int Allocated,
+    int CheckedIn);
+
+public sealed record PostReceptionSeatingDto(
+    int ConfiguredTables,
+    int ConfiguredSeats,
+    int AllocatedSeats,
+    int UnallocatedSeats,
+    int CheckedInWithAssignedSeat,
+    int CheckedInWithoutSeat,
+    int? GapCapacityVsAllocated,
+    int GapAllocatedVsActualEntered,
+    IReadOnlyList<PostReceptionTableRowDto> Tables);
+
+public sealed record PostReceptionGroupRowDto(
+    GuestGroupKind Group,
+    int InvitedPlaces,
+    int ConfirmedPlaces,
+    int MaybePlaces,
+    int DeclinedPlaces,
+    int NotRespondedPlaces,
+    int CheckedInInvited,
+    double? CheckInRate,
+    int VarianceVsConfirmed);
+
+public sealed record PostReceptionGiftDto(
+    int ReceptionTransactions,
+    int CashAndTransferCount,
+    int PhysicalItemCount,
+    long ConfirmedAmountVnd,
+    int PendingReconciliationCount,
+    long PendingAmountVnd,
+    int WeddingLevelUnmatchedCount,
+    long WeddingLevelUnmatchedAmountVnd);
+
+public sealed record PostReceptionSummaryDto(
+    PostReceptionHeaderDto Reception,
+    PostReceptionOverviewDto Overview,
+    PostReceptionRsvpDto RsvpAnalysis,
+    PostReceptionCheckInDto CheckInAndArrival,
+    PostReceptionSeatingDto SeatingAndCapacity,
+    IReadOnlyList<PostReceptionGroupRowDto> GuestGroups,
+    PostReceptionGiftDto GiftSummary);

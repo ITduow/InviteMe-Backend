@@ -22,8 +22,16 @@ internal sealed class ReceptionScopeFilter : IEndpointFilter
             throw new ApplicationProblemException(ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Reception was not found.");
         var reception = await services.GetRequiredService<IReceptionManagementStore>().GetAsync(weddingId, receptionId, context.HttpContext.RequestAborted);
         if (reception is null) throw new ApplicationProblemException(ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Reception was not found.");
-        if (reception.Status != WeddingReceptionStatus.ACTIVE)
+        if (reception.Status == WeddingReceptionStatus.DELETING)
             throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_DELETING", "Reception is being deleted.");
+        if (reception.Status == WeddingReceptionStatus.FINALIZED)
+        {
+            var method = context.HttpContext.Request.Method;
+            var isRead = HttpMethods.IsGet(method) || HttpMethods.IsHead(method);
+            var isGiftReconciliation = context.HttpContext.Request.Path.Value?.Contains("/gifts", StringComparison.OrdinalIgnoreCase) == true;
+            if (!isRead && !isGiftReconciliation)
+                throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_FINALIZED", "Tiệc đã kết thúc; dữ liệu chỉ được xem.");
+        }
         scope.Bind(weddingId, receptionId);
         if (access.ReceptionIds is not null) scope.RestrictCoHost();
         return await next(context);

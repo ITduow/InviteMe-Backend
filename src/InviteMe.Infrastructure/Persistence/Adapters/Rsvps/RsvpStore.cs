@@ -335,6 +335,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var wedding = await LockWedding(weddingId, ct);
+        await db.RequireActiveReceptionAsync(weddingId, ct);
         var guest = await LockGuest(weddingId, guestId, ct) ?? throw Missing("GUEST_NOT_FOUND");
         var result = await Submit(wedding, guest, actor, input, RsvpWriteMode.Upsert, null, ct);
         await tx.CommitAsync(ct); return result;
@@ -883,6 +884,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var wedding = await LockWedding(weddingId, ct);
+        await db.RequireActiveReceptionAsync(weddingId, ct);
         var request = await db.Set<RsvpChangeRequest>().SingleOrDefaultAsync(x => x.Id == requestId && x.WeddingId == weddingId, ct)
             ?? throw Missing("REQUEST_NOT_FOUND");
         var guest = await LockGuest(weddingId, request.GuestId, ct) ?? throw Missing("GUEST_NOT_FOUND");
@@ -909,6 +911,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var wedding = await LockWedding(weddingId, ct);
+        await db.RequireActiveReceptionAsync(weddingId, ct);
         var guest = await LockGuest(weddingId, guestId, ct) ?? throw Missing("GUEST_NOT_FOUND");
         var rsvp = await db.Set<RsvpResponse>().SingleOrDefaultAsync(x => x.GuestId == guest.Id, ct);
         if (rsvp?.Status != RsvpResponse.Attending) throw Rule("RSVP_NOT_ATTENDING", "Chỉ thiệp đã xác nhận tham dự mới có thể đánh dấu đã xem.");
@@ -928,6 +931,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(weddingId, ct);
+        await db.RequireActiveReceptionAsync(weddingId, ct);
         var ids = (input.GuestIds ?? []).ToHashSet();
         if (ids.Count > 0 && await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == weddingId && ids.Contains(x.Id), ct) != ids.Count)
             throw Missing("GUEST_NOT_FOUND");
@@ -963,6 +967,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         await LockWedding(weddingId, ct);
         if (db.CurrentReceptionId is { } receptionId)
         {
+            await db.RequireActiveReceptionAsync(weddingId, ct);
             var policy = await db.Set<ReceptionRsvpPolicy>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.ReceptionId == receptionId, ct);
             if ((policy?.Version ?? 0) != input.ExpectedVersion) throw Conflict("CONCURRENCY_CONFLICT");
             if (policy is null) { policy = new ReceptionRsvpPolicy { WeddingId = weddingId, ReceptionId = receptionId }; db.Add(policy); }

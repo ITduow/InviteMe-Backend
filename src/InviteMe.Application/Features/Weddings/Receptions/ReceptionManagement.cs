@@ -11,7 +11,8 @@ namespace InviteMe.Application.Features.Weddings.Receptions;
 public sealed record ReceptionDto(Guid Id, Guid WeddingId, WeddingReceptionType Type, WeddingReceptionStatus Status,
     DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, string Timezone, string? VenueName, string? VenueAddress,
     DateTimeOffset? RsvpDeadline, int? MaxCapacity, int Version, int DefaultPartySlots = 1, bool AllowExtraSlotRequests = true,
-    DateTimeOffset? RsvpOpensAt = null, bool RsvpLocked = false, string RsvpPhase = "NOT_OPEN", DateTimeOffset? RsvpDeadlineOverride = null, DateTimeOffset? WeddingRsvpDeadline = null, bool UsesWeddingRsvpDeadline = true);
+    DateTimeOffset? RsvpOpensAt = null, bool RsvpLocked = false, string RsvpPhase = "NOT_OPEN", DateTimeOffset? RsvpDeadlineOverride = null, DateTimeOffset? WeddingRsvpDeadline = null, bool UsesWeddingRsvpDeadline = true,
+    DateTimeOffset? FinalizedAt = null, Guid? FinalizedBy = null, string? FinalizedByName = null);
 public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked);
 public sealed record CreateReception(WeddingReceptionType Type, DateTimeOffset? StartsAt = null,
     DateTimeOffset? EndsAt = null, string Timezone = "Asia/Ho_Chi_Minh", string? VenueName = null,
@@ -29,6 +30,9 @@ public interface IReceptionManagementStore
     Task<ReceptionDto> CreateAsync(Guid weddingId, CreateReception input, Guid actorId, CancellationToken ct);
     Task<ReceptionDto> UpdateAsync(Guid weddingId, Guid receptionId, UpdateReception input, Guid actorId, CancellationToken ct);
     Task<ReceptionDto> SetRsvpAsync(Guid weddingId, Guid receptionId, SetReceptionRsvp input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
+    Task<ReceptionFinalizationPreviewDto?> PreviewFinalizeAsync(Guid weddingId, Guid receptionId, CancellationToken ct) => throw new NotSupportedException();
+    Task<ReceptionDto> FinalizeAsync(Guid weddingId, Guid receptionId, FinalizeReception input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
+    Task<PostReceptionSummaryDto?> GetSummaryAsync(Guid weddingId, Guid receptionId, CancellationToken ct) => throw new NotSupportedException();
 }
 
 public sealed class CreateReceptionValidator : AbstractValidator<CreateReception>
@@ -103,6 +107,26 @@ public sealed class ReceptionManagementHandler(IReceptionManagementStore store, 
         var updated = await store.SetRsvpAsync(weddingId, receptionId, input, actor, ct);
         await changes.PublishAsync(weddingId, new("ReceptionRsvpWindowChanged", updated.Id, updated.Version), ct);
         return updated;
+    }
+    public async Task<ReceptionFinalizationPreviewDto> PreviewFinalizeAsync(Guid weddingId, Guid receptionId, CancellationToken ct)
+    {
+        await RequireOwner(weddingId, ct);
+        return await store.PreviewFinalizeAsync(weddingId, receptionId, ct) ?? throw Missing();
+    }
+    public async Task<ReceptionDto> FinalizeAsync(Guid weddingId, Guid receptionId, FinalizeReception input, CancellationToken ct)
+    {
+        var actor = await RequireOwner(weddingId, ct);
+        if (input.ExpectedVersion <= 0) throw new ApplicationProblemException(ProblemKind.BusinessRule, "INVALID_VERSION", "Hãy tải lại thông tin tiệc.");
+        var finalized = await store.FinalizeAsync(weddingId, receptionId, input, actor, ct);
+        await changes.PublishAsync(weddingId, new("ReceptionFinalized", finalized.Id, finalized.Version), ct);
+        return finalized;
+    }
+    public async Task<PostReceptionSummaryDto> GetSummaryAsync(Guid weddingId, Guid receptionId, CancellationToken ct)
+    {
+        await permissions.RequireAsync(weddingId, WeddingPermission.WEDDING_VIEW, ct);
+        var grant = await access.FindAsync(weddingId, current.UserId!.Value, ct);
+        if (grant is null || !grant.AllowsReception(receptionId)) throw Missing();
+        return await store.GetSummaryAsync(weddingId, receptionId, ct) ?? throw Missing();
     }
     // No deletion admission is implemented until all downstream cleanup and recovery checks pass.
     public async Task RejectDeletionAsync(Guid weddingId, Guid receptionId, CancellationToken ct)
