@@ -45,7 +45,7 @@ public static class PlanningImportChecks
     public static string SnapshotHash(IEnumerable<ImportGuestSnapshot> guests, int? remaining) =>
         Hash(new { guests = guests.OrderBy(x => x.Id).ToArray(), remaining });
 
-    public static IReadOnlyList<PlanningImportRowCheck> Match(IReadOnlyList<PlanningRow?> rows, IReadOnlyList<ImportGuestSnapshot> existing)
+    public static IReadOnlyList<PlanningImportRowCheck> Match(IReadOnlyList<PlanningRow?> rows, IReadOnlyList<ImportGuestSnapshot> existing, bool includeAdvisoryMatches = false)
     {
         var names = new Dictionary<string, List<ImportGuestSnapshot>>();
         var phones = new Dictionary<string, List<ImportGuestSnapshot>>();
@@ -81,10 +81,11 @@ public static class PlanningImportChecks
                 var sameName = PlanningImportMatching.NameKey(old.RecipientName) == name;
                 var samePhone = phone.Length > 0 && phone == PlanningImportMatching.PhoneKey(old.Phone);
                 var sameEmail = email.Length > 0 && email == PlanningImportMatching.EmailKey(old.Email);
-                var rank = 2;
-                if (differences.Count == 0)
+                var requiresDecision = sameName && (samePhone || sameEmail);
+                var rank = requiresDecision ? 1 : 2;
+                if (requiresDecision && differences.Count == 0)
                 { reasons.Add(old.Id.HasValue ? "EXACT_DUPLICATE_IN_WEDDING" : "EXACT_DUPLICATE_IN_FILE"); rank = 0; }
-                else if (sameName && (samePhone || sameEmail))
+                else if (requiresDecision)
                 { reasons.Add("SAME_NAME_AND_CONTACT_CHANGED"); rank = 1; }
                 else
                 {
@@ -94,9 +95,10 @@ public static class PlanningImportChecks
                 }
                 if (samePhone) reasons.Add("SHARED_PHONE");
                 if (sameEmail) reasons.Add("SHARED_EMAIL");
-                matches.Add((rank, new(old.Id, old.RowNumber, old.RecipientName, differences, old.Id.HasValue ? old : null)));
+                if (requiresDecision || includeAdvisoryMatches)
+                    matches.Add((rank, new(old.Id, old.RowNumber, old.RecipientName, differences, old.Id.HasValue ? old : null)));
             }
-            var required = matches.Count > 0;
+            var required = matches.Any(match => match.Rank < 2);
             if (string.IsNullOrEmpty(row!.Side)) reasons.Add("DEFAULTED_SIDE");
             if (row.Group is null) reasons.Add("DEFAULTED_GROUP");
             if (row.ExpectedPeople is null) reasons.Add("DEFAULTED_COUNT");

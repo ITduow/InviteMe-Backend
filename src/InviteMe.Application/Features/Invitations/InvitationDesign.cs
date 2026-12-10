@@ -14,6 +14,7 @@ public sealed record InvitationDesignDto(int Version, JsonElement? Document, str
     InviteMe.Application.Features.Music.InvitationMusic? Music = null, bool EffectivePublished = false);
 public sealed record SaveInvitationDesign(int ExpectedVersion, JsonElement Document);
 public sealed record PublishInvitationDesign(int ExpectedVersion, int ExpectedWordingVersion);
+public sealed record UnpublishInvitationDesign(int ExpectedVersion);
 public sealed record CopyReceptionInvitation(Guid SourceReceptionId, int ExpectedVersion);
 public sealed record PublicInvitationDto(JsonElement Document, string Content, bool BrandingBadge = false,
     InviteMe.Application.Features.Music.InvitationMusic? Music = null, string? RecipientLabel = null);
@@ -22,6 +23,7 @@ public interface IInvitationDesignStore
     Task<InvitationDesignDto> GetAsync(Guid weddingId, CancellationToken ct);
     Task<InvitationDesignDto> SaveAsync(Guid weddingId, SaveInvitationDesign input, CancellationToken ct);
     Task<InvitationDesignDto> PublishAsync(Guid weddingId, PublishInvitationDesign input, Guid actorId, CancellationToken ct);
+    Task<InvitationDesignDto> UnpublishAsync(Guid weddingId, UnpublishInvitationDesign input, Guid actorId, CancellationToken ct);
     Task<bool> IsPublishedAsync(Guid weddingId, CancellationToken ct);
     Task<InvitationDesignDto> CopyAsync(Guid weddingId, CopyReceptionInvitation input, CancellationToken ct);
     Task<PublicInvitationDto?> FindPublicAsync(string token, CancellationToken ct);
@@ -60,6 +62,16 @@ public sealed class InvitationDesignHandler(IInvitationDesignStore store, IWeddi
         if (draft.Document is { } document) await ValidateMedia(id, document, ct);
         var result = await store.PublishAsync(id, input, actor, ct);
         await changes.PublishAsync(id, new("InvitationDesignPublished", id, result.Version), ct);
+        return result;
+    }
+    public async Task<InvitationDesignDto> UnpublishAsync(Guid id, UnpublishInvitationDesign input, CancellationToken ct)
+    {
+        var actor = user.UserId ?? throw new ApplicationProblemException(ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Sign in to unpublish.");
+        if (await access.FindAsync(id, actor, ct) is not { } grant || !grant.IsOwner(actor))
+            throw new ApplicationProblemException(ProblemKind.Forbidden, "INVITATION_OWNER_REQUIRED", "Only the wedding owner can unpublish the invitation.");
+        if (input.ExpectedVersion < 0) throw new ValidationException("Invalid publication version.");
+        var result = await store.UnpublishAsync(id, input, actor, ct);
+        await changes.PublishAsync(id, new("InvitationDesignChanged", id, result.Version), ct);
         return result;
     }
     public async Task<InvitationDesignDto> CopyAsync(Guid id, CopyReceptionInvitation input, CancellationToken ct)

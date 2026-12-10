@@ -36,31 +36,33 @@ public sealed class PlanningImportChecksTests
         Assert.Equal(new[] { "expectedPeople", "note" }, result.Matches[0].Differences.Select(x => x.Field));
     }
     [Fact]
-    public void D04_SameNameDifferentContactNeedsADecision()
+    public void D04_SameNameDifferentContactWarns()
     {
         var result = Check(Row() with { Phone = "0902222222", Email = "other@example.com" }, Existing());
-        Assert.Equal("NEED_DECISION", result.Status); Assert.Contains("SAME_NAME_DIFFERENT_CONTACT", result.Reasons);
+        Assert.Equal("WARNING", result.Status); Assert.Contains("SAME_NAME_DIFFERENT_CONTACT", result.Reasons);
+        Assert.Empty(result.Matches);
     }
     [Fact]
-    public void D05_SameNameWithoutContactWithDifferentDetailsNeedsADecision()
+    public void D05_SameNameWithoutContactWithDifferentDetailsWarns()
     {
         var result = Check(Row() with { Phone = null, Email = null, Note = "Khác" }, Existing(Row() with { Phone = null, Email = null }));
-        Assert.Equal("NEED_DECISION", result.Status); Assert.Contains("SAME_NAME_NO_CONTACT", result.Reasons);
+        Assert.Equal("WARNING", result.Status); Assert.Contains("SAME_NAME_NO_CONTACT", result.Reasons);
     }
     [Theory]
     [InlineData("phone", "SHARED_PHONE")]
     [InlineData("email", "SHARED_EMAIL")]
-    public void D06_D07_SharedContactNeverForcesMerge(string field, string reason)
+    public void D06_D07_SharedContactWithDifferentNameWarns(string field, string reason)
     {
         var row = Row() with { RecipientName = "Trần Thị Bình", Phone = field == "phone" ? "+84912345678" : null, Email = field == "email" ? "an@example.COM" : null };
         var result = Check(row, Existing());
-        Assert.Equal("NEED_DECISION", result.Status); Assert.Contains(reason, result.Reasons);
+        Assert.Equal("WARNING", result.Status); Assert.Contains(reason, result.Reasons);
+        Assert.Empty(result.Matches);
     }
     [Fact]
-    public void D09_SameNameDifferentSideGroupWithoutSharedContactNeedsADecision()
+    public void D09_SameNameDifferentSideGroupWithoutSharedContactWarns()
     {
         var result = Check(Row() with { Side = "GROOM", Group = GuestGroupKind.FRIENDS, Phone = null, Email = null }, Existing());
-        Assert.Equal("NEED_DECISION", result.Status); Assert.Contains("SAME_NAME_OTHER_SIDE_GROUP", result.Reasons);
+        Assert.Equal("WARNING", result.Status); Assert.Contains("SAME_NAME_OTHER_SIDE_GROUP", result.Reasons);
     }
     [Fact]
     public void D11_AccentDifferencesAreNotAutomaticallyMatched()

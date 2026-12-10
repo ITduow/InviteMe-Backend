@@ -252,6 +252,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 : rawRow;
             var reasons = check.Reasons.ToHashSet();
             var matches = check.Matches.ToList();
+            var matchingFileIdentity = false;
             var people = new[] { new PlanningImportMember(row.RowNumber, row.RecipientName!, row.Phone, row.Email) }.Concat(row.Members ?? []);
             foreach (var person in people)
             {
@@ -264,22 +265,26 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 if (emailOwners.Count > 0 || email.Length > 0 && imported.Any(x => x.Email == email)) reasons.Add("SHARED_EMAIL");
                 var samePartyContact = contacts.Any(x => phone.Length > 0 && email.Length > 0 && PlanningImportMatching.PhoneKey(x.Phone) == phone && PlanningImportMatching.EmailKey(x.Email) == email);
                 if (phoneOwners.Count > 0 && emailOwners.Count > 0 && !phoneOwners.Overlaps(emailOwners) && !samePartyContact) reasons.Add("CONFLICTING_IMPORT_CONTACTS");
-                foreach (var match in roster.Where(x => PlanningImportMatching.NameKey(x.Person.FullName) == name || phoneOwners.Contains(x.Person.Id) || emailOwners.Contains(x.Person.Id)))
+                foreach (var match in roster.Where(x => name.Length > 0 && PlanningImportMatching.NameKey(x.Person.FullName) == name))
                 {
                     if (person.RowNumber == row.RowNumber && match.Person.Id == match.LeaderGuestId && check.Matches.Any(m => m.GuestId.HasValue)) continue;
                     var partyName = match.RecipientName;
                     reasons.Add(match.Person.Id == match.LeaderGuestId ? "MATCHES_EXISTING_MEMBER" : "MATCHES_EXISTING_COMPANION");
-                    // A match on a member of a coded group is a warning, not a target for the whole group.
+                    if (!phoneOwners.Contains(match.Person.Id) && !emailOwners.Contains(match.Person.Id)) continue;
+                    // A match on a member of a coded group cannot target the whole group.
                     var target = person.RowNumber == row.RowNumber && row.Members is not { Count: > 0 } ? (Guid?)match.Person.PartyId : null;
                     matches.Add(new(target, target.HasValue ? null : person.RowNumber, $"{match.Person.FullName} · nhóm {partyName}", [], MatchedMemberId: match.Person.Id));
                 }
-                if (imported.Any(x => (x.Row != row.RowNumber || person.RowNumber != row.RowNumber) &&
-                    (x.Name == name || phone.Length > 0 && x.Phone == phone || email.Length > 0 && x.Email == email))) reasons.Add("MATCHES_MEMBER_IN_FILE");
+                var sameNameInFile = imported.Where(x => (x.Row != row.RowNumber || person.RowNumber != row.RowNumber)
+                    && name.Length > 0 && x.Name == name).ToArray();
+                if (sameNameInFile.Length > 0) reasons.Add("MATCHES_MEMBER_IN_FILE");
+                matchingFileIdentity |= sameNameInFile.Any(x => (phone.Length > 0 && x.Phone == phone)
+                    || (email.Length > 0 && x.Email == email));
                 imported.Add((row.RowNumber, name, phone, email));
             }
             return check with
             {
-                Status = matches.Count > 0 || reasons.Contains("MATCHES_MEMBER_IN_FILE") ? "NEED_DECISION" : check.Status,
+                Status = matches.Count > 0 || matchingFileIdentity ? "NEED_DECISION" : reasons.Count > 0 ? "WARNING" : check.Status,
                 Reasons = reasons.Order().ToArray(),
                 Matches = matches.DistinctBy(match => (match.GuestId, match.SourceRowNumber, match.MatchedMemberId)).ToArray(),
                 MatchCount = matches.Count
@@ -830,7 +835,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             reusedDeltas[bucket] = reusedDeltas.GetValueOrDefault(bucket) + update.Plan.After.ExpectedPeople - update.Plan.Before.ExpectedPeople;
         }
         if (reusedDeltas.Remove(Guid.Empty, out var legacyReuseDelta)) await GuestCapacity.Require(db, weddingId, legacyReuseDelta, ct);
-        await GuestCapacity.RequireForReceptionsAsync(db, weddingId, reusedDeltas, ct);
+        await GuestCapacity.RequireForReceptionsAsync(db, weddingId, reusedDeltas, ct, distinguishWeddingCapacity: true);
         await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, Math.Max(0, delta), ct);
         var batch = new IdempotencyReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
