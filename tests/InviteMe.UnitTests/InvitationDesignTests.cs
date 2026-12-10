@@ -316,15 +316,44 @@ public sealed class InvitationDesignTests
         Assert.DoesNotContain("secret=hidden", error.Message);
         Assert.Equal(0, store.Saves);
     }
+    [Fact]
+    public void WeddingSettingsUnpublishResetsPublishedDesignToDraft()
+    {
+        var settings = WeddingSettings.Create(Guid.NewGuid());
+        var doc = Valid().GetRawText();
+        settings.SaveInvitationDraft(doc);
+        settings.PublishInvitation(doc);
+        Assert.Equal(InvitationPublicationStatus.PUBLISHED, settings.InvitationDesignStatus);
+        Assert.NotNull(settings.InvitationPublishedSnapshotJson);
+
+        settings.UnpublishInvitation();
+
+        Assert.Equal(InvitationPublicationStatus.DRAFT, settings.InvitationDesignStatus);
+        Assert.Null(settings.InvitationPublishedSnapshotJson);
+        Assert.Throws<InvalidOperationException>(() => settings.UnpublishInvitation());
+    }
+    [Fact]
+    public async Task UnpublishRequiresOwnerPermission()
+    {
+        var store = new Store();
+        var handler = new InvitationDesignHandler(store, new Permissions(true), new Access(false), new User(), new Changes(), new Media(), new Catalog(true), new AllowAllEntitlements());
+        var error = await Assert.ThrowsAsync<ApplicationProblemException>(() =>
+            handler.UnpublishAsync(Guid.NewGuid(), new(1), default));
+        Assert.Equal("INVITATION_OWNER_REQUIRED", error.Code);
+
+        var result = await Create(store, true).UnpublishAsync(Guid.NewGuid(), new(1), default);
+        Assert.Equal(2, result.Version);
+        Assert.Equal("DRAFT", result.Status);
+    }
     private sealed class Changes : IPlanningChangePublisher
     {
         public Task PublishAsync(Guid id, PlanningChange change, CancellationToken ct) => Task.CompletedTask;
     }
     private sealed class User : ICurrentUser { public Guid? UserId => Guid.Parse("11111111-1111-1111-1111-111111111111"); }
-    private sealed class Access : IWeddingAccessReader
+    private sealed class Access(bool isOwner = true) : IWeddingAccessReader
     {
         public Task<WeddingAccess?> FindAsync(Guid weddingId, Guid userId, CancellationToken ct) =>
-            Task.FromResult<WeddingAccess?>(new(userId, false, new HashSet<WeddingPermission>()));
+            Task.FromResult<WeddingAccess?>(new(isOwner ? userId : Guid.NewGuid(), !isOwner, new HashSet<WeddingPermission>()));
     }
     private sealed class Permissions(bool canSend) : IWeddingPermissionService
     {
@@ -346,6 +375,8 @@ public sealed class InvitationDesignTests
         public Task<InvitationDesignDto> SaveAsync(Guid id, SaveInvitationDesign input, CancellationToken ct)
         { Saves++; return Task.FromResult(new InvitationDesignDto(input.ExpectedVersion + 1, input.Document)); }
         public Task<InvitationDesignDto> PublishAsync(Guid id, PublishInvitationDesign input, Guid actor, CancellationToken ct) => GetAsync(id, ct);
+        public Task<InvitationDesignDto> UnpublishAsync(Guid id, UnpublishInvitationDesign input, Guid actor, CancellationToken ct) =>
+            Task.FromResult(new InvitationDesignDto(input.ExpectedVersion + 1, null));
         public Task<bool> IsPublishedAsync(Guid id, CancellationToken ct) => Task.FromResult(false);
         public Task<PublicInvitationDto?> FindPublicAsync(string token, CancellationToken ct)
         { Reads++; return Task.FromResult<PublicInvitationDto?>(null); }

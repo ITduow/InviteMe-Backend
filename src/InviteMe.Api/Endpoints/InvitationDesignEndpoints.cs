@@ -25,6 +25,7 @@ internal static class InvitationDesignEndpoints
         group.MapGet("", (Guid weddingId, InvitationDesignHandler handler, CancellationToken ct) => handler.GetAsync(weddingId, ct));
         group.MapPut("", (Guid weddingId, SaveInvitationDesign input, InvitationDesignHandler handler, CancellationToken ct) => handler.SaveAsync(weddingId, input, ct));
         group.MapPost("/publish", (Guid weddingId, PublishInvitationDesign input, InvitationDesignHandler handler, CancellationToken ct) => handler.PublishAsync(weddingId, input, ct));
+        group.MapPost("/unpublish", (Guid weddingId, UnpublishInvitationDesign input, InvitationDesignHandler handler, CancellationToken ct) => handler.UnpublishAsync(weddingId, input, ct));
     }
 
 }

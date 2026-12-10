@@ -24,6 +24,35 @@ public sealed class PlanningImportPreviewApiTests
         input with { PreviewToken = preview.PreviewToken, Decisions = input.Rows!.Select(x => new PlanningImportDecision(x!.RowNumber, skip.Contains(x.RowNumber) ? "SKIP" : "CREATE_SEPARATE")).ToArray() };
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task ExistingCompanionNameAloneWarnsAndAllowsNewGuest() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    {
+        using var owner = await CoHostPermissionTests.SignIn(factory, "import-companion-owner");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "import-companion");
+        var party = new Party { Id = Guid.NewGuid(), WeddingId = wedding.Id, RecipientName = "Trần Minh Đức" };
+        var companion = new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyId = party.Id, FullName = "Lê Quang Huy" };
+        db.AddRange(party, companion);
+        await db.SaveChangesAsync();
+
+        var path = $"/api/weddings/{wedding.Id}/guest-planning/imports";
+        var input = new PlanningImport([new(49, "Lê Quang Huy", ExpectedPeople: 1, Email: "khach048@example.com")]);
+        var response = await owner.PostAsJsonAsync(path + "/check", input);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var preview = (await response.Content.ReadFromJsonAsync<PlanningImportPreview>())!;
+        var row = Assert.Single(preview.Rows);
+        Assert.Equal("WARNING", row.Status);
+        Assert.Contains("MATCHES_EXISTING_COMPANION", row.Reasons);
+        Assert.DoesNotContain("SHARED_EMAIL", row.Reasons);
+        Assert.Empty(row.Matches);
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(Commit(input, preview)) };
+        request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var commit = await owner.SendAsync(request);
+        Assert.Equal(HttpStatusCode.Created, commit.StatusCode);
+        var result = (await commit.Content.ReadFromJsonAsync<PlanningImportResult>())!;
+        Assert.Equal(1, result.CreatedGuestCount);
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task CheckFiveRowsCommitSkipReplayStaleAndPermissions() => CoHostPermissionTests.WithApi(async (db, factory) =>
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "import-preview-owner");
@@ -54,7 +83,8 @@ public sealed class PlanningImportPreviewApiTests
         var replay = await Send(body, key); Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.Equal(first.Items.Select(x => x.GuestId), (await replay.Content.ReadFromJsonAsync<PlanningImportResult>())!.Items.Select(x => x.GuestId));
         Assert.Equal(HttpStatusCode.Conflict, (await Send(body with { Decisions = body.Decisions!.Select(x => x with { Action = "SKIP" }).ToArray() }, key)).StatusCode);
-        var again = await Check(input); Assert.All(again.Rows, row => Assert.Equal("NEED_DECISION", row.Status));
+        var again = await Check(input);
+        Assert.Equal(["NEED_DECISION", "NEED_DECISION", "WARNING", "WARNING", "WARNING"], again.Rows.Select(row => row.Status));
         var skipped = await Send(Commit(input, again, 2, 3, 4, 5, 6), Guid.NewGuid());
         Assert.True(skipped.IsSuccessStatusCode);
         var skipResult = (await skipped.Content.ReadFromJsonAsync<PlanningImportResult>())!;

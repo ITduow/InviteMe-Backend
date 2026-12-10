@@ -189,7 +189,7 @@ public sealed class PlanningImportUpdateApiTests
 
         var row = new PlanningRow(2, "Bình", Phone: "+84901111111");
         var preview = await store.CheckImportAsync(wedding.Id, new([row]), default);
-        Assert.Equal("NEED_DECISION", Assert.Single(preview.Rows).Status);
+        Assert.Equal("WARNING", Assert.Single(preview.Rows).Status);
         var body = await Checked(store, wedding.Id, [row], new PlanningImportDecision(2, "CREATE_SEPARATE"));
         var result = await store.ImportAsync(wedding.Id, Guid.NewGuid(), body, wedding.OwnerUserId, default);
         Assert.Contains(result.Errors, x => x.Field == "phone" && x.Code == "GUEST_CONTACT_IN_USE");

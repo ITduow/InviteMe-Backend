@@ -108,6 +108,26 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
         await tx.CommitAsync(ct);
         return await GetAsync(id, ct);
     }
+    public async Task<InvitationDesignDto> UnpublishAsync(Guid id, UnpublishInvitationDesign input, Guid actorId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(db, id, ct);
+        if (db.CurrentReceptionId.HasValue)
+        {
+            await UnpublishReceptionAsync(id, input, actorId, ct);
+            await tx.CommitAsync(ct);
+            return await GetAsync(id, ct);
+        }
+        var settings = await db.WeddingSettings.SingleOrDefaultAsync(x => x.WeddingId == id, ct);
+        Version(settings?.InvitationDesignVersion ?? 0, input.ExpectedVersion);
+        if (settings is null || settings.InvitationDesignStatus != InvitationPublicationStatus.PUBLISHED)
+            throw Rule("INVITATION_NOT_PUBLISHED", "Thiệp hiện chưa được xuất bản.");
+        settings.UnpublishInvitation();
+        db.AuditLogs.Add(AuditLog.ForEntity(id, "invitation_design", id, "INVITATION_UNPUBLISHED", actorId));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return await GetAsync(id, ct);
+    }
     private async Task ValidateGiftAsync(Guid weddingId, JsonElement document, CancellationToken ct)
     {
         if (InvitationGiftSettings.ConfigurationError(document) is { } error)

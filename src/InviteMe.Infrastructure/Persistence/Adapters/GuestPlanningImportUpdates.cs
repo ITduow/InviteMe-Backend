@@ -91,7 +91,7 @@ public sealed partial class GuestPlanningStore
         var result = new UpdatePlans([], [], []);
         var targets = new HashSet<Guid>(); var rowIds = new HashSet<int>();
         var rows = input.Rows!.ToDictionary(x => x!.RowNumber, x => x!);
-        var matches = PlanningImportChecks.Match(input.Rows!, guests).ToDictionary(x => x.RowNumber);
+        var matches = PlanningImportChecks.Match(input.Rows!, guests, includeAdvisoryMatches: true).ToDictionary(x => x.RowNumber);
         foreach (var decision in input.Decisions ?? [])
         {
             if (decision.Action != "UPDATE") continue;

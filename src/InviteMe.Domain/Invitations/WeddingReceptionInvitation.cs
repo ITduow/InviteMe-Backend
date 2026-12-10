@@ -30,4 +30,14 @@ public sealed class ReceptionInvitationDesign
         PublishedSnapshotJson = snapshot; Status = InvitationPublicationStatus.PUBLISHED;
         PublishedBy = actorId; PublishedAt = now.ToUniversalTime(); Version++;
     }
+    public void Unpublish()
+    {
+        if (Status != InvitationPublicationStatus.PUBLISHED)
+            throw new InvalidOperationException("Invitation is not published.");
+        PublishedSnapshotJson = null;
+        Status = InvitationPublicationStatus.DRAFT;
+        PublishedBy = null;
+        PublishedAt = null;
+        Version++;
+    }
 }

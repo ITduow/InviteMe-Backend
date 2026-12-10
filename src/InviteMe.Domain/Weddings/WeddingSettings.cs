@@ -60,6 +60,14 @@ public sealed class WeddingSettings
         InvitationDesignStatus = InvitationPublicationStatus.PUBLISHED;
         InvitationDesignVersion++;
     }
+    public void UnpublishInvitation()
+    {
+        if (InvitationDesignStatus != InvitationPublicationStatus.PUBLISHED)
+            throw new InvalidOperationException("Invitation is not published.");
+        InvitationPublishedSnapshotJson = null;
+        InvitationDesignStatus = InvitationPublicationStatus.DRAFT;
+        InvitationDesignVersion++;
+    }
     public void SetRsvpDeadline(DateTimeOffset deadline) => RsvpDeadline = deadline.ToUniversalTime();
     public void SetMainEvent(DateTimeOffset? startAt, string? venueName, string? venueAddress)
     {

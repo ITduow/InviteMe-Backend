@@ -93,6 +93,17 @@ public sealed partial class InvitationDesignStore
         await db.SaveChangesAsync(ct);
     }
 
+    private async Task UnpublishReceptionAsync(Guid id, UnpublishInvitationDesign input, Guid actorId, CancellationToken ct)
+    {
+        var row = await ReceptionInvitationPersistence.Find(db, id, ct, tracking: true);
+        Version(row?.Version ?? 0, input.ExpectedVersion);
+        if (row is null || row.Status != InvitationPublicationStatus.PUBLISHED)
+            throw Rule("INVITATION_NOT_PUBLISHED", "Thiệp hiện chưa được xuất bản.");
+        row.Unpublish();
+        db.AuditLogs.Add(AuditLog.ForEntity(id, "reception_invitation", row.ReceptionId, "INVITATION_UNPUBLISHED", actorId));
+        await db.SaveChangesAsync(ct);
+    }
+
     private static WordingPreset[] Presets(ReceptionInvitationDesign row) => row.WordingPresetsJson is null
         ? InvitationWording.Defaults().ToArray() : JsonSerializer.Deserialize<WordingPreset[]>(row.WordingPresetsJson)!;
 
