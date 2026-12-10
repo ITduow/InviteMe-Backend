@@ -34,7 +34,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         await RequireCapacityWithinPlan(weddingId, input.MaxCapacity, ct);
         var row = WeddingReception.Create(weddingId, input.Type, clock.GetUtcNow());
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
-            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), input.DefaultPartySlots, input.AllowExtraSlotRequests);
+            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), input.DefaultPartySlots, true);
         ValidateDeadline(row, input.RsvpDeadline ?? await CommonDeadline(weddingId, ct), input.StartsAt);
         db.Add(row);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_CREATED", actorId));
@@ -66,7 +66,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "CAPACITY_BELOW_ALLOCATED",
                 $"Không thể giảm sức chứa xuống {limit} vì tiệc hiện có {allocated} suất đã phân bổ. Vui lòng điều chỉnh danh sách khách trước khi giảm sức chứa.");
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
-            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), input.DefaultPartySlots, input.AllowExtraSlotRequests);
+            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), input.DefaultPartySlots, true);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_UPDATED", actorId));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);

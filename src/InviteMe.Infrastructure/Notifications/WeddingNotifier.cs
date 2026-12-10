@@ -30,6 +30,13 @@ public sealed class WeddingNotifier(InviteMeDbContext db, IWeddingAccessReader a
         db.Add(Notification.ForUser(weddingId, ownerId, type, JsonSerializer.Serialize(data, RsvpNotifications.Json), clock.GetUtcNow()));
     }
 
+    public async Task ArrivalAsync(Guid weddingId, string type, ArrivalNotificationData data, Guid? actor, CancellationToken ct)
+    {
+        var owner = await db.Weddings.AsNoTracking().Where(x => x.Id == weddingId).Select(x => (Guid?)x.OwnerUserId).SingleOrDefaultAsync(ct);
+        if (owner is not { } ownerId || ownerId == actor) return;
+        db.Add(Notification.ForUser(weddingId, ownerId, type, JsonSerializer.Serialize(data, RsvpNotifications.Json), clock.GetUtcNow()));
+    }
+
     private async Task<IReadOnlyList<Guid>> RsvpViewersAsync(Guid weddingId, InviteMe.Domain.Guests.GuestGroupKind? guestGroupId, CancellationToken ct)
     {
         var owner = await db.Weddings.AsNoTracking().Where(x => x.Id == weddingId).Select(x => (Guid?)x.OwnerUserId).SingleOrDefaultAsync(ct);

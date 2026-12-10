@@ -10,11 +10,11 @@ internal static class NotificationEndpoints
         var group = endpoints.MapGroup("/api/notifications").RequireAuthorization().WithTags("Notifications");
 
         group.MapGet("", (NotificationHandler handler, CancellationToken ct, Guid? weddingId = null, bool unreadOnly = false,
-                int page = 1, int pageSize = 20) => handler.ListAsync(weddingId, unreadOnly, page, pageSize, ct))
+                string? category = null, int page = 1, int pageSize = 20) => handler.ListAsync(weddingId, unreadOnly, page, pageSize, ct, category))
             .WithName("ListNotifications").Produces<NotificationPage>().ProducesProblem(400).ProducesProblem(401);
-        group.MapGet("/unread-count", async (NotificationHandler handler, CancellationToken ct, Guid? weddingId = null) =>
-                Results.Ok(new { count = await handler.UnreadCountAsync(weddingId, ct) }))
-            .WithName("CountUnreadNotifications").ProducesProblem(401);
+        group.MapGet("/unread-count", (NotificationHandler handler, CancellationToken ct, Guid? weddingId = null) =>
+                handler.UnreadCountsAsync(weddingId, ct))
+            .WithName("CountUnreadNotifications").Produces<NotificationUnreadCounts>().ProducesProblem(401);
         group.MapPost("/{id:guid}/read", (Guid id, NotificationHandler handler, CancellationToken ct) => handler.MarkReadAsync(id, ct))
             .WithName("MarkNotificationRead").Produces<NotificationReadResult>().ProducesProblem(401).ProducesProblem(404);
         group.MapPost("/read-all", (NotificationHandler handler, CancellationToken ct, Guid? weddingId = null) =>
