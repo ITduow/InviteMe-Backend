@@ -24,6 +24,29 @@ public sealed class NotificationTests
     }
 
     [Fact]
+    public void CategoryClassificationMatchesActionRequiredAndUpdates()
+    {
+        Assert.Equal(NotificationCategories.ActionRequired, NotificationCategories.CategoryOf(NotificationTypes.RsvpChangeRequested));
+        Assert.Equal(NotificationCategories.ActionRequired, NotificationCategories.CategoryOf(NotificationTypes.GiftClaimed));
+        Assert.Equal(NotificationCategories.ActionRequired, NotificationCategories.CategoryOf(NotificationTypes.GiftDeskPending));
+        Assert.Equal(NotificationCategories.ActionRequired, NotificationCategories.CategoryOf(NotificationTypes.GiftItemDeclared));
+        Assert.Equal(NotificationCategories.ActionRequired, NotificationCategories.CategoryOf(NotificationTypes.GiftUnmatched));
+        Assert.Equal(NotificationCategories.ActionRequired, NotificationCategories.CategoryOf(NotificationTypes.ArrivalPendingReview));
+        Assert.Equal(NotificationCategories.Updates, NotificationCategories.CategoryOf(NotificationTypes.RsvpSubmitted));
+        Assert.Equal(NotificationCategories.Updates, NotificationCategories.CategoryOf(NotificationTypes.RsvpUpdated));
+        Assert.Equal(NotificationCategories.Updates, NotificationCategories.CategoryOf(NotificationTypes.GiftReceived));
+        Assert.Equal(NotificationCategories.Updates, NotificationCategories.CategoryOf(NotificationTypes.RsvpOverLimit));
+    }
+
+    [Fact]
+    public async Task InvalidCategoryIsRefused()
+    {
+        var handler = new NotificationHandler(new NoStore(), new User());
+        var ex = await Assert.ThrowsAsync<ApplicationProblemException>(() => handler.ListAsync(null, false, 1, 20, CancellationToken.None, "UNKNOWN"));
+        Assert.Equal("INVALID_CATEGORY", ex.Code);
+    }
+
+    [Fact]
     public void ChangedAnswerIsUpdated() =>
         Assert.Equal(NotificationTypes.RsvpUpdated, RsvpNotifications.For(Result(3, "DECLINED", 0), 2, "DECLINED", null)?.Type);
 
@@ -65,9 +88,10 @@ public sealed class NotificationTests
 
     private sealed class NoStore : INotificationStore
     {
-        public Task<NotificationPage> ListAsync(Guid userId, Guid? weddingId, bool unreadOnly, int page, int pageSize, CancellationToken ct) =>
+        public Task<NotificationPage> ListAsync(Guid userId, Guid? weddingId, bool unreadOnly, string? category, int page, int pageSize, CancellationToken ct) =>
             throw new InvalidOperationException();
         public Task<int> UnreadCountAsync(Guid userId, Guid? weddingId, CancellationToken ct) => throw new InvalidOperationException();
+        public Task<NotificationUnreadCounts> UnreadCountsAsync(Guid userId, Guid? weddingId, CancellationToken ct) => throw new InvalidOperationException();
         public Task<NotificationReadResult> MarkReadAsync(Guid userId, Guid notificationId, CancellationToken ct) => throw new InvalidOperationException();
         public Task<NotificationReadResult> MarkAllReadAsync(Guid userId, Guid? weddingId, CancellationToken ct) => throw new InvalidOperationException();
     }

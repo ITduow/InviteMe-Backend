@@ -1,7 +1,13 @@
 using System.Text.Json;
 using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Notifications;
+using InviteMe.Application.Ports.Authorization;
+using InviteMe.Domain.CheckIn;
+using InviteMe.Domain.Gifts;
+using InviteMe.Domain.Guests;
 using InviteMe.Domain.Notifications;
+using InviteMe.Domain.Rsvps;
+using InviteMe.Domain.Weddings;
 using Microsoft.EntityFrameworkCore;
 
 namespace InviteMe.Infrastructure.Persistence.Adapters;
@@ -10,25 +16,199 @@ namespace InviteMe.Infrastructure.Persistence.Adapters;
 /// The bell of one account. A notification is only listed while the account still owns or co-hosts its wedding, so a revoked
 /// co-host stops seeing that wedding's guests and gifts at once.
 /// </summary>
-public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock) : INotificationStore
+public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, IWeddingAccessReader access) : INotificationStore
 {
-    public async Task<NotificationPage> ListAsync(Guid userId, Guid? weddingId, bool unreadOnly, int page, int pageSize, CancellationToken ct)
+    private static readonly string[] ActionTypeList = NotificationTypes.ActionRequired.ToArray();
+
+    public async Task<NotificationPage> ListAsync(Guid userId, Guid? weddingId, bool unreadOnly, string? category, int page, int pageSize, CancellationToken ct)
     {
         var mine = Visible(userId, weddingId);
-        var query = unreadOnly ? mine.Where(x => x.ReadAt == null) : mine;
+        var byCategory = category switch
+        {
+            NotificationCategories.ActionRequired => mine.Where(x => ActionTypeList.Contains(x.NotificationType)),
+            NotificationCategories.Updates => mine.Where(x => !ActionTypeList.Contains(x.NotificationType)),
+            _ => mine
+        };
+        var query = unreadOnly ? byCategory.Where(x => x.ReadAt == null) : byCategory;
         var total = await query.CountAsync(ct);
         var rows = await (from n in query
                           join w in db.Weddings on n.WeddingId equals w.Id
                           orderby n.CreatedAt descending, n.Id
-                          select new { n.Id, n.WeddingId, w.Title, n.NotificationType, n.Content, n.CreatedAt, n.ReadAt })
+                          select new { n.Id, n.WeddingId, w.Title, w.OwnerUserId, n.NotificationType, n.Content, n.CreatedAt, n.ReadAt })
             .Skip((page - 1) * pageSize).Take(pageSize).AsNoTracking().ToListAsync(ct);
-        var unread = unreadOnly ? total : await mine.CountAsync(x => x.ReadAt == null, ct);
-        return new(rows.Select(x => new NotificationDto(x.Id, x.WeddingId, x.Title, x.NotificationType, Data(x.Content), x.CreatedAt, x.ReadAt)).ToList(),
-            unread, page, pageSize, total);
+
+        var counts = await UnreadCountsAsync(userId, weddingId, ct);
+        if (rows.Count == 0)
+            return new([], counts.Count, page, pageSize, total, counts);
+
+        var parsed = rows.Select(r => new { Row = r, Data = Data(r.Content) }).ToList();
+
+        // Batch-resolve missing reception context for legacy RSVP rows and business statuses for action items.
+        var guestIdsNeedingReception = parsed
+            .Where(x => x.Row.NotificationType.StartsWith("RSVP_", StringComparison.Ordinal) && ReadGuid(x.Data, "receptionId") is null)
+            .Select(x => ReadGuid(x.Data, "guestId"))
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToArray();
+
+        var guestReceptionMap = guestIdsNeedingReception.Length == 0
+            ? new Dictionary<Guid, Guid?>()
+            : await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                .Where(g => guestIdsNeedingReception.Contains(g.Id))
+                .Select(g => new { g.Id, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") })
+                .ToDictionaryAsync(x => x.Id, x => x.ReceptionId, ct);
+
+        var receptionIds = parsed
+            .Select(x => ReadGuid(x.Data, "receptionId") ?? (ReadGuid(x.Data, "guestId") is { } gid && guestReceptionMap.TryGetValue(gid, out var recId) ? recId : null))
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToArray();
+
+        var receptionMap = receptionIds.Length == 0
+            ? new Dictionary<Guid, string>()
+            : await db.Set<WeddingReception>().AsNoTracking()
+                .Where(r => receptionIds.Contains(r.Id))
+                .ToDictionaryAsync(r => r.Id, r => r.Type.ToString(), ct);
+
+        var requestIds = parsed
+            .Where(x => x.Row.NotificationType == NotificationTypes.RsvpChangeRequested)
+            .Select(x => ReadGuid(x.Data, "requestId"))
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToArray();
+
+        var requestMap = requestIds.Length == 0
+            ? new Dictionary<Guid, string>()
+            : await db.Set<RsvpChangeRequest>().AsNoTracking()
+                .Where(r => requestIds.Contains(r.Id))
+                .ToDictionaryAsync(r => r.Id, r => r.Status, ct);
+
+        // Legacy RSVP_CHANGE_REQUESTED notifications created before requestId was stored: match by guestId.
+        var legacyRequestGuestIds = parsed
+            .Where(x => x.Row.NotificationType == NotificationTypes.RsvpChangeRequested && ReadGuid(x.Data, "requestId") is null)
+            .Select(x => ReadGuid(x.Data, "guestId"))
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToArray();
+
+        var legacyPendingGuestIds = legacyRequestGuestIds.Length == 0
+            ? new HashSet<Guid>()
+            : (await db.Set<RsvpChangeRequest>().AsNoTracking()
+                .Where(r => legacyRequestGuestIds.Contains(r.GuestId) && r.Status == RsvpChangeRequest.Pending)
+                .Select(r => r.GuestId)
+                .Distinct()
+                .ToListAsync(ct)).ToHashSet();
+
+        var giftIds = parsed
+            .Where(x => NotificationTypes.Gifts.Contains(x.Row.NotificationType))
+            .Select(x => ReadGuid(x.Data, "giftId"))
+            .Where(id => id.HasValue && id.Value != Guid.Empty)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToArray();
+
+        var giftMap = giftIds.Length == 0
+            ? new Dictionary<Guid, string>()
+            : await db.Set<Gift>().AsNoTracking()
+                .Where(g => giftIds.Contains(g.Id))
+                .ToDictionaryAsync(g => g.Id, g => g.Status, ct);
+
+        var transactionIds = parsed
+            .Where(x => x.Row.NotificationType == NotificationTypes.GiftUnmatched)
+            .Select(x => ReadGuid(x.Data, "transactionId"))
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToArray();
+
+        var transactionMap = transactionIds.Length == 0
+            ? new Dictionary<Guid, string>()
+            : await db.Set<GiftTransaction>().AsNoTracking()
+                .Where(t => transactionIds.Contains(t.Id))
+                .ToDictionaryAsync(t => t.Id, t => t.Status, ct);
+
+        var arrivalIds = parsed
+            .Where(x => x.Row.NotificationType == NotificationTypes.ArrivalPendingReview)
+            .Select(x => ReadGuid(x.Data, "arrivalId"))
+            .Where(id => id.HasValue)
+            .Select(id => id!.Value)
+            .Distinct()
+            .ToArray();
+
+        var arrivalMap = arrivalIds.Length == 0
+            ? new Dictionary<Guid, string>()
+            : await db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking()
+                .Where(a => arrivalIds.Contains(a.Id))
+                .ToDictionaryAsync(a => a.Id, a => a.Status, ct);
+
+        // Permission check for CanAct per wedding.
+        var grantsByWedding = new Dictionary<Guid, WeddingAccess?>();
+        foreach (var item in parsed.Where(x => x.Row.OwnerUserId != userId).Select(x => x.Row.WeddingId).Distinct())
+            grantsByWedding[item] = await access.FindAsync(item, userId, ct);
+
+        var dtos = parsed.Select(item =>
+        {
+            var r = item.Row;
+            var d = item.Data;
+            var categoryOfItem = NotificationCategories.CategoryOf(r.NotificationType);
+            var receptionId = ReadGuid(d, "receptionId")
+                ?? (ReadGuid(d, "guestId") is { } gid && guestReceptionMap.TryGetValue(gid, out var recId) ? recId : null);
+            var receptionName = ReadString(d, "receptionName")
+                ?? (receptionId is { } rid && receptionMap.TryGetValue(rid, out var rType) ? rType : null);
+
+            string? businessStatus = r.NotificationType switch
+            {
+                NotificationTypes.RsvpChangeRequested => ResolveRsvpRequestStatus(d, requestMap, legacyPendingGuestIds),
+                NotificationTypes.GiftClaimed or NotificationTypes.GiftDeskPending or NotificationTypes.GiftItemDeclared =>
+                    ReadGuid(d, "giftId") is { } giftId && giftMap.TryGetValue(giftId, out var gs) ? MapGiftStatus(gs) : null,
+                NotificationTypes.GiftReceived => NotificationBusinessStatuses.Paid,
+                NotificationTypes.GiftUnmatched =>
+                    ReadGuid(d, "transactionId") is { } txId && transactionMap.TryGetValue(txId, out var ts)
+                        ? (ts == GiftTransaction.Unmatched ? NotificationBusinessStatuses.Pending : NotificationBusinessStatuses.Resolved)
+                        : null,
+                NotificationTypes.ArrivalPendingReview =>
+                    ReadGuid(d, "arrivalId") is { } arrId && arrivalMap.TryGetValue(arrId, out var ars)
+                        ? (ars == ReceptionArrivalRecord.Waiting ? NotificationBusinessStatuses.Pending : NotificationBusinessStatuses.Resolved)
+                        : null,
+                _ => null
+            };
+
+            var isOwner = r.OwnerUserId == userId;
+            grantsByWedding.TryGetValue(r.WeddingId, out var grants);
+            var canAct = categoryOfItem == NotificationCategories.ActionRequired && r.NotificationType switch
+            {
+                NotificationTypes.RsvpChangeRequested => isOwner || (grants?.IsWeddingWide(userId, WeddingPermission.GUEST_EDIT) ?? false),
+                NotificationTypes.GiftClaimed or NotificationTypes.GiftDeskPending or NotificationTypes.GiftItemDeclared or NotificationTypes.GiftUnmatched =>
+                    isOwner || (grants?.IsWeddingWide(userId, WeddingPermission.GIFT_EDIT) ?? false),
+                NotificationTypes.ArrivalPendingReview => isOwner || (grants?.IsWeddingWide(userId, WeddingPermission.CHECKIN_MANAGE) ?? false),
+                _ => false
+            };
+
+            return new NotificationDto(r.Id, r.WeddingId, r.Title, r.NotificationType, d, r.CreatedAt, r.ReadAt,
+                categoryOfItem, receptionId, receptionName, businessStatus, canAct);
+        }).ToList();
+
+        return new(dtos, counts.Count, page, pageSize, total, counts);
     }
 
     public Task<int> UnreadCountAsync(Guid userId, Guid? weddingId, CancellationToken ct) =>
         Visible(userId, weddingId).CountAsync(x => x.ReadAt == null, ct);
+
+    public async Task<NotificationUnreadCounts> UnreadCountsAsync(Guid userId, Guid? weddingId, CancellationToken ct)
+    {
+        var grouped = await Visible(userId, weddingId)
+            .Where(x => x.ReadAt == null)
+            .GroupBy(x => ActionTypeList.Contains(x.NotificationType))
+            .Select(g => new { IsAction = g.Key, Count = g.Count() })
+            .ToListAsync(ct);
+        var actionRequired = grouped.Where(x => x.IsAction).Sum(x => x.Count);
+        var updates = grouped.Where(x => !x.IsAction).Sum(x => x.Count);
+        return new(actionRequired + updates, actionRequired, updates);
+    }
 
     public async Task<NotificationReadResult> MarkReadAsync(Guid userId, Guid notificationId, CancellationToken ct)
     {
@@ -58,4 +238,33 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock) 
         try { return JsonDocument.Parse(content).RootElement.Clone(); }
         catch (JsonException) { return JsonDocument.Parse("{}").RootElement.Clone(); }
     }
+
+    private static Guid? ReadGuid(JsonElement data, string property)
+    {
+        if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty(property, out var value)) return null;
+        return value.ValueKind == JsonValueKind.String && Guid.TryParse(value.GetString(), out var guid) ? guid : null;
+    }
+
+    private static string? ReadString(JsonElement data, string property)
+    {
+        if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty(property, out var value)) return null;
+        return value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+    }
+
+    private static string? ResolveRsvpRequestStatus(JsonElement data, Dictionary<Guid, string> requestMap, HashSet<Guid> legacyPendingGuestIds)
+    {
+        if (ReadGuid(data, "requestId") is { } reqId && requestMap.TryGetValue(reqId, out var status))
+            return status;
+        if (ReadGuid(data, "guestId") is { } guestId)
+            return legacyPendingGuestIds.Contains(guestId) ? NotificationBusinessStatuses.Pending : NotificationBusinessStatuses.Resolved;
+        return null;
+    }
+
+    private static string MapGiftStatus(string giftStatus) => giftStatus switch
+    {
+        Gift.Pending or Gift.Claimed => NotificationBusinessStatuses.Pending,
+        Gift.Paid => NotificationBusinessStatuses.Paid,
+        Gift.Cancelled => NotificationBusinessStatuses.Cancelled,
+        _ => NotificationBusinessStatuses.Resolved
+    };
 }

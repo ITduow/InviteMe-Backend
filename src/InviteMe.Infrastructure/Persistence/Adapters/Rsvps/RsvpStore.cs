@@ -379,13 +379,6 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var requestedPlaces = activeAttendeeCount.HasValue
             ? Math.Max(Math.Min(input.Attendees!.Count, reserved), activeAttendeeCount.Value)
             : requested;
-        var extraRequestsDisabled = db.CurrentReceptionId is { } currentRecId &&
-            !await db.Set<WeddingReception>().Where(r => r.Id == currentRecId && r.WeddingId == wedding.Id)
-                .Select(r => r.AllowExtraSlotRequests).SingleAsync(ct);
-        var exceedsAllowedSlots = requestedPlaces > reserved ||
-            (input.Attendees is null && input.Decision == RsvpResponse.Maybe && (input.PartySize ?? 1) > reserved);
-        if (extraRequestsDisabled && exceedsAllowedSlots && (actor is null || approved is not null))
-            throw Rule("EXTRA_REQUESTS_DISABLED", "Tiệc này chưa cho phép yêu cầu thêm suất. Bạn chỉ có thể chọn người trong số suất đã được cấp.");
 
         // 2. Locked (deadline passed or locked by the couple): a guest change is stored as a request for the couple.
         if (actor is null && await LockReason(wedding.Id, guest.Id, now, ct) is { } reason)

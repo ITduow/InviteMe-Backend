@@ -171,9 +171,6 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         // "Đã chuyển" is for transfers: a declared present waits for the couple or the desk.
         if (gift is null || gift.GuestId is null || !ownedGuestIds.Contains(gift.GuestId.Value) || gift.Method != Gift.Qr) throw Missing("GIFT_NOT_FOUND");
         var changed = gift.Claim(clock.GetUtcNow());
-        if (changed)
-            await notifier.GiftAsync(wedding.Id, NotificationTypes.GiftClaimed,
-                new(gift.Id, gift.GiverName, gift.Method, gift.AmountExpected), null, ct);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(GuestDto(gift, (await Accounts(wedding.Id, ct)).FirstOrDefault(a => a.Id == gift.AccountId)), changed, wedding.Id);
     }
@@ -204,8 +201,6 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         // audit_logs.actor_guest_id points to the legacy guests table: the planning guest goes in the metadata.
         db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_ITEM_DECLARED", null, null,
             JsonSerializer.Serialize(new { guestId = guest.Id, gift.ItemName, gift.ItemQuantity }, Json)));
-        await notifier.GiftAsync(wedding.Id, NotificationTypes.GiftItemDeclared,
-            new(gift.Id, gift.GiverName, gift.Method, null, gift.ItemName), null, ct);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(GuestDto(gift, null), true, wedding.Id);
     }
@@ -429,7 +424,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         // Reception recorded a transfer or a sealed envelope: it waits for the couple to confirm.
         if (atReception && gift.Status == Gift.Claimed)
             await notifier.GiftAsync(weddingId, NotificationTypes.GiftDeskPending,
-                new(gift.Id, gift.GiverName, gift.Method, gift.AmountExpected), actor, ct);
+                new(gift.Id, gift.GiverName, gift.Method, gift.AmountExpected, ReceptionId: effectiveReceptionId), actor, ct);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Dto(gift, now);
     }

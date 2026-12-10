@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
 public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clock, IReceptionStore reception,
-    IWeddingPermissionService permissions) : IReceptionArrivalStore
+    IWeddingPermissionService permissions, InviteMe.Infrastructure.Notifications.WeddingNotifier notifier) : IReceptionArrivalStore
 {
     private IQueryable<ReceptionArrivalRecord> Active(Guid weddingId) => db.Set<ReceptionArrivalRecord>()
         .Where(x => x.WeddingId == weddingId && x.DeletedAt == null);
@@ -58,6 +58,8 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
             GuestName = PlanningText.Clean(input.GuestName), PeopleCount = input.PeopleCount,
             ArrivedAt = clock.GetUtcNow(), RecordedBy = actor, Note = input.Note?.Trim(), LinkedGuestId = input.LinkedGuestId };
         db.Add(record); Audit(record, actor, "ARRIVAL_RECORDED");
+        await notifier.ArrivalAsync(weddingId, InviteMe.Application.Features.Notifications.NotificationTypes.ArrivalPendingReview,
+            new(record.Id, record.GuestName, record.PeopleCount, record.ReceptionId), actor, ct);
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Dto(record, 0);
     }

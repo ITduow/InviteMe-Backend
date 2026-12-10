@@ -270,9 +270,10 @@ public sealed class GuestManagementLifecycleTests
         Assert.Equal(2, invitation.ExpectedPeople);
         updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{rec.Id}/rsvp-window", new SetReceptionRsvp(updated.Version, DateTimeOffset.UtcNow, null, false)));
         using var guest = factory.CreateHttpsClient();
-        await Problem("EXTRA_REQUESTS_DISABLED", await guest.PostAsJsonAsync($"/api/rsvp/{invitation.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 3)));
-        var answer = await Read<RsvpDto>(await guest.PostAsJsonAsync($"/api/rsvp/{invitation.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 2)));
-        Assert.Equal(2, answer.PartySize);
+        var queued = await Read<RsvpDto>(await guest.PostAsJsonAsync($"/api/rsvp/{invitation.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 3)));
+        Assert.Equal(2, queued.PartySize);
+        Assert.NotNull(queued.PendingRequest);
+        Assert.Equal("EXTRA_PEOPLE", queued.PendingRequest!.Reason);
     });
 
     [PostgreSqlFact]
