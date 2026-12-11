@@ -7,7 +7,7 @@ BOOTSTRAP_CERT="/etc/pki/tls/certs/${DOMAIN}-bootstrap.crt"
 BOOTSTRAP_KEY="/etc/pki/tls/private/${DOMAIN}-bootstrap.key"
 CERT_INCLUDE="/etc/nginx/ssl-${DOMAIN}.conf"
 
-dnf install -y certbot
+command -v certbot >/dev/null 2>&1 || dnf install -y certbot
 install -d -m 0755 /var/www/letsencrypt/.well-known/acme-challenge
 install -d -m 0755 /etc/nginx /etc/pki/tls/certs
 install -d -m 0700 /etc/pki/tls/private

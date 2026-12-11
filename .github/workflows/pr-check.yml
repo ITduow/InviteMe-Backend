@@ -1,0 +1,33 @@
+name: PR Check (Build & Unit Tests)
+
+on:
+  pull_request:
+    branches:
+      - main
+
+concurrency:
+  group: pr-check-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build Solution & Run Unit Tests
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Restore dependencies
+        run: dotnet restore InviteMe.sln
+
+      - name: Build solution
+        run: dotnet build InviteMe.sln -c Release --no-restore
+
+      - name: Run unit tests
+        run: dotnet test tests/InviteMe.UnitTests/InviteMe.UnitTests.csproj -c Release --no-build --verbosity normal

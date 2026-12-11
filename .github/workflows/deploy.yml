@@ -59,7 +59,7 @@ jobs:
         run: |
           ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
           S3_BUCKET="elasticbeanstalk-${AWS_REGION}-${ACCOUNT_ID}"
-          VERSION_LABEL="build-${GITHUB_SHA::7}-${GITHUB_RUN_NUMBER}"
+          VERSION_LABEL="build-${GITHUB_SHA::7}-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
           S3_KEY="${EB_APPLICATION_NAME}/${VERSION_LABEL}.zip"
 
           echo "Uploading deploy.zip to s3://${S3_BUCKET}/${S3_KEY}..."
