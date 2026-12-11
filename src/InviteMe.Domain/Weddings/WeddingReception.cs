@@ -43,6 +43,14 @@ public sealed class WeddingReception
     public int? MaxCapacity { get; private set; }
     public int DefaultPartySlots { get; private set; } = 1;
     public bool AllowExtraSlotRequests { get; private set; } = true;
+    public DateTimeOffset? ReceptionStartedAt { get; private set; }
+    public void StartReception(DateTimeOffset now)
+    {
+        RequireActive();
+        ReceptionStartedAt = now.ToUniversalTime();
+        RsvpLocked = true;
+        Advance(now);
+    }
     public DateTimeOffset? FinalizedAt { get; private set; }
     public Guid? FinalizedBy { get; private set; }
     public int Version { get; private set; } = 1;

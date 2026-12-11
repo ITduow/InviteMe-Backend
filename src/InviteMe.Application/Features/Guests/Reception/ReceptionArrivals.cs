@@ -1,26 +1,33 @@
 using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Billing;
 using InviteMe.Application.Features.Guests.Planning;
+using InviteMe.Application.Features.Rsvps;
 using InviteMe.Application.Ports.Authentication;
 using InviteMe.Application.Ports.Authorization;
 using InviteMe.Domain.Weddings;
 
 namespace InviteMe.Application.Features.Guests.Reception;
 
-public sealed record RecordArrival(Guid Id, string GuestName, int PeopleCount, string? Note = null, Guid? LinkedGuestId = null);
+public sealed record RecordArrival(Guid Id, string GuestName, int PeopleCount, string? Note = null, Guid? LinkedGuestId = null, IReadOnlyList<string>? MemberNames = null);
 public sealed record ChangeArrival(int ExpectedVersion, string Status, string? Reason, string? GuestName = null, int? PeopleCount = null);
 public sealed record AdmitArrival(int ExpectedVersion, Guid? ExistingGuestId = null, bool UseExistingPlaces = false);
 public sealed record ArrivalDto(Guid Id, string GuestName, int PeopleCount, DateTimeOffset ArrivedAt, string Status,
-    Guid RecordedBy, string? Note, Guid? LinkedGuestId, int OfficialCheckedIn, int Version, Guid? DecidedBy, DateTimeOffset? DecidedAt);
+    Guid RecordedBy, string? Note, Guid? LinkedGuestId, int OfficialCheckedIn, int Version, Guid? DecidedBy, DateTimeOffset? DecidedAt, Guid? TableId = null, int[]? SeatNumbers = null, string[]? MemberNames = null);
 public sealed record ArrivalSummary(int RecordedPeople, int WaitingPeople, int NotAdmittedPeople, int ExceptionPeople,
-    int OfficialCheckedIn, int ActualEntered);
-public sealed record ArrivalPage(IReadOnlyList<ArrivalDto> Items, int TotalItems, int Page, ArrivalSummary Summary);
+    int OfficialCheckedIn, int ActualEntered, int WalkInAdmittedPeople = 0);
+public sealed record ArrivalReserveTable(Guid Id, string Name, int Capacity, int Occupied, bool IsOpen);
+public sealed record AssignArrivalTable(int ExpectedVersion, Guid TableId);
+public sealed record ArrivalPage(IReadOnlyList<ArrivalDto> Items, int TotalItems, int Page, ArrivalSummary Summary,
+    IReadOnlyList<ArrivalReserveTable>? ReserveTables = null, bool IsReceiving = false);
 public interface IReceptionArrivalStore
 {
     Task<ArrivalPage> ListAsync(Guid weddingId, int page, CancellationToken ct);
     Task<ArrivalDto> RecordAsync(Guid weddingId, RecordArrival input, Guid actor, CancellationToken ct);
     Task<ArrivalDto> ChangeAsync(Guid weddingId, Guid id, ChangeArrival input, Guid actor, CancellationToken ct);
     Task<ArrivalDto> AdmitAsync(Guid weddingId, Guid id, AdmitArrival input, Guid actor, CancellationToken ct);
+    Task<ArrivalDto> AdmitWalkInAsync(Guid weddingId, Guid id, int version, Guid actor, CancellationToken ct) => throw new NotSupportedException();
+    Task<ArrivalDto> AssignTableAsync(Guid weddingId, Guid id, AssignArrivalTable input, Guid actor, CancellationToken ct) => throw new NotSupportedException();
+    Task OpenTableAsync(Guid weddingId, Guid tableId, Guid actor, CancellationToken ct) => throw new NotSupportedException();
     Task DeleteAsync(Guid weddingId, Guid id, int version, string reason, Guid actor, CancellationToken ct);
 }
 
@@ -48,6 +55,14 @@ public sealed class ReceptionArrivalHandler(IReceptionArrivalStore store, IWeddi
         await Authorize(weddingId, ct); Text(input.GuestName, 150, true); Text(input.Note, 2000);
         if (input.Id == Guid.Empty || input.PeopleCount is < 1 or > 50)
             throw new ApplicationProblemException(ProblemKind.BadRequest, "ARRIVAL_INVALID_INPUT", "Mỗi bản ghi cần từ 1 đến 50 người và mã thao tác hợp lệ.");
+        if (input.MemberNames is { } names)
+        {
+            if (names.Count != input.PeopleCount)
+                throw new ApplicationProblemException(ProblemKind.BadRequest, "ARRIVAL_INVALID_INPUT", "Số người phải khớp với danh sách tên.");
+            foreach (var name in names) Text(name, 150, true);
+            var members = names.Select(PlanningText.Clean).ToArray();
+            input = input with { GuestName = members[0], MemberNames = members };
+        }
         var result = await store.RecordAsync(weddingId, input, user.UserId!.Value, ct);
         await changes.PublishAsync(weddingId, new("ReceptionArrivalChanged", result.Id), ct);
         return result;
@@ -69,6 +84,32 @@ public sealed class ReceptionArrivalHandler(IReceptionArrivalStore store, IWeddi
         await changes.PublishAsync(weddingId, new("PlanningWalkInAdded", result.LinkedGuestId.Value), ct);
         await changes.PublishAsync(weddingId, new("ReceptionArrivalChanged", id), ct);
         return result;
+    }
+    public async Task<ArrivalDto> AdmitWalkInAsync(Guid weddingId, Guid id, AdmitArrival input, CancellationToken ct)
+    {
+        await Authorize(weddingId, ct);
+        await permissions.RequireAsync(weddingId, WeddingPermission.WALK_IN_MANAGE, ct);
+        var result = await store.AdmitWalkInAsync(weddingId, id, input.ExpectedVersion, user.UserId!.Value, ct);
+        await changes.PublishAsync(weddingId, new("ReceptionArrivalChanged", id), ct);
+        return result;
+    }
+
+    public async Task<ArrivalDto> AssignTableAsync(Guid weddingId, Guid id, AssignArrivalTable input, CancellationToken ct)
+    {
+        await Authorize(weddingId, ct);
+        var result = await store.AssignTableAsync(weddingId, id, input, user.UserId!.Value, ct);
+        await changes.PublishAsync(weddingId, new("ReceptionArrivalChanged", id), ct);
+        await changes.PublishAsync(weddingId, new("PlanningSeatingChanged", weddingId), ct);
+        return result;
+    }
+
+    public async Task OpenTableAsync(Guid weddingId, Guid tableId, CancellationToken ct)
+    {
+        await Authorize(weddingId, ct);
+        await permissions.RequireWeddingWideAsync(weddingId, WeddingPermission.SEATING_EDIT, ct);
+        await store.OpenTableAsync(weddingId, tableId, user.UserId!.Value, ct);
+        await changes.PublishAsync(weddingId, new("ReceptionArrivalChanged", tableId), ct);
+        await changes.PublishAsync(weddingId, new("PlanningSeatingChanged", weddingId), ct);
     }
     public async Task DeleteAsync(Guid weddingId, Guid id, int version, string reason, CancellationToken ct)
     {

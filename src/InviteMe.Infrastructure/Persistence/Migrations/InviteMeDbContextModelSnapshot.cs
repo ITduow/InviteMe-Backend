@@ -19,7 +19,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("inviteme")
-                .HasAnnotation("ProductVersion", "10.0.12")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -942,6 +942,10 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("LinkedGuestId")
                         .HasColumnType("uuid");
 
+                    b.PrimitiveCollection<string[]>("MemberNames")
+                        .IsRequired()
+                        .HasColumnType("text[]");
+
                     b.Property<string>("Note")
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
@@ -959,10 +963,17 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("RecordedBy")
                         .HasColumnType("uuid");
 
+                    b.PrimitiveCollection<int[]>("SeatNumbers")
+                        .IsRequired()
+                        .HasColumnType("integer[]");
+
                     b.Property<string>("Status")
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
+
+                    b.Property<Guid?>("TableId")
+                        .HasColumnType("uuid");
 
                     b.Property<int>("Version")
                         .IsConcurrencyToken()
@@ -972,6 +983,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("TableId");
 
                     b.HasIndex("WeddingId", "ReceptionId", "ArrivedAt");
 
@@ -983,7 +996,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_arrival_people", "\"PeopleCount\" BETWEEN 1 AND 50");
 
-                            t.HasCheckConstraint("ck_arrival_status", "\"Status\" IN ('WAITING','OFFICIAL','NOT_ADMITTED','EXCEPTION_ENTRY')");
+                            t.HasCheckConstraint("ck_arrival_status", "\"Status\" IN ('WAITING','OFFICIAL','NOT_ADMITTED','EXCEPTION_ENTRY','WALK_IN_ADMITTED')");
                         });
                 });
 
@@ -3140,6 +3153,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
 
+                    b.Property<bool>("IsReserve")
+                        .HasColumnType("boolean");
+
                     b.Property<string>("Name")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -3148,6 +3164,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ReceptionId")
                         .HasColumnType("uuid")
                         .HasColumnName("reception_id");
+
+                    b.Property<DateTimeOffset?>("ReserveOpenedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int?>("Row")
                         .HasColumnType("integer");
@@ -4001,6 +4020,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.Property<int?>("MaxCapacity")
                         .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("ReceptionStartedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<DateTimeOffset?>("RsvpDeadline")
                         .HasColumnType("timestamp with time zone");
@@ -4954,6 +4976,11 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("LinkedGuestId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("InviteMe.Domain.Seating.SeatingTable", null)
+                        .WithMany()
+                        .HasForeignKey("TableId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("InviteMe.Domain.Weddings.Wedding", null)
                         .WithMany()

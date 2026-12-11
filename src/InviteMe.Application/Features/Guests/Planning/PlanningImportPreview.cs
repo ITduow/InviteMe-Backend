@@ -12,7 +12,12 @@ public sealed record PlanningImportPreview(string? PreviewToken, DateTimeOffset?
 public sealed record PlanningImportUpdateCheck(int RowNumber, Guid GuestId, string[] Fields, bool NoChange,
     int PlaceDelta, IReadOnlyList<ImportIssue> Errors, IReadOnlyList<ImportIssue> Warnings, IReadOnlyDictionary<Guid, int>? ReceptionDeltas = null);
 public sealed record PlanningImportRowCheck(int RowNumber, string Status, string[] Reasons,
-    IReadOnlyList<PlanningImportCandidate> Matches, int MatchCount);
+    IReadOnlyList<PlanningImportCandidate> Matches, int MatchCount,
+    IReadOnlyList<PlanningImportContactConflict>? ContactConflicts = null);
+public sealed record PlanningImportContactOwner(Guid GuestId, string FullName, string PartyName);
+public sealed record PlanningImportContactConflict(string? IncomingName, string? Phone,
+    IReadOnlyList<PlanningImportContactOwner> PhoneOwners, string? Email,
+    IReadOnlyList<PlanningImportContactOwner> EmailOwners);
 public sealed record PlanningImportCandidate(Guid? GuestId, int? SourceRowNumber, string RecipientName,
     IReadOnlyList<PlanningImportDifference> Differences, ImportGuestSnapshot? Guest = null,
     Guid? MatchedMemberId = null);

@@ -36,6 +36,17 @@ internal static class GuestLifecyclePersistence
         if (phase == "CLOSED") throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CLOSED", "Tiệc đã kết thúc hoặc đang được xóa; không thể chỉnh phân bổ tại tiệc này.");
     }
 
+    public static async Task RequirePartyNameEdit(InviteMeDbContext db, Guid weddingId, Guid partyId, CancellationToken ct)
+    {
+        var invitations = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
+            .Where(g => g.WeddingId == weddingId && g.PartyId == partyId && g.ArchivedAt == null)
+            .ToListAsync(ct);
+        foreach (var invitation in invitations)
+            if (await Phase(db, invitation, ct) == "OPEN")
+                throw new ApplicationProblemException(ProblemKind.BusinessRule, "PARTY_NAME_RSVP_OPEN",
+                    "Hãy khóa RSVP của nhóm hoặc toàn tiệc ở tất cả các tiệc đang nhận RSVP trước khi sửa tên hoặc xưng hô.");
+    }
+
     public static ApplicationProblemException IdentityLocked() => new(ProblemKind.BusinessRule, "PARTY_IDENTITY_LOCKED",
-        "Nhóm đã có tiệc mở nhận RSVP hoặc đã có phản hồi. Không thể đổi người đại diện, xóa thành viên hoặc thay đổi các tiệc được mời. Khóa RSVP không mở quyền sửa danh tính chung.");
+        "Nhóm đã có tiệc mở nhận RSVP hoặc đã có phản hồi. Không thể đổi người đại diện hoặc gỡ tiệc đã mời. Khóa RSVP không mở quyền này.");
 }
