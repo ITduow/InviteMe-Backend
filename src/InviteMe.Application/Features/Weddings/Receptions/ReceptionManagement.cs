@@ -12,7 +12,8 @@ public sealed record ReceptionDto(Guid Id, Guid WeddingId, WeddingReceptionType 
     DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, string Timezone, string? VenueName, string? VenueAddress,
     DateTimeOffset? RsvpDeadline, int? MaxCapacity, int Version, int DefaultPartySlots = 1, bool AllowExtraSlotRequests = true,
     DateTimeOffset? RsvpOpensAt = null, bool RsvpLocked = false, string RsvpPhase = "NOT_OPEN", DateTimeOffset? RsvpDeadlineOverride = null, DateTimeOffset? WeddingRsvpDeadline = null, bool UsesWeddingRsvpDeadline = true,
-    DateTimeOffset? FinalizedAt = null, Guid? FinalizedBy = null, string? FinalizedByName = null);
+    DateTimeOffset? FinalizedAt = null, Guid? FinalizedBy = null, string? FinalizedByName = null, DateTimeOffset? ReceptionStartedAt = null);
+public sealed record StartReception(int ExpectedVersion, bool EnableWalkIns = false);
 public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked);
 public sealed record CreateReception(WeddingReceptionType Type, DateTimeOffset? StartsAt = null,
     DateTimeOffset? EndsAt = null, string Timezone = "Asia/Ho_Chi_Minh", string? VenueName = null,
@@ -29,6 +30,7 @@ public interface IReceptionManagementStore
     Task<ReceptionDto?> GetAsync(Guid weddingId, Guid receptionId, CancellationToken ct);
     Task<ReceptionDto> CreateAsync(Guid weddingId, CreateReception input, Guid actorId, CancellationToken ct);
     Task<ReceptionDto> UpdateAsync(Guid weddingId, Guid receptionId, UpdateReception input, Guid actorId, CancellationToken ct);
+    Task<ReceptionDto> StartAsync(Guid weddingId, Guid receptionId, StartReception input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
     Task<ReceptionDto> SetRsvpAsync(Guid weddingId, Guid receptionId, SetReceptionRsvp input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
     Task<ReceptionFinalizationPreviewDto?> PreviewFinalizeAsync(Guid weddingId, Guid receptionId, CancellationToken ct) => throw new NotSupportedException();
     Task<ReceptionDto> FinalizeAsync(Guid weddingId, Guid receptionId, FinalizeReception input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
@@ -99,6 +101,13 @@ public sealed class ReceptionManagementHandler(IReceptionManagementStore store, 
         var updated = await store.UpdateAsync(weddingId, receptionId, input, actor, ct);
         await changes.PublishAsync(weddingId, new("ReceptionUpdated", updated.Id, updated.Version), ct);
         return updated;
+    }
+    public async Task<ReceptionDto> StartAsync(Guid weddingId, Guid receptionId, StartReception input, CancellationToken ct)
+    {
+        var actor = await RequireOwner(weddingId, ct);
+        var result = await store.StartAsync(weddingId, receptionId, input, actor, ct);
+        await changes.PublishAsync(weddingId, new("ReceptionStarted", receptionId, result.Version), ct);
+        return result;
     }
     public async Task<ReceptionDto> SetRsvpAsync(Guid weddingId, Guid receptionId, SetReceptionRsvp input, CancellationToken ct)
     {

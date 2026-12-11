@@ -35,7 +35,7 @@ public static class SeatingArranger
         var mode = source.CanvasLayout?.ReceptionMode;
         var useSavedGrouping = mode is not null;
         var singleHall = mode is "BRIDE" or "GROOM";
-        var tables = source.Tables.Where(t => t.Side is "BRIDE" or "GROOM" && t.Row.HasValue && t.Column.HasValue)
+        var tables = source.Tables.Where(t => !t.IsReserve && t.Side is "BRIDE" or "GROOM" && t.Row.HasValue && t.Column.HasValue)
             .OrderBy(t => t.Row)
             .ThenBy(t => !singleHall && t.Side == "BRIDE" ? source.BrideTablesPerRow - t.Column : t.Column - 1)
             .ThenBy(t => t.Side, StringComparer.Ordinal).ThenBy(t => t.Id).ToArray();

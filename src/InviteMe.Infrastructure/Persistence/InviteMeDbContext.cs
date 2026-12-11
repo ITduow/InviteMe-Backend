@@ -203,6 +203,19 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         return await base.SaveChangesAsync(true, ct);
     }
 
+    public Task<bool> ReceptionHasStartedAsync(Guid weddingId, CancellationToken ct, Guid? receptionId = null)
+    {
+        var id = receptionId ?? CurrentReceptionId;
+        return Set<WeddingReception>().AnyAsync(r => r.WeddingId == weddingId && r.Id == id && r.ReceptionStartedAt != null, ct);
+    }
+
+    public async Task RequirePreparationAsync(Guid weddingId, CancellationToken ct, Guid? receptionId = null)
+    {
+        if (await ReceptionHasStartedAsync(weddingId, ct, receptionId))
+            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(InviteMe.Application.Common.Errors.ProblemKind.BusinessRule,
+                "RECEPTION_ALREADY_STARTED", "Tiệc đang đón khách. Thao tác chuẩn bị đã được khóa.");
+    }
+
     public async Task RequireActiveReceptionAsync(Guid weddingId, CancellationToken ct)
     {
         if (CurrentReceptionId is not { } receptionId) return;

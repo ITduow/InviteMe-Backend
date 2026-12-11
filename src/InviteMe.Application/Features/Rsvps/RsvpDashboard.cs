@@ -12,7 +12,7 @@ namespace InviteMe.Application.Features.Rsvps;
 // ---------- read model loaded by the store (one wedding) ----------
 
 /// <summary>One person of an invitation: role (PRIMARY / COMPANION), RSVP attendance and the dietary note (kept on the recipient).</summary>
-public sealed record RsvpDashboardPerson(Guid GuestId, string Role, string AttendanceStatus, string? DietaryNote);
+public sealed record RsvpDashboardPerson(Guid GuestId, string Role, string AttendanceStatus, string? DietaryNote, bool HasAssignedSeat = false);
 public sealed record RsvpDashboardGuest(Guid Id, string RecipientName, string Side, InviteMe.Domain.Guests.GuestGroupKind? Group, string? GroupName,
     string? Phone, string? Email, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, int MaxPeople, bool OverLimit, string? Note,
     DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, bool Locked, bool PendingRequest, IReadOnlyList<RsvpDashboardPerson> People, int RemindersSent = 0, DateTimeOffset? LastRemindedAt = null, string? LastReminderStatus = null);
@@ -34,6 +34,7 @@ public sealed record RsvpInvitationStats(int Invited, int Attending, int Maybe, 
 public sealed record RsvpActionStats(int Invitations, int OverLimit, int ChangeRequests);
 /// <summary>Expected = people coming ("Dự kiến"). Companions = those of them who are not the invitation's recipient. Maybe = people MAYBE invitations may bring.</summary>
 public sealed record RsvpPeopleStats(int Expected, int Companions, int Maybe);
+public sealed record RsvpSeatStats(int Invited, int Attending, int Maybe, int Pending, int Declined, int UnassignedAttending);
 public sealed record RsvpNoteCount(string Note, int Count);
 public sealed record RsvpNoteStats(int InvitationsWithDietaryNote, int InvitationsWithNote, IReadOnlyList<RsvpNoteCount> TopDietaryNotes);
 public sealed record RsvpSideStats(string Side, int Invited, int Responded, int Expected);
@@ -44,7 +45,7 @@ public sealed record RsvpSideStats(string Side, int Invited, int Responded, int 
 /// </summary>
 public sealed record RsvpDashboardDto(Guid WeddingId, DateTimeOffset GeneratedAt, DateTimeOffset? RsvpDeadline, RsvpCapacityStats Capacity,
     RsvpInvitationStats Invitations, RsvpActionStats NeedsAction, RsvpPeopleStats People, int LockedGuests, RsvpNoteStats Notes,
-    IReadOnlyList<RsvpSideStats> BySide);
+    IReadOnlyList<RsvpSideStats> BySide, RsvpSeatStats? Seats = null);
 
 /// <summary>
 /// One invitation in the couple's list. MaxPeople = the invitation's threshold; People = people coming; OverLimit = over the threshold
@@ -152,7 +153,10 @@ public static class RsvpDashboardMath
         var invited = guests.Count;
         int Count(string status) => guests.Count(g => RsvpGuestStatus.Of(g) == status);
         var (attending, maybe, declined) = (Count(RsvpGuestStatus.Attending), Count(RsvpGuestStatus.Maybe), Count(RsvpGuestStatus.Declined));
-        var confirmed = guests.SelectMany(g => g.People).Where(p => p.AttendanceStatus == "ATTENDING").ToList();
+        var seats = guests.SelectMany(g => g.People).ToList();
+        var confirmed = seats.Where(p => p.AttendanceStatus == "ATTENDING").ToList();
+        var maybeSeats = seats.Count(p => p.AttendanceStatus == "MAYBE");
+        var declinedSeats = seats.Count(p => p.AttendanceStatus == "DECLINED");
         var maybePeople = guests.Sum(g => g.MaybePartySize);
         var dietary = guests.Select(Dietary).Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n!.Trim()).ToList();
         var topNotes = dietary.GroupBy(n => n.ToLower(CultureInfo.CurrentCulture))
@@ -171,7 +175,9 @@ public static class RsvpDashboardMath
             new(dietary.Count, guests.Count(g => g.Note is not null), topNotes),
             guests.GroupBy(g => g.Side).OrderBy(x => x.Key, StringComparer.Ordinal)
                 .Select(x => new RsvpSideStats(x.Key, x.Count(), x.Count(g => g.RsvpStatus is not null and not "PENDING"),
-                    x.Sum(g => g.People.Count(p => p.AttendanceStatus == "ATTENDING")))).ToList());
+                    x.Sum(g => g.People.Count(p => p.AttendanceStatus == "ATTENDING")))).ToList(),
+            new(seats.Count, confirmed.Count, maybeSeats, seats.Count - confirmed.Count - maybeSeats - declinedSeats,
+                declinedSeats, confirmed.Count(p => !p.HasAssignedSeat)));
     }
 
     public static RsvpGuestRowDto Row(RsvpDashboardGuest g, bool contacts) =>

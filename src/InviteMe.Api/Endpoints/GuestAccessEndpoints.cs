@@ -80,6 +80,10 @@ internal static class GuestAccessEndpoints
         group.MapPost("/arrivals/{arrivalId:guid}/admit", (Guid weddingId, Guid arrivalId, AdmitArrival input, ReceptionArrivalHandler handler, CancellationToken ct) => handler.AdmitAsync(weddingId, arrivalId, input, ct));
         group.MapDelete("/arrivals/{arrivalId:guid}", async (Guid weddingId, Guid arrivalId, int expectedVersion, string reason, ReceptionArrivalHandler handler, CancellationToken ct) =>
         { await handler.DeleteAsync(weddingId, arrivalId, expectedVersion, reason, ct); return Results.NoContent(); });
+        group.MapPost("/arrivals/{arrivalId:guid}/admit-walk-in", (Guid weddingId, Guid arrivalId, AdmitArrival input, ReceptionArrivalHandler handler, CancellationToken ct) => handler.AdmitWalkInAsync(weddingId, arrivalId, input, ct));
+        group.MapPut("/arrivals/{arrivalId:guid}/table", (Guid weddingId, Guid arrivalId, AssignArrivalTable input, ReceptionArrivalHandler handler, CancellationToken ct) => handler.AssignTableAsync(weddingId, arrivalId, input, ct));
+        group.MapPost("/reserve-tables/{tableId:guid}/open", async (Guid weddingId, Guid tableId, ReceptionArrivalHandler handler, CancellationToken ct) =>
+        { await handler.OpenTableAsync(weddingId, tableId, ct); return Results.NoContent(); });
         group.MapGet("/reception/search", (Guid weddingId, string q, ReceptionHandler h, CancellationToken ct) =>
                 h.SearchAsync(weddingId, new ReceptionSearchQuery(q), ct))
             .WithName(namePrefix + "SearchReceptionGuests")

@@ -6,6 +6,7 @@ using InviteMe.Application.Features.Rsvps;
 using InviteMe.Application.Features.Weddings.Receptions;
 using InviteMe.Domain.Guests;
 using InviteMe.Domain.Billing;
+using InviteMe.Domain.Rsvps;
 using InviteMe.Domain.Weddings;
 using InviteMe.Domain.Seating;
 using Microsoft.EntityFrameworkCore;
@@ -211,7 +212,6 @@ public sealed class GuestManagementLifecycleTests
         Assert.Equal("OPEN", row.Receptions.Single(r => r.ReceptionId == groom.Id).Phase);
         Assert.Equal("NOT_OPEN", row.Receptions.Single(r => r.ReceptionId == bride.Id).Phase);
         await Problem("RSVP_OPEN_EDIT_BLOCKED", await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(nhi.Id.ToString(), groom.Id, true, "ATTENDING")));
-        await Problem("PARTY_IDENTITY_LOCKED", await owner.DeleteAsync(root + $"/members/{nhi.Id}?expectedVersion={row.Version}"));
         await Problem("PARTY_IDENTITY_LOCKED", await owner.PutAsJsonAsync(root + "/receptions", new SetWeddingGuestReceptions([new(groom.Id, 2)], row.Version)));
         await Problem("PARTY_IDENTITY_LOCKED", await owner.PutAsJsonAsync(root, new UpdateParty(row.Version, row.RecipientName, row.Honorific, row.Side, row.Group, row.Phone, row.Email, row.Note, nhi.Id)));
         var stale = row;
@@ -227,6 +227,23 @@ public sealed class GuestManagementLifecycleTests
         Assert.Equal(1, row.Receptions.Single(r => r.ReceptionId == groom.Id).ConfirmedPartySize);
         Assert.Equal("ATTENDING", row.Members.Single(m => m.Key == nhi.Id.ToString()).StatusByReception[groom.Id]);
         Assert.False(row.Members.Single(m => m.Key == nhi.Id.ToString()).StatusByReception.ContainsKey(bride.Id));
+        var brideWindow = $"/api/weddings/{wedding.Id}/receptions/{bride.Id}/rsvp-window";
+        var brideOpensAt = DateTimeOffset.UtcNow.AddDays(-1);
+        bride = await Read<ReceptionDto>(await owner.PutAsJsonAsync(brideWindow,
+            new SetReceptionRsvp(bride.Version, brideOpensAt, null, false)));
+        var beforeRename = await db.Set<RsvpResponse>().AsNoTracking().IgnoreQueryFilters().SingleAsync(r => r.GuestId == created.Id);
+        var leaderId = row.LeaderGuestId;
+        var rename = new UpdateParty(row.Version, "Gia đình Ân", "Anh", row.Side, row.Group, row.Phone, row.Email, row.Note, leaderId, "Ân");
+        await Problem("PARTY_NAME_RSVP_OPEN", await owner.PutAsJsonAsync(root, rename));
+        bride = await Read<ReceptionDto>(await owner.PutAsJsonAsync(brideWindow,
+            new SetReceptionRsvp(bride.Version, bride.RsvpOpensAt, null, true)));
+        row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root, rename));
+        Assert.Equal((leaderId, "Gia đình Ân", "Anh"), (row.LeaderGuestId, row.RecipientName, row.Honorific));
+        Assert.Equal("Ân", row.Members.Single(m => m.Key == leaderId.ToString()).FullName);
+        var afterRename = await db.Set<RsvpResponse>().AsNoTracking().IgnoreQueryFilters().SingleAsync(r => r.GuestId == created.Id);
+        Assert.Equal((beforeRename.Id, beforeRename.Version, beforeRename.Status, beforeRename.ConfirmedPartySize, beforeRename.ResponsePayload),
+            (afterRename.Id, afterRename.Version, afterRename.Status, afterRename.ConfirmedPartySize, afterRename.ResponsePayload));
+        await Problem("MEMBER_HAS_SLOTS", await owner.DeleteAsync(root + $"/members/{nhi.Id}?expectedVersion={row.Version}"));
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(nhi.Id.ToString(), groom.Id, false)));
         Assert.Equal(6, row.TotalSlots);
         Assert.Equal(0, row.TotalConfirmed);
@@ -235,6 +252,13 @@ public sealed class GuestManagementLifecycleTests
         Assert.Single(page.Items);
         Assert.Equal(2, page.Summary.NamedGuests);
         Assert.DoesNotContain(page.Items.SelectMany(p => p.Members), m => m.Key.StartsWith("SLOT:"));
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.DeleteAsync(root + $"/members/{nhi.Id}?expectedVersion={row.Version}")).StatusCode);
+        row = await Get();
+        Assert.True(row.Published);
+        Assert.DoesNotContain(row.Members, member => member.Key == nhi.Id.ToString());
+        Assert.Equal(6, row.TotalSlots);
+        Assert.True(await db.Set<Guest>().IgnoreQueryFilters().AnyAsync(g => g.Id == nhi.Id && g.ArchivedAt != null));
+        Assert.True(await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(r => r.GuestId == created.Id));
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(row.LeaderGuestId!.Value.ToString(), groom.Id, false)));
         await db.Set<SeatAssignment>().IgnoreQueryFilters().Where(s => s.PlaceId == slot.Id).ExecuteDeleteAsync();
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/receptions", new SetWeddingGuestReceptions([new(groom.Id, 0), new(bride.Id, 3)], row.Version)));
@@ -246,6 +270,22 @@ public sealed class GuestManagementLifecycleTests
         await Problem("RSVP_REOPEN_BLOCKED", await owner.PutAsJsonAsync(lockPath, new LockRsvps(false, [created.Id])));
         row = await Get();
         Assert.Equal("EXPIRED", row.Receptions.Single(r => r.ReceptionId == groom.Id).Phase);
+
+        var linh = await Read<PartyMemberDto>(await owner.PostAsJsonAsync(root + "/members", new CreatePartyMember(Guid.NewGuid(), "Linh")));
+        await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/member-reception",
+            new ToggleMemberReception(linh.Id.ToString(), bride.Id, true, "PENDING")));
+        var past = DateTimeOffset.UtcNow.AddHours(-1);
+        await db.Set<WeddingReception>().Where(r => r.Id == bride.Id).ExecuteUpdateAsync(update => update
+            .SetProperty(r => r.StartsAt, past.AddHours(-2))
+            .SetProperty(r => r.EndsAt, past));
+        row = await Get();
+        Assert.Equal("CLOSED", row.Receptions.Single(r => r.ReceptionId == bride.Id).Phase);
+        row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root, rename with { ExpectedVersion = row.Version, Honorific = "Chú", LeaderFullName = null }));
+        Assert.Equal("Chú", row.Honorific);
+        Assert.Equal("Ân", row.Members.Single(m => m.Key == leaderId.ToString()).FullName);
+        await Problem("RECEPTION_CLOSED", await owner.PutAsJsonAsync(root + "/member-reception",
+            new ToggleMemberReception(linh.Id.ToString(), bride.Id, false)));
+        await Problem("MEMBER_HAS_SLOTS", await owner.DeleteAsync(root + $"/members/{linh.Id}?expectedVersion={row.Version}"));
     });
 
     [PostgreSqlFact]

@@ -105,7 +105,7 @@ public sealed record WeddingGuestListPage(WeddingGuestListSummaryDto Summary,
 public sealed record SetWeddingGuestReceptions(IReadOnlyList<PlanningImportReceptionAllocation> Allocations, int? ExpectedVersion = null, IReadOnlyDictionary<Guid, int>? ReceptionVersions = null);
 public sealed record ToggleMemberReception(string MemberKey, Guid ReceptionId, bool Invited, string? AttendanceStatus = null, int? ExpectedVersion = null);
 
-public sealed record UpdateParty(int ExpectedVersion, string RecipientName, string? Honorific, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note, Guid? LeaderGuestId);
+public sealed record UpdateParty(int ExpectedVersion, string RecipientName, string? Honorific, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note, Guid? LeaderGuestId, string? LeaderFullName = null);
 
 public interface IGuestPlanningStore
 {
@@ -186,6 +186,8 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
     {
         await RequireImportAccess(weddingId, ct);
         await updates.ValidateAsync(new(input.ExpectedVersion, input.RecipientName, input.Honorific, input.Side, input.Group, input.Phone, input.Note, input.Email), ct);
+        if (input.LeaderFullName is not null && !PlanningText.Valid(input.LeaderFullName, 150, required: true))
+            throw new ValidationException([new FluentValidation.Results.ValidationFailure(nameof(input.LeaderFullName), "Tên người đại diện phải có từ 1 đến 150 ký tự và đúng định dạng.")]);
         var result = await store.UpdatePartyAsync(weddingId, partyId, input, current.UserId!.Value, ct);
         await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", partyId), ct);
         return await VisibleParty(weddingId, result, ct);

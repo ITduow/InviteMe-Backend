@@ -65,6 +65,10 @@ public sealed class PublicRsvpRosterTests
         db.Add(table); db.Entry(table).Property("ReceptionId").CurrentValue = groom.Id;
         db.Add(new SeatAssignment { PlaceId = seatedSlot, TableId = table.Id, SeatNumber = 1 });
         await db.SaveChangesAsync();
+        var dashboardPath = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/rsvps/dashboard";
+        var beforeEmpty = await Read<RsvpDashboardDto>(await owner.GetAsync(dashboardPath));
+        Assert.Equal(new RsvpSeatStats(3, 1, 1, 0, 1,
+            first.Participants.Single(p => p.Id == seatedSlot).AttendanceStatus == "ATTENDING" ? 0 : 1), beforeEmpty.Seats);
         var empty = await Read<RsvpDto>(await guest.PutAsJsonAsync(groomPath, new SubmitRsvp(first.Version, "DECLINED", Attendees: [])));
         Assert.Equal("PENDING", empty.Status);
         Assert.Equal((0, 0, 3, 0), (empty.PartySize, empty.MaybePartySize, empty.Places.Count, empty.Participants.Count));
@@ -80,10 +84,11 @@ public sealed class PublicRsvpRosterTests
         var unchanged = afterEmptyHub.Receptions.Single(x => x.ReceptionInvitationId == brideReply.GuestId).Rsvp;
         Assert.Equal(brideReply.Version, unchanged.Version);
         Assert.Equal(people[0].Id, Assert.Single(unchanged.Participants).GuestId);
-        var stats = await Read<RsvpDashboardDto>(await owner.GetAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}/rsvps/dashboard"));
+        var stats = await Read<RsvpDashboardDto>(await owner.GetAsync(dashboardPath));
         Assert.Equal(0, stats.Invitations.Declined);
         Assert.Equal(0, stats.People.Expected);
         Assert.Equal(3, stats.Capacity.Allocated);
+        Assert.Equal(new RsvpSeatStats(3, 0, 0, 3, 0, 0), stats.Seats);
         var again = await Read<RsvpDto>(await guest.PutAsJsonAsync(groomPath,
             new SubmitRsvp(empty.Version, "ATTENDING", Attendees: [new(null, null, "ATTENDING", people[0].Id)])));
         var arrived = Assert.Single(again.Participants);

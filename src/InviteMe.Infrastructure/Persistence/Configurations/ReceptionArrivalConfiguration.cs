@@ -13,11 +13,13 @@ public sealed class ReceptionArrivalConfiguration : IEntityTypeConfiguration<Rec
         b.ToTable("reception_arrival_records", t =>
         {
             t.HasCheckConstraint("ck_arrival_people", "\"PeopleCount\" BETWEEN 1 AND 50");
-            t.HasCheckConstraint("ck_arrival_status", "\"Status\" IN ('WAITING','OFFICIAL','NOT_ADMITTED','EXCEPTION_ENTRY')");
+            t.HasCheckConstraint("ck_arrival_status", "\"Status\" IN ('WAITING','OFFICIAL','NOT_ADMITTED','EXCEPTION_ENTRY','WALK_IN_ADMITTED')");
             t.HasCheckConstraint("ck_arrival_exception", "\"Status\" <> 'EXCEPTION_ENTRY' OR (\"DecidedBy\" IS NOT NULL AND \"DecidedAt\" IS NOT NULL AND \"Note\" IS NOT NULL AND length(trim(\"Note\")) > 0)");
             t.HasCheckConstraint("ck_arrival_official", "\"Status\" <> 'OFFICIAL' OR (\"LinkedGuestId\" IS NOT NULL AND cardinality(\"OfficialPlaceIds\") = \"PeopleCount\")");
         });
         b.HasKey(x => x.Id);
+        b.HasIndex(x => x.TableId);
+        b.HasOne<InviteMe.Domain.Seating.SeatingTable>().WithMany().HasForeignKey(x => x.TableId).OnDelete(DeleteBehavior.Restrict);
         b.Property(x => x.GuestName).HasMaxLength(150);
         b.Property(x => x.Note).HasMaxLength(2000);
         b.Property(x => x.Status).HasMaxLength(20);

@@ -59,7 +59,9 @@ public sealed record VoidCheckInResultDto(Guid GuestId, Guid PlaceId, DateTimeOf
 /// </summary>
 public sealed record CheckInSummaryDto(int ExpectedPlaces, int CheckedIn, int CheckedInConfirmed, int CheckedInWithoutRsvp,
     int CheckedInExceptions, int CheckedInWalkIns, IReadOnlyList<CheckInSideStats> BySide,
-    int CheckedInCounterVerified = 0, int CheckedInInvitedCompanions = 0, int CheckedInUnassigned = 0);
+    int CheckedInCounterVerified = 0, int CheckedInInvitedCompanions = 0, int CheckedInUnassigned = 0,
+    int? CheckedInExpected = null);
+public sealed record ArrivalOnlyCheckInStats(int Arrived, int Unassigned);
 public sealed record CheckInSideStats(string Side, int ExpectedPlaces, int CheckedIn);
 
 public sealed record ReceptionGuest(Guid GuestId, string RecipientName, string? Honorific);
@@ -83,6 +85,7 @@ public interface IReceptionStore
         CheckInAsync(weddingId, guestId, placeIds, actor, ct);
     Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsAsync(Guid weddingId, CancellationToken ct);
     Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) => PlaceStatsAsync(weddingId, ct);
+    Task<ArrivalOnlyCheckInStats> ArrivalOnlyStatsAsync(Guid weddingId, CancellationToken ct) => Task.FromResult(new ArrivalOnlyCheckInStats(0, 0));
     Task<CheckInExportData> ExportDataAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) =>
         Task.FromResult(new CheckInExportData(null, "Asia/Ho_Chi_Minh", [], [], []));
     Task<Guid?> FindGuestIdByPlaceAsync(Guid weddingId, Guid placeId, CancellationToken ct) => Task.FromResult<Guid?>(null);
@@ -228,21 +231,23 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
             ? WeddingPermission.CHECKIN_MANAGE : WeddingPermission.RSVP_VIEW;
         var scope = await permissions.RequireScopeAsync(weddingId, permission, ct);
         var places = await store.PlaceStatsScopedAsync(weddingId, ct, scope.IsWeddingWide ? null : scope.GroupIds);
+        var walkIns = scope.IsWeddingWide ? await store.ArrivalOnlyStatsAsync(weddingId, ct) : new ArrivalOnlyCheckInStats(0, 0);
         static bool IsCounterAdded(CheckInPlaceStats p) =>
             p.WalkIn || p.Kind == InviteMe.Domain.CheckIn.CheckInKind.InvitedCompanion;
         int Expected(IEnumerable<CheckInPlaceStats> x) => x.Count(p => !IsCounterAdded(p) && p.Status == RsvpPlaceStatus.Used);
         int Arrived(IEnumerable<CheckInPlaceStats> x) => x.Count(p => p.CheckedIn);
         int Snapshot(string status, string legacyStatus) => places.Count(p => p.CheckedIn && !IsCounterAdded(p) &&
             (p.OriginalRsvpStatus == status || p.OriginalRsvpStatus is null && p.Status == legacyStatus));
-        return new(Expected(places), Arrived(places), Snapshot("ATTENDING", RsvpPlaceStatus.Used),
+        return new(Expected(places), Arrived(places) + walkIns.Arrived, Snapshot("ATTENDING", RsvpPlaceStatus.Used),
             places.Count(p => p.CheckedIn && !IsCounterAdded(p) && (p.OriginalRsvpStatus is "MAYBE" or "NOT_RESPONDED" ||
                 p.OriginalRsvpStatus is null && p.Status == RsvpPlaceStatus.Pending)),
             places.Count(p => p.CheckedIn && !IsCounterAdded(p) && (p.OriginalRsvpStatus == "DECLINED" || p.HasLegacyReason)),
-            places.Count(p => p.CheckedIn && p.WalkIn),
+            places.Count(p => p.CheckedIn && p.WalkIn) + walkIns.Arrived,
             places.GroupBy(x => x.Side).OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new CheckInSideStats(x.Key, Expected(x), Arrived(x))).ToList(),
             places.Count(p => p.CheckedIn && p.CheckInMethod == InviteMe.Domain.CheckIn.CheckInMethod.CounterVerified),
             places.Count(p => p.CheckedIn && p.Kind == InviteMe.Domain.CheckIn.CheckInKind.InvitedCompanion),
-            places.Count(p => p.CheckedIn && !p.Assigned));
+            places.Count(p => p.CheckedIn && !p.Assigned) + walkIns.Unassigned,
+            Expected(places.Where(p => p.CheckedIn)));
     }
 
     public async Task<CheckInExportFile> ExportExcelAsync(Guid weddingId, CancellationToken ct)

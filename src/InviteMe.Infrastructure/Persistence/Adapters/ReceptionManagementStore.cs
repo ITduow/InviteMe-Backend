@@ -72,6 +72,48 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         await tx.CommitAsync(ct);
         return Dto(row, await CommonDeadline(weddingId, ct));
     }
+    public async Task<ReceptionDto> StartAsync(Guid weddingId, Guid receptionId, StartReception input, Guid actorId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(weddingId, actorId, ct);
+        using var scope = db.ReceptionContext is { Enabled: true } execution ? execution.EnterReadScope(weddingId, receptionId) : null;
+        var reception = await db.Set<WeddingReception>().SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Id == receptionId, ct)
+            ?? throw PlanningPersistence.Missing("RECEPTION_NOT_FOUND");
+        var now = clock.GetUtcNow();
+        if (reception.Status != WeddingReceptionStatus.ACTIVE || reception.EndsAt <= now)
+            throw PlanningPersistence.Rule("RECEPTION_CLOSED", "Tiệc đã kết thúc hoặc không còn hoạt động.");
+        if (reception.ReceptionStartedAt is null)
+        {
+            PlanningPersistence.Version(reception.Version, input.ExpectedVersion);
+            if (input.EnableWalkIns)
+            {
+                var policy = await db.Set<InviteMe.Domain.Rsvps.ReceptionRsvpPolicy>().SingleOrDefaultAsync(p => p.WeddingId == weddingId && p.ReceptionId == receptionId, ct);
+                if (policy is null) { policy = new() { WeddingId = weddingId, ReceptionId = receptionId }; db.Add(policy); }
+                if (!policy.AllowWalkIns && policy.CheckInPolicyLocked)
+                    throw PlanningPersistence.Rule("CHECKIN_POLICY_LOCKED", "Chính sách tiếp nhận đã khóa. Có thể bắt đầu đón khách với chính sách hiện tại.");
+                if (!policy.AllowWalkIns) policy.Update(policy.PlusOneLimit, policy.RsvpCheckInPolicy, true);
+            }
+            reception.StartReception(now);
+            var reserveTables = await db.Set<InviteMe.Domain.Seating.SeatingTable>().IgnoreQueryFilters()
+                .Where(t => t.WeddingId == weddingId && EF.Property<Guid?>(t, "ReceptionId") == receptionId && t.IsReserve && t.ReserveOpenedAt == null)
+                .ToListAsync(ct);
+            foreach (var table in reserveTables)
+            {
+                table.ReserveOpenedAt = now;
+                db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "seating_tables", table.Id, "RESERVE_TABLE_OPENED", actorId));
+            }
+            if (reserveTables.Count > 0)
+            {
+                var plan = await db.Set<InviteMe.Domain.Seating.SeatingPlan>().IgnoreQueryFilters()
+                    .SingleAsync(p => p.WeddingId == weddingId && EF.Property<Guid?>(p, "ReceptionId") == receptionId, ct);
+                plan.Version++;
+            }
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", receptionId, "RECEPTION_STARTED", actorId));
+            await db.SaveChangesAsync(ct);
+        }
+        await tx.CommitAsync(ct);
+        return Dto(reception, await CommonDeadline(weddingId, ct));
+    }
     public async Task<ReceptionDto> SetRsvpAsync(Guid weddingId, Guid receptionId, SetReceptionRsvp input, Guid actorId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -123,5 +165,5 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
 
     private ReceptionDto Dto(WeddingReception row, DateTimeOffset? common, string? finalizedByName = null) => new(row.Id, row.WeddingId, row.Type, row.Status,
         row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline ?? common, row.MaxCapacity, row.Version, row.DefaultPartySlots, row.AllowExtraSlotRequests, row.RsvpOpensAt, row.RsvpLocked, row.RsvpPhase(clock.GetUtcNow(), common), row.RsvpDeadline, common, row.RsvpDeadline is null,
-        row.FinalizedAt, row.FinalizedBy, finalizedByName);
+        row.FinalizedAt, row.FinalizedBy, finalizedByName, row.ReceptionStartedAt);
 }

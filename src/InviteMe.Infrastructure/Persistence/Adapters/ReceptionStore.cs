@@ -124,6 +124,14 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         // Unanswered / MAYBE places arriving under OPTIONAL were not yet counted in ATTENDING capacity:
         // - Hard-block when physically arrived people already fill MaxCapacity.
         // - Soft-block (require capacityOverrideReason) when committed RSVPs fill MaxCapacity but physical seats remain.
+        if (toCheckIn.Count > 0 && await db.ReceptionHasStartedAsync(weddingId, ct))
+        {
+            var maxEntered = await ReceptionGuestPersistence.CapacityAsync(db, weddingId, ct);
+            var alreadyEntered = await ReceptionGuestPersistence.ArrivedCountAsync(db, weddingId, ct);
+            var arrivals = await db.Set<ReceptionArrivalRecord>().Where(a => a.WeddingId == weddingId && a.DeletedAt == null && (a.Status == ReceptionArrivalRecord.WalkInAdmitted || a.Status == ReceptionArrivalRecord.ExceptionEntry)).SumAsync(a => a.PeopleCount, ct);
+            if (maxEntered is { } limit && alreadyEntered + arrivals + toCheckIn.Count(x => !x.HasDemoCheckIn) > limit)
+                throw Rule("CAPACITY_EXCEEDED", "Tiệc đã đủ người theo sức chứa.");
+        }
         var pendingNew = toCheckIn.Count(x => x.Status == RsvpPlaceStatus.Pending && !x.HasDemoCheckIn);
         string? usedCapacityOverride = null;
         if (pendingNew > 0)
@@ -236,6 +244,15 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             x.CheckIn?.OriginalRsvpStatus, x.Assigned,
             x.CheckIn?.ExceptionReason is not null && x.CheckIn.ExceptionReason != DemoMarkers.CheckIn)).ToList();
     }
+
+    public async Task<ArrivalOnlyCheckInStats> ArrivalOnlyStatsAsync(Guid weddingId, CancellationToken ct) =>
+        await db.Set<ReceptionArrivalRecord>().AsNoTracking()
+            .Where(a => a.WeddingId == weddingId && a.DeletedAt == null && a.Status == ReceptionArrivalRecord.WalkInAdmitted)
+            .GroupBy(_ => 1)
+            .Select(rows => new ArrivalOnlyCheckInStats(
+                rows.Sum(a => a.PeopleCount),
+                rows.Sum(a => a.PeopleCount - a.SeatNumbers.Length)))
+            .SingleOrDefaultAsync(ct) ?? new ArrivalOnlyCheckInStats(0, 0);
 
     public async Task<CheckInExportData> ExportDataAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope)
     {
@@ -398,6 +415,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("WALK_IN:" + JsonSerializer.Serialize(input))));
         await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         await LockWedding(db, weddingId, ct);
+        await db.RequirePreparationAsync(weddingId, ct);
         var prior = await db.Set<IdempotencyReceipt>().IgnoreQueryFilters().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Key == key, ct);
         if (prior is not null)
         {

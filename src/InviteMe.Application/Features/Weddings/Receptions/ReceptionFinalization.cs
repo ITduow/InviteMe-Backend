@@ -83,7 +83,8 @@ public sealed record PostReceptionCheckInDto(
     int WaitingRecords,
     int WaitingPeople,
     int NotAdmittedRecords,
-    int NotAdmittedPeople);
+    int NotAdmittedPeople,
+    int ArrivalOnlyPeople = 0);
 
 public sealed record PostReceptionTableRowDto(
     Guid TableId,
@@ -92,7 +93,10 @@ public sealed record PostReceptionTableRowDto(
     GuestGroupKind? Group,
     int Capacity,
     int Allocated,
-    int CheckedIn);
+    int CheckedIn,
+    bool IsReserve = false,
+    bool IsOpen = false,
+    int WalkInSeats = 0);
 
 public sealed record PostReceptionSeatingDto(
     int ConfiguredTables,
@@ -103,7 +107,9 @@ public sealed record PostReceptionSeatingDto(
     int CheckedInWithoutSeat,
     int? GapCapacityVsAllocated,
     int GapAllocatedVsActualEntered,
-    IReadOnlyList<PostReceptionTableRowDto> Tables);
+    IReadOnlyList<PostReceptionTableRowDto> Tables,
+    int ReserveTables = 0,
+    int OpenReserveTables = 0);
 
 public sealed record PostReceptionGroupRowDto(
     GuestGroupKind Group,
