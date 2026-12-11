@@ -50,7 +50,7 @@ public static class PlanningImportChecks
     public static string SnapshotHash(IEnumerable<ImportGuestSnapshot> guests, int? remaining) =>
         Hash(new { guests = guests.OrderBy(x => x.Id).ToArray(), remaining });
 
-    public static IReadOnlyList<PlanningImportRowCheck> Match(IReadOnlyList<PlanningRow?> rows, IReadOnlyList<ImportGuestSnapshot> existing, bool includeAdvisoryMatches = false)
+    public static IReadOnlyList<PlanningImportRowCheck> Match(IReadOnlyList<PlanningRow?> rows, IReadOnlyList<ImportGuestSnapshot> existing, bool includeAdvisoryMatches = false, bool includeNameOnlyCandidates = false)
     {
         var names = new Dictionary<string, List<ImportGuestSnapshot>>();
         var phones = new Dictionary<string, List<ImportGuestSnapshot>>();
@@ -87,6 +87,8 @@ public static class PlanningImportChecks
                 var samePhone = phone.Length > 0 && phone == PlanningImportMatching.PhoneKey(old.Phone);
                 var sameEmail = email.Length > 0 && email == PlanningImportMatching.EmailKey(old.Email);
                 var requiresDecision = sameName && (samePhone || sameEmail);
+                var missingContact = (phone.Length == 0 && email.Length == 0) ||
+                    (PlanningImportMatching.PhoneKey(old.Phone).Length == 0 && PlanningImportMatching.EmailKey(old.Email).Length == 0);
                 var rank = requiresDecision ? 1 : 2;
                 if (requiresDecision && differences.Count == 0)
                 { reasons.Add(old.Id.HasValue ? "EXACT_DUPLICATE_IN_WEDDING" : "EXACT_DUPLICATE_IN_FILE"); rank = 0; }
@@ -95,12 +97,13 @@ public static class PlanningImportChecks
                 else
                 {
                     if (sameName) reasons.Add(old.Side != incoming.Side || old.Group != incoming.Group ? "SAME_NAME_OTHER_SIDE_GROUP" :
-                        (phone.Length == 0 && email.Length == 0 || PlanningImportMatching.PhoneKey(old.Phone).Length == 0 && PlanningImportMatching.EmailKey(old.Email).Length == 0)
-                            ? "SAME_NAME_NO_CONTACT" : "SAME_NAME_DIFFERENT_CONTACT");
+                        missingContact ? "SAME_NAME_NO_CONTACT" : "SAME_NAME_DIFFERENT_CONTACT");
                 }
                 if (samePhone) reasons.Add("SHARED_PHONE");
                 if (sameEmail) reasons.Add("SHARED_EMAIL");
-                if (requiresDecision || includeAdvisoryMatches)
+                if (includeNameOnlyCandidates && sameName && missingContact && old.Id.HasValue && !requiresDecision)
+                    rank = 1;
+                if (rank < 2 || includeAdvisoryMatches)
                     matches.Add((rank, new(old.Id, old.RowNumber, old.RecipientName, differences, old.Id.HasValue ? old : null)));
             }
             var required = matches.Any(match => match.Rank < 2);
