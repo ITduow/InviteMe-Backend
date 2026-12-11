@@ -209,7 +209,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         IReadOnlyList<PlanningImportDecision>? decisions = null, IReadOnlyList<Guid>? defaultReceptionIds = null)
     {
         var rowMap = rows.OfType<PlanningRow>().ToDictionary(r => r.RowNumber);
-        var baseChecks = PlanningImportChecks.Match(rows, existing).Select(check =>
+        var baseChecks = PlanningImportChecks.Match(rows, existing, includeNameOnlyCandidates: true).Select(check =>
         {
             if (!check.Reasons.Contains("EXACT_DUPLICATE_IN_WEDDING") || !rowMap.TryGetValue(check.RowNumber, out var sourceRow))
                 return check;
