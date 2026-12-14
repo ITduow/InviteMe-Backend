@@ -21,6 +21,8 @@ public sealed class SeatingTable
     public Guid WeddingId { get; set; }
     public string Name { get; set; } = "";
     public int Capacity { get; set; }
+    public bool IsReserve { get; set; }
+    public DateTimeOffset? ReserveOpenedAt { get; set; }
     public string? Side { get; set; }
     public int? Row { get; set; }
     public int? Column { get; set; }

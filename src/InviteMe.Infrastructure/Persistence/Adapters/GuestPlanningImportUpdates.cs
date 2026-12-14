@@ -67,20 +67,50 @@ public sealed partial class GuestPlanningStore
         }).Concat(newRows.SelectMany(row => ContactKeys(row.Phone, row.Email)))
             .GroupBy(key => key).ToDictionary(group => group.Key, group => group.Count());
 
-        void Check(int row, IEnumerable<(string Field, string Key)> keys)
+        var ownersByKey = new Dictionary<(string Field, string Key), List<(Guid? Id, Guid? PartyId, string Name)>>();
+        foreach (var guest in guests)
+        {
+            foreach (var key in ContactKeys(guest.Phone, guest.Email))
+            {
+                if (!ownersByKey.TryGetValue(key, out var list)) ownersByKey[key] = list = [];
+                list.Add((guest.Id, guest.PartyId, guest.RecipientName));
+            }
+        }
+
+        string FormatConflict(string field, (string Field, string Key) key, Guid? selfPartyId, Guid? selfGuestId)
+        {
+            if (ownersByKey.TryGetValue(key, out var owners))
+            {
+                var others = owners
+                    .Where(o => (selfPartyId is null || o.PartyId != selfPartyId) && (selfGuestId is null || o.Id != selfGuestId))
+                    .Select(o => o.Name)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToArray();
+                if (others.Length > 0)
+                {
+                    var label = field == "phone" ? "SĐT" : "Email";
+                    return $"{label} đã được dùng cho {string.Join(", ", others)} trong đám cưới.";
+                }
+            }
+            return ContactConflictMessage(field);
+        }
+
+        void Check(int row, IEnumerable<(string Field, string Key)> keys, Guid? selfPartyId = null, Guid? selfGuestId = null)
         {
             foreach (var key in keys)
                 if (finalKeys.GetValueOrDefault(key) > 1)
-                    updates.Errors.Add(new(row, key.Field, "GUEST_CONTACT_IN_USE", ContactConflictMessage(key.Field)));
+                    updates.Errors.Add(new(row, key.Field, "GUEST_CONTACT_IN_USE", FormatConflict(key.Field, key, selfPartyId, selfGuestId)));
         }
 
         foreach (var row in newRows) Check(row.RowNumber, ContactKeys(row.Phone, row.Email));
         foreach (var update in validUpdates.Values)
             Check(update.Row, ContactKeys(update.Plan.After.Phone, update.Plan.After.Email)
-                .Except(ContactKeys(update.Plan.Before.Phone, update.Plan.Before.Email)));
+                .Except(ContactKeys(update.Plan.Before.Phone, update.Plan.Before.Email)),
+                update.Plan.Before.PartyId, update.Plan.Before.Id);
         foreach (var reusedUpdate in reusedContactRows)
             Check(reusedUpdate.Row, ContactKeys(reusedUpdate.After.phone, reusedUpdate.After.email)
-                .Except(ContactKeys(reusedUpdate.Before.Phone, reusedUpdate.Before.Email)));
+                .Except(ContactKeys(reusedUpdate.Before.Phone, reusedUpdate.Before.Email)),
+                reusedUpdate.PartyId);
     }
 
     private sealed record UpdatePlans(List<(int Row, PlanningImportUpdatePlan Plan)> Plans,
@@ -128,14 +158,16 @@ public sealed partial class GuestPlanningStore
         return result;
     }
 
-    private async Task SyncLeaderIdentityAsync(Party party, string oldName, CancellationToken ct)
+    private async Task SyncLeaderIdentityAsync(Party party, string oldName, CancellationToken ct,
+        string? leaderFullName = null)
     {
         if (party.LeaderGuestId is not { } leaderId) return;
         var leader = await db.Set<Guest>().SingleOrDefaultAsync(x => x.Id == leaderId && x.PartyId == party.Id && x.WeddingId == party.WeddingId && x.ArchivedAt == null, ct);
         if (leader is not null)
         {
-            var changed = leader.FullName != party.RecipientName || leader.Phone != party.Phone || leader.Email != party.Email;
-            leader.FullName = party.RecipientName;
+            var fullName = leaderFullName ?? (leader.FullName == oldName ? party.RecipientName : leader.FullName);
+            var changed = leader.FullName != fullName || leader.Phone != party.Phone || leader.Email != party.Email;
+            leader.FullName = fullName;
             leader.Phone = party.Phone;
             leader.Email = party.Email;
             if (changed) leader.Version++;

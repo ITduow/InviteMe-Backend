@@ -76,7 +76,7 @@ public static class InvitationEmailRenderer
         if (!Uri.TryCreate(publicApiUrl.TrimEnd('/') + "/", UriKind.Absolute, out var apiBase)) return null;
 
         var path = storedCoverImageUrl.Trim();
-        if (Uri.TryCreate(path, UriKind.Absolute, out var storedUri))
+        if (!path.StartsWith('/') && Uri.TryCreate(path, UriKind.Absolute, out var storedUri))
         {
             if (storedUri.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(storedUri.UserInfo) ||
                 !string.IsNullOrEmpty(storedUri.Query) || !string.IsNullOrEmpty(storedUri.Fragment)) return null;

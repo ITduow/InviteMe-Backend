@@ -129,7 +129,7 @@ public sealed class InvitationMessagingTests
         Assert.Contains("Subject: Reviewed invitation subject", mime);
         Assert.Contains("Content-Type: text/plain", mime);
         Assert.Contains("Content-Type: text/html", mime);
-        var foldedMime = mime.Replace("\r\n", "", StringComparison.Ordinal);
+        var foldedMime = mime.ReplaceLineEndings(string.Empty);
         Assert.Contains(Convert.ToBase64String(Encoding.UTF8.GetBytes(html)), foldedMime);
         Assert.Contains(Convert.ToBase64String(Encoding.UTF8.GetBytes(plain)), foldedMime);
     }

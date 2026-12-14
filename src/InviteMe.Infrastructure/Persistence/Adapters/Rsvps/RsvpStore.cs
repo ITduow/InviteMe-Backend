@@ -283,7 +283,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                              join n in db.Set<SlotDietaryNote>() on p.Id equals n.ParticipantId into notes
                              from n in notes.DefaultIfEmpty()
                              where g.WeddingId == weddingId && g.ArchivedAt == null && (scopedIds == null || scopedIds.Contains(wg.Group))
-                             select new RsvpDashboardPerson(p.InvitationId, p.Role, p.AttendanceStatus, n == null ? null : n.Note)).ToListAsync(ct))
+                             select new RsvpDashboardPerson(p.InvitationId, p.Role, p.AttendanceStatus, n == null ? null : n.Note,
+                                 db.Set<SeatAssignment>().Any(a => a.PlaceId == p.Id))).ToListAsync(ct))
             .ToLookup(x => x.GuestId);
         var locked = (await db.Set<InvitationRsvpLock>().AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         var pending = (await db.Set<RsvpChangeRequest>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Status == RsvpChangeRequest.Pending)
@@ -349,6 +350,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         if (actor is not null && approved is null) await GuestLifecyclePersistence.RequireMemberEdit(db, guest, ct, response: true);
         var phase = await GuestLifecyclePersistence.Phase(db, guest, ct);
+        if (actor is null || approved is not null)
+            await db.RequirePreparationAsync(wedding.Id, ct, db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue);
         if (actor is null && phase is "NOT_OPEN" or "CLOSED") throw Rule("RSVP_UNAVAILABLE", phase == "NOT_OPEN" ? "Tiệc chưa mở nhận phản hồi. Vui lòng quay lại khi RSVP mở." : "Tiệc đã kết thúc, không thể gửi phản hồi.");
         var now = clock.GetUtcNow();
         input = Canonical(input);
@@ -428,6 +431,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var allocationChanged = actor is not null && requestedPlaces > guest.ExpectedPeople;
         if (allocationChanged)
         {
+            await db.RequirePreparationAsync(wedding.Id, ct, db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue);
             var allocated = (await GuestCapacity.Allocations(db, wedding.Id, ct))[guest.Id];
             var delta = Math.Max(0, requestedPlaces - allocated);
             await GuestCapacity.Require(db, wedding.Id, delta, ct);
