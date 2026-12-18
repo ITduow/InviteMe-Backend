@@ -144,6 +144,11 @@ public sealed class InvitationRsvpLock
 public sealed class WeddingRsvpSettings
 {
     public const int MaxPlusOneLimit = 20, MaxPartySize = 50;
+    /// <summary>
+    /// Meeting 15/12/2026: a Vietnamese household is about 4 people, so an invitation that grows to at most this many people
+    /// before the RSVP deadline is added to the plan without the couple approving it. A larger party waits for the couple.
+    /// </summary>
+    public const int AutoApprovePartySize = 6;
     public const string CheckInRequired = "REQUIRED", CheckInOptional = "OPTIONAL";
     public Guid WeddingId { get; private set; }
     public int PlusOneLimit { get; private set; }

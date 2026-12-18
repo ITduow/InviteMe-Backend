@@ -127,7 +127,8 @@ public sealed class ReceptionGuestRsvpApiTests
         using var anonymous = factory.CreateHttpsClient();
         var queued = await Read<RsvpDto>(await anonymous.PostAsJsonAsync($"/api/rsvp/{tokens[a.Id]}", new SubmitRsvp(0, "ATTENDING", 2)), HttpStatusCode.Accepted);
         Assert.Equal(groom.Id, queued.ReceptionId);
-        var accepted = await Read<RsvpDto>(await anonymous.PostAsJsonAsync($"/api/rsvp/{tokens[b.Id]}", new SubmitRsvp(0, "ATTENDING", 4)), HttpStatusCode.Accepted);
+        // Over 6 people, so the extra people wait for the couple (meeting 15/12/2026).
+        var accepted = await Read<RsvpDto>(await anonymous.PostAsJsonAsync($"/api/rsvp/{tokens[b.Id]}", new SubmitRsvp(0, "ATTENDING", 7)), HttpStatusCode.Accepted);
         Assert.False(accepted.OverLimit);
         Assert.Equal(2, accepted.PartySize);
         Assert.Equal("EXTRA_PEOPLE", accepted.PendingRequest!.Reason);

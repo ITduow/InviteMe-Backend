@@ -310,7 +310,8 @@ public sealed class GuestManagementLifecycleTests
         Assert.Equal(2, invitation.ExpectedPeople);
         updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{rec.Id}/rsvp-window", new SetReceptionRsvp(updated.Version, DateTimeOffset.UtcNow, null, false)));
         using var guest = factory.CreateHttpsClient();
-        var queued = await Read<RsvpDto>(await guest.PostAsJsonAsync($"/api/rsvp/{invitation.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 3)));
+        // Over 6 people, so the extra people wait for the couple (meeting 15/12/2026).
+        var queued = await Read<RsvpDto>(await guest.PostAsJsonAsync($"/api/rsvp/{invitation.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 7)));
         Assert.Equal(2, queued.PartySize);
         Assert.NotNull(queued.PendingRequest);
         Assert.Equal("EXTRA_PEOPLE", queued.PendingRequest!.Reason);

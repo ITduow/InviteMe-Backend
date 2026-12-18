@@ -391,7 +391,10 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             return await Queue(wedding, guest, input, reason, now, ct);
         }
 
-        if (actor is null && requestedPlaces > reserved)
+        // 3. Growth (meeting 15/12/2026): a household that stays within AutoApprovePartySize gets its extra places at once when
+        //    both the reception and the plan have room. Otherwise the extra people wait for the couple.
+        var autoAllocate = actor is null && requestedPlaces > reserved && await CanAutoAllocate(wedding.Id, guest, requestedPlaces, ct);
+        if (actor is null && requestedPlaces > reserved && !autoAllocate)
         {
             var baseAttendees = input.Attendees is null
                 ? null
@@ -428,7 +431,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             var queued = await Queue(wedding, guest, input, RsvpChangeRequest.ExtraPeopleReason, now, ct);
             return queued with { SeatsNeedAttention = saved.SeatsNeedAttention, OverLimit = true };
         }
-        var allocationChanged = actor is not null && requestedPlaces > guest.ExpectedPeople;
+        var allocationChanged = (actor is not null || autoAllocate) && requestedPlaces > guest.ExpectedPeople;
         if (allocationChanged)
         {
             await db.RequirePreparationAsync(wedding.Id, ct, db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue);
@@ -441,7 +444,8 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             foreach (var added in guest.Slots.Where(s => !existingSlotIds.Contains(s.Id))) db.Add(added);
             guest.Version++;
             db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "reception_invitations", guest.Id, "RSVP_EXTRA_PLACES_ALLOCATED", actor,
-                metadata: JsonSerializer.Serialize(new { expectedPeople = requestedPlaces, additionalPlaces = delta }, SnapshotJson)));
+                metadata: JsonSerializer.Serialize(new { expectedPeople = requestedPlaces, additionalPlaces = delta,
+                    source = autoAllocate ? "AUTO_SMALL_PARTY" : null }, SnapshotJson)));
         }
 
         // Only accepted people become ATTENDING participants and receive places.
@@ -1088,6 +1092,21 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     // Public receipts describe what was received, never the couple's approval workflow.
     private static RsvpDto GuestView(RsvpDto value) => value with
     { Message = value.ReceiptNotice };
+
+    // Extra places for a guest's own growth without the couple: only up to AutoApprovePartySize people in all, and only when
+    // the reception capacity and the plan quota both have room for them (every reception accepts extra people since 10/12/2026).
+    // Called under the wedding + guest row locks, before anything is written.
+    private async Task<bool> CanAutoAllocate(Guid weddingId, ReceptionInvitation guest, int requestedPlaces, CancellationToken ct)
+    {
+        if (requestedPlaces > WeddingRsvpSettings.AutoApprovePartySize) return false;
+        var allocated = (await GuestCapacity.Allocations(db, weddingId, ct))[guest.Id];
+        var delta = Math.Max(0, requestedPlaces - allocated);
+        if (delta == 0) return true;
+        if (await GuestCapacity.Remaining(db, weddingId, ct) is { } remaining && delta > remaining) return false;
+        try { await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, delta, ct); }
+        catch (ApplicationProblemException e) when (e.Code == InviteMe.Application.Features.Billing.PlanRules.LimitReached) { return false; }
+        return true;
+    }
 
     // Threshold of the invitation: people invited on it + the wedding plus-one limit.
     private async Task<int> Threshold(ReceptionInvitation guest, CancellationToken ct)
