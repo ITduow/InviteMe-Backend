@@ -742,6 +742,82 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         return new(guest.Id, guest.Version, guest.ArchivedAt.Value);
     }
 
+    public async Task<RevokeGuestInvitationTokenResultDto> RevokeInvitationTokenAsync(Guid weddingId, Guid guestId, int expectedVersion,
+        Guid actorId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope = null)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(db, weddingId, ct);
+        var guest = await db.Set<ReceptionInvitation>()
+            .FromSqlInterpolated($"SELECT * FROM inviteme.reception_invitations WHERE \"Id\"={guestId} AND \"WeddingId\"={weddingId} AND \"ArchivedAt\" IS NULL FOR UPDATE")
+            .SingleOrDefaultAsync(ct)
+            ?? throw Missing("GUEST_NOT_FOUND");
+        var guestReceptionId = db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue;
+        if (db.CurrentReceptionId.HasValue && guestReceptionId != db.CurrentReceptionId)
+            throw Missing("GUEST_NOT_FOUND");
+        if (guestReceptionId is { } recId)
+        {
+            var rec = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
+                .SingleOrDefaultAsync(r => r.Id == recId && r.WeddingId == weddingId, ct)
+                ?? throw Missing("RECEPTION_NOT_FOUND");
+            if (rec.Status != InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE)
+                throw Rule("RECEPTION_CLOSED", "Buổi tiệc đã kết thúc hoặc đang xóa; không thể cấp lại link thiệp.");
+        }
+        await db.Entry(guest).Reference(x => x.Party).LoadAsync(ct);
+        var wg = guest.Party!;
+        if (wg.ArchivedAt is not null)
+            throw Missing("GUEST_NOT_FOUND");
+        var scopeIds = groupScope?.ToArray();
+        if (scopeIds is not null && !scopeIds.Contains(wg.Group))
+            throw Missing("GUEST_NOT_FOUND");
+        if (guest.Version != expectedVersion)
+            throw Conflict("GUEST_VERSION_CONFLICT");
+
+        var sourceReceptionId = guestReceptionId ?? wg.ReceptionId
+            ?? throw Rule("RECEPTION_SCOPE_REQUIRED", "Vui lòng chọn buổi tiệc cụ thể để thu hồi và cấp lại link thiệp.");
+        var now = DateTimeOffset.UtcNow;
+        string? previousDigest = null;
+        if (!string.IsNullOrWhiteSpace(guest.InvitationToken))
+        {
+            previousDigest = PublicTokenPersistence.Digest(guest.InvitationToken);
+            if (!await db.Set<InviteMe.Domain.Weddings.RevokedInvitationToken>().AnyAsync(t => t.TokenDigest == previousDigest, ct))
+            {
+                db.Add(new InviteMe.Domain.Weddings.RevokedInvitationToken
+                {
+                    TokenDigest = previousDigest,
+                    SourceReceptionId = sourceReceptionId,
+                    RevokedAt = now
+                });
+            }
+        }
+
+        string newToken;
+        string newDigest;
+        for (var attempt = 0; ; attempt++)
+        {
+            newToken = InviteMe.Infrastructure.Authentication.InvitationToken.Generate();
+            newDigest = PublicTokenPersistence.Digest(newToken);
+            if (newDigest != previousDigest && !await db.Set<InviteMe.Domain.Weddings.RevokedInvitationToken>().AnyAsync(t => t.TokenDigest == newDigest, ct))
+                break;
+            if (attempt >= 5)
+                throw Rule("INVITATION_TOKEN_UNAVAILABLE", "Không thể sinh đường dẫn thiệp mới. Vui lòng thử lại.");
+        }
+
+        guest.InvitationToken = newToken;
+        guest.Version++;
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guestId, "GUEST_INVITATION_TOKEN_REVOKED", actorId,
+            metadata: JsonSerializer.Serialize(new
+            {
+                receptionId = guestReceptionId,
+                previousVersion = expectedVersion,
+                version = guest.Version,
+                previousTokenDigest = previousDigest,
+                newTokenDigest = newDigest
+            })));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return new(guest.Id, guest.Version, $"/invite/{newToken}", now);
+    }
+
     public async Task<PlanningGuestDto> UpdateAsync(Guid weddingId, Guid guestId, UpdatePlanningGuest input, Guid actorId,
         CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null)
     {

@@ -51,14 +51,18 @@ public sealed partial class InvitationDesignStore
         await LockWedding(db, id, ct);
         if (db.CurrentReceptionId is not { } target || target == input.SourceReceptionId)
             throw Rule("INVITATION_COPY_SOURCE_INVALID", "Choose another active reception in this wedding.");
+        var sourceReceptionExists = await db.Set<WeddingReception>().AsNoTracking().AnyAsync(r =>
+            r.Id == input.SourceReceptionId && r.WeddingId == id && r.Status == WeddingReceptionStatus.ACTIVE, ct);
+        if (!sourceReceptionExists)
+            throw Missing("INVITATION_COPY_SOURCE_NOT_FOUND");
+
         var source = await db.Set<ReceptionInvitationDesign>().AsNoTracking().SingleOrDefaultAsync(x =>
-            x.WeddingId == id && x.ReceptionId == input.SourceReceptionId && db.Set<WeddingReception>().Any(r =>
-                r.Id == x.ReceptionId && r.WeddingId == id && r.Status == WeddingReceptionStatus.ACTIVE), ct);
+            x.WeddingId == id && x.ReceptionId == input.SourceReceptionId, ct);
 
         string? sourceDocJson = source?.DraftDocumentJson;
         if (sourceDocJson is null && source?.SharedPublishedSnapshotJson is not null)
             sourceDocJson = ExtractDocumentFromSnapshot(source.SharedPublishedSnapshotJson)?.GetRawText();
-        if (sourceDocJson is null)
+        if (sourceDocJson is null && source is not { DesignMode: ReceptionInvitationDesign.ModeCustom })
         {
             sourceDocJson = await db.WeddingSettings.AsNoTracking()
                 .Where(s => s.WeddingId == id)

@@ -678,10 +678,20 @@ public sealed class InvitationMessagingHandler(
     RequestValidation<GenerateInvitationSmsDraft> generateSmsValidation,
     RequestValidation<PreviewInvitationSmsRecipients> smsPreflightValidation,
     RequestValidation<SaveInvitationDraft> saveValidation, RequestValidation<QueueInvitationBatch> batchValidation,
-    InvitationMessagingLinks links, IInvitationChannelSender channels, IAccountStore accounts, IInvitationDesignStore designs)
+    InvitationMessagingLinks links, IInvitationChannelSender channels, IAccountStore accounts, IInvitationDesignStore designs,
+    InviteMe.Application.Features.Weddings.Receptions.ReceptionExecutionContext? receptionContext = null)
 {
     private Guid Actor => currentUser.UserId is { } id && id != Guid.Empty
         ? id : throw new ApplicationProblemException(ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Sign in first.");
+
+    private void RequireReceptionScopeIfEnabled()
+    {
+        if (receptionContext?.Enabled == true && !receptionContext.ReceptionId.HasValue)
+            throw new ApplicationProblemException(
+                ProblemKind.BusinessRule,
+                "RECEPTION_SCOPE_REQUIRED",
+                "Vui lòng chọn buổi tiệc cụ thể để soạn thảo và gửi thiệp mời.");
+    }
 
     public async Task<InvitationDraftDto?> GetDraftAsync(Guid weddingId, CancellationToken ct)
     {
@@ -692,6 +702,7 @@ public sealed class InvitationMessagingHandler(
     public async Task<InvitationDraftDto> GenerateAsync(Guid weddingId, GenerateInvitationDraft input, CancellationToken ct)
     {
         var actor = Actor;
+        RequireReceptionScopeIfEnabled();
         await permissions.RequireAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await generateValidation.ValidateAsync(input, ct);
         var weddingContext = await store.WeddingContextAsync(weddingId, ct)
@@ -736,6 +747,7 @@ public sealed class InvitationMessagingHandler(
     public async Task<InvitationDraftDto> GenerateSmsAsync(Guid weddingId, GenerateInvitationSmsDraft input, CancellationToken ct)
     {
         var actor = Actor;
+        RequireReceptionScopeIfEnabled();
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await generateSmsValidation.ValidateAsync(input, ct);
         var weddingContext = await store.WeddingContextAsync(weddingId, ct)
@@ -810,6 +822,7 @@ public sealed class InvitationMessagingHandler(
     public async Task<InvitationSmsPreflightDto> PreviewSmsRecipientsAsync(Guid weddingId,
         PreviewInvitationSmsRecipients input, CancellationToken ct)
     {
+        RequireReceptionScopeIfEnabled();
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await smsPreflightValidation.ValidateAsync(input, ct);
         var recipients = await store.FindRecipientsAsync(weddingId, input.GuestIds, ct);
@@ -884,6 +897,7 @@ public sealed class InvitationMessagingHandler(
 
     public async Task<InvitationDraftDto> SaveDraftAsync(Guid weddingId, SaveInvitationDraft input, CancellationToken ct)
     {
+        RequireReceptionScopeIfEnabled();
         await permissions.RequireAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await saveValidation.ValidateAsync(input, ct);
         return await store.SaveDraftAsync(weddingId, Actor, input, false, false, ct);
@@ -891,6 +905,7 @@ public sealed class InvitationMessagingHandler(
 
     public async Task<InvitationPreviewDto> PreviewAsync(Guid weddingId, Guid guestId, CancellationToken ct)
     {
+        RequireReceptionScopeIfEnabled();
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         var draft = await store.GetDraftAsync(weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_DRAFT_NOT_FOUND", "Save or generate a draft first.");
@@ -933,6 +948,7 @@ public sealed class InvitationMessagingHandler(
 
     public async Task<InvitationSendBatchDto> QueueAsync(Guid weddingId, string? idempotencyKey, QueueInvitationBatch input, CancellationToken ct)
     {
+        RequireReceptionScopeIfEnabled();
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await RequirePublished(weddingId, ct);
         await batchValidation.ValidateAsync(input, ct);
@@ -958,6 +974,7 @@ public sealed class InvitationMessagingHandler(
 
     public async Task<int> RetryFailedAsync(Guid weddingId, Guid batchId, CancellationToken ct)
     {
+        RequireReceptionScopeIfEnabled();
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         return await store.RetryFailedAsync(weddingId, batchId, Actor, ct, scope.IsWeddingWide ? null : scope.GroupIds);
     }
@@ -965,6 +982,7 @@ public sealed class InvitationMessagingHandler(
     public async Task SendTestAsync(Guid weddingId, Guid guestId, CancellationToken ct)
     {
         var actor = Actor;
+        RequireReceptionScopeIfEnabled();
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await RequirePublished(weddingId, ct);
         if (!channels.IsAvailable("EMAIL"))

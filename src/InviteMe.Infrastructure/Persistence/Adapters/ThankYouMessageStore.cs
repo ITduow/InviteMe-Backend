@@ -125,7 +125,8 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         else
         {
             query = query.Where(g => g.Id == ReceptionGuestPersistence.Active(db)
-                .Where(other => other.WeddingId == weddingId && other.PartyId == g.PartyId && other.Party!.ArchivedAt == null)
+                .Where(other => other.WeddingId == weddingId && other.Party!.ArchivedAt == null
+                    && (other.PartyId == g.PartyId || (g.ThankYouIdentityId != null && other.ThankYouIdentityId == g.ThankYouIdentityId)))
                 .OrderBy(other => other.Id)
                 .Select(other => other.Id)
                 .FirstOrDefault());

@@ -149,6 +149,20 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         return Dto(draft);
     }
 
+    private async Task<string> EnsureInvitationTokenAsync(Guid weddingId, Guid invitationId, string? currentToken, CancellationToken ct)
+    {
+        if (currentToken is { Length: 64 }) return currentToken;
+        var generated = InviteMe.Infrastructure.Authentication.InvitationToken.Generate();
+        var updated = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
+            .Where(x => x.Id == invitationId && x.WeddingId == weddingId && x.InvitationToken == null)
+            .ExecuteUpdateAsync(s => s.SetProperty(x => x.InvitationToken, generated), ct);
+        if (updated > 0) return generated;
+        return await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(x => x.Id == invitationId && x.WeddingId == weddingId)
+            .Select(x => x.InvitationToken)
+            .SingleOrDefaultAsync(ct) ?? generated;
+    }
+
     private async Task<string> EnsurePartyTokenAsync(Guid weddingId, Guid partyId, string? currentToken, CancellationToken ct)
     {
         if (currentToken is { Length: 64 }) return currentToken;
@@ -165,13 +179,30 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
 
     public async Task<InvitationRecipient?> FindRecipientAsync(Guid weddingId, Guid guestId, CancellationToken ct)
     {
+        var aPlusEnabled = db.ReceptionContext?.Enabled == true;
         var guestMatch = await db.Set<ReceptionInvitation>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.Party!.ArchivedAt == null)
-            .Select(x => new { x.ArchivedAt, Recipient = new InvitationRecipient(x.Id, x.Party!.RecipientName, x.Party.Email, x.Party.Phone, x.InvitationToken ?? x.Party.InvitationToken, "", x.Party.Group) })
+            .Select(x => new
+            {
+                x.Id,
+                x.ArchivedAt,
+                x.InvitationToken,
+                PartyToken = x.Party!.InvitationToken,
+                x.Party.RecipientName,
+                x.Party.Email,
+                x.Party.Phone,
+                x.Party.Group
+            })
             .SingleOrDefaultAsync(ct);
         if (guestMatch is not null)
-            return guestMatch.ArchivedAt is null ? guestMatch.Recipient : null;
-        if (!db.CurrentReceptionId.HasValue)
+        {
+            if (guestMatch.ArchivedAt is not null) return null;
+            var resolvedToken = aPlusEnabled
+                ? await EnsureInvitationTokenAsync(weddingId, guestMatch.Id, guestMatch.InvitationToken, ct)
+                : guestMatch.InvitationToken ?? guestMatch.PartyToken;
+            return new InvitationRecipient(guestMatch.Id, guestMatch.RecipientName, guestMatch.Email, guestMatch.Phone, resolvedToken, "", guestMatch.Group);
+        }
+        if (!db.CurrentReceptionId.HasValue && !aPlusEnabled)
         {
             var party = await db.Set<Party>().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null
@@ -191,13 +222,30 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
     public async Task<IReadOnlyList<InvitationRecipient>> FindRecipientsAsync(Guid weddingId,
         IReadOnlyList<Guid> guestIds, CancellationToken ct)
     {
+        var aPlusEnabled = db.ReceptionContext?.Enabled == true;
         var ids = guestIds.Distinct().ToArray();
-        var guests = await db.Set<ReceptionInvitation>().AsNoTracking()
+        var guestRows = await db.Set<ReceptionInvitation>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Party!.ArchivedAt == null && ids.Contains(x.Id))
-            .Select(x => new InvitationRecipient(x.Id, x.Party!.RecipientName, x.Party.Email, x.Party.Phone, x.InvitationToken ?? x.Party.InvitationToken,
-                "", x.Party.Group))
+            .Select(x => new
+            {
+                x.Id,
+                x.InvitationToken,
+                PartyToken = x.Party!.InvitationToken,
+                x.Party.RecipientName,
+                x.Party.Email,
+                x.Party.Phone,
+                x.Party.Group
+            })
             .ToListAsync(ct);
-        if (!db.CurrentReceptionId.HasValue)
+        var guests = new List<InvitationRecipient>(guestRows.Count);
+        foreach (var row in guestRows)
+        {
+            var tok = aPlusEnabled
+                ? await EnsureInvitationTokenAsync(weddingId, row.Id, row.InvitationToken, ct)
+                : row.InvitationToken ?? row.PartyToken;
+            guests.Add(new InvitationRecipient(row.Id, row.RecipientName, row.Email, row.Phone, tok, "", row.Group));
+        }
+        if (!db.CurrentReceptionId.HasValue && !aPlusEnabled)
         {
             var matchedIds = guests.Select(g => g.Id).ToHashSet();
             var missingIds = ids.Where(id => !matchedIds.Contains(id)
@@ -278,12 +326,19 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             var guestIds = input.GuestIds!.Distinct().ToArray();
             guestsQuery = guestsQuery.Where(x => guestIds.Contains(x.Id));
         }
+        var aPlusEnabled = db.ReceptionContext?.Enabled == true;
         var guests = await guestsQuery.OrderBy(x => x.Id).Take(MessageRecipientLimits.Maximum + 1).ToListAsync(ct);
         var coveredPartyIds = guests.Select(g => g.PartyId).ToHashSet();
         var matchedTargetIds = guests.Select(g => g.Id).ToHashSet();
-        targets.AddRange(guests.Select(g => ((Guid?)g.Id, (Guid?)null, g.Id, g.Party!.RecipientName, g.Party.Email, g.Party.Phone, g.InvitationToken)));
+        foreach (var g in guests)
+        {
+            var tok = aPlusEnabled
+                ? await EnsureInvitationTokenAsync(weddingId, g.Id, g.InvitationToken, ct)
+                : g.InvitationToken;
+            targets.Add(((Guid?)g.Id, (Guid?)null, g.Id, g.Party!.RecipientName, g.Party.Email, g.Party.Phone, tok));
+        }
 
-        if (!db.CurrentReceptionId.HasValue)
+        if (!db.CurrentReceptionId.HasValue && !aPlusEnabled)
         {
             var weddingDesignPublished = await db.WeddingSettings.AsNoTracking().AnyAsync(s =>
                 s.WeddingId == weddingId && s.InvitationDesignStatus == InviteMe.Domain.Weddings.InvitationPublicationStatus.PUBLISHED &&

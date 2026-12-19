@@ -67,6 +67,8 @@ public sealed record ManualReceptionInvitation(Guid ReceptionId, IReadOnlyList<i
 }
 public sealed record CreatePlanningGuestOutcome(PlanningGuestDto Guest, bool Replayed = false);
 public sealed record ArchivePlanningGuestResult(Guid Id, int Version, DateTimeOffset ArchivedAt);
+public sealed record RevokeGuestInvitationToken(int ExpectedVersion);
+public sealed record RevokeGuestInvitationTokenResultDto(Guid GuestId, int Version, string InvitationPath, DateTimeOffset RevokedAt);
 public sealed record PlanningGroupList(bool IsWeddingWide, IReadOnlyList<GuestGroupKind> Items);
 public sealed record PlanningGuestQuery(int Page = 1, int PageSize = 20, string? Search = null, string? Side = null,
     GuestGroupKind? Group = null, bool ArchivedOnly = false);
@@ -216,6 +218,8 @@ public interface IGuestPlanningStore
         bool canViewTargetContacts = true) => throw new NotSupportedException();
     Task<CopyGuestsOutcome> CopyAsync(Guid weddingId, Guid key, CopyGuestsRequest input, Guid actorId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? sourceGroupScope = null, IReadOnlySet<GuestGroupKind>? targetGroupScope = null) => throw new NotSupportedException();
+    Task<RevokeGuestInvitationTokenResultDto> RevokeInvitationTokenAsync(Guid weddingId, Guid guestId, int expectedVersion, Guid actorId,
+        CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope = null) => throw new NotSupportedException();
 }
 
 public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPermissionService permissions,
@@ -752,6 +756,28 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                 InvitationPath = null,
                 Receptions = result.Receptions.Select(r => r with { InvitationPath = null }).ToArray()
             };
+        return result;
+    }
+
+    public async Task<RevokeGuestInvitationTokenResultDto> RevokeInvitationTokenAsync(Guid weddingId, Guid guestId, int expectedVersion, CancellationToken ct)
+    {
+        RequireScopedReceptionIfEnabled("Vui lòng chọn buổi tiệc cụ thể để thu hồi và cấp lại link thiệp.");
+        if (expectedVersion < 1)
+            throw new ValidationException([new("ExpectedVersion", "ExpectedVersion must be >= 1.")]);
+        var sendScope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
+        var viewScope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
+        IReadOnlySet<GuestGroupKind>? groupScope = null;
+        if (!sendScope.IsWeddingWide && !viewScope.IsWeddingWide)
+            groupScope = sendScope.GroupIds.Intersect(viewScope.GroupIds).ToHashSet();
+        else if (!sendScope.IsWeddingWide)
+            groupScope = sendScope.GroupIds;
+        else if (!viewScope.IsWeddingWide)
+            groupScope = viewScope.GroupIds;
+
+        var actorId = current.UserId ?? throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+            InviteMe.Application.Common.Errors.ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Sign in first.");
+        var result = await store.RevokeInvitationTokenAsync(weddingId, guestId, expectedVersion, actorId, ct, groupScope);
+        await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", guestId), ct);
         return result;
     }
 }

@@ -115,6 +115,11 @@ internal static class GuestPlanningEndpoints
             Results.Ok(await handler.RestoreAsync(weddingId, guestId, expectedVersion, ct, confirmDuplicate)))
             .WithName(namePrefix + "RestorePlanningGuest")
             .Produces<PlanningGuestDto>().ProducesValidationProblem().ProducesProblem(403).ProducesProblem(404).ProducesProblem(409);
+        g.MapPost("/guests/{guestId:guid}/revoke-token", async (Guid weddingId, Guid guestId, RevokeGuestInvitationToken input,
+            GuestPlanningHandler handler, CancellationToken ct) =>
+            Results.Ok(await handler.RevokeInvitationTokenAsync(weddingId, guestId, input.ExpectedVersion, ct)))
+            .WithName(namePrefix + "RevokePlanningGuestInvitationToken")
+            .Produces<RevokeGuestInvitationTokenResultDto>().ProducesValidationProblem().ProducesProblem(403).ProducesProblem(404).ProducesProblem(409).ProducesProblem(422);
     }
 
     private static void MapSeatingRoutes(RouteGroupBuilder g)
