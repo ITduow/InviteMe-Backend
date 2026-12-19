@@ -46,6 +46,20 @@ internal static class GuestPlanningEndpoints
             if (outcome.Result is null) return Results.UnprocessableEntity(new { code = "IMPORT_VALIDATION_FAILED", errors = outcome.Errors });
             return outcome.Replayed ? Results.Ok(outcome.Result) : Results.Created($"{http.Request.Path.Value![..^8]}/guests", outcome.Result);
         }).Produces<PlanningImportResult>(201).Produces<PlanningImportResult>(200).Produces(422);
+        g.MapPost("/copy/preview", (Guid weddingId, CopyGuestsRequest input, GuestPlanningHandler handler, CancellationToken ct) =>
+            handler.PreviewCopyAsync(weddingId, input, ct))
+            .WithName(namePrefix + "PreviewCopyPlanningGuests")
+            .Produces<CopyGuestsPreviewDto>().ProducesValidationProblem().ProducesProblem(403).ProducesProblem(404).ProducesProblem(422);
+        g.MapPost("/copy", async (Guid weddingId, CopyGuestsRequest input, [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
+            GuestPlanningHandler handler, HttpContext http, CancellationToken ct) =>
+        {
+            var outcome = await handler.CopyAsync(weddingId, idempotencyKey, input, ct);
+            return outcome.Replayed
+                ? Results.Ok(outcome.Result)
+                : Results.Created($"{http.Request.Path.Value![..^5]}/guests", outcome.Result);
+        }).WithName(namePrefix + "CopyPlanningGuests")
+            .Produces<CopyGuestsResultDto>(201).Produces<CopyGuestsResultDto>(200)
+            .ProducesValidationProblem().ProducesProblem(403).ProducesProblem(404).ProducesProblem(409).ProducesProblem(422);
         g.MapGet("/guests/export", async (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct,
             string? search = null, string? side = null, InviteMe.Domain.Guests.GuestGroupKind? group = null, bool archivedOnly = false) =>
         {

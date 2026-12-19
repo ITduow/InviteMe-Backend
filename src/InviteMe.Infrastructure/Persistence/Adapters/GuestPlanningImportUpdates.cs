@@ -417,26 +417,41 @@ public sealed partial class GuestPlanningStore
             task.Kind, task.Reason, $"{basePath}/{section}", task.ResolvedAt);
     }
 
-    public async Task<IReadOnlyList<PlanningImportTaskDto>> ImportTasksAsync(Guid weddingId, CancellationToken ct)
+    public async Task<IReadOnlyList<PlanningImportTaskDto>> ImportTasksAsync(Guid weddingId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null)
     {
         var taskSource = db.CurrentReceptionId.HasValue
             ? db.Set<GuestImportTask>().AsNoTracking()
             : db.Set<GuestImportTask>().IgnoreQueryFilters().AsNoTracking();
+        var allowedGroups = groupScope?.ToArray();
         var rows = await (from t in taskSource
             join g in db.Set<ReceptionInvitation>().IgnoreQueryFilters() on t.ReceptionInvitationId equals g.Id into gs
             from g in gs.DefaultIfEmpty()
             join wg in db.Set<Party>() on (t.PartyId ?? (g != null ? g.PartyId : (Guid?)null)) equals wg.Id
-            where t.WeddingId == weddingId orderby t.CreatedAt descending
+            where t.WeddingId == weddingId && (allowedGroups == null || allowedGroups.Contains(wg.Group))
+            orderby t.CreatedAt descending
             select new { Task = t, wg.RecipientName, ReceptionId = EF.Property<Guid?>(t, "ReceptionId") ?? (g != null ? EF.Property<Guid?>(g, "ReceptionId") : null) }).ToListAsync(ct);
         return rows.Select(x => TaskDto(x.Task, x.RecipientName, x.ReceptionId)).ToArray();
     }
-    public async Task ResolveImportTaskAsync(Guid weddingId, Guid taskId, bool resolved, CancellationToken ct)
+    public async Task ResolveImportTaskAsync(Guid weddingId, Guid taskId, bool resolved, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct); await LockWedding(db, weddingId, ct);
         var taskSource = db.CurrentReceptionId.HasValue
             ? db.Set<GuestImportTask>()
             : db.Set<GuestImportTask>().IgnoreQueryFilters();
         var task = await taskSource.SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == taskId, ct) ?? throw Missing("IMPORT_TASK_NOT_FOUND");
+        if (groupScope is not null)
+        {
+            var partyId = task.PartyId ?? await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                .Where(g => g.WeddingId == weddingId && g.Id == task.ReceptionInvitationId)
+                .Select(g => (Guid?)g.PartyId).SingleOrDefaultAsync(ct);
+            var partyGroup = partyId is null ? null : await db.Set<Party>().AsNoTracking()
+                .Where(p => p.WeddingId == weddingId && p.Id == partyId.Value)
+                .Select(p => (GuestGroupKind?)p.Group).SingleOrDefaultAsync(ct);
+            if (partyGroup is null || !groupScope.Contains(partyGroup.Value))
+                throw Missing("IMPORT_TASK_NOT_FOUND");
+        }
         task.ResolvedAt = resolved ? DateTimeOffset.UtcNow : null;
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }
