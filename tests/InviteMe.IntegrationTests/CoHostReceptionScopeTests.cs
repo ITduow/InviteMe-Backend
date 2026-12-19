@@ -22,11 +22,11 @@ public sealed class CoHostReceptionScopeTests
         using var cohost = await CoHostPermissionTests.SignIn(factory, "reception-scope-cohost");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "cohost-reception-scope");
         var basePath = $"/api/weddings/{wedding.Id}";
-        async Task<ReceptionDto> Reception(WeddingReceptionType type) =>
-            await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions", new CreateReception(type)));
-        var bride = await Reception(WeddingReceptionType.BRIDE);
-        var groom = await Reception(WeddingReceptionType.GROOM);
-        var joint = await Reception(WeddingReceptionType.JOINT);
+        async Task<ReceptionDto> Reception(string name) =>
+            await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions", new CreateReception(name)));
+        var bride = await Reception("Tiệc nhà gái");
+        var groom = await Reception("Tiệc nhà trai");
+        var joint = await Reception("Tiệc chung");
         string Path(Guid receptionId) => $"{basePath}/receptions/{receptionId}";
 
         var account = await cohost.GetFromJsonAsync<JsonElement>("/api/auth/me");
@@ -44,7 +44,7 @@ public sealed class CoHostReceptionScopeTests
             new CreateCoHostInvitationInput(email, grants))).StatusCode);
         var token = DatabaseApiFactory.GetInvitationToken(email);
         var preview = await Read<CoHostInvitationDto>(await cohost.PostAsJsonAsync("/api/co-host-invitations/preview", new { token }));
-        Assert.Contains(preview.Grants, g => g.ReceptionId == bride.Id && g.ReceptionType == WeddingReceptionType.BRIDE);
+        Assert.Contains(preview.Grants, g => g.ReceptionId == bride.Id && g.ReceptionType == "Tiệc nhà gái" && g.ReceptionName == "Tiệc nhà gái");
         Assert.Equal(HttpStatusCode.NoContent, (await cohost.PostAsJsonAsync("/api/co-host-invitations/accept", new { token })).StatusCode);
 
         var visible = await cohost.GetFromJsonAsync<ReceptionDto[]>(basePath + "/receptions");

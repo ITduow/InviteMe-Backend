@@ -21,8 +21,8 @@ public sealed class PublicRsvpRosterTests
             new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "public-roster-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "public-roster");
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "BRIDE" }));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
         using var create = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/guests")
         { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 3)) };
         create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());

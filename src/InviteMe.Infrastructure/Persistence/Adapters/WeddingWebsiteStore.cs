@@ -31,21 +31,13 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
                 x.TimeZoneId, x.VenueName, x.Address, x.MapUrl, x.SortOrder)).ToListAsync(ct);
         var receptions = await db.Set<WeddingReception>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.Status == WeddingReceptionStatus.ACTIVE)
-            .OrderBy(x => x.Type).ToListAsync(ct);
+            .OrderBy(x => x.StartsAt == null).ThenBy(x => x.StartsAt).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
+            .ToListAsync(ct);
         var receptionEvents = receptions.Select((reception, index) => new WeddingEventDto(
-            $"reception:{reception.Id}", ReceptionEventTitle(reception.Type), null, reception.StartsAt, reception.EndsAt,
-            reception.Timezone, reception.VenueName, reception.VenueAddress, null, 100 + index, reception.Type.ToString()));
+            $"reception:{reception.Id}", reception.EffectiveInvitationTitle, null, reception.StartsAt, reception.EndsAt,
+            reception.Timezone, reception.VenueName, reception.VenueAddress, reception.MapUrl, 100 + index, null));
         return [.. events, .. receptionEvents];
     }
-
-    private static string ReceptionEventTitle(WeddingReceptionType type) => type switch
-    {
-        WeddingReceptionType.GROOM => "Tiệc nhà trai",
-        WeddingReceptionType.BRIDE => "Tiệc nhà gái",
-        WeddingReceptionType.JOINT => "Tiệc chung",
-        WeddingReceptionType.UNCLASSIFIED => "Tiệc cũ",
-        _ => "Tiệc cưới",
-    };
 
     public async Task<WebsiteDto> GetAsync(Guid id, CancellationToken ct)
     {

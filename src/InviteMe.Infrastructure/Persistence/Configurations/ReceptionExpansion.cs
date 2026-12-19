@@ -16,9 +16,11 @@ internal static class ReceptionExpansion
         var reception = model.Entity<WeddingReception>();
         reception.Property(r => r.DefaultPartySlots).HasDefaultValue(1).ValueGeneratedNever();
         reception.Property(r => r.AllowExtraSlotRequests).HasDefaultValue(true).ValueGeneratedNever();
+        reception.Ignore(r => r.EffectiveInvitationTitle);
         reception.ToTable("wedding_receptions", t =>
         {
-            t.HasCheckConstraint("ck_reception_type", "\"Type\" IN ('UNCLASSIFIED','GROOM','BRIDE','JOINT') AND (\"Type\" <> 'UNCLASSIFIED' OR \"IsLegacy\")");
+            t.HasCheckConstraint("ck_reception_name", "length(btrim(\"Name\")) > 0 AND length(\"Name\") <= 120");
+            t.HasCheckConstraint("ck_reception_welcome", "\"WelcomeAt\" IS NULL OR \"StartsAt\" IS NULL OR \"WelcomeAt\" <= \"StartsAt\"");
             t.HasCheckConstraint("ck_reception_rsvp_window", "\"RsvpOpensAt\" IS NULL OR \"RsvpDeadline\" IS NULL OR \"RsvpOpensAt\" < \"RsvpDeadline\"");
             t.HasCheckConstraint("ck_reception_status", "\"Status\" IN ('ACTIVE','DELETING','FINALIZED')");
             t.HasCheckConstraint("ck_reception_capacity", "\"MaxCapacity\" IS NULL OR \"MaxCapacity\" > 0");
@@ -26,8 +28,10 @@ internal static class ReceptionExpansion
         });
         reception.HasKey(x => x.Id);
         reception.HasAlternateKey(x => new { x.WeddingId, x.Id });
-        reception.HasIndex(x => new { x.WeddingId, x.Type }).IsUnique();
-        reception.Property(x => x.Type).HasConversion<string>().HasMaxLength(16);
+        reception.HasIndex(x => new { x.WeddingId, x.Status, x.StartsAt });
+        reception.Property(x => x.Name).IsRequired().HasMaxLength(LegacyReceptionLabel.MaxNameLength);
+        reception.Property(x => x.InvitationTitle).HasMaxLength(LegacyReceptionLabel.MaxInvitationTitleLength);
+        reception.Property(x => x.MapUrl).HasMaxLength(LegacyReceptionLabel.MaxMapUrlLength);
         reception.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
         reception.Property(x => x.Timezone).HasMaxLength(100);
         reception.Property(x => x.VenueName).HasMaxLength(200);

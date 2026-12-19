@@ -20,6 +20,12 @@ public sealed record WeddingSlugAvailability(string Slug, bool Available);
 public sealed record WeddingCoverImageResult(string CoverImageUrl, int Version);
 public sealed record WeddingCoverUpdateResult(string? PreviousCoverImageUrl, int Version);
 public sealed record StoredWeddingImage(string Key, string PublicUrl);
+public sealed record ResolveWorkspaceInput(Guid? PreferredWeddingId = null, bool CoHostInviteFlow = false);
+public sealed record WeddingWorkspaceResolutionDto(
+    WeddingSummaryDto? PrimaryWedding,
+    IReadOnlyList<WeddingSummaryDto> Workspaces,
+    bool Created,
+    bool RequiresSelection);
 
 public interface IWeddingMediaStorage
 {
@@ -32,6 +38,8 @@ public interface IWeddingMediaStorage
 
 public interface IWeddingSetupStore
 {
+    Task<WeddingWorkspaceResolutionDto> ResolveWorkspaceAsync(Guid userId, ResolveWorkspaceInput input, CancellationToken ct) =>
+        throw new NotSupportedException();
     Task<WeddingSetupDto> CreateAsync(Guid ownerId, CreateWeddingInput input, string normalizedSlug, CancellationToken ct);
     Task<WeddingSetupDto?> GetAsync(Guid weddingId, CancellationToken ct);
     Task<WeddingSetupDto> UpdateAsync(Guid weddingId, UpdateWeddingInput input, string normalizedSlug, CancellationToken ct);
@@ -42,6 +50,7 @@ public interface IWeddingSetupStore
 
 public static partial class WeddingSlug
 {
+    public const string TemporaryPrefix = "khong-gian-cuoi-";
     private static readonly HashSet<string> Reserved = new(StringComparer.Ordinal)
     { "admin", "api", "auth", "guest-invitations", "health", "hubs", "login", "register", "rsvp", "swagger", "weddings", "www" };
 
@@ -53,8 +62,17 @@ public static partial class WeddingSlug
         return normalized.Length is >= 3 and <= 80 && SlugPattern().IsMatch(normalized) && !Reserved.Contains(normalized);
     }
 
+    public static string GenerateTemporary() =>
+        $"{TemporaryPrefix}{Convert.ToHexStringLower(global::System.Security.Cryptography.RandomNumberGenerator.GetBytes(6))}";
+
+    public static bool IsGeneratedTemporary(string? slug) =>
+        !string.IsNullOrWhiteSpace(slug) && TemporarySlugPattern().IsMatch(Normalize(slug));
+
     [GeneratedRegex("^[a-z0-9]+(?:-[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
     private static partial Regex SlugPattern();
+
+    [GeneratedRegex("^khong-gian-cuoi-[0-9a-f]{12}$", RegexOptions.CultureInvariant)]
+    private static partial Regex TemporarySlugPattern();
 }
 
 public sealed class CreateWeddingInputValidator : AbstractValidator<CreateWeddingInput>
@@ -125,6 +143,12 @@ public sealed class WeddingSetupHandler(IWeddingSetupStore store, IWeddingMediaS
     RequestValidation<CreateWeddingInput> createValidation, RequestValidation<UpdateWeddingInput> updateValidation,
     RequestValidation<string> slugValidation, InviteMe.Application.Features.Guests.Planning.IPlanningChangePublisher changes)
 {
+    public async Task<WeddingWorkspaceResolutionDto> ResolveWorkspaceAsync(ResolveWorkspaceInput? input, CancellationToken ct)
+    {
+        var userId = RequireUser();
+        return await store.ResolveWorkspaceAsync(userId, input ?? new(), ct);
+    }
+
     public async Task<WeddingSetupDto> CreateAsync(CreateWeddingInput input, CancellationToken ct)
     {
         await createValidation.ValidateAsync(input, ct);

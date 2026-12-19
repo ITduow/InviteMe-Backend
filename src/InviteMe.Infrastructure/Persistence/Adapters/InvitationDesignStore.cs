@@ -196,7 +196,7 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
                     join inv in db.Set<ReceptionInvitationDesign>() on r.Id equals inv.ReceptionId
                     where pg.PartyId == wgRow.Id && pg.ArchivedAt == null &&
                         r.Status == WeddingReceptionStatus.ACTIVE && inv.Status == InvitationPublicationStatus.PUBLISHED
-                    orderby r.Type
+                    orderby r.StartsAt == null, r.StartsAt, r.CreatedAt, r.Id
                     select inv.PublishedSnapshotJson).FirstOrDefaultAsync(ct);
             }
             if (snapshotJson is not null)

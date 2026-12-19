@@ -34,10 +34,10 @@ public sealed class PrintedInvitationCardApiTests
         var root = $"/api/weddings/{wedding.Id}";
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
             root + "/receptions",
-            new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 60)));
+            new CreateReception("Tiệc nhà trai", MaxCapacity: 60)));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
             root + "/receptions",
-            new CreateReception(WeddingReceptionType.BRIDE, MaxCapacity: 60)));
+            new CreateReception("Tiệc nhà gái", MaxCapacity: 60)));
 
         async Task<PlanningGuestDto> CreateGuest(Guid receptionId, CreatePlanningGuest input)
         {
@@ -329,15 +329,15 @@ public sealed class PrintedInvitationCardApiTests
         var root = $"/api/weddings/{wedding.Id}";
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
             root + "/receptions",
-            new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 600)));
+            new CreateReception("Tiệc nhà trai", MaxCapacity: 600)));
         var startsAt = new DateTimeOffset(2027, 6, 18, 11, 30, 0, TimeSpan.Zero);
         var endsAt = new DateTimeOffset(2027, 6, 18, 14, 30, 0, TimeSpan.Zero);
         groom = await Read<ReceptionDto>(await owner.PutAsJsonAsync(
             $"{root}/receptions/{groom.Id}",
-            new UpdateReception(groom.Version, startsAt, endsAt, "Asia/Ho_Chi_Minh", "Trung tâm White Palace", "194 Hoàng Văn Thụ", null, 600)));
+            new UpdateReception(groom.Version, groom.Name, startsAt, endsAt, "Asia/Ho_Chi_Minh", "Trung tâm White Palace", "194 Hoàng Văn Thụ", null, 600)));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
             root + "/receptions",
-            new CreateReception(WeddingReceptionType.BRIDE, MaxCapacity: 100)));
+            new CreateReception("Tiệc nhà gái", MaxCapacity: 100)));
 
         async Task<PlanningGuestDto> CreateGuest(Guid receptionId, CreatePlanningGuest input)
         {
@@ -445,7 +445,7 @@ public sealed class PrintedInvitationCardApiTests
         Assert.Equal(wedding.Id, exported.WeddingId);
         Assert.Equal("Minh & Lan", exported.WeddingTitle);
         Assert.Equal(groom.Id, exported.ReceptionId);
-        Assert.Equal(WeddingReceptionType.GROOM, exported.ReceptionType);
+        Assert.Equal("Tiệc nhà trai", exported.ReceptionType);
         Assert.Equal(startsAt, exported.StartsAt);
         Assert.Equal(endsAt, exported.EndsAt);
         Assert.Equal("Asia/Ho_Chi_Minh", exported.Timezone);
@@ -570,8 +570,8 @@ public sealed class PrintedInvitationCardApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "print-override-test");
         var root = $"/api/weddings/{wedding.Id}";
 
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.GROOM)));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.BRIDE)));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà trai")));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà gái")));
 
         async Task<PlanningGuestDto> CreateGuest(Guid receptionId, string name, string phone)
         {
@@ -667,8 +667,8 @@ public sealed class PrintedInvitationCardApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "print-rec-cohost-inherited");
         var root = $"/api/weddings/{wedding.Id}";
 
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.GROOM)));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.BRIDE)));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà trai")));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà gái")));
 
         using var guestReq = new HttpRequestMessage(HttpMethod.Post, $"{root}/receptions/{groom.Id}/guest-planning/guests")
         {
@@ -755,7 +755,7 @@ public sealed class PrintedInvitationCardApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "print-cohost-scope");
         var root = $"/api/weddings/{wedding.Id}";
 
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.GROOM)));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà trai")));
         var groomDesign = await Read<InvitationDesignDto>(
             await owner.PutAsJsonAsync($"{root}/receptions/{groom.Id}/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Thiệp Nhà Trai"))));
         await Read<InvitationDesignDto>(
@@ -840,8 +840,8 @@ public sealed class PrintedInvitationCardApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "hand-toggle-test");
         var root = $"/api/weddings/{wedding.Id}";
 
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.GROOM)));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.BRIDE)));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà trai")));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà gái")));
 
         async Task<PlanningGuestDto> CreateGuest(Guid receptionId, string name, string phone, string email)
         {
@@ -1006,8 +1006,8 @@ public sealed class PrintedInvitationCardApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "print-design-preview-test");
         var root = $"/api/weddings/{wedding.Id}";
 
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.GROOM)));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.BRIDE)));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà trai")));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà gái")));
 
         async Task<PlanningGuestDto> CreateGuest(Guid receptionId, string name, string? honorific, GuestGroupKind group, string phone)
         {

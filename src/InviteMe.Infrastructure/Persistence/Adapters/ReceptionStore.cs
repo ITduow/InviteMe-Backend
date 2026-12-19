@@ -265,15 +265,9 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         {
             var reception = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
                 .Where(r => r.Id == receptionId && r.WeddingId == weddingId)
-                .Select(r => new { r.Type, r.VenueName, r.Timezone })
+                .Select(r => new { r.Name, r.VenueName, r.Timezone })
                 .SingleOrDefaultAsync(ct);
-            receptionLabel = reception is null ? null : reception.Type switch
-            {
-                InviteMe.Domain.Weddings.WeddingReceptionType.GROOM => "Nhà trai",
-                InviteMe.Domain.Weddings.WeddingReceptionType.BRIDE => "Nhà gái",
-                InviteMe.Domain.Weddings.WeddingReceptionType.JOINT => "Tiệc chung",
-                _ => reception.Type.ToString()
-            };
+            receptionLabel = reception?.Name;
             if (!string.IsNullOrWhiteSpace(reception?.VenueName))
                 receptionLabel = $"{receptionLabel} — {reception.VenueName}";
             timezone = reception?.Timezone ?? "Asia/Ho_Chi_Minh";

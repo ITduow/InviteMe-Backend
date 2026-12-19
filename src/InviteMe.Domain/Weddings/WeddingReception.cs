@@ -2,24 +2,53 @@ using System.Text.Json.Serialization;
 
 namespace InviteMe.Domain.Weddings;
 
-[JsonConverter(typeof(JsonStringEnumConverter<WeddingReceptionType>))]
-public enum WeddingReceptionType { UNCLASSIFIED, GROOM, BRIDE, JOINT }
 [JsonConverter(typeof(JsonStringEnumConverter<WeddingReceptionStatus>))]
 public enum WeddingReceptionStatus { ACTIVE, DELETING, FINALIZED }
+
+public static class LegacyReceptionLabel
+{
+    public const int MaxNameLength = 120;
+    public const int MaxInvitationTitleLength = 150;
+    public const int MaxMapUrlLength = 2048;
+
+    public static string Resolve(string? raw, string fallback = "Tiệc cưới") => raw?.Trim() switch
+    {
+        "GROOM" => "Tiệc nhà trai",
+        "BRIDE" => "Tiệc nhà gái",
+        "JOINT" => "Tiệc chung",
+        "UNCLASSIFIED" => fallback,
+        { Length: > 0 } value => value,
+        _ => fallback,
+    };
+
+    public static bool IsSafeMapUrl(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        var trimmed = value.Trim();
+        return trimmed.Length <= MaxMapUrlLength &&
+               Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+               (uri.Scheme == Uri.UriSchemeHttps || uri.Scheme == Uri.UriSchemeHttp) &&
+               string.IsNullOrEmpty(uri.UserInfo);
+    }
+}
 
 // Operational event, deliberately independent from Wedding Setup and Story WeddingEvent.
 public sealed class WeddingReception
 {
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
-    public WeddingReceptionType Type { get; private set; }
+    public string Name { get; private set; } = "";
+    public string? InvitationTitle { get; private set; }
+    public string EffectiveInvitationTitle => string.IsNullOrWhiteSpace(InvitationTitle) ? Name : InvitationTitle;
     public bool IsLegacy { get; private set; }
     public WeddingReceptionStatus Status { get; private set; } = WeddingReceptionStatus.ACTIVE;
+    public DateTimeOffset? WelcomeAt { get; private set; }
     public DateTimeOffset? StartsAt { get; private set; }
     public DateTimeOffset? EndsAt { get; private set; }
     public string Timezone { get; private set; } = "Asia/Ho_Chi_Minh";
     public string? VenueName { get; private set; }
     public string? VenueAddress { get; private set; }
+    public string? MapUrl { get; private set; }
     public DateTimeOffset? RsvpDeadline { get; private set; }
     public DateTimeOffset? RsvpOpensAt { get; private set; }
     public bool RsvpLocked { get; private set; }
@@ -57,48 +86,81 @@ public sealed class WeddingReception
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset UpdatedAt { get; private set; }
 
-    public static WeddingReception Create(Guid weddingId, WeddingReceptionType type, DateTimeOffset now)
+    public static WeddingReception Create(Guid weddingId, string name, DateTimeOffset now)
     {
         if (weddingId == Guid.Empty) throw new ArgumentException("Wedding is required.", nameof(weddingId));
-        if (!Enum.IsDefined(type) || type == WeddingReceptionType.UNCLASSIFIED)
-            throw new ArgumentOutOfRangeException(nameof(type));
-        return new() { Id = Guid.NewGuid(), WeddingId = weddingId, Type = type, CreatedAt = now.ToUniversalTime(), UpdatedAt = now.ToUniversalTime() };
+        var normalizedName = NormalizeName(name);
+        return new()
+        {
+            Id = Guid.NewGuid(),
+            WeddingId = weddingId,
+            Name = normalizedName,
+            CreatedAt = now.ToUniversalTime(),
+            UpdatedAt = now.ToUniversalTime()
+        };
     }
 
-    // Reserved compatibility factory. The approved rollout keeps legacy NULL ownership and performs no automatic migration.
-    public static WeddingReception CreateLegacy(Guid id, Guid weddingId, DateTimeOffset now)
+    // Reserved compatibility factory for historical records without an explicit reception classification.
+    public static WeddingReception CreateLegacy(Guid id, Guid weddingId, DateTimeOffset now, string? name = null)
     {
         if (id == Guid.Empty || weddingId == Guid.Empty) throw new ArgumentException("Reception and Wedding are required.");
-        return new() { Id = id, WeddingId = weddingId, IsLegacy = true, Type = WeddingReceptionType.UNCLASSIFIED,
-            CreatedAt = now.ToUniversalTime(), UpdatedAt = now.ToUniversalTime() };
-    }
-
-    public void Classify(WeddingReceptionType type, DateTimeOffset now)
-    {
-        RequireActive();
-        if (!IsLegacy || Type != WeddingReceptionType.UNCLASSIFIED) throw new InvalidOperationException("Reception is already classified.");
-        if (!Enum.IsDefined(type) || type == WeddingReceptionType.UNCLASSIFIED) throw new ArgumentOutOfRangeException(nameof(type));
-        Type = type; Advance(now);
+        var normalizedName = string.IsNullOrWhiteSpace(name) ? "Tiệc cưới" : NormalizeName(name);
+        return new()
+        {
+            Id = id,
+            WeddingId = weddingId,
+            IsLegacy = true,
+            Name = normalizedName,
+            CreatedAt = now.ToUniversalTime(),
+            UpdatedAt = now.ToUniversalTime()
+        };
     }
 
     public void Configure(DateTimeOffset? startsAt, DateTimeOffset? endsAt, string timezone,
-        string? venueName, string? venueAddress, DateTimeOffset? deadline, int? maxCapacity, DateTimeOffset now, int? defaultPartySlots = null, bool? allowExtraSlotRequests = null)
+        string? venueName, string? venueAddress, DateTimeOffset? deadline, int? maxCapacity, DateTimeOffset now,
+        int? defaultPartySlots = null, bool? allowExtraSlotRequests = null,
+        string? name = null, string? invitationTitle = null, bool updateInvitationTitle = false,
+        DateTimeOffset? welcomeAt = null, bool updateWelcomeAt = false,
+        string? mapUrl = null, bool updateMapUrl = false)
     {
         RequireActive();
+        if (name is not null) Name = NormalizeName(name);
+        if (updateInvitationTitle)
+        {
+            var normalizedTitle = string.IsNullOrWhiteSpace(invitationTitle) ? null : invitationTitle.Trim();
+            if (normalizedTitle?.Length > LegacyReceptionLabel.MaxInvitationTitleLength)
+                throw new ArgumentException("Tiêu đề công khai tối đa 150 ký tự.", nameof(invitationTitle));
+            InvitationTitle = normalizedTitle;
+        }
+        var effectiveWelcomeAt = updateWelcomeAt ? welcomeAt : WelcomeAt;
         if (string.IsNullOrWhiteSpace(timezone) || timezone.Length > 100) throw new ArgumentException("Timezone is required.", nameof(timezone));
         _ = TimeZoneInfo.FindSystemTimeZoneById(timezone);
+        if (effectiveWelcomeAt.HasValue && startsAt.HasValue && effectiveWelcomeAt > startsAt)
+            throw new ArgumentException("Giờ đón khách phải trước hoặc bằng giờ khai tiệc.", nameof(welcomeAt));
         if (endsAt.HasValue && (!startsAt.HasValue || endsAt <= startsAt)) throw new ArgumentException("End must follow start.", nameof(endsAt));
         if (deadline.HasValue && startsAt.HasValue && deadline > startsAt) throw new ArgumentException("Deadline must not follow start.", nameof(deadline));
         if (deadline.HasValue && RsvpOpensAt.HasValue && deadline <= RsvpOpensAt) throw new ArgumentException("Hạn phản hồi phải sau giờ mở RSVP.");
         if (maxCapacity is <= 0) throw new ArgumentOutOfRangeException(nameof(maxCapacity));
         if (venueName?.Trim().Length > 200 || venueAddress?.Trim().Length > 2000) throw new ArgumentException("Venue is too long.");
+        if (updateMapUrl && !LegacyReceptionLabel.IsSafeMapUrl(mapUrl))
+            throw new ArgumentException("Đường dẫn bản đồ phải là URL http/https hợp lệ.", nameof(mapUrl));
         if (defaultPartySlots is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(defaultPartySlots));
         if (defaultPartySlots.HasValue) DefaultPartySlots = defaultPartySlots.Value;
         if (allowExtraSlotRequests.HasValue) AllowExtraSlotRequests = allowExtraSlotRequests.Value;
+        if (updateWelcomeAt) WelcomeAt = welcomeAt?.ToUniversalTime();
+        if (updateMapUrl) MapUrl = string.IsNullOrWhiteSpace(mapUrl) ? null : mapUrl.Trim();
         StartsAt = startsAt?.ToUniversalTime(); EndsAt = endsAt?.ToUniversalTime(); Timezone = timezone;
         VenueName = string.IsNullOrWhiteSpace(venueName) ? null : venueName.Trim();
         VenueAddress = string.IsNullOrWhiteSpace(venueAddress) ? null : venueAddress.Trim();
         RsvpDeadline = deadline?.ToUniversalTime(); MaxCapacity = maxCapacity; Advance(now);
+    }
+
+    private static string NormalizeName(string? name)
+    {
+        var trimmed = name?.Trim() ?? "";
+        if (trimmed.Length is < 1 or > LegacyReceptionLabel.MaxNameLength)
+            throw new ArgumentException("Tên tiệc phải từ 1 đến 120 ký tự sau khi cắt khoảng trắng.", nameof(name));
+        return trimmed;
     }
 
     public void RefreshInheritedDeadline(DateTimeOffset now) { RequireActive(); Advance(now); }

@@ -24,8 +24,8 @@ public sealed class FourTableGuestModelTests
             new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "reuse-import-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reuse-import");
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM", maxCapacity = 10 }));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "BRIDE", maxCapacity = 3 }));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 10 }));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 3 }));
         var path = $"/api/weddings/{wedding.Id}/guest-planning/imports";
         async Task<HttpResponseMessage> Commit(PlanningImport input, Guid key)
         {
@@ -68,7 +68,7 @@ public sealed class FourTableGuestModelTests
         var memberPath = $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{party.Id}";
         var companion = await Read<PartyMemberDto>(await owner.PostAsJsonAsync(memberPath + "/members",
             new CreatePartyMember(Guid.NewGuid(), "Nhi")));
-        var ceremony = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "JOINT", name = "Ceremony", maxCapacity = 1 }));
+        var ceremony = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Ceremony", maxCapacity = 1 }));
         await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(memberPath + "/member-reception",
             new ToggleMemberReception(companion.Id.ToString(), ceremony.Id, true, "PENDING")));
         var companionOnly = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
@@ -154,8 +154,8 @@ public sealed class FourTableGuestModelTests
             new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "four-table-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "four-table-business");
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "BRIDE" }));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
         var guestPath = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/guests";
         using var request = new HttpRequestMessage(HttpMethod.Post, guestPath)
         { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 3)) };

@@ -59,13 +59,14 @@ public sealed partial class ReceptionManagementStore
 
         return new ReceptionFinalizationPreviewDto(
             row.Id,
-            row.Type,
+            row.Name,
             row.Version,
             pendingRequests.Count,
             extraPlaces,
             pendingArrivals.Count,
             pendingArrivals.Sum(),
-            pendingJobs);
+            pendingJobs,
+            row.InvitationTitle);
     }
 
     public async Task<ReceptionDto> FinalizeAsync(Guid weddingId, Guid receptionId, FinalizeReception input, Guid actorId, CancellationToken ct)
@@ -88,7 +89,7 @@ public sealed partial class ReceptionManagementStore
         await tx.CommitAsync(ct);
 
         var names = await FinalizerNames([row], ct);
-        return Dto(row, await CommonDeadline(weddingId, ct), row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null);
+        return Dto(row, await CommonDeadline(weddingId, ct), await WeddingMaxCapacity(weddingId, ct), row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null);
     }
 
     public async Task<PostReceptionSummaryDto?> GetSummaryAsync(Guid weddingId, Guid receptionId, CancellationToken ct)
@@ -389,7 +390,7 @@ public sealed partial class ReceptionManagementStore
             new PostReceptionHeaderDto(
                 row.Id,
                 row.WeddingId,
-                row.Type,
+                row.Name,
                 row.Status,
                 row.StartsAt,
                 row.EndsAt,
@@ -399,7 +400,10 @@ public sealed partial class ReceptionManagementStore
                 row.FinalizedAt,
                 row.FinalizedBy,
                 finalizerName,
-                row.Version),
+                row.Version,
+                row.InvitationTitle,
+                row.WelcomeAt,
+                row.MapUrl),
             new PostReceptionOverviewDto(
                 row.MaxCapacity,
                 invitations.Count,

@@ -153,8 +153,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnName("reception_id");
 
                     b.Property<string>("ReceptionTypeSnapshot")
-                        .HasMaxLength(16)
-                        .HasColumnType("character varying(16)")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)")
                         .HasColumnName("reception_type_snapshot");
 
                     b.Property<string>("RequestHash")
@@ -4015,11 +4015,24 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("FinalizedBy")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("InvitationTitle")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
                     b.Property<bool>("IsLegacy")
                         .HasColumnType("boolean");
 
+                    b.Property<string>("MapUrl")
+                        .HasMaxLength(2048)
+                        .HasColumnType("character varying(2048)");
+
                     b.Property<int?>("MaxCapacity")
                         .HasColumnType("integer");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
 
                     b.Property<DateTimeOffset?>("ReceptionStartedAt")
                         .HasColumnType("timestamp with time zone");
@@ -4046,11 +4059,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
 
-                    b.Property<string>("Type")
-                        .IsRequired()
-                        .HasMaxLength(16)
-                        .HasColumnType("character varying(16)");
-
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -4069,10 +4077,12 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("WeddingId")
                         .HasColumnType("uuid");
 
+                    b.Property<DateTimeOffset?>("WelcomeAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.HasKey("Id");
 
-                    b.HasIndex("WeddingId", "Type")
-                        .IsUnique();
+                    b.HasIndex("WeddingId", "Status", "StartsAt");
 
                     b.ToTable("wedding_receptions", "inviteme", t =>
                         {
@@ -4080,11 +4090,13 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_reception_dates", "(\"EndsAt\" IS NULL OR (\"StartsAt\" IS NOT NULL AND \"EndsAt\" > \"StartsAt\")) AND (\"RsvpDeadline\" IS NULL OR \"StartsAt\" IS NULL OR \"RsvpDeadline\" <= \"StartsAt\")");
 
+                            t.HasCheckConstraint("ck_reception_name", "length(btrim(\"Name\")) > 0 AND length(\"Name\") <= 120");
+
                             t.HasCheckConstraint("ck_reception_rsvp_window", "\"RsvpOpensAt\" IS NULL OR \"RsvpDeadline\" IS NULL OR \"RsvpOpensAt\" < \"RsvpDeadline\"");
 
                             t.HasCheckConstraint("ck_reception_status", "\"Status\" IN ('ACTIVE','DELETING','FINALIZED')");
 
-                            t.HasCheckConstraint("ck_reception_type", "\"Type\" IN ('UNCLASSIFIED','GROOM','BRIDE','JOINT') AND (\"Type\" <> 'UNCLASSIFIED' OR \"IsLegacy\")");
+                            t.HasCheckConstraint("ck_reception_welcome", "\"WelcomeAt\" IS NULL OR \"StartsAt\" IS NULL OR \"WelcomeAt\" <= \"StartsAt\"");
                         });
                 });
 

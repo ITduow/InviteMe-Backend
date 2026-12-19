@@ -48,14 +48,18 @@ public sealed record PrintedInvitationCardBatchDto(
     Guid WeddingId,
     string WeddingTitle,
     Guid ReceptionId,
-    WeddingReceptionType ReceptionType,
+    string ReceptionType,
     DateTimeOffset? StartsAt,
     DateTimeOffset? EndsAt,
     string Timezone,
     string? VenueName,
     string? VenueAddress,
     JsonElement Document,
-    IReadOnlyList<PrintedInvitationCardDto> Cards);
+    IReadOnlyList<PrintedInvitationCardDto> Cards,
+    string? ReceptionName = null,
+    string? InvitationTitle = null,
+    DateTimeOffset? WelcomeAt = null,
+    string? MapUrl = null);
 
 /// <summary>Payload to mark or unmark physical hand-delivery on one or more reception invitations.</summary>
 public sealed record SetInvitationHandDelivery(

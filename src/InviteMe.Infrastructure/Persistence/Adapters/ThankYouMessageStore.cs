@@ -99,7 +99,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         if (!receptionId.HasValue) return null;
         var reception = await db.Set<WeddingReception>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.Id == receptionId && x.Status == WeddingReceptionStatus.ACTIVE)
-            .Select(x => new { x.Type }).SingleOrDefaultAsync(ct);
+            .Select(x => new { x.Name }).SingleOrDefaultAsync(ct);
         if (reception is null)
             throw new ApplicationProblemException(ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "The selected reception is unavailable.");
         var matchingCount = await ReceptionGuestPersistence.Active(db).AsNoTracking()
@@ -108,7 +108,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
             .CountAsync(ct);
         if (matchingCount != guestIds.Distinct().Count())
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this reception.");
-        return reception.Type.ToString();
+        return reception.Name;
     }
 
     public async Task<InviteMe.Application.Features.Guests.Planning.PlanningGuestPage> RecipientsAsync(Guid weddingId, Guid? receptionId,

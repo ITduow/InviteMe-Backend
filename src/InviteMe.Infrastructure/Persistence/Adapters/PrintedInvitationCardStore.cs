@@ -238,14 +238,18 @@ public sealed class PrintedInvitationCardStore(
             WeddingId: wedding.Id,
             WeddingTitle: wedding.Title,
             ReceptionId: reception.Id,
-            ReceptionType: reception.Type,
+            ReceptionType: reception.EffectiveInvitationTitle,
             StartsAt: reception.StartsAt,
             EndsAt: reception.EndsAt,
             Timezone: string.IsNullOrWhiteSpace(reception.Timezone) ? "Asia/Ho_Chi_Minh" : reception.Timezone,
             VenueName: reception.VenueName,
             VenueAddress: reception.VenueAddress,
             Document: resolvedSnapshot.Document,
-            Cards: cards);
+            Cards: cards,
+            ReceptionName: reception.Name,
+            InvitationTitle: reception.EffectiveInvitationTitle,
+            WelcomeAt: reception.WelcomeAt,
+            MapUrl: reception.MapUrl);
     }
 
     private async Task<(JsonElement Document, IReadOnlyList<WordingPreset> WordingPresets)?> ResolvePublishedSnapshotAsync(

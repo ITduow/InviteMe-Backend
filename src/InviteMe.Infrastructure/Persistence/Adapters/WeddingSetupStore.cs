@@ -9,10 +9,85 @@ using Npgsql;
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
 public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements,
-    IWeddingMediaStorage mediaStorage, IWeddingMediaCatalog mediaCatalog)
+    IWeddingMediaStorage mediaStorage, IWeddingMediaCatalog mediaCatalog, IWeddingListReader listReader)
     : IWeddingSetupStore
 {
     private static readonly JsonSerializerOptions AuditJson = new(JsonSerializerDefaults.Web);
+
+    public async Task<WeddingWorkspaceResolutionDto> ResolveWorkspaceAsync(Guid userId, ResolveWorkspaceInput input, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var user = await db.Users.FromSqlInterpolated($"SELECT * FROM inviteme.users WHERE id={userId} FOR UPDATE")
+            .SingleOrDefaultAsync(ct) ?? throw new ApplicationProblemException(ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Authentication is required.");
+        if (user.Status != "ACTIVE")
+            throw new ApplicationProblemException(ProblemKind.Forbidden, "ACCOUNT_INACTIVE", "Account is not active.");
+
+        var page = await listReader.ListAsync(userId, new WeddingListQuery(1, 100, null, "createdAt"), ct);
+        var workspaces = page.Items;
+        var owned = workspaces.Where(w => w.IsOwner).ToArray();
+        var coHost = workspaces.Where(w => !w.IsOwner).ToArray();
+
+        if (workspaces.Count > 0)
+        {
+            await tx.CommitAsync(ct);
+            if (input.PreferredWeddingId is { } preferredId &&
+                workspaces.FirstOrDefault(w => w.Id == preferredId) is { } chosen)
+            {
+                return new(chosen, workspaces, Created: false, RequiresSelection: false);
+            }
+            if (owned.Length == 1)
+                return new(owned[0], workspaces, Created: false, RequiresSelection: false);
+            if (owned.Length > 1)
+                return new(owned[0], workspaces, Created: false, RequiresSelection: true);
+            // Co-host/staff with 0 owned weddings: never auto-create a Wedding!
+            return new(coHost[0], workspaces, Created: false, RequiresSelection: coHost.Length > 1);
+        }
+
+        // Check if this account is currently in a co-host invite acceptance flow or has a pending co-host invite (staff-only onboarding).
+        var normalizedEmail = user.Email?.Trim().ToUpperInvariant();
+        var hasPendingCoHostInvite = !string.IsNullOrWhiteSpace(normalizedEmail) &&
+            await db.Set<InviteMe.Domain.Weddings.CoHostInvitation>().AsNoTracking()
+                .AnyAsync(inv => inv.NormalizedEmail == normalizedEmail &&
+                                 (inv.Status == "PENDING" || inv.Status == "SENT") &&
+                                 inv.ExpiresAt > DateTimeOffset.UtcNow, ct);
+        if (input.CoHostInviteFlow || hasPendingCoHostInvite)
+        {
+            await tx.CommitAsync(ct);
+            return new(null, [], Created: false, RequiresSelection: false);
+        }
+
+        // W0 new couple: initialize 1 draft Wedding, unpublished Settings, Free Subscription, 0 Receptions.
+        string temporarySlug;
+        do
+        {
+            temporarySlug = WeddingSlug.GenerateTemporary();
+            await LockSlugsAsync([temporarySlug], ct);
+        }
+        while (await db.Weddings.AnyAsync(x => x.Slug.ToLower() == temporarySlug, ct) ||
+               await SlugReleasedByAnotherWedding(temporarySlug, null, ct));
+
+        var displayName = string.IsNullOrWhiteSpace(user.FullName) ? null : user.FullName.Trim();
+        var title = string.IsNullOrWhiteSpace(displayName)
+            ? "Không gian cưới của chúng mình"
+            : $"Không gian cưới của {displayName}";
+        if (title.Length > 200) title = title[..200].Trim();
+
+        var wedding = Wedding.Create(userId, title, temporarySlug, null, null);
+        var settings = WeddingSettings.Create(wedding.Id);
+        db.Weddings.Add(wedding);
+        db.WeddingSettings.Add(settings);
+        var freePlanId = await db.Set<InviteMe.Domain.Billing.Plan>()
+            .Where(x => x.Code == InviteMe.Domain.Billing.Plan.Free)
+            .Select(x => x.Id).SingleAsync(ct);
+        db.Add(InviteMe.Domain.Billing.Subscription.ForWedding(userId, freePlanId, wedding.Id, DateTimeOffset.UtcNow));
+        db.AuditLogs.Add(AuditLog.ForWedding(wedding.Id, userId, "WEDDING_CREATED"));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        var refreshed = await listReader.ListAsync(userId, new WeddingListQuery(1, 100, null, "createdAt"), ct);
+        var primary = refreshed.Items.FirstOrDefault(w => w.Id == wedding.Id) ?? refreshed.Items.FirstOrDefault();
+        return new(primary, refreshed.Items, Created: true, RequiresSelection: false);
+    }
 
     public async Task<WeddingSetupDto> CreateAsync(Guid ownerId, CreateWeddingInput input, string normalizedSlug, CancellationToken ct)
     {
@@ -89,13 +164,18 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
                 "RSVP deadline must not be after the wedding date.");
         if (!string.Equals(oldSlug, normalizedSlug, StringComparison.OrdinalIgnoreCase))
         {
-            await entitlements.RequireFeatureAsync(weddingId, InviteMe.Application.Features.Billing.PlanFeature.CustomSlug, ct);
-            // Keep old public addresses inside the wedding settings document, so existing links continue to resolve.
             var history = ReadSlugs(settings.PreviousSlugsJson);
-            history.RemoveAll(x => x.Slug == normalizedSlug);
-            if (!await SlugReleasedByAnotherWedding(oldSlug.ToLowerInvariant(), weddingId, ct))
-                history.Add(new(oldSlug.ToLowerInvariant(), DateTimeOffset.UtcNow));
-            settings.SetPreviousSlugsJson(JsonSerializer.Serialize(history, AuditJson));
+            var isFirstCompletionFromTemporary = WeddingSlug.IsGeneratedTemporary(oldSlug) &&
+                history.Count == 0 && settings.WebsiteStatus != WebsitePublicationStatus.PUBLISHED;
+            if (!isFirstCompletionFromTemporary)
+            {
+                await entitlements.RequireFeatureAsync(weddingId, InviteMe.Application.Features.Billing.PlanFeature.CustomSlug, ct);
+                // Keep old public addresses inside the wedding settings document, so existing links continue to resolve.
+                history.RemoveAll(x => x.Slug == normalizedSlug);
+                if (!await SlugReleasedByAnotherWedding(oldSlug.ToLowerInvariant(), weddingId, ct))
+                    history.Add(new(oldSlug.ToLowerInvariant(), DateTimeOffset.UtcNow));
+                settings.SetPreviousSlugsJson(JsonSerializer.Serialize(history, AuditJson));
+            }
         }
         var allocated = (await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true)).Values.Sum();
         if (input.Capacity is { } limit && limit < allocated)

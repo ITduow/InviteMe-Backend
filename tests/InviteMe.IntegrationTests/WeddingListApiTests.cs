@@ -55,7 +55,7 @@ public sealed class WeddingListApiTests(ApiFactory apiFactory) : IClassFixture<A
             var aprilTenSettings = await db.WeddingSettings.SingleAsync(x => x.WeddingId == aprilTen.Id);
             aprilTenSettings.SetMainEvent(null, null, null);
             var receptionStart = new DateTimeOffset(2027, 4, 10, 10, 0, 0, TimeSpan.FromHours(7));
-            var reception = WeddingReception.Create(aprilTen.Id, WeddingReceptionType.JOINT, DateTimeOffset.UtcNow);
+            var reception = WeddingReception.Create(aprilTen.Id, "Tiệc chung", DateTimeOffset.UtcNow);
             reception.Configure(receptionStart, null, "Asia/Ho_Chi_Minh", null, null, null, null, DateTimeOffset.UtcNow);
             db.Set<WeddingReception>().Add(reception);
             await db.SaveChangesAsync();

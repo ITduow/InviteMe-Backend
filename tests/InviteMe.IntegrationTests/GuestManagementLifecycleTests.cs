@@ -24,8 +24,8 @@ public sealed class GuestManagementLifecycleTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "manual-party-limit");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "manual-party-limit");
         var root = $"/api/weddings/{wedding.Id}";
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 50)));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception(WeddingReceptionType.BRIDE, MaxCapacity: 50)));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 50)));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà gái", MaxCapacity: 50)));
         var planning = root + "/guest-planning";
         async Task<HttpResponseMessage> Create(string path, CreatePlanningGuest input)
         {
@@ -79,8 +79,8 @@ public sealed class GuestManagementLifecycleTests
         basic.Update(basic.Name, basic.Price, (PlanLimits.Parse(basic.LimitsJson) with { GuestPlaces = 6 }).ToJson(), basic.Status);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}";
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(path + "/receptions", new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 4)));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(path + "/receptions", new CreateReception(WeddingReceptionType.BRIDE, MaxCapacity: 3)));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(path + "/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 4)));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(path + "/receptions", new CreateReception("Tiệc nhà gái", MaxCapacity: 3)));
         var root = path + "/guest-planning";
         async Task<HttpResponseMessage> Save(string name, ManualReceptionInvitation[] receptions, Guid key, string[]? companions = null)
         {
@@ -120,7 +120,7 @@ public sealed class GuestManagementLifecycleTests
         Assert.Contains("weddingCapacity", await capacity.Content.ReadAsStringAsync());
 
         await Read<ReceptionDto>(await owner.PutAsJsonAsync(path + $"/receptions/{groom.Id}",
-            new UpdateReception(groom.Version, groom.StartsAt, groom.EndsAt, groom.Timezone, null, null, null, 5)));
+            new UpdateReception(groom.Version, groom.Name, groom.StartsAt, groom.EndsAt, groom.Timezone, null, null, null, 5)));
         var contenders = new ManualReceptionInvitation[] { new(groom.Id, [], 0), new(bride.Id, [], 0) };
         var race = await Task.WhenAll(Save("Concurrent A", contenders, Guid.NewGuid()), Save("Concurrent B", contenders, Guid.NewGuid()));
         var winner = await Read<PlanningGuestDto>(Assert.Single(race, response => response.StatusCode == HttpStatusCode.Created));
@@ -138,7 +138,7 @@ public sealed class GuestManagementLifecycleTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "party-slot-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "party-slot-limit");
-        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(InviteMe.Domain.Weddings.WeddingReceptionType.GROOM, MaxCapacity: 2)));
+        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 2)));
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{reception.Id}/guest-planning/guests")
         {
             Content = JsonContent.Create(new CreatePlanningGuest("Party leader", ExpectedPeople: 1))
@@ -177,8 +177,8 @@ public sealed class GuestManagementLifecycleTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "guest-lifecycle-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "guest-lifecycle");
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(InviteMe.Domain.Weddings.WeddingReceptionType.GROOM, MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(InviteMe.Domain.Weddings.WeddingReceptionType.BRIDE, MaxCapacity: 20, DefaultPartySlots: 3)));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà gái", MaxCapacity: 20, DefaultPartySlots: 3)));
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/guests") { Content = JsonContent.Create(new CreatePlanningGuest("An")) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
@@ -266,7 +266,7 @@ public sealed class GuestManagementLifecycleTests
         Assert.NotNull(zero.ReceptionInvitationId);
         Assert.Equal(0, zero.ExpectedPeople);
         Assert.Equal("LOCKED", zero.Phase);
-        var newer = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}", new UpdateReception(groom.Version, null, null, groom.Timezone, null, null, DateTimeOffset.UtcNow.AddHours(-1), 20)));
+        var newer = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}", new UpdateReception(groom.Version, groom.Name, null, null, groom.Timezone, null, null, DateTimeOffset.UtcNow.AddHours(-1), 20)));
         await Problem("RSVP_REOPEN_BLOCKED", await owner.PutAsJsonAsync(lockPath, new LockRsvps(false, [created.Id])));
         row = await Get();
         Assert.Equal("EXPIRED", row.Receptions.Single(r => r.ReceptionId == groom.Id).Phase);
@@ -295,7 +295,7 @@ public sealed class GuestManagementLifecycleTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "default-slots-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "default-slots");
-        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(InviteMe.Domain.Weddings.WeddingReceptionType.GROOM, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
+        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", DefaultPartySlots: 2, AllowExtraSlotRequests: false, MaxCapacity: 50)));
         var path = $"/api/weddings/{wedding.Id}/guest-planning/imports";
         var input = new PlanningImport([new(2, "An", ExpectedPeople: null)], DefaultReceptionIds: [rec.Id], Decisions: [new(2, "CREATE_SEPARATE")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(path + "/check", input));
@@ -305,7 +305,7 @@ public sealed class GuestManagementLifecycleTests
         var imported = await Read<PlanningImportResult>(await owner.SendAsync(request));
         var id = Assert.Single(imported.Items).GuestId;
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == id);
-        var updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{rec.Id}", new UpdateReception(rec.Version, null, null, rec.Timezone, null, null, null, null, DefaultPartySlots: 4, AllowExtraSlotRequests: false)));
+        var updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{rec.Id}", new UpdateReception(rec.Version, rec.Name, null, null, rec.Timezone, null, null, null, 50, DefaultPartySlots: 4, AllowExtraSlotRequests: false)));
         Assert.Equal(4, updated.DefaultPartySlots);
         Assert.Equal(2, invitation.ExpectedPeople);
         updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{rec.Id}/rsvp-window", new SetReceptionRsvp(updated.Version, DateTimeOffset.UtcNow, null, false)));
@@ -323,7 +323,7 @@ public sealed class GuestManagementLifecycleTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "window-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "rsvp-window");
-        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(InviteMe.Domain.Weddings.WeddingReceptionType.GROOM)));
+        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 50)));
         var recPath = $"/api/weddings/{wedding.Id}/receptions/{rec.Id}";
         async Task<PlanningGuestDto> Add(string name)
         {
@@ -383,8 +383,8 @@ public sealed class GuestManagementLifecycleTests
                 new InviteMe.Application.Features.Weddings.Setup.UpdateWeddingInput(setup.Name, setup.Slug, setup.EventDateTime, setup.VenueName, setup.VenueAddress, setup.Capacity, due, setup.Version, setup.CoverImageUrl)));
         }
         await SetCommon(DateTimeOffset.UtcNow.AddDays(5));
-        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync(weddingPath + "/receptions", new CreateReception(InviteMe.Domain.Weddings.WeddingReceptionType.GROOM)));
-        var other = await Read<ReceptionDto>(await owner.PostAsJsonAsync(weddingPath + "/receptions", new CreateReception(InviteMe.Domain.Weddings.WeddingReceptionType.BRIDE, RsvpDeadline: DateTimeOffset.UtcNow.AddDays(3))));
+        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync(weddingPath + "/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 50)));
+        var other = await Read<ReceptionDto>(await owner.PostAsJsonAsync(weddingPath + "/receptions", new CreateReception("Tiệc nhà gái", RsvpDeadline: DateTimeOffset.UtcNow.AddDays(3), MaxCapacity: 50)));
         Assert.True(rec.UsesWeddingRsvpDeadline);
         Assert.NotNull(rec.RsvpDeadline);
         Assert.Null(rec.RsvpDeadlineOverride);

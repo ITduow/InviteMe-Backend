@@ -36,11 +36,11 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         var basePath = $"/api/weddings/{wedding.Id}";
 
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 30, DefaultPartySlots: 2)));
+            new CreateReception("Tiệc nhà trai", MaxCapacity: 30, DefaultPartySlots: 2)));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception(WeddingReceptionType.BRIDE, MaxCapacity: 30, DefaultPartySlots: 2)));
+            new CreateReception("Tiệc nhà gái", MaxCapacity: 30, DefaultPartySlots: 2)));
         var joint = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception(WeddingReceptionType.JOINT, MaxCapacity: 30, DefaultPartySlots: 1)));
+            new CreateReception("Tiệc chung", MaxCapacity: 30, DefaultPartySlots: 1)));
 
         async Task<HttpResponseMessage> ManualAddResponse(Guid receptionId, CreatePlanningGuest input)
         {
@@ -195,8 +195,8 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
 
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions", new { type = "GROOM" }));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions", new { type = "BRIDE" }));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{groom.Id}/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
 
         using var createReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/guests")
@@ -357,9 +357,9 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
 
         // 2. Create Groom (AllowExtraSlotRequests: false) & Bride receptions, open RSVP on both, and invite 1 shared Party to both
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
+            new CreateReception("Tiệc nhà trai", MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception(WeddingReceptionType.BRIDE, MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
+            new CreateReception("Tiệc nhà gái", MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{groom.Id}/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
 
         async Task<PlanningGuestDto> AddGuest(Guid recId, CreatePlanningGuest input)

@@ -27,9 +27,9 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         await using var factory = Factory(db.Database.GetConnectionString()!);
         using var owner = await CoHostPermissionTests.SignIn(factory, "audit-lifecycle");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "audit-lifecycle");
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "BRIDE" }));
-        await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "JOINT" }));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
+        await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc chung", maxCapacity = 100 }));
         string Root(Guid r) => $"/api/weddings/{wedding.Id}/receptions/{r}";
         var g = await Read<PlanningGuestDto>(await Post(owner, Root(groom.Id) + "/guest-planning/guests",
             new CreatePlanningGuest("Same invited family", ExpectedPeople: 4, Phone: "0901234567", Email: "family@example.test")));
@@ -101,7 +101,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         await using var factory = Factory(db.Database.GetConnectionString()!);
         using var owner = await CoHostPermissionTests.SignIn(factory, "audit-import-arrival");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "audit-import-arrival");
-        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }));
+        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(root + "/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", false)));
         var g = await Read<PlanningGuestDto>(await Post(owner, root + "/guest-planning/guests", new CreatePlanningGuest("Counter verified family", ExpectedPeople: 4)));
@@ -128,8 +128,8 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         await using var factory = Factory(connection);
         using var owner = await CoHostPermissionTests.SignIn(factory, "audit-table-race");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "audit-table-race");
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "BRIDE" }));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
         var free = await db.Plans.SingleAsync(x => x.Code == Plan.Free);
         free.Update(free.Name, 0, (PlanLimits.Unlimited with { SeatingTables = 1 }).ToJson(), Plan.Active);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
@@ -171,7 +171,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         await using var factory = Factory(db.Database.GetConnectionString()!);
         using var owner = await CoHostPermissionTests.SignIn(factory, "audit-rsvp-quota");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "audit-rsvp-quota");
-        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }));
+        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
         var free = await db.Plans.SingleAsync(x => x.Code == Plan.Free);
         free.Update(free.Name, 0, (PlanLimits.Unlimited with { GuestPlaces = 2 }).ToJson(), Plan.Active);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));

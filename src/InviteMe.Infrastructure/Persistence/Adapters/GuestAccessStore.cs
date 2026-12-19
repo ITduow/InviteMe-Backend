@@ -55,8 +55,8 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                 {
                     var otherRec = await db.Set<WeddingReception>().AsNoTracking()
                         .Where(r => r.WeddingId == party.WeddingId && r.Status == WeddingReceptionStatus.ACTIVE && otherRecIds.Contains(r.Id))
-                        .OrderBy(r => r.Type).ThenBy(r => r.CreatedAt)
-                        .Select(r => new { r.Id, r.Type })
+                        .OrderBy(r => r.StartsAt == null).ThenBy(r => r.StartsAt).ThenBy(r => r.CreatedAt)
+                        .Select(r => new { r.Id, r.Name })
                         .FirstOrDefaultAsync(ct);
                     if (otherRec is not null)
                         throw new ApplicationProblemException(ProblemKind.Conflict, "WRONG_RECEPTION",
@@ -65,7 +65,8 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                             Extensions = new Dictionary<string, object?>
                             {
                                 ["receptionId"] = otherRec.Id,
-                                ["receptionType"] = otherRec.Type.ToString()
+                                ["receptionType"] = otherRec.Name,
+                                ["receptionName"] = otherRec.Name
                             }
                         };
                 }
@@ -101,14 +102,14 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             if (db.ReceptionContext?.IsRestrictedCoHost == true) return null;
             if (weddingId.HasValue)
             {
-                WeddingReceptionType? actualType = null;
+                string? actualName = null;
                 if (row.ReceptionId is { } actualId)
                 {
-                    actualType = await db.Set<WeddingReception>().AsNoTracking()
+                    actualName = await db.Set<WeddingReception>().AsNoTracking()
                         .Where(r => r.WeddingId == row.WeddingId && r.Id == actualId && r.Status == WeddingReceptionStatus.ACTIVE)
-                        .Select(r => (WeddingReceptionType?)r.Type)
+                        .Select(r => r.Name)
                         .SingleOrDefaultAsync(ct);
-                    if (actualType is null) return null;
+                    if (actualName is null) return null;
                 }
                 throw new ApplicationProblemException(ProblemKind.Conflict, "WRONG_RECEPTION",
                     "This invitation belongs to a different reception of this wedding.")
@@ -116,7 +117,8 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                     Extensions = new Dictionary<string, object?>
                     {
                         ["receptionId"] = row.ReceptionId,
-                        ["receptionType"] = actualType?.ToString()
+                        ["receptionType"] = actualName,
+                        ["receptionName"] = actualName
                     }
                 };
             }
@@ -156,8 +158,8 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         var partyReceptionInvitations = await (from g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             join r in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(g, "ReceptionId") equals r.Id
             where g.WeddingId == target.WeddingId && g.PartyId == target.GuestId && g.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE
-            orderby r.Type, r.CreatedAt
-            select new { g.Id, ReceptionId = r.Id, r.Type }).ToListAsync(ct);
+            orderby r.StartsAt == null, r.StartsAt, r.CreatedAt
+            select new { g.Id, ReceptionId = r.Id, r.Name, r.InvitationTitle }).ToListAsync(ct);
 
         if (partyReceptionInvitations.Count > 0)
         {
@@ -185,13 +187,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
 
             var publishedInvitations = partyReceptionInvitations.Where(x => publishedRecIds.Contains(x.ReceptionId)).ToArray();
             var labelByInvitation = partyReceptionInvitations.Count > 1
-                ? publishedInvitations.ToDictionary(x => x.Id, x => x.Type switch
-                {
-                    WeddingReceptionType.GROOM => "Tiệc nhà trai",
-                    WeddingReceptionType.BRIDE => "Tiệc nhà gái",
-                    WeddingReceptionType.JOINT => "Tiệc chung",
-                    _ => "Tiệc"
-                })
+                ? publishedInvitations.ToDictionary(x => x.Id, x => string.IsNullOrWhiteSpace(x.InvitationTitle) ? x.Name : x.InvitationTitle!)
                 : null;
 
             var seats = await LoadSeatsForInvitationsAsync(publishedInvitations.Select(x => x.Id).ToArray(), labelByInvitation, ct);

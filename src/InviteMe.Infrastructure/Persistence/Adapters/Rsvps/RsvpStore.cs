@@ -139,7 +139,7 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                          where g.WeddingId == wg.WeddingId && g.PartyId == wg.Id && g.ArchivedAt == null
                              && (scopedInvitationId == null || g.Id == scopedInvitationId.Value)
                              && (EF.Property<Guid?>(g, "ReceptionId") == null || r != null && r.Status == WeddingReceptionStatus.ACTIVE)
-                         orderby r == null ? (WeddingReceptionType?)null : r.Type, r == null ? DateTimeOffset.MinValue : r.CreatedAt, g.Id
+                         orderby r == null ? 1 : 0, r == null || r.StartsAt == null ? 1 : 0, r == null ? DateTimeOffset.MinValue : (r.StartsAt ?? DateTimeOffset.MinValue), r == null ? DateTimeOffset.MinValue : r.CreatedAt, g.Id
                          select new { Guest = g, Reception = r }).ToListAsync(ct);
 
         var settingsFallback = pgs.Any(x => x.Reception is null)
@@ -154,10 +154,12 @@ public sealed class RsvpStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                 ? scope.EnterReadScope(wedding.Id, item.Reception.Id) : null;
             var dto = GuestView(await State(item.Guest, ct));
             receptionDtos.Add(item.Reception is not null
-                ? new RsvpHubReceptionDto(item.Guest.Id, item.Reception.Id, item.Reception.Type.ToString(),
-                    item.Reception.VenueName, item.Reception.StartsAt, dto)
-                : new RsvpHubReceptionDto(item.Guest.Id, Guid.Empty, "JOINT",
-                    settingsFallback?.VenueName, settingsFallback?.MainEventAt, dto));
+                ? new RsvpHubReceptionDto(item.Guest.Id, item.Reception.Id, item.Reception.EffectiveInvitationTitle,
+                    item.Reception.VenueName, item.Reception.StartsAt, dto,
+                    item.Reception.Name, item.Reception.EffectiveInvitationTitle, item.Reception.WelcomeAt, item.Reception.MapUrl)
+                : new RsvpHubReceptionDto(item.Guest.Id, Guid.Empty, "Tiệc cưới",
+                    settingsFallback?.VenueName, settingsFallback?.MainEventAt, dto,
+                    "Tiệc cưới", "Tiệc cưới"));
         }
         if (db.ReceptionContext is { Enabled: true } restoreScope && previousScope is { } prevId)
             restoreScope.Bind(wedding.Id, prevId);

@@ -66,12 +66,12 @@ public sealed class ReceptionExpansionTests
             INSERT INTO inviteme.users(id,email,full_name) VALUES ({owner},'ownership@example.test','Owner');
             INSERT INTO inviteme.weddings(id,owner_user_id,title,slug) VALUES ({firstWedding},{owner},'First','first'),({otherWedding},{owner},'Other','other');
             """);
-        var groom = WeddingReception.Create(firstWedding, WeddingReceptionType.GROOM, DateTimeOffset.UtcNow);
-        var other = WeddingReception.Create(otherWedding, WeddingReceptionType.GROOM, DateTimeOffset.UtcNow);
+        var groom = WeddingReception.Create(firstWedding, "Tiệc ở quê", DateTimeOffset.UtcNow);
+        var other = WeddingReception.Create(otherWedding, "Tiệc ở quê", DateTimeOffset.UtcNow);
         db.AddRange(groom, other); await db.SaveChangesAsync();
         await using (var tx = await db.Database.BeginTransactionAsync())
         {
-            db.Add(WeddingReception.Create(firstWedding, WeddingReceptionType.BRIDE, DateTimeOffset.UtcNow));
+            db.Add(WeddingReception.Create(firstWedding, "Tiệc bạn bè", DateTimeOffset.UtcNow));
             await db.SaveChangesAsync();
             db.Add(new ReceptionInvitationDesign { WeddingId = firstWedding, ReceptionId = other.Id });
             var error = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
@@ -80,9 +80,12 @@ public sealed class ReceptionExpansionTests
         }
         db.ChangeTracker.Clear();
         Assert.Equal(2, await db.Set<WeddingReception>().CountAsync());
-        db.Add(WeddingReception.Create(firstWedding, WeddingReceptionType.GROOM, DateTimeOffset.UtcNow));
-        var duplicate = await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
-        Assert.Equal(PostgresErrorCodes.UniqueViolation, Assert.IsType<PostgresException>(duplicate.InnerException).SqlState);
+        // Duplicate names within the same wedding are allowed in A+, while blank names violate ck_reception_name.
+        db.Add(WeddingReception.Create(firstWedding, "Tiệc ở quê", DateTimeOffset.UtcNow));
+        await db.SaveChangesAsync();
+        Assert.Equal(3, await db.Set<WeddingReception>().CountAsync());
+        await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE inviteme.wedding_receptions SET \"Name\" = '   ' WHERE \"Id\" = {groom.Id}"));
         db.ChangeTracker.Clear();
         var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = firstWedding, RecipientName = "Foreign reception", ExpectedPeople = 1 };
         db.Add(guest); db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue = other.Id;
@@ -100,7 +103,7 @@ public sealed class ReceptionExpansionTests
             INSERT INTO inviteme.users(id,email,full_name) VALUES ({owner},'concurrency@example.test','Owner');
             INSERT INTO inviteme.weddings(id,owner_user_id,title,slug) VALUES ({wedding},{owner},'Reception','reception');
             """);
-        var reception = WeddingReception.Create(wedding, WeddingReceptionType.JOINT, DateTimeOffset.UtcNow);
+        var reception = WeddingReception.Create(wedding, "Tiệc chung", DateTimeOffset.UtcNow);
         db.Add(reception); await db.SaveChangesAsync();
         await using var concurrent = new InviteMeDbContext(new DbContextOptionsBuilder<InviteMeDbContext>().UseNpgsql(db.Database.GetConnectionString()).Options);
         var stale = await concurrent.Set<WeddingReception>().SingleAsync();

@@ -154,7 +154,7 @@ public sealed class ThankYouMessageApiTests
     {
         var premium = await db.Plans.SingleAsync(p => p.Code == InviteMe.Domain.Billing.Plan.Premium);
         db.Add(InviteMe.Domain.Billing.Subscription.ForWedding(f.OwnerId, premium.Id, f.WeddingId, DateTimeOffset.UtcNow));
-        var reception = InviteMe.Domain.Weddings.WeddingReception.Create(f.WeddingId, InviteMe.Domain.Weddings.WeddingReceptionType.GROOM, DateTimeOffset.UtcNow);
+        var reception = InviteMe.Domain.Weddings.WeddingReception.Create(f.WeddingId, "Tiệc nhà trai", DateTimeOffset.UtcNow);
         reception.Configure(DateTimeOffset.UtcNow.AddHours(-2), DateTimeOffset.UtcNow.AddHours(3), "Asia/Ho_Chi_Minh", "Sảnh A", null, null, null, DateTimeOffset.UtcNow);
         db.Set<InviteMe.Domain.Weddings.WeddingReception>().Add(reception);
         var duplicateGuest = (await PlanningTestData.Guests(db, f.WeddingId, "PENDING", "Personalized Guest"))[0];

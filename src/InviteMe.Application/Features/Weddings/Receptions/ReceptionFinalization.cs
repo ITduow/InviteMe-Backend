@@ -7,18 +7,19 @@ public sealed record FinalizeReception(int ExpectedVersion);
 
 public sealed record ReceptionFinalizationPreviewDto(
     Guid ReceptionId,
-    WeddingReceptionType Type,
+    string Name,
     int Version,
     int PendingRsvpChangeRequests,
     int PendingRsvpExtraPlaces,
     int PendingArrivalRecords,
     int PendingArrivalPeople,
-    int PendingInvitationJobs);
+    int PendingInvitationJobs,
+    string? InvitationTitle = null);
 
 public sealed record PostReceptionHeaderDto(
     Guid Id,
     Guid WeddingId,
-    WeddingReceptionType Type,
+    string Name,
     WeddingReceptionStatus Status,
     DateTimeOffset? StartsAt,
     DateTimeOffset? EndsAt,
@@ -28,7 +29,10 @@ public sealed record PostReceptionHeaderDto(
     DateTimeOffset? FinalizedAt,
     Guid? FinalizedBy,
     string? FinalizedByName,
-    int Version);
+    int Version,
+    string? InvitationTitle = null,
+    DateTimeOffset? WelcomeAt = null,
+    string? MapUrl = null);
 
 public sealed record PostReceptionOverviewDto(
     int? MaxCapacity,

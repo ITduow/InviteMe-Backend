@@ -38,13 +38,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         if (db.CurrentReceptionId is { } receptionId)
         {
             var reception = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking().SingleAsync(x => x.WeddingId == weddingId && x.Id == receptionId, ct);
-            var receptionName = reception.Type switch
-            {
-                InviteMe.Domain.Weddings.WeddingReceptionType.GROOM => "Tiệc nhà trai",
-                InviteMe.Domain.Weddings.WeddingReceptionType.BRIDE => "Tiệc nhà gái",
-                InviteMe.Domain.Weddings.WeddingReceptionType.JOINT => "Tiệc chung",
-                _ => null
-            };
+            var receptionName = reception.EffectiveInvitationTitle;
             return new(CoupleNames(wedding.Title, wedding.WebsiteJson), reception.StartsAt, reception.VenueName,
                 reception.VenueAddress, reception.Timezone, wedding.CoverImageUrl, wedding.Title, receptionName);
         }
@@ -57,7 +51,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         {
             var firstRec = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
                 .Where(r => r.WeddingId == weddingId && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE)
-                .OrderBy(r => r.Type).ThenBy(r => r.CreatedAt)
+                .OrderBy(r => r.StartsAt == null).ThenBy(r => r.StartsAt).ThenBy(r => r.CreatedAt)
                 .Select(r => new { r.StartsAt, r.VenueName, r.VenueAddress, r.Timezone })
                 .FirstOrDefaultAsync(ct);
             if (firstRec is not null)

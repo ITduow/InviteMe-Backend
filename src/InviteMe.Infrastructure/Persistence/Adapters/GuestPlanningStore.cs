@@ -104,7 +104,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var jobs = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && (x.ReceptionInvitationId != null || x.PartyId != null)).OrderBy(x => x.Id).ToListAsync(ct);
         var receptionTypes = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
             .Where(r => r.WeddingId == weddingId)
-            .ToDictionaryAsync(r => r.Id, r => r.Type.ToString(), ct);
+            .ToDictionaryAsync(r => r.Id, r => r.Name, ct);
         var allocatedWgIds = guests.Select(g => g.PartyId).ToHashSet();
         var unallocatedWgs = weddingWide && db.ReceptionContext?.Enabled == true
             ? await db.Set<Party>().AsNoTracking()
@@ -126,7 +126,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     .OrderBy(row => row.ReceptionId)
                     .Select(row => new ImportGuestReceptionSummary(
                         row.ReceptionId!.Value,
-                        receptionTypes.GetValueOrDefault(row.ReceptionId.Value, "UNCLASSIFIED"),
+                        receptionTypes.GetValueOrDefault(row.ReceptionId.Value, "Tiệc cưới"),
                         row.Guest.Slots.Count(s => s.ArchivedAt == null)))
                     .ToArray());
         var partyMembers = roster
@@ -1202,7 +1202,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     {
         var receptions = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
             .Where(r => r.WeddingId == weddingId && r.Status != InviteMe.Domain.Weddings.WeddingReceptionStatus.DELETING)
-            .OrderBy(r => r.Type).ThenBy(r => r.CreatedAt)
+            .OrderBy(r => r.StartsAt == null).ThenBy(r => r.StartsAt).ThenBy(r => r.CreatedAt).ThenBy(r => r.Id)
             .ToListAsync(ct);
         var effectiveReceptionScope = receptionScope;
         if (effectiveReceptionScope is not null && db.CurrentReceptionId is { } boundRecId)
@@ -1274,7 +1274,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             var recStatuses = receptions.Select(rec =>
             {
                 var pg = guestPgs.FirstOrDefault(x => x.ReceptionId == rec.Id);
-                if (pg is null) return new WeddingGuestReceptionStatusDto(rec.Id, rec.Type.ToString(), null, 0, null, 0, 0, null, false, "NOT_INVITED", rec.RsvpDeadline ?? commonDeadline, HandDelivered: false, HandDeliveredAt: null);
+                if (pg is null) return new WeddingGuestReceptionStatusDto(rec.Id, rec.Name, null, 0, null, 0, 0, null, false, "NOT_INVITED", rec.RsvpDeadline ?? commonDeadline, HandDelivered: false, HandDeliveredAt: null);
                 rsvps.TryGetValue(pg.Id, out var rsvp);
                 var slots = placesByPg[pg.Id].ToList();
                 var yes = slots.Count(s => s.AttendanceStatus == "ATTENDING");
@@ -1283,7 +1283,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 var answer = yes > 0 ? "ATTENDING" : maybe > 0 ? "MAYBE" : declined > 0 ? "DECLINED" : rsvp is not null ? "PENDING" : null;
                 var phase = rec.RsvpPhase(DateTimeOffset.UtcNow, commonDeadline);
                 if (phase == "OPEN" && locks.Contains(pg.Id)) phase = "LOCKED";
-                return new WeddingGuestReceptionStatusDto(rec.Id, rec.Type.ToString(), pg.Id, pg.ExpectedPeople, answer, yes, maybe,
+                return new WeddingGuestReceptionStatusDto(rec.Id, rec.Name, pg.Id, pg.ExpectedPeople, answer, yes, maybe,
                     pg.InvitationToken == null ? null : "/invite/" + pg.InvitationToken, sentPgIds.Contains(pg.Id) || sentPartyIds.Contains(w.Id), phase, rec.RsvpDeadline ?? commonDeadline,
                     slots.Count(s => s.GuestId == null), slots.Count(s => s.GuestId == null && s.AttendanceStatus == "ATTENDING"), pg.Version, locks.Contains(pg.Id), declined,
                     slots.Count(s => s.ParticipantId == null), pg.HandDeliveredAt != null, pg.HandDeliveredAt);

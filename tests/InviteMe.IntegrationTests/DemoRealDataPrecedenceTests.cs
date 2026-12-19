@@ -35,7 +35,7 @@ public sealed class DemoRealDataPrecedenceTests
         await PlanApiTests.UseBasicPlan(db, wedding.Id);
 
         var groom = await Read<ReceptionDto>(
-            await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.GROOM)),
+            await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai")),
             HttpStatusCode.Created);
         var groomRoot = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}";
         await Read<ReceptionDto>(
@@ -114,7 +114,7 @@ public sealed class DemoRealDataPrecedenceTests
         // 5. Upgrading a NOT_RESPONDED demo check-in under OPTIONAL policy at MaxCapacity == 1 does NOT double-count capacity.
         var bride = await Read<ReceptionDto>(
             await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",
-                new CreateReception(WeddingReceptionType.BRIDE, MaxCapacity: 1)),
+                new CreateReception("Tiệc nhà gái", MaxCapacity: 1)),
             HttpStatusCode.Created);
         var brideRoot = $"/api/weddings/{wedding.Id}/receptions/{bride.Id}";
         await Read<RsvpSettingsDto>(
@@ -149,7 +149,7 @@ public sealed class DemoRealDataPrecedenceTests
         await PlanApiTests.UseBasicPlan(db, wedding.Id);
 
         var reception = await Read<ReceptionDto>(
-            await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.JOINT)),
+            await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc chung")),
             HttpStatusCode.Created);
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
         await Read<ReceptionDto>(
@@ -208,7 +208,7 @@ public sealed class DemoRealDataPrecedenceTests
         await PlanApiTests.UseBasicPlan(db, wedding.Id);
 
         var groom = await Read<ReceptionDto>(
-            await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.GROOM)),
+            await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai")),
             HttpStatusCode.Created);
         var groomRoot = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}";
         await Read<ReceptionDto>(
@@ -250,7 +250,7 @@ public sealed class DemoRealDataPrecedenceTests
 
         // Second active reception: record one real gift and one demo gift, delete reception, verify real gift retired & demo gift deleted.
         var bride = await Read<ReceptionDto>(
-            await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.BRIDE)),
+            await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà gái")),
             HttpStatusCode.Created);
         var brideRoot = $"/api/weddings/{wedding.Id}/receptions/{bride.Id}";
         var realGiftGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Trương Gia Huy", ExpectedPeople: 1, Side: "BRIDE"));
@@ -305,7 +305,7 @@ public sealed class DemoRealDataPrecedenceTests
             // Venue MaxCapacity == 3: Guest A gets 2 slots (leader + unassigned companion), Guest B gets 1 unanswered slot.
             var reception = await Read<ReceptionDto>(
                 await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",
-                    new CreateReception(WeddingReceptionType.JOINT, MaxCapacity: 3)),
+                    new CreateReception("Tiệc chung", MaxCapacity: 3)),
                 HttpStatusCode.Created);
             var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
 

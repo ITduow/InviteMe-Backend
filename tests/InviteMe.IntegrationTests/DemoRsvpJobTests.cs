@@ -36,7 +36,7 @@ public sealed class DemoRsvpJobTests
         await CoHostPermissionTests.AddCoHostAsync(owner, cohost, wedding.Id, CoHostPermissionTests.Delegable);
 
         var reception = await Read<ReceptionDto>(
-            await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.JOINT)),
+            await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc chung")),
             HttpStatusCode.Created);
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
 
@@ -75,7 +75,7 @@ public sealed class DemoRsvpJobTests
             await PlanApiTests.UseBasicPlan(db, wedding.Id);
 
             var reception = await Read<ReceptionDto>(
-                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.JOINT)),
+                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc chung")),
                 HttpStatusCode.Created);
             var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
 
@@ -211,10 +211,10 @@ public sealed class DemoRsvpJobTests
             await PlanApiTests.UseBasicPlan(db, wedding.Id);
 
             var groom = await Read<ReceptionDto>(
-                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.GROOM)),
+                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai")),
                 HttpStatusCode.Created);
             var bride = await Read<ReceptionDto>(
-                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.BRIDE)),
+                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà gái")),
                 HttpStatusCode.Created);
             var groomRoot = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}";
             var brideRoot = $"/api/weddings/{wedding.Id}/receptions/{bride.Id}";
@@ -422,7 +422,7 @@ public sealed class DemoRsvpJobTests
                     new CreateWeddingInput("Free CheckIn Demo", "free-checkin-demo", eventAt, "Hall", "123 Le Loi", 100, eventAt.AddDays(-7))),
                 HttpStatusCode.Created);
             var mainReception = await Read<ReceptionDto>(
-                await owner.PostAsJsonAsync($"/api/weddings/{freeWedding.Id}/receptions", new CreateReception(WeddingReceptionType.GROOM)),
+                await owner.PostAsJsonAsync($"/api/weddings/{freeWedding.Id}/receptions", new CreateReception("Tiệc nhà trai")),
                 HttpStatusCode.Created);
             var mainRoot = $"/api/weddings/{freeWedding.Id}/receptions/{mainReception.Id}";
 
@@ -523,7 +523,7 @@ public sealed class DemoRsvpJobTests
             //    POST /demo-check-in checks in CounterVerified places capped at MaxCapacity (5) without locking policy!
             var optionalReception = await Read<ReceptionDto>(
                 await owner.PostAsJsonAsync($"/api/weddings/{freeWedding.Id}/receptions",
-                    new CreateReception(WeddingReceptionType.BRIDE, MaxCapacity: 10)),
+                    new CreateReception("Tiệc nhà gái", MaxCapacity: 10)),
                 HttpStatusCode.Created);
             var optRoot = $"/api/weddings/{freeWedding.Id}/receptions/{optionalReception.Id}";
 
@@ -588,10 +588,10 @@ public sealed class DemoRsvpJobTests
             await PlanApiTests.UseBasicPlan(db, wedding.Id);
 
             var rec1 = await Read<ReceptionDto>(
-                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.GROOM)),
+                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai")),
                 HttpStatusCode.Created);
             var rec2 = await Read<ReceptionDto>(
-                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.BRIDE)),
+                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà gái")),
                 HttpStatusCode.Created);
             var root1 = $"/api/weddings/{wedding.Id}/receptions/{rec1.Id}";
             var root2 = $"/api/weddings/{wedding.Id}/receptions/{rec2.Id}";
@@ -675,7 +675,7 @@ public sealed class DemoRsvpJobTests
             await PlanApiTests.UseBasicPlan(db, wedding.Id);
 
             var reception = await Read<ReceptionDto>(
-                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.JOINT)),
+                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc chung")),
                 HttpStatusCode.Created);
             var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
 
@@ -750,7 +750,7 @@ public sealed class DemoRsvpJobTests
             await PlanApiTests.UseBasicPlan(db, wedding.Id);
 
             var reception = await Read<ReceptionDto>(
-                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(WeddingReceptionType.JOINT)),
+                await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc chung")),
                 HttpStatusCode.Created);
             var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
 

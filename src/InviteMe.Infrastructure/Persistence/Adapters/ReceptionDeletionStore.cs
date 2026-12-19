@@ -75,7 +75,7 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
         var hash = Hash(JsonSerializer.Serialize(new { reception, arrivals, guests, tables, rsvps, jobs, thanks, gifts, invitation, places, checkIns, reminders, policy, requests, seating, receipts, tasks, participants, assignments,
             plan.Usage.GuestPlaces, plan.Usage.SeatingTables }));
         var invited = guests.Where(g => g.ArchivedAt is null).Sum(g => g.ExpectedPeople);
-        return new(receptionId, reception.Type.ToString(), reception.Version, hash, guests.Count, invited, tables.Count,
+        return new(receptionId, reception.Name, reception.Version, hash, guests.Count, invited, tables.Count,
             plan.Usage.GuestPlaces, plan.Usage.GuestPlaces - invited, plan.Usage.SeatingTables, plan.Usage.SeatingTables - tables.Count,
             jobs.Count, thanks.Count, gifts.Count, options.Enabled && options.CompatibilityValidated && db.ReceptionContext is { Enabled: true });
     }
@@ -96,8 +96,8 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
         var reception = await db.Set<WeddingReception>().SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Id == receptionId, ct) ?? throw Missing();
         if (reception.Status != WeddingReceptionStatus.ACTIVE) throw PlanningPersistence.Conflict("RECEPTION_DELETING");
         var impact = await Impact(weddingId, receptionId, ct);
-        if (!input.Acknowledged || input.ConfirmationType != reception.Type.ToString())
-            throw PlanningPersistence.Rule("RECEPTION_CONFIRMATION_REQUIRED", "Acknowledge the exact reception type and irreversible impact.");
+        if (!input.Acknowledged || !string.Equals(input.ConfirmationType?.Trim(), reception.Name, StringComparison.Ordinal))
+            throw PlanningPersistence.Rule("RECEPTION_CONFIRMATION_REQUIRED", "Acknowledge the exact reception name and irreversible impact.");
         if (input.ExpectedVersion != reception.Version || input.PreviewHash != impact.PreviewHash)
             throw PlanningPersistence.Conflict("RECEPTION_IMPACT_CHANGED");
         var now = clock.GetUtcNow(); reception.BeginDeletion(now);

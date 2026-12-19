@@ -828,7 +828,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                     join d in db.Set<InviteMe.Domain.Invitations.ReceptionInvitationDesign>().AsNoTracking() on r.Id equals d.ReceptionId into designs
                     from d in designs.DefaultIfEmpty()
                     where g.PartyId == party.Id && g.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE
-                    orderby (d != null && d.Status == InvitationPublicationStatus.PUBLISHED && d.PublishedSnapshotJson != null ? 0 : 1), r.Type, r.CreatedAt, g.Id
+                    orderby (d != null && d.Status == InvitationPublicationStatus.PUBLISHED && d.PublishedSnapshotJson != null ? 0 : 1), r.StartsAt == null, r.StartsAt, r.CreatedAt, g.Id
                     select g).ToListAsync(ct);
                 guest = candidates.FirstOrDefault()
                     ?? await db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters().AsNoTracking()

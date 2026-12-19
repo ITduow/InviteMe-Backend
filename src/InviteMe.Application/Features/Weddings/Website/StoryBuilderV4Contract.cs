@@ -401,7 +401,7 @@ public static class StoryBuilderV4Contract
                     if (!string.IsNullOrWhiteSpace(targetEvent.TimeZoneId))
                         countdown["timeZoneId"] = targetEvent.TimeZoneId;
                     countdown["targetEventLabel"] = targetEvent.Title;
-                    if (targetEvent.ReceptionType is "GROOM" or "BRIDE" or "JOINT" or "UNCLASSIFIED" or "MAIN")
+                    if (!string.IsNullOrWhiteSpace(targetEvent.ReceptionType))
                         countdown["targetEventType"] = targetEvent.ReceptionType;
                     else
                         countdown.Remove("targetEventType");
@@ -518,7 +518,7 @@ public static class StoryBuilderV4Contract
         if (!OptionalText(content, "title", 150) || !OptionalText(content, "intro", type == "couple" ? 1000 : 500) ||
             !OptionalText(content, "eyebrow", 120) || !OptionalText(content, "subtitle", 500) || !OptionalText(content, "ctaLabel", 60) || !OptionalText(content, "imageAlt", 200) || !OptionalText(content, "submitLabel", 60) ||
             !OptionalText(content, "targetEventId", 100) || !OptionalText(content, "targetEventLabel", 150) ||
-            !OptionalChoice(content, "targetEventType", "GROOM", "BRIDE", "JOINT", "UNCLASSIFIED", "MAIN") ||
+            !OptionalText(content, "targetEventType", 150) ||
             !OptionalDateOrEmpty(content, "targetDate") || !OptionalImage(content, "imageUrl")) return false;
         if (type == "hero" && Field(content, "imageFocus", out var imageFocus) &&
             (!OnlyFields(imageFocus, ["x", "y"]) || !Int(imageFocus, "x", 0, 100) || !Int(imageFocus, "y", 0, 100))) return false;
@@ -579,7 +579,7 @@ public static class StoryBuilderV4Contract
         Text(value, "id", 100, true) && Text(value, "title", 150, true) && OptionalNullableText(value, "description", 1000) && OptionalNullableDate(value, "startsAt") && OptionalNullableDate(value, "endsAt") &&
         (!Field(value, "sortOrder", out var order) || order.ValueKind == JsonValueKind.Number && order.TryGetInt32(out var orderValue) && orderValue >= 0) &&
         OptionalText(value, "timeZoneId", 100) && OptionalNullableText(value, "venueName", 150) && OptionalNullableText(value, "address", 300) &&
-        OptionalNullableHttps(value, "mapUrl") && OptionalNullableChoice(value, "receptionType", "GROOM", "BRIDE", "JOINT", "UNCLASSIFIED", "MAIN");
+        OptionalNullableHttps(value, "mapUrl") && OptionalNullableText(value, "receptionType", 150);
 
     private static bool ValidWeddingPartyMember(JsonElement value) => value.ValueKind == JsonValueKind.Object &&
         OnlyFields(value, ["id", "name", "role", "bio", "photoUrl"]) && Text(value, "id", 100, true) &&

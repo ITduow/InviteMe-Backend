@@ -13,40 +13,47 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
     public async Task<IReadOnlyList<ReceptionDto>> ListAsync(Guid weddingId, CancellationToken ct)
     {
         var common = await CommonDeadline(weddingId, ct);
-        var rows = await db.Set<WeddingReception>().AsNoTracking().Where(x => x.WeddingId == weddingId).OrderBy(x => x.Type).ToListAsync(ct);
+        var weddingMaxCapacity = await WeddingMaxCapacity(weddingId, ct);
+        var rows = await db.Set<WeddingReception>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId)
+            .OrderBy(x => x.StartsAt == null).ThenBy(x => x.StartsAt).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
+            .ToListAsync(ct);
         var names = await FinalizerNames(rows, ct);
-        return rows.Select(row => Dto(row, common, row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null)).ToArray();
+        return rows.Select(row => Dto(row, common, weddingMaxCapacity, row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null)).ToArray();
     }
     public async Task<ReceptionDto?> GetAsync(Guid weddingId, Guid receptionId, CancellationToken ct)
     {
         var row = await db.Set<WeddingReception>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == receptionId, ct);
         if (row is null) return null;
         var names = await FinalizerNames([row], ct);
-        return Dto(row, await CommonDeadline(weddingId, ct), row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null);
+        return Dto(row, await CommonDeadline(weddingId, ct), await WeddingMaxCapacity(weddingId, ct), row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null);
     }
     public async Task<ReceptionDto> CreateAsync(Guid weddingId, CreateReception input, Guid actorId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await LockWedding(weddingId, actorId, ct);
-        if (await db.Set<WeddingReception>().AnyAsync(x => x.WeddingId == weddingId && x.Type == input.Type, ct)) throw Duplicate();
-        // The wedding row is locked above, so two requests cannot both pass the plan limit.
+        var wedding = await LockWedding(weddingId, actorId, ct);
+        // The wedding row is locked above, so two concurrent requests cannot both pass the plan limit.
         await entitlements.RequireQuotaAsync(weddingId, PlanQuota.Receptions, 1, ct);
         await RequireCapacityWithinPlan(weddingId, input.MaxCapacity, ct);
-        var row = WeddingReception.Create(weddingId, input.Type, clock.GetUtcNow());
+        var now = clock.GetUtcNow();
+        var row = WeddingReception.Create(weddingId, input.Name, now);
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
-            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), input.DefaultPartySlots, true);
+            input.RsvpDeadline, input.MaxCapacity, now, input.DefaultPartySlots, input.AllowExtraSlotRequests ?? true,
+            name: input.Name,
+            invitationTitle: input.InvitationTitle, updateInvitationTitle: true,
+            welcomeAt: input.WelcomeAt, updateWelcomeAt: true,
+            mapUrl: input.MapUrl, updateMapUrl: true);
         ValidateDeadline(row, input.RsvpDeadline ?? await CommonDeadline(weddingId, ct), input.StartsAt);
         db.Add(row);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_CREATED", actorId));
-        try { await db.SaveChangesAsync(ct); }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation }) { throw Duplicate(); }
+        await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return Dto(row, await CommonDeadline(weddingId, ct));
+        return Dto(row, await CommonDeadline(weddingId, ct), wedding.MaxCapacity);
     }
     public async Task<ReceptionDto> UpdateAsync(Guid weddingId, Guid receptionId, UpdateReception input, Guid actorId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await LockWedding(weddingId, actorId, ct);
+        var wedding = await LockWedding(weddingId, actorId, ct);
         var row = await db.Set<WeddingReception>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == receptionId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Reception was not found.");
         if (row.Status == WeddingReceptionStatus.FINALIZED)
@@ -65,17 +72,24 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         if (input.MaxCapacity is { } limit && limit < allocated)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "CAPACITY_BELOW_ALLOCATED",
                 $"Không thể giảm sức chứa xuống {limit} vì tiệc hiện có {allocated} suất đã phân bổ. Vui lòng điều chỉnh danh sách khách trước khi giảm sức chứa.");
+        if (allocated > 0 && input.MaxCapacity is null && row.MaxCapacity is not null && wedding.MaxCapacity is null && !row.IsLegacy)
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_REQUIRED",
+                "Không thể xóa sức chứa khi tiệc đã có khách được phân bổ.");
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
-            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), input.DefaultPartySlots, true);
+            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), input.DefaultPartySlots, input.AllowExtraSlotRequests ?? row.AllowExtraSlotRequests,
+            name: input.Name,
+            invitationTitle: input.InvitationTitle, updateInvitationTitle: true,
+            welcomeAt: input.WelcomeAt, updateWelcomeAt: true,
+            mapUrl: input.MapUrl, updateMapUrl: true);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_UPDATED", actorId));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return Dto(row, await CommonDeadline(weddingId, ct));
+        return Dto(row, await CommonDeadline(weddingId, ct), wedding.MaxCapacity);
     }
     public async Task<ReceptionDto> StartAsync(Guid weddingId, Guid receptionId, StartReception input, Guid actorId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await LockWedding(weddingId, actorId, ct);
+        var wedding = await LockWedding(weddingId, actorId, ct);
         using var scope = db.ReceptionContext is { Enabled: true } execution ? execution.EnterReadScope(weddingId, receptionId) : null;
         var reception = await db.Set<WeddingReception>().SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Id == receptionId, ct)
             ?? throw PlanningPersistence.Missing("RECEPTION_NOT_FOUND");
@@ -112,12 +126,12 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             await db.SaveChangesAsync(ct);
         }
         await tx.CommitAsync(ct);
-        return Dto(reception, await CommonDeadline(weddingId, ct));
+        return Dto(reception, await CommonDeadline(weddingId, ct), wedding.MaxCapacity);
     }
     public async Task<ReceptionDto> SetRsvpAsync(Guid weddingId, Guid receptionId, SetReceptionRsvp input, Guid actorId, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await LockWedding(weddingId, actorId, ct);
+        var wedding = await LockWedding(weddingId, actorId, ct);
         var row = await db.Set<WeddingReception>().SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Id == receptionId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Không tìm thấy tiệc.");
         if (row.Status == WeddingReceptionStatus.FINALIZED)
@@ -128,7 +142,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         { throw new ApplicationProblemException(ProblemKind.BusinessRule, "RSVP_WINDOW_INVALID", ex.Message); }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RSVP_WINDOW_UPDATED", actorId));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return Dto(row, await CommonDeadline(weddingId, ct));
+        return Dto(row, await CommonDeadline(weddingId, ct), wedding.MaxCapacity);
     }
     private async Task RequireCapacityWithinPlan(Guid weddingId, int? requested, CancellationToken ct)
     {
@@ -141,15 +155,16 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         throw PlanRules.Limit(PlanRules.Name(PlanQuota.GuestPlaces), limit, plan.Usage.GuestPlaces, capacity, required,
             $"Gói hiện tại giới hạn {limit} suất. Nâng cấp gói để đặt sức chứa {capacity} người.");
     }
-    private async Task LockWedding(Guid weddingId, Guid actorId, CancellationToken ct)
+    private async Task<Wedding> LockWedding(Guid weddingId, Guid actorId, CancellationToken ct)
     {
         var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE")
             .SingleOrDefaultAsync(ct) ?? throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding was not found.");
         if (wedding.OwnerUserId != actorId) throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Only the owner can manage receptions.");
         if (!wedding.CanEdit) throw new ApplicationProblemException(ProblemKind.BusinessRule, "WEDDING_CLOSED", "Wedding cannot be edited.");
+        return wedding;
     }
-    private static ApplicationProblemException Duplicate() => new(ProblemKind.Conflict, "RECEPTION_TYPE_EXISTS", "This reception type already exists.");
     private Task<DateTimeOffset?> CommonDeadline(Guid weddingId, CancellationToken ct) => db.WeddingSettings.AsNoTracking().Where(s => s.WeddingId == weddingId).Select(s => s.RsvpDeadline).SingleOrDefaultAsync(ct);
+    private Task<int?> WeddingMaxCapacity(Guid weddingId, CancellationToken ct) => db.Weddings.AsNoTracking().Where(w => w.Id == weddingId).Select(w => w.MaxCapacity).SingleOrDefaultAsync(ct);
     private static void ValidateDeadline(WeddingReception row, DateTimeOffset? deadline, DateTimeOffset? startsAt)
     {
         if (deadline is not null && (deadline <= row.RsvpOpensAt || deadline > startsAt))
@@ -163,7 +178,13 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             .ToDictionaryAsync(u => u.Id, u => string.IsNullOrWhiteSpace(u.FullName) ? (u.Email ?? "") : u.FullName, ct);
     }
 
-    private ReceptionDto Dto(WeddingReception row, DateTimeOffset? common, string? finalizedByName = null) => new(row.Id, row.WeddingId, row.Type, row.Status,
-        row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline ?? common, row.MaxCapacity, row.Version, row.DefaultPartySlots, row.AllowExtraSlotRequests, row.RsvpOpensAt, row.RsvpLocked, row.RsvpPhase(clock.GetUtcNow(), common), row.RsvpDeadline, common, row.RsvpDeadline is null,
-        row.FinalizedAt, row.FinalizedBy, finalizedByName, row.ReceptionStartedAt);
+    private ReceptionDto Dto(WeddingReception row, DateTimeOffset? common, int? weddingMaxCapacity = null, string? finalizedByName = null) =>
+        new(row.Id, row.WeddingId, row.Name, row.Status,
+            row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline ?? common, row.MaxCapacity, row.Version,
+            row.DefaultPartySlots, row.AllowExtraSlotRequests, row.RsvpOpensAt, row.RsvpLocked, row.RsvpPhase(clock.GetUtcNow(), common),
+            row.RsvpDeadline, common, row.RsvpDeadline is null,
+            row.FinalizedAt, row.FinalizedBy, finalizedByName, row.ReceptionStartedAt,
+            row.InvitationTitle, row.WelcomeAt, row.MapUrl, string.IsNullOrWhiteSpace(row.InvitationTitle),
+            ReadyForGuests: row.IsLegacy || row.MaxCapacity is > 0 || weddingMaxCapacity is > 0,
+            ReadyForPublish: row.IsLegacy || (row.StartsAt.HasValue && !string.IsNullOrWhiteSpace(row.VenueName)));
 }

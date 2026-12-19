@@ -44,7 +44,7 @@ public sealed class ReceptionDeletionTests
         return (await response.Content.ReadFromJsonAsync<T>())!;
     }
     private static string Root(Guid w, Guid r) => $"/api/weddings/{w}/receptions/{r}";
-    private static async Task<ReceptionDto> Reception(HttpClient owner, Guid w, string type) => await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w}/receptions", new { type }));
+    private static async Task<ReceptionDto> Reception(HttpClient owner, Guid w, string type) => await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w}/receptions", new { name = InviteMe.Domain.Weddings.LegacyReceptionLabel.Resolve(type), maxCapacity = 100 }));
     // Deletion fixtures record attendance as a host: explicitly open and lock the reception first.
     private static async Task RecordAttendance(HttpClient owner, Guid weddingId, Guid receptionId, Guid invitationId)
     {
@@ -312,7 +312,7 @@ public sealed class ReceptionDeletionTests
         var r = await Reception(owner, w.Id, "GROOM");
         var receptionStart = boundary.AddMonths(6);
         var receptionBoundary = receptionStart.AddDays(7);
-        await Read<ReceptionDto>(await owner.PutAsJsonAsync(Root(w.Id, r.Id), new UpdateReception(r.Version, receptionStart, null, "UTC", "Independent reception", null, null, null)));
+        await Read<ReceptionDto>(await owner.PutAsJsonAsync(Root(w.Id, r.Id), new UpdateReception(r.Version, r.Name, receptionStart, null, "UTC", "Independent reception", null, null, 100)));
         var guest = await Guest(owner, w.Id, r.Id, "Expiry recipient"); var token = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == guest.Id).Select(g => g.InvitationToken).SingleAsync();
         var design = await Read<InvitationDesignDto>(await owner.PutAsJsonAsync(Root(w.Id, r.Id) + "/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Guest card"))));
         await Read<InvitationDesignDto>(await owner.PostAsJsonAsync(Root(w.Id, r.Id) + "/invitation-design/publish", new PublishInvitationDesign(design.Version, 0)));

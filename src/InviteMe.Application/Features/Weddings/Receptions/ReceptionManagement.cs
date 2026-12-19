@@ -8,21 +8,25 @@ using InviteMe.Domain.Weddings;
 
 namespace InviteMe.Application.Features.Weddings.Receptions;
 
-public sealed record ReceptionDto(Guid Id, Guid WeddingId, WeddingReceptionType Type, WeddingReceptionStatus Status,
+public sealed record ReceptionDto(Guid Id, Guid WeddingId, string Name, WeddingReceptionStatus Status,
     DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, string Timezone, string? VenueName, string? VenueAddress,
     DateTimeOffset? RsvpDeadline, int? MaxCapacity, int Version, int DefaultPartySlots = 1, bool AllowExtraSlotRequests = true,
     DateTimeOffset? RsvpOpensAt = null, bool RsvpLocked = false, string RsvpPhase = "NOT_OPEN", DateTimeOffset? RsvpDeadlineOverride = null, DateTimeOffset? WeddingRsvpDeadline = null, bool UsesWeddingRsvpDeadline = true,
-    DateTimeOffset? FinalizedAt = null, Guid? FinalizedBy = null, string? FinalizedByName = null, DateTimeOffset? ReceptionStartedAt = null);
+    DateTimeOffset? FinalizedAt = null, Guid? FinalizedBy = null, string? FinalizedByName = null, DateTimeOffset? ReceptionStartedAt = null,
+    string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null, bool UsesNameAsInvitationTitle = true,
+    bool ReadyForGuests = false, bool ReadyForPublish = false);
 public sealed record StartReception(int ExpectedVersion, bool EnableWalkIns = false);
 public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked);
-public sealed record CreateReception(WeddingReceptionType Type, DateTimeOffset? StartsAt = null,
+public sealed record CreateReception(string Name, DateTimeOffset? StartsAt = null,
     DateTimeOffset? EndsAt = null, string Timezone = "Asia/Ho_Chi_Minh", string? VenueName = null,
-    string? VenueAddress = null, DateTimeOffset? RsvpDeadline = null, int? MaxCapacity = null, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null)
+    string? VenueAddress = null, DateTimeOffset? RsvpDeadline = null, int? MaxCapacity = null, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null,
+    string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null)
 {
-    public UpdateReception Information() => new(1, StartsAt, EndsAt, Timezone, VenueName, VenueAddress, RsvpDeadline, MaxCapacity, DefaultPartySlots, AllowExtraSlotRequests);
+    public UpdateReception Information() => new(1, Name, StartsAt, EndsAt, Timezone, VenueName, VenueAddress, RsvpDeadline, MaxCapacity, DefaultPartySlots, AllowExtraSlotRequests, InvitationTitle, WelcomeAt, MapUrl);
 }
-public sealed record UpdateReception(int ExpectedVersion, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt,
-    string Timezone, string? VenueName, string? VenueAddress, DateTimeOffset? RsvpDeadline, int? MaxCapacity, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null);
+public sealed record UpdateReception(int ExpectedVersion, string Name, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt,
+    string Timezone, string? VenueName, string? VenueAddress, DateTimeOffset? RsvpDeadline, int? MaxCapacity, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null,
+    string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null);
 
 public interface IReceptionManagementStore
 {
@@ -39,8 +43,12 @@ public interface IReceptionManagementStore
 
 public sealed class CreateReceptionValidator : AbstractValidator<CreateReception>
 {
-    public CreateReceptionValidator() => RuleFor(x => x.Type).Must(x =>
-        x is WeddingReceptionType.GROOM or WeddingReceptionType.BRIDE or WeddingReceptionType.JOINT);
+    public CreateReceptionValidator()
+    {
+        RuleFor(x => x.Name)
+            .Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Tên tiệc là bắt buộc.")
+            .Must(x => x is null || x.Trim().Length <= LegacyReceptionLabel.MaxNameLength).WithMessage("Tên tiệc tối đa 120 ký tự.");
+    }
 }
 
 public sealed class UpdateReceptionValidator : AbstractValidator<UpdateReception>
@@ -48,11 +56,22 @@ public sealed class UpdateReceptionValidator : AbstractValidator<UpdateReception
     public UpdateReceptionValidator()
     {
         RuleFor(x => x.ExpectedVersion).GreaterThan(0);
+        RuleFor(x => x.Name)
+            .Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Tên tiệc là bắt buộc.")
+            .Must(x => x is null || x.Trim().Length <= LegacyReceptionLabel.MaxNameLength).WithMessage("Tên tiệc tối đa 120 ký tự.");
+        RuleFor(x => x.InvitationTitle)
+            .Must(x => string.IsNullOrWhiteSpace(x) || x.Trim().Length <= LegacyReceptionLabel.MaxInvitationTitleLength)
+            .WithMessage("Tiêu đề công khai tối đa 150 ký tự.");
+        RuleFor(x => x.MapUrl)
+            .Must(LegacyReceptionLabel.IsSafeMapUrl)
+            .WithMessage("Đường dẫn bản đồ phải là URL http/https hợp lệ.");
         RuleFor(x => x.DefaultPartySlots).InclusiveBetween(1, 10).When(x => x.DefaultPartySlots.HasValue);
         RuleFor(x => x.Timezone).Must(ValidTimezone).WithMessage("Choose a valid timezone.");
-        RuleFor(x => x.VenueName).MaximumLength(200);
-        RuleFor(x => x.VenueAddress).MaximumLength(2000);
+        RuleFor(x => x.VenueName).Must(x => x is null || x.Trim().Length <= 200).WithMessage("Tên địa điểm tối đa 200 ký tự.");
+        RuleFor(x => x.VenueAddress).Must(x => x is null || x.Trim().Length <= 2000).WithMessage("Địa chỉ địa điểm tối đa 2000 ký tự.");
         RuleFor(x => x.MaxCapacity).GreaterThan(0).When(x => x.MaxCapacity.HasValue);
+        RuleFor(x => x.WelcomeAt).Must((x, welcome) => welcome is null || x.StartsAt is null || welcome <= x.StartsAt)
+            .WithMessage("Giờ đón khách phải trước hoặc bằng giờ khai tiệc.");
         RuleFor(x => x.EndsAt).Must((x, end) => end is null || x.StartsAt.HasValue && end > x.StartsAt)
             .WithMessage("End must follow start.");
         RuleFor(x => x.RsvpDeadline).Must((x, deadline) => deadline is null || x.StartsAt is null || deadline <= x.StartsAt)

@@ -18,8 +18,13 @@ public sealed class ReceptionManagementApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "create-information");
         var path = $"/api/weddings/{wedding.Id}/receptions";
         var start = new DateTimeOffset(2027, 6, 18, 11, 0, 0, TimeSpan.Zero);
-        var input = new CreateReception(WeddingReceptionType.GROOM, start, start.AddHours(3),
-            "Asia/Ho_Chi_Minh", "Groom hall", "Groom address", start.AddDays(-7), 150);
+        var input = new CreateReception("Tiệc ở quê", start, start.AddHours(3),
+            "Asia/Ho_Chi_Minh", "Groom hall", "Groom address", start.AddDays(-7), 150,
+            InvitationTitle: "Lễ Vu Quy", WelcomeAt: start.AddMinutes(-30), MapUrl: "https://maps.example.test/da-nang");
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path, input with { Name = "   " })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path, input with { Name = new string('Đ', 121) })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path, input with { WelcomeAt = start.AddMinutes(10) })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path, input with { MapUrl = "javascript:alert(1)" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path, input with { Timezone = "invalid/timezone" })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path, input with { EndsAt = start.AddHours(-1) })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path, input with { RsvpDeadline = start.AddDays(1) })).StatusCode);
@@ -28,6 +33,11 @@ public sealed class ReceptionManagementApiTests
         var response = await owner.PostAsJsonAsync(path, input);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var saved = (await response.Content.ReadFromJsonAsync<ReceptionDto>())!;
+        Assert.Equal("Tiệc ở quê", saved.Name);
+        Assert.Equal("Lễ Vu Quy", saved.InvitationTitle);
+        Assert.False(saved.UsesNameAsInvitationTitle);
+        Assert.Equal(input.WelcomeAt, saved.WelcomeAt);
+        Assert.Equal(input.MapUrl, saved.MapUrl);
         Assert.Equal(input.StartsAt, saved.StartsAt);
         Assert.Equal(input.EndsAt, saved.EndsAt);
         Assert.Equal(input.Timezone, saved.Timezone);
@@ -37,10 +47,17 @@ public sealed class ReceptionManagementApiTests
         Assert.Equal(input.MaxCapacity, saved.MaxCapacity);
         var stored = await db.Set<WeddingReception>().AsNoTracking().SingleAsync();
         Assert.Equal(saved.Id, stored.Id);
+        Assert.Equal("Tiệc ở quê", stored.Name);
+        Assert.Equal("Lễ Vu Quy", stored.InvitationTitle);
         Assert.Equal(input.VenueName, stored.VenueName);
         Assert.Equal(input.StartsAt, stored.StartsAt);
-        Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(path, input)).StatusCode);
-        Assert.Equal(1, await db.Set<WeddingReception>().CountAsync());
+        // Duplicate reception names are allowed in A+ as long as plan reception quota permits!
+        var duplicateNamed = await owner.PostAsJsonAsync(path, input);
+        Assert.Equal(HttpStatusCode.Created, duplicateNamed.StatusCode);
+        var secondSaved = (await duplicateNamed.Content.ReadFromJsonAsync<ReceptionDto>())!;
+        Assert.NotEqual(saved.Id, secondSaved.Id);
+        Assert.Equal("Tiệc ở quê", secondSaved.Name);
+        Assert.Equal(2, await db.Set<WeddingReception>().CountAsync());
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -55,20 +72,25 @@ public sealed class ReceptionManagementApiTests
         var other = await CoHostPermissionTests.CreateWedding(db, outsider, "management-other");
         var path = $"/api/weddings/{wedding.Id}/receptions";
         Assert.Empty((await owner.GetFromJsonAsync<ReceptionDto[]>(path))!);
-        Assert.Equal(HttpStatusCode.Forbidden, (await outsider.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM))).StatusCode);
-        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.UNCLASSIFIED))).StatusCode);
-        var raced = await Task.WhenAll(owner.PostAsJsonAsync(path, new { type = "GROOM" }),
-            owner.PostAsJsonAsync(path, new { type = "GROOM" }));
+        Assert.Equal(HttpStatusCode.Forbidden, (await outsider.PostAsJsonAsync(path, new CreateReception("Tiệc nhà trai"))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(path, new CreateReception("   "))).StatusCode);
+        // Switch to Free plan (1 reception limit) to verify concurrent N+1 quota serialization under wedding lock.
+        var freePlanId = await db.Set<InviteMe.Domain.Billing.Plan>().Where(p => p.Code == InviteMe.Domain.Billing.Plan.Free).Select(p => p.Id).SingleAsync();
+        db.Add(InviteMe.Domain.Billing.Subscription.ForWedding(wedding.OwnerUserId, freePlanId, wedding.Id, DateTimeOffset.UtcNow));
+        await db.SaveChangesAsync();
+        var raced = await Task.WhenAll(owner.PostAsJsonAsync(path, new CreateReception("Tiệc bạn bè", MaxCapacity: 30)),
+            owner.PostAsJsonAsync(path, new CreateReception("Tiệc bạn bè", MaxCapacity: 30)));
         Assert.Single(raced, x => x.StatusCode == HttpStatusCode.Created);
-        Assert.Single(raced, x => x.StatusCode == HttpStatusCode.Conflict);
+        Assert.Single(raced, x => x.StatusCode == HttpStatusCode.Forbidden);
         var groom = (await raced.Single(x => x.StatusCode == HttpStatusCode.Created).Content.ReadFromJsonAsync<ReceptionDto>())!;
-        var input = new UpdateReception(groom.Version, DateTimeOffset.UtcNow.AddDays(20), null, "Asia/Ho_Chi_Minh",
-            "Groom hall", "Groom address", DateTimeOffset.UtcNow.AddDays(10), 150);
+        var input = new UpdateReception(groom.Version, "Tiệc bạn bè TP.HCM", DateTimeOffset.UtcNow.AddDays(20), null, "Asia/Ho_Chi_Minh",
+            "Groom hall", "Groom address", DateTimeOffset.UtcNow.AddDays(10), 40);
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsJsonAsync(path + $"/{groom.Id}", input with { Timezone = "invalid/timezone" })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await outsider.PutAsJsonAsync(path + $"/{groom.Id}", input)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await outsider.PutAsJsonAsync($"/api/weddings/{other.Id}/receptions/{groom.Id}", input)).StatusCode);
         var saved = await owner.PutAsJsonAsync(path + $"/{groom.Id}", input);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        Assert.Equal("Tiệc bạn bè TP.HCM", (await saved.Content.ReadFromJsonAsync<ReceptionDto>())!.Name);
         Assert.Equal(HttpStatusCode.Conflict, (await owner.PutAsJsonAsync(path + $"/{groom.Id}", input)).StatusCode);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, (await owner.DeleteAsync(path + $"/{groom.Id}")).StatusCode);
         Assert.Equal(WeddingReceptionStatus.ACTIVE, (await db.Set<WeddingReception>().AsNoTracking().SingleAsync()).Status);
@@ -88,7 +110,7 @@ public sealed class ReceptionManagementApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception-disabled");
         var path = $"/api/weddings/{wedding.Id}/receptions";
         Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync(path)).StatusCode);
-        Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà trai"))).StatusCode);
         Assert.Empty(await db.Set<WeddingReception>().ToListAsync());
     });
 
@@ -103,7 +125,7 @@ public sealed class ReceptionManagementApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception-default");
         var path = $"/api/weddings/{wedding.Id}/receptions";
         Assert.Empty((await owner.GetFromJsonAsync<ReceptionDto[]>(path))!);
-        var response = await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM));
+        var response = await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà trai"));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var reception = (await response.Content.ReadFromJsonAsync<ReceptionDto>())!;
         Assert.Equal(HttpStatusCode.OK, (await owner.GetAsync(path + $"/{reception.Id}/guest-planning/seating-plan/publication")).StatusCode);

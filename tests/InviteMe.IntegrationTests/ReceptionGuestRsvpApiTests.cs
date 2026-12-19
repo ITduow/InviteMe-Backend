@@ -95,7 +95,7 @@ public sealed class ReceptionGuestRsvpApiTests
         var now = DateTimeOffset.UtcNow;
         foreach (var (reception, deadline) in new[] { (groom, now.AddDays(-1)), (bride, now.AddDays(10)) })
             await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{reception.Id}",
-                new UpdateReception(reception.Version, now.AddDays(20), null, "Asia/Ho_Chi_Minh", "Reception hall", null, deadline, 20)), HttpStatusCode.OK);
+                new UpdateReception(reception.Version, reception.Name, now.AddDays(20), null, "Asia/Ho_Chi_Minh", "Reception hall", null, deadline, 20)), HttpStatusCode.OK);
         var groomPath = GuestPath(wedding.Id, groom.Id);
         var bridePath = GuestPath(wedding.Id, bride.Id);
         var a = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, groom.Id, new("Groom guest", ExpectedPeople: 2, Phone: "0901234567")), HttpStatusCode.Created);
@@ -143,8 +143,8 @@ public sealed class ReceptionGuestRsvpApiTests
     });
 
     private static string GuestPath(Guid wedding, Guid reception) => $"/api/weddings/{wedding}/receptions/{reception}/guest-planning";
-    private static async Task<ReceptionDto> CreateReception(HttpClient owner, Guid wedding, string type) =>
-        await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding}/receptions", new { type }), HttpStatusCode.Created);
+    private static async Task<ReceptionDto> CreateReception(HttpClient owner, Guid wedding, string name) =>
+        await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding}/receptions", new CreateReception(LegacyReceptionLabel.Resolve(name), MaxCapacity: 50)), HttpStatusCode.Created);
     private static Task<HttpResponseMessage> CreateGuest(HttpClient owner, Guid wedding, Guid reception, CreatePlanningGuest input)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, GuestPath(wedding, reception) + "/guests") { Content = JsonContent.Create(input) };

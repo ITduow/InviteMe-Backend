@@ -27,8 +27,8 @@ public sealed class ReceptionCounterScopeTests
         var free = await db.Plans.SingleAsync(p => p.Code == Plan.Free);
         free.Update(free.Name, 0, (PlanLimits.Unlimited with { GuestPlaces = 5 }).ToJson(), Plan.Active);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow)); await db.SaveChangesAsync();
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "BRIDE" }));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
         string Root(Guid reception) => $"/api/weddings/{wedding.Id}/receptions/{reception}";
         foreach (var id in new[] { groom.Id, bride.Id })
             await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(Root(id) + "/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
