@@ -26,8 +26,17 @@ public sealed partial class GuestPlanningStore
     {
         var keys = ContactKeys(phone, email).ToHashSet();
         if (keys.Count == 0) return;
+        var currentReceptionId = db.CurrentReceptionId;
+        if (!currentReceptionId.HasValue && weddingGuestId.HasValue)
+        {
+            currentReceptionId = await db.Set<Party>().AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.Id == weddingGuestId.Value)
+                .Select(x => x.ReceptionId)
+                .SingleOrDefaultAsync(ct);
+        }
         var contacts = await db.Set<Party>().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Id != weddingGuestId)
+            .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Id != weddingGuestId
+                && (!currentReceptionId.HasValue || x.ReceptionId == currentReceptionId))
             .Select(x => new { x.Phone, x.Email }).ToListAsync(ct);
         foreach (var contact in contacts.SelectMany(x => ContactKeys(x.Phone, x.Email)))
             if (keys.Contains(contact))

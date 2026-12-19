@@ -28,6 +28,70 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             select new { g.Id, g.WeddingId, wg.RecipientName, wg.Honorific, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") }).SingleOrDefaultAsync(ct);
         if (row is null)
         {
+            var legacyLinks = await LegacyPartyTokenPersistence.FindLinksAsync(db, token, ct);
+            if (legacyLinks.Count > 0)
+            {
+                var linkedInvIds = legacyLinks.Select(l => l.ReceptionInvitationId).ToArray();
+                var legacyParty = await (from pg in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                    join wg in db.Set<Party>().AsNoTracking() on pg.PartyId equals wg.Id
+                    join w in db.Weddings on pg.WeddingId equals w.Id
+                    join owner in db.Users on w.OwnerUserId equals owner.Id
+                    where linkedInvIds.Contains(pg.Id) && pg.ArchivedAt == null && wg.ArchivedAt == null && owner.Status == "ACTIVE" &&
+                        (w.Status == "DRAFT" || w.Status == "PUBLISHED") && (weddingId == null || pg.WeddingId == weddingId)
+                    orderby pg.PartyId == legacyLinks[0].OriginalPartyId ? 0 : 1, pg.Id
+                    select new { OriginalPartyId = legacyLinks[0].OriginalPartyId, pg.WeddingId, wg.RecipientName, wg.Honorific }).FirstOrDefaultAsync(ct);
+                if (legacyParty is null) return null;
+                var legacyInvitations = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                    .Where(g => g.WeddingId == legacyParty.WeddingId && linkedInvIds.Contains(g.Id) && g.ArchivedAt == null && g.Party!.ArchivedAt == null)
+                    .Select(g => new { g.Id, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") })
+                    .ToListAsync(ct);
+                if (weddingId.HasValue)
+                {
+                    var matchingLegacy = legacyInvitations.FirstOrDefault(g => g.ReceptionId == db.CurrentReceptionId);
+                    if (matchingLegacy is not null)
+                    {
+                        if (matchingLegacy.ReceptionId is { } recId && !await db.Set<WeddingReception>().AnyAsync(r =>
+                            r.WeddingId == legacyParty.WeddingId && r.Id == recId && r.Status == WeddingReceptionStatus.ACTIVE, ct))
+                            return null;
+                        return new(matchingLegacy.Id, legacyParty.WeddingId, legacyParty.RecipientName, legacyParty.Honorific);
+                    }
+                    if (db.ReceptionContext?.IsRestrictedCoHost == true) return null;
+                    var otherLegacyRecIds = legacyInvitations.Where(g => g.ReceptionId.HasValue).Select(g => g.ReceptionId!.Value).ToArray();
+                    if (otherLegacyRecIds.Length > 0)
+                    {
+                        var otherRec = await db.Set<WeddingReception>().AsNoTracking()
+                            .Where(r => r.WeddingId == legacyParty.WeddingId && r.Status == WeddingReceptionStatus.ACTIVE && otherLegacyRecIds.Contains(r.Id))
+                            .OrderBy(r => r.StartsAt == null).ThenBy(r => r.StartsAt).ThenBy(r => r.CreatedAt)
+                            .Select(r => new { r.Id, r.Name })
+                            .FirstOrDefaultAsync(ct);
+                        if (otherRec is not null)
+                            throw new ApplicationProblemException(ProblemKind.Conflict, "WRONG_RECEPTION",
+                                "This invitation belongs to a different reception of this wedding.")
+                            {
+                                Extensions = new Dictionary<string, object?>
+                                {
+                                    ["receptionId"] = otherRec.Id,
+                                    ["receptionType"] = otherRec.Name,
+                                    ["receptionName"] = otherRec.Name
+                                }
+                            };
+                    }
+                    return null;
+                }
+                if (!await db.WeddingSettings.AnyAsync(x => x.WeddingId == legacyParty.WeddingId &&
+                    x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED && x.InvitationPublishedSnapshotJson != null, ct))
+                {
+                    var hasAnyPublishedRec = await (from g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                        join r in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(g, "ReceptionId") equals r.Id
+                        join inv in db.Set<ReceptionInvitationDesign>().AsNoTracking() on r.Id equals inv.ReceptionId
+                        where linkedInvIds.Contains(g.Id) && g.ArchivedAt == null && g.Party!.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE &&
+                            inv.Status == InvitationPublicationStatus.PUBLISHED && inv.PublishedSnapshotJson != null
+                        select inv.ReceptionId).AnyAsync(ct);
+                    if (!hasAnyPublishedRec) return null;
+                }
+                return new(legacyParty.OriginalPartyId, legacyParty.WeddingId, legacyParty.RecipientName, legacyParty.Honorific);
+            }
+
             var party = await (from wg in db.Set<Party>().AsNoTracking()
                 join w in db.Weddings on wg.WeddingId equals w.Id
                 join owner in db.Users on w.OwnerUserId equals owner.Id
@@ -155,9 +219,17 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             return published ? (true, await SeatsAsync(target.GuestId, ct)) : (false, []);
         }
 
+        var legacyLinkedInvIds = await db.Set<LegacyPartyInvitationLink>().AsNoTracking()
+            .Where(l => l.WeddingId == target.WeddingId && l.OriginalPartyId == target.GuestId)
+            .Select(l => l.ReceptionInvitationId)
+            .Distinct()
+            .ToArrayAsync(ct);
+
         var partyReceptionInvitations = await (from g in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             join r in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(g, "ReceptionId") equals r.Id
-            where g.WeddingId == target.WeddingId && g.PartyId == target.GuestId && g.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE
+            where g.WeddingId == target.WeddingId
+                && (g.PartyId == target.GuestId || legacyLinkedInvIds.Contains(g.Id))
+                && g.ArchivedAt == null && g.Party!.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE
             orderby r.StartsAt == null, r.StartsAt, r.CreatedAt
             select new { g.Id, ReceptionId = r.Id, r.Name, r.InvitationTitle }).ToListAsync(ct);
 

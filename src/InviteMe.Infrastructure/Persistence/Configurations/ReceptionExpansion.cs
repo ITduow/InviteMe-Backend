@@ -69,6 +69,9 @@ internal static class ReceptionExpansion
             b.HasIndex("PartyId", "ReceptionId").IsUnique()
                 .HasFilter("\"ArchivedAt\" IS NULL AND reception_id IS NOT NULL")
                 .HasDatabaseName("uq_planning_guests_wedding_guest_reception");
+            b.HasIndex("PartyId").IsUnique()
+                .HasFilter("\"ArchivedAt\" IS NULL AND reception_id IS NOT NULL")
+                .HasDatabaseName("uq_reception_invitations_active_party");
         });
         Scope<SeatingTable>(model); Scope<SeatingPlan>(model);
         model.Entity<SeatingPlan>(b =>

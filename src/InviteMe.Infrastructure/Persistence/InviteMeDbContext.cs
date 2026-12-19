@@ -96,9 +96,12 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         foreach (var entry in ChangeTracker.Entries<ReceptionInvitation>().Where(e => e.State == EntityState.Added).ToArray())
         {
             var invitation = entry.Entity;
+            var invReceptionId = entry.Property<Guid?>("ReceptionId").CurrentValue ?? CurrentReceptionId;
             if (invitation.Party is { } party)
             {
                 party.WeddingId = invitation.WeddingId;
+                if (Entry(party).State is EntityState.Added or EntityState.Detached && party.ReceptionId is null)
+                    party.ReceptionId = invReceptionId;
                 invitation.PartyId = party.Id;
                 if (Entry(party).State == EntityState.Detached) Add(party);
             }
@@ -106,6 +109,8 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
         foreach (var entry in ChangeTracker.Entries<Party>().Where(e => e.State == EntityState.Added).ToArray())
         {
             var party = entry.Entity;
+            if (party.ReceptionId is null && CurrentReceptionId.HasValue)
+                party.ReceptionId = CurrentReceptionId;
             if (party.LeaderGuestId is null)
             {
                 var leader = new Guest { Id = Guid.NewGuid(), WeddingId = party.WeddingId, PartyId = party.Id,
@@ -114,6 +119,23 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
             }
         }
         ChangeTracker.DetectChanges();
+        foreach (var entry in ChangeTracker.Entries<ReceptionInvitation>().Where(e => e.State is EntityState.Added or EntityState.Modified).ToArray())
+        {
+            var invitation = entry.Entity;
+            var invReceptionId = entry.Property<Guid?>("ReceptionId").CurrentValue;
+            var linkedParty = invitation.Party
+                ?? Set<Party>().Local.FirstOrDefault(p => p.Id == invitation.PartyId);
+            if (linkedParty is not null && linkedParty.ReceptionId != invReceptionId)
+            {
+                if (Entry(linkedParty).State == EntityState.Added && linkedParty.ReceptionId is null)
+                    linkedParty.ReceptionId = invReceptionId;
+                else
+                    throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                        InviteMe.Application.Common.Errors.ProblemKind.BusinessRule,
+                        "CROSS_RECEPTION_PARTY_FORBIDDEN",
+                        "Nhóm khách của từng buổi tiệc là độc lập; không thể dùng chung nhóm khách giữa hai tiệc khác nhau.");
+            }
+        }
         foreach (var entry in ChangeTracker.Entries<InvitationSlot>().Where(e => e.State is EntityState.Added or EntityState.Modified).ToArray())
         {
             var slot = entry.Entity;

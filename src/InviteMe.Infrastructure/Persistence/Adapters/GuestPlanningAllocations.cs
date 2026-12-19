@@ -117,6 +117,8 @@ public sealed partial class GuestPlanningStore
                 if (allocation.ReceptionId != Guid.Empty && !await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AnyAsync(r => r.Id == allocation.ReceptionId
                     && r.WeddingId == weddingId && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE, ct)) throw Missing("RECEPTION_NOT_FOUND");
                 Guid? receptionId = allocation.ReceptionId == Guid.Empty ? null : allocation.ReceptionId;
+                if (party.ReceptionId.HasValue && party.ReceptionId != receptionId)
+                    throw Rule("CROSS_RECEPTION_PARTY_FORBIDDEN", "Nhóm khách của từng buổi tiệc là độc lập; không thể phân bổ nhóm khách sang tiệc khác.");
                 var existing = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleOrDefaultAsync(g => g.WeddingId == weddingId
                     && g.PartyId == party.Id && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == receptionId, ct);
                 if (existing is not null && decisionsToCheck.Any(d => d.Action == "UPDATE" && d.TargetGuestId == existing.Id))

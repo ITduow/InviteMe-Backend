@@ -8,6 +8,7 @@ public sealed class Party
 {
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }
+    public Guid? ReceptionId { get; set; }
     public Guid? LeaderGuestId { get; set; }
     public string RecipientName { get; set; } = "";
     public string? Honorific { get; set; }

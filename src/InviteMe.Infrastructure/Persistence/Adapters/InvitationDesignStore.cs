@@ -208,6 +208,45 @@ public sealed partial class InvitationDesignStore(InviteMeDbContext db, IWedding
                     Music: InvitationMusicPersistence.Published(wgSnapshot), RecipientLabel: wgWording.RecipientLabel);
             }
         }
+        var legacyLinks = await LegacyPartyTokenPersistence.FindLinksAsync(db, token, ct);
+        if (legacyLinks.Count > 0)
+        {
+            var linkedInvIds = legacyLinks.Select(l => l.ReceptionInvitationId).ToArray();
+            var legacyHeader = await (from pg in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                join wg in db.Set<Party>().AsNoTracking() on pg.PartyId equals wg.Id
+                join wedding in db.Weddings on pg.WeddingId equals wedding.Id
+                join owner in db.Users on wedding.OwnerUserId equals owner.Id
+                join settings in db.WeddingSettings on wedding.Id equals settings.WeddingId
+                where linkedInvIds.Contains(pg.Id) && pg.ArchivedAt == null && wg.ArchivedAt == null && owner.Status == "ACTIVE" &&
+                    (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED")
+                orderby pg.PartyId == legacyLinks[0].OriginalPartyId ? 0 : 1, pg.Id
+                select new { wg.Id, wg.WeddingId, wg.RecipientName, wg.Honorific, settings.InvitationDesignStatus, settings.InvitationPublishedSnapshotJson }).FirstOrDefaultAsync(ct);
+            if (legacyHeader is not null)
+            {
+                string? legacySnapshotJson = legacyHeader.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED
+                    ? legacyHeader.InvitationPublishedSnapshotJson
+                    : null;
+                if (legacySnapshotJson is null)
+                {
+                    legacySnapshotJson = await (from pg in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                        join r in db.Set<WeddingReception>() on EF.Property<Guid?>(pg, "ReceptionId") equals r.Id
+                        join inv in db.Set<ReceptionInvitationDesign>() on r.Id equals inv.ReceptionId
+                        where linkedInvIds.Contains(pg.Id) && pg.ArchivedAt == null && pg.Party!.ArchivedAt == null &&
+                            r.Status == WeddingReceptionStatus.ACTIVE && inv.Status == InvitationPublicationStatus.PUBLISHED
+                        orderby r.StartsAt == null, r.StartsAt, r.CreatedAt, r.Id
+                        select inv.PublishedSnapshotJson).FirstOrDefaultAsync(ct);
+                }
+                if (legacySnapshotJson is not null)
+                {
+                    var legacySnapshot = JsonSerializer.Deserialize<JsonElement>(legacySnapshotJson);
+                    var legacyPresets = legacySnapshot.GetProperty("wording").Deserialize<WordingPreset[]>()!;
+                    var legacyWording = InvitationWording.Render(legacyPresets, new(legacyLinks[0].OriginalPartyId, legacyHeader.RecipientName, legacyHeader.Honorific));
+                    return new(legacySnapshot.GetProperty("document").Clone(), legacyWording.Content,
+                        Music: InvitationMusicPersistence.Published(legacySnapshot), RecipientLabel: legacyWording.RecipientLabel);
+                }
+            }
+            return null;
+        }
         // Keep the legacy NULL-reception token path unchanged.
         var row = await (from guest in db.Set<ReceptionInvitation>().AsNoTracking()
             join wg in db.Set<Party>().AsNoTracking() on guest.PartyId equals wg.Id

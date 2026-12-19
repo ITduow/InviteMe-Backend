@@ -17,6 +17,8 @@ using InviteMe.Domain.Invitations;
 using InviteMe.Domain.Seating;
 using InviteMe.Domain.Weddings;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 
 namespace InviteMe.IntegrationTests;
 
@@ -165,158 +167,104 @@ public sealed class APlusBaselineCharacterizationTests
     public Task LegacyMultiReceptionFixture_ProducesDeterministicRedactedManifest() =>
         SchemaV2MigrationTests.InDatabase(async db =>
         {
-            await db.Database.MigrateAsync();
-            await using var factory = new DatabaseApiFactory(
-                db.Database.GetConnectionString()!,
-                additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
-
-            using var owner = await CoHostPermissionTests.SignIn(factory, "s0-legacy-manifest-owner");
-            var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "s0-legacy-manifest");
-            await PlanApiTests.UseBasicPlan(db, wedding.Id);
-            await PlanApiTests.SetReceptionLimit(db, InviteMe.Domain.Billing.Plan.Basic, 3);
-            var basePath = $"/api/weddings/{wedding.Id}";
-
-            var recA = await CreateReceptionForBaselineAsync(owner, wedding.Id, "BRIDE", "Tiệc ở quê", maxCapacity: 250);
-            var recB = await CreateReceptionForBaselineAsync(owner, wedding.Id, "GROOM", "Tiệc bạn bè", maxCapacity: 300);
+            await db.GetService<IMigrator>()
+                .MigrateAsync("20261219145143_Sprint1_WorkspaceAndNamedReceptions");
 
             var now = DateTimeOffset.UtcNow;
-            foreach (var r in new[] { recA, recB })
-            {
-                var cur = (await owner.GetFromJsonAsync<ReceptionDto>($"{basePath}/receptions/{r.Id}"))!;
-                await EnsureStatusAsync(
-                    await owner.PutAsJsonAsync(
-                        $"{basePath}/receptions/{r.Id}/rsvp-window",
-                        new SetReceptionRsvp(cur.Version, now.AddHours(-2), now.AddDays(10), false)),
-                    HttpStatusCode.OK);
-            }
+            var ownerId = Guid.NewGuid();
+            var weddingId = Guid.NewGuid();
+            var recAId = Guid.NewGuid();
+            var recBId = Guid.NewGuid();
+            var sharedPartyId = Guid.NewGuid();
+            var leaderId = Guid.NewGuid();
+            var lanId = Guid.NewGuid();
+            var hungId = Guid.NewGuid();
+            var unallocatedId = Guid.NewGuid();
+            var invAId = Guid.NewGuid();
+            var invBId = Guid.NewGuid();
+            var slotA1Id = Guid.NewGuid();
+            var slotA2Id = Guid.NewGuid();
+            var slotB1Id = Guid.NewGuid();
+            var slotB2Id = Guid.NewGuid();
+            var legacyNullPartyId = Guid.NewGuid();
+            var legacyNullLeaderId = Guid.NewGuid();
+            var legacyNullInvId = Guid.NewGuid();
+            var legacyNullSlotId = Guid.NewGuid();
+            var tableAId = Guid.NewGuid();
+            var checkInAId = Guid.NewGuid();
+            var giftAId = Guid.NewGuid();
 
-            // Shared legacy Party across A & B (only exists in legacy pre-A+ data)
-            var invA = await CreateGuestAsync(
-                owner,
-                $"{basePath}/receptions/{recA.Id}/guest-planning",
-                new CreatePlanningGuest("Nguyễn Văn Minh", ExpectedPeople: 2, Phone: "0905555666", Email: "minh.qa@example.test"));
-
-            var invAEntity = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == invA.Id);
-            var sharedParty = await db.Set<Party>().SingleAsync(p => p.Id == invAEntity.PartyId);
-
-            // Direct DB seed of second ReceptionInvitation on the same legacy Party + shared/A-only/B-only/unallocated members
-            // so this fixture remains reproducible even after A+ removes cross-reception Party allocation endpoints.
-            var lan = new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyId = sharedParty.Id, FullName = "Trần Thị Lan" };
-            var hung = new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyId = sharedParty.Id, FullName = "Lê Văn Hùng" };
-            var unallocated = new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyId = sharedParty.Id, FullName = "Người Chưa Phân Bổ" };
-            db.AddRange(lan, hung, unallocated);
-
-            var slotA2 = await db.Set<InvitationSlot>().IgnoreQueryFilters()
-                .SingleAsync(s => s.InvitationId == invA.Id && s.Position == 2);
-            slotA2.GuestId = lan.Id;
-            slotA2.Register();
-            slotA2.AttendanceStatus = "ATTENDING";
-            var slotA1 = await db.Set<InvitationSlot>().IgnoreQueryFilters()
-                .SingleAsync(s => s.InvitationId == invA.Id && s.Position == 1);
-            slotA1.AttendanceStatus = "ATTENDING";
-
+            var sharedToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
+            var rawTokenA = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
             var rawTokenB = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
-            var invB = new ReceptionInvitation
-            {
-                Id = Guid.NewGuid(),
-                WeddingId = wedding.Id,
-                PartyId = sharedParty.Id,
-                Party = sharedParty,
-                InvitationToken = rawTokenB,
-                GiftTransferCode = "MCLEGACYB2",
-                Version = 1
-            };
-            db.Add(invB);
-            db.Entry(invB).Property("ReceptionId").CurrentValue = recB.Id;
-            var slotB1 = new InvitationSlot
-            {
-                Id = Guid.NewGuid(),
-                WeddingId = wedding.Id,
-                PartyId = sharedParty.Id,
-                InvitationId = invB.Id,
-                ReceptionId = recB.Id,
-                Position = 1,
-                Role = "PRIMARY",
-                GuestId = sharedParty.LeaderGuestId,
-                AttendanceStatus = "ATTENDING"
-            };
-            slotB1.ParticipantId = slotB1.Id;
-            var slotB2 = new InvitationSlot
-            {
-                Id = Guid.NewGuid(),
-                WeddingId = wedding.Id,
-                PartyId = sharedParty.Id,
-                InvitationId = invB.Id,
-                ReceptionId = recB.Id,
-                Position = 2,
-                Role = "COMPANION",
-                GuestId = hung.Id,
-                AttendanceStatus = "PENDING"
-            };
-            slotB2.ParticipantId = slotB2.Id;
-            db.AddRange(slotB1, slotB2);
-
-            // Legacy null-scope invitation + revoked token + seating + check-in + gift
             var nullScopeToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
-            var legacyNullParty = new Party
-            {
-                Id = Guid.NewGuid(),
-                WeddingId = wedding.Id,
-                RecipientName = "Khách Legacy Chưa Gán Tiệc",
-                Side = "UNSPECIFIED",
-                Group = GuestGroupKind.OTHER,
-                InvitationToken = null
-            };
-            var legacyNullInv = new ReceptionInvitation
-            {
-                Id = Guid.NewGuid(),
-                WeddingId = wedding.Id,
-                PartyId = legacyNullParty.Id,
-                Party = legacyNullParty,
-                InvitationToken = nullScopeToken,
-                ExpectedPeople = 1,
-                Version = 1
-            };
-            db.Add(legacyNullInv);
-
             var revokedRaw = Convert.ToHexString(RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
             var revokedDigest = RevokedInvitationToken.Digest(revokedRaw);
-            db.Add(new RevokedInvitationToken
-            {
-                TokenDigest = revokedDigest,
-                SourceReceptionId = recA.Id,
-                RevokedAt = now
-            });
 
-            var tableA = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Bàn 01", Capacity = 10 };
-            db.Add(tableA);
-            db.Entry(tableA).Property("ReceptionId").CurrentValue = recA.Id;
-            db.Add(new SeatAssignment { PlaceId = slotA1.Id, TableId = tableA.Id, SeatNumber = 1 });
+            await db.Database.ExecuteSqlInterpolatedAsync($"""
+                INSERT INTO inviteme.users (id, email, full_name, status)
+                VALUES ({ownerId}, {"s0-legacy-owner@example.test"}, {"Owner S0"}, 'ACTIVE');
 
-            var checkInA = new GuestCheckIn
-            {
-                Id = Guid.NewGuid(),
-                WeddingId = wedding.Id,
-                GuestId = invA.Id,
-                PlaceId = slotA1.Id,
-                ParticipantId = slotA1.Id,
-                CheckedInAt = now,
-                CheckedInBy = wedding.OwnerUserId,
-                Kind = "INVITED"
-            };
-            db.Add(checkInA);
-            db.Entry(checkInA).Property("ReceptionId").CurrentValue = recA.Id;
+                INSERT INTO inviteme.weddings (id, owner_user_id, title, slug, status)
+                VALUES ({weddingId}, {ownerId}, {"Minh & Lan"}, {"s0-legacy-" + weddingId.ToString("N")[..8]}, 'DRAFT');
 
-            var giftA = Gift.Recorded(wedding.Id, invA.Id, "Nguyễn Văn Minh", Gift.Cash, 1_000_000, "Mừng Lễ Vu Quy", wedding.OwnerUserId, now, now)
-                .RecordedAtReception(recA.Id);
-            db.Add(giftA);
+                INSERT INTO inviteme.wedding_settings (wedding_id)
+                VALUES ({weddingId});
 
-            await db.SaveChangesAsync();
+                INSERT INTO inviteme.wedding_receptions ("Id", "WeddingId", "Name", "InvitationTitle", "IsLegacy", "Status", "Timezone", "MaxCapacity", "Version", "CreatedAt", "UpdatedAt", "RsvpOpensAt", "RsvpDeadline")
+                VALUES
+                    ({recAId}, {weddingId}, {"Tiệc ở quê"}, {"Lễ Vu Quy"}, FALSE, 'ACTIVE', 'Asia/Ho_Chi_Minh', 250, 1, {now}, {now}, {now.AddHours(-2)}, {now.AddDays(10)}),
+                    ({recBId}, {weddingId}, {"Tiệc bạn bè"}, {"Tiệc Báo Hỷ"}, FALSE, 'ACTIVE', 'Asia/Ho_Chi_Minh', 300, 1, {now}, {now}, {now.AddHours(-2)}, {now.AddDays(10)});
+
+                INSERT INTO inviteme.parties ("Id", "WeddingId", "LeaderGuestId", "RecipientName", "Side", "Group", "Phone", "Email", "InvitationToken", "Version", "CreatedAt", "UpdatedAt")
+                VALUES
+                    ({sharedPartyId}, {weddingId}, {leaderId}, {"Nguyễn Văn Minh"}, 'UNSPECIFIED', 'FRIENDS', '0905555666', 'minh.qa@example.test', {sharedToken}, 1, {now}, {now}),
+                    ({legacyNullPartyId}, {weddingId}, {legacyNullLeaderId}, {"Khách Legacy Chưa Gán Tiệc"}, 'UNSPECIFIED', 'OTHER', NULL, NULL, NULL, 1, {now}, {now});
+
+                INSERT INTO inviteme.guests ("Id", "WeddingId", "PartyId", "FullName", "Phone", "Email", "Version")
+                VALUES
+                    ({leaderId}, {weddingId}, {sharedPartyId}, {"Nguyễn Văn Minh"}, '0905555666', 'minh.qa@example.test', 1),
+                    ({lanId}, {weddingId}, {sharedPartyId}, {"Trần Thị Lan"}, NULL, NULL, 1),
+                    ({hungId}, {weddingId}, {sharedPartyId}, {"Lê Văn Hùng"}, NULL, NULL, 1),
+                    ({unallocatedId}, {weddingId}, {sharedPartyId}, {"Người Chưa Phân Bổ"}, NULL, NULL, 1),
+                    ({legacyNullLeaderId}, {weddingId}, {legacyNullPartyId}, {"Khách Legacy Chưa Gán Tiệc"}, NULL, NULL, 1);
+
+                INSERT INTO inviteme.reception_invitations ("Id", "WeddingId", "WeddingGuestId", "InvitationToken", "GiftTransferCode", "Version", reception_id)
+                VALUES
+                    ({invAId}, {weddingId}, {sharedPartyId}, {rawTokenA}, 'MCLEGACYA1', 1, {recAId}),
+                    ({invBId}, {weddingId}, {sharedPartyId}, {rawTokenB}, 'MCLEGACYB2', 1, {recBId}),
+                    ({legacyNullInvId}, {weddingId}, {legacyNullPartyId}, {nullScopeToken}, NULL, 1, NULL);
+
+                INSERT INTO inviteme.invitation_slots ("Id", "WeddingId", "PartyId", "ReceptionId", "InvitationId", "PersonGuestId", "Position", "ParticipantId", "DisplayLabel", "Role", "AttendanceStatus")
+                VALUES
+                    ({slotA1Id}, {weddingId}, {sharedPartyId}, {recAId}, {invAId}, {leaderId}, 1, {slotA1Id}, '', 'PRIMARY', 'ATTENDING'),
+                    ({slotA2Id}, {weddingId}, {sharedPartyId}, {recAId}, {invAId}, {lanId}, 2, {slotA2Id}, '', 'COMPANION', 'ATTENDING'),
+                    ({slotB1Id}, {weddingId}, {sharedPartyId}, {recBId}, {invBId}, {leaderId}, 1, {slotB1Id}, '', 'PRIMARY', 'ATTENDING'),
+                    ({slotB2Id}, {weddingId}, {sharedPartyId}, {recBId}, {invBId}, {hungId}, 2, {slotB2Id}, '', 'COMPANION', 'PENDING'),
+                    ({legacyNullSlotId}, {weddingId}, {legacyNullPartyId}, NULL, {legacyNullInvId}, {legacyNullLeaderId}, 1, {legacyNullSlotId}, '', 'PRIMARY', 'PENDING');
+
+                INSERT INTO inviteme.revoked_invitation_tokens ("TokenDigest", "SourceReceptionId", "RevokedAt")
+                VALUES ({revokedDigest}, {recAId}, {now});
+
+                INSERT INTO inviteme.seating_tables ("Id", "WeddingId", "Name", "Capacity", reception_id)
+                VALUES ({tableAId}, {weddingId}, 'Bàn 01', 10, {recAId});
+
+                INSERT INTO inviteme.seat_assignments ("PlaceId", "TableId", "SeatNumber")
+                VALUES ({slotA1Id}, {tableAId}, 1);
+
+                INSERT INTO inviteme.guest_check_ins ("Id", "WeddingId", "GuestId", "PlaceId", "ParticipantId", "CheckedInAt", "CheckedInBy", "Kind", reception_id)
+                VALUES ({checkInAId}, {weddingId}, {invAId}, {slotA1Id}, {slotA1Id}, {now}, {ownerId}, 'INVITED', {recAId});
+
+                INSERT INTO inviteme.gifts (id, wedding_id, guest_id, giver_name, method, amount_received, message, message_public, status, confirmation, recorded_by, created_at, expires_at, paid_at, reception_id)
+                VALUES ({giftAId}, {weddingId}, {invAId}, 'Nguyễn Văn Minh', 'CASH', 1000000, 'Mừng Lễ Vu Quy', FALSE, 'PAID', 'MANUAL', {ownerId}, {now}, {now.AddDays(30)}, {now}, {recAId});
+                """);
+
+            await db.Database.MigrateAsync();
 
             var activeSlotsCount = await db.Set<InvitationSlot>().IgnoreQueryFilters()
-                .CountAsync(s => s.WeddingId == wedding.Id && s.ArchivedAt == null);
+                .CountAsync(s => s.WeddingId == weddingId && s.ArchivedAt == null);
             var giftSum = await db.Set<Gift>().IgnoreQueryFilters()
-                .Where(g => g.WeddingId == wedding.Id)
+                .Where(g => g.WeddingId == weddingId)
                 .SumAsync(g => g.AmountReceived ?? 0);
 
             Assert.Equal(5, activeSlotsCount);
@@ -329,29 +277,29 @@ public sealed class APlusBaselineCharacterizationTests
                 var manifest = new
                 {
                     capturedAtUtc = DateTimeOffset.UtcNow,
-                    weddingId = wedding.Id,
-                    receptions = new[] { new { recA.Id, name = "Tiệc ở quê" }, new { recB.Id, name = "Tiệc bạn bè" } },
+                    weddingId,
+                    receptions = new[] { new { Id = recAId, name = "Tiệc ở quê" }, new { Id = recBId, name = "Tiệc bạn bè" } },
                     counts = new
                     {
-                        parties = await db.Set<Party>().CountAsync(p => p.WeddingId == wedding.Id),
-                        guests = await db.Set<Guest>().CountAsync(g => g.WeddingId == wedding.Id),
-                        invitations = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(i => i.WeddingId == wedding.Id),
+                        parties = await db.Set<Party>().CountAsync(p => p.WeddingId == weddingId),
+                        guests = await db.Set<Guest>().CountAsync(g => g.WeddingId == weddingId),
+                        invitations = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(i => i.WeddingId == weddingId),
                         nullScopeInvitations = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
-                            .CountAsync(i => i.WeddingId == wedding.Id && EF.Property<Guid?>(i, "ReceptionId") == null),
+                            .CountAsync(i => i.WeddingId == weddingId && EF.Property<Guid?>(i, "ReceptionId") == null),
                         activeSlots = activeSlotsCount,
-                        seatAssignments = await db.Set<SeatAssignment>().CountAsync(a => a.TableId == tableA.Id),
-                        checkIns = await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.WeddingId == wedding.Id),
-                        gifts = await db.Set<Gift>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id),
+                        seatAssignments = await db.Set<SeatAssignment>().CountAsync(a => a.TableId == tableAId),
+                        checkIns = await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.WeddingId == weddingId),
+                        gifts = await db.Set<Gift>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == weddingId),
                         giftTotalVnd = giftSum,
                         revokedTokens = await db.Set<RevokedInvitationToken>().CountAsync(t => t.TokenDigest == revokedDigest)
                     },
                     tokenSha256Digests = new
                     {
-                        sharedPartyTokenHash = HashToken(sharedParty.InvitationToken),
-                        invATokenHash = HashToken(invAEntity.InvitationToken),
+                        sharedPartyTokenHash = HashToken(sharedToken),
+                        invATokenHash = HashToken(rawTokenA),
                         invBTokenHash = HashToken(rawTokenB),
                         nullScopeTokenHash = HashToken(nullScopeToken),
-                        revokedTokenHash = RevokedInvitationToken.Digest(revokedRaw)
+                        revokedTokenHash = revokedDigest
                     }
                 };
                 await File.WriteAllTextAsync(manifestPath, JsonSerializer.Serialize(manifest, PrettyJson));

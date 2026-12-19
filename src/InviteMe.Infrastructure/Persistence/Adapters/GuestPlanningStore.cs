@@ -442,7 +442,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         }
         Party? reusableParty = null;
         var isRestrictedActor = groupScope is not null || db.ReceptionContext?.IsRestrictedCoHost == true;
-        if (targetIds.Length > 0)
+        if (db.ReceptionContext?.Enabled != true && targetIds.Length > 0)
         {
             var contactKeys = ContactKeys(input.Phone, input.Email).ToHashSet();
             if (contactKeys.Count > 0)
@@ -870,11 +870,12 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             var wg = new Party
             {
                 Id = Guid.NewGuid(), WeddingId = weddingId,
+                ReceptionId = db.CurrentReceptionId ?? (allocations.Count == 1 && allocations[0].ReceptionId != Guid.Empty ? allocations[0].ReceptionId : null),
                 RecipientName = PlanningText.Clean(r.RecipientName), Honorific = Optional(r.Honorific),
                 Side = string.IsNullOrEmpty(r.Side) ? "UNSPECIFIED" : r.Side,
                 Group = r.Group ?? GuestGroupKind.OTHER,
                 Phone = Optional(r.Phone), Email = Optional(r.Email), Note = Optional(r.Note),
-                InvitationToken = InvitationToken.Generate()
+                InvitationToken = db.ReceptionContext?.Enabled == true ? null : InvitationToken.Generate()
             };
             db.Add(wg);
             var people = CreateImportRoster(weddingId, wg, r);
@@ -1079,10 +1080,11 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     {
         var party = weddingGuestId.HasValue ? db.Set<Party>().Local.Single(x => x.Id == weddingGuestId) : new Party
         {
-            Id = Guid.NewGuid(), WeddingId = weddingId, RecipientName = PlanningText.Clean(input.RecipientName),
+            Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionId = db.CurrentReceptionId,
+            RecipientName = PlanningText.Clean(input.RecipientName),
             Honorific = Optional(input.Honorific), Side = input.Side, Group = input.Group,
             Phone = Optional(input.Phone), Email = Optional(input.Email), Note = Optional(input.Note),
-            InvitationToken = InvitationToken.Generate()
+            InvitationToken = db.ReceptionContext?.Enabled == true ? null : InvitationToken.Generate()
         };
         if (!weddingGuestId.HasValue) db.Add(party);
         if (party.LeaderGuestId is null)
@@ -1159,7 +1161,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var phoneKey = PlanningText.PhoneKey(phone);
         if (nameKey.Length == 0 && phoneKey.Length == 0) return false;
         var query = db.Set<Party>().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null);
+            .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null
+                && (!db.CurrentReceptionId.HasValue || x.ReceptionId == db.CurrentReceptionId));
         if (groupScope is not null)
         {
             if (groupScope.Count == 0) return false;
@@ -1183,7 +1186,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
 
     private async Task EnsurePartyTokensAsync(Guid weddingId, List<Party> parties, CancellationToken ct)
     {
-        var missing = parties.Where(p => string.IsNullOrWhiteSpace(p.InvitationToken)).ToArray();
+        if (db.ReceptionContext?.Enabled == true) return;
+        var missing = parties.Where(p => p.ReceptionId == null && string.IsNullOrWhiteSpace(p.InvitationToken)).ToArray();
         if (missing.Length == 0) return;
         foreach (var p in missing)
         {
@@ -1413,6 +1417,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         await LockWedding(db, weddingId, ct);
         var wg = await db.Set<Party>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == weddingGuestId && x.ArchivedAt == null, ct)
             ?? throw Missing("GUEST_NOT_FOUND");
+        if (wg.ReceptionId is { } partyReceptionId && input.Allocations.Any(a => a.ReceptionId != partyReceptionId))
+            throw Rule("CROSS_RECEPTION_PARTY_FORBIDDEN", "Nhóm khách của từng buổi tiệc là độc lập; không thể gán một nhóm khách sang tiệc khác.");
 
         var activeReceptions = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
             .Where(r => r.WeddingId == weddingId && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE)
@@ -1566,6 +1572,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         await db.RequirePreparationAsync(weddingId, ct, input.ReceptionId);
         var party = await db.Set<Party>().SingleOrDefaultAsync(x => x.Id == weddingGuestId && x.WeddingId == weddingId && x.ArchivedAt == null, ct)
             ?? throw Missing("GUEST_NOT_FOUND");
+        if (party.ReceptionId is { } scopedPartyReceptionId && input.ReceptionId != scopedPartyReceptionId)
+            throw Rule("CROSS_RECEPTION_PARTY_FORBIDDEN", "Nhóm khách của từng buổi tiệc là độc lập; không thể chỉnh thành viên sang tiệc khác.");
         if (!await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AnyAsync(x => x.Id == input.ReceptionId
             && x.WeddingId == weddingId && x.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE, ct)) throw Missing("RECEPTION_NOT_FOUND");
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(x => x.Slots)
