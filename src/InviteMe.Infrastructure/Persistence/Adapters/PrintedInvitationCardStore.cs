@@ -199,21 +199,22 @@ public sealed class PrintedInvitationCardStore(
         var cards = new List<PrintedInvitationCardDto>(ordered.Count);
         foreach (var g in ordered)
         {
+            var party = g.Party!;
             if (IsMissingOrRetired(g.InvitationToken))
                 g.InvitationToken = await AllocateFreshTokenAsync();
-            if (IsMissingOrRetired(g.Party!.InvitationToken))
-                g.Party.InvitationToken = await AllocateFreshTokenAsync();
+            if (db.ReceptionContext?.Enabled != true && IsMissingOrRetired(party.InvitationToken))
+                party.InvitationToken = await AllocateFreshTokenAsync();
 
             var invitationUrl = $"{frontendBase}{GuestAccessHandler.InvitationPath}{g.InvitationToken}";
             var qrSvg = qrCodeRenderer.RenderSvg(invitationUrl);
             var renderedWording = InvitationWording.Render(
                 resolvedSnapshot.WordingPresets,
-                new WordingRecipient(g.Id, g.Party.RecipientName, g.Party.Honorific));
+                new WordingRecipient(g.Id, party.RecipientName, party.Honorific));
             cards.Add(new PrintedInvitationCardDto(
                 GuestId: g.Id,
-                Honorific: g.Party.Honorific,
-                RecipientName: g.Party.RecipientName,
-                Group: g.Party.Group,
+                Honorific: party.Honorific,
+                RecipientName: party.RecipientName,
+                Group: party.Group,
                 ExpectedPeople: g.Slots.Count(s => s.ArchivedAt == null),
                 OnlineSent: IsOnlineSent(g),
                 HandDeliveredAt: g.HandDeliveredAt,
@@ -267,32 +268,62 @@ public sealed class PrintedInvitationCardStore(
             .Where(i => i.WeddingId == weddingId && i.ReceptionId == receptionId)
             .Select(i => new
             {
+                i.DesignMode,
                 i.Status,
                 i.PublishedSnapshotJson,
-                HasDraft = i.DraftDocumentJson != null
+                i.SharedPublishedSnapshotJson,
+                i.PinnedSharedVersion
             })
             .SingleOrDefaultAsync(ct);
 
-        string? snapshotJson = null;
-        if (recDesign is { Status: InvitationPublicationStatus.PUBLISHED, PublishedSnapshotJson: not null })
-        {
-            snapshotJson = recDesign.PublishedSnapshotJson;
-        }
-        else if (recDesign is null || !recDesign.HasDraft)
-        {
-            snapshotJson = await db.WeddingSettings.AsNoTracking()
-                .Where(x => x.WeddingId == weddingId &&
-                            x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED &&
-                            x.InvitationPublishedSnapshotJson != null)
-                .Select(x => x.InvitationPublishedSnapshotJson)
-                .SingleOrDefaultAsync(ct);
-        }
+        var weddingSettings = await db.WeddingSettings.AsNoTracking()
+            .Where(x => x.WeddingId == weddingId)
+            .Select(x => new
+            {
+                WeddingPublished = x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED
+                    ? x.InvitationPublishedSnapshotJson
+                    : null,
+                WebsiteJson = x.WebsitePublishedJson ?? x.WebsiteDraftJson,
+                x.RsvpDeadline
+            })
+            .SingleOrDefaultAsync(ct);
+
+        var snapshotJson = InvitationDesignStore.EffectiveReceptionSnapshotJson(
+            recDesign?.DesignMode,
+            recDesign?.Status,
+            recDesign?.PublishedSnapshotJson,
+            recDesign?.SharedPublishedSnapshotJson,
+            recDesign?.PinnedSharedVersion,
+            weddingSettings?.WeddingPublished);
 
         if (string.IsNullOrWhiteSpace(snapshotJson))
             return null;
 
         var snapshot = JsonSerializer.Deserialize<JsonElement>(snapshotJson);
-        var document = snapshot.GetProperty("document").Clone();
+        var rawDocument = snapshot.GetProperty("document").Clone();
+        var weddingTitle = await db.Weddings.AsNoTracking()
+            .Where(w => w.Id == weddingId)
+            .Select(w => w.Title)
+            .SingleOrDefaultAsync(ct);
+        var reception = await db.Set<WeddingReception>().AsNoTracking()
+            .SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Id == receptionId, ct);
+        var (groom, bride, couple) = InvitationDynamicResolver.ExtractCoupleNames(weddingTitle, weddingSettings?.WebsiteJson);
+        var baseContext = new InvitationBindingContext(
+            IsIllustrativeSample: false,
+            BrideName: bride,
+            GroomName: groom,
+            CoupleNames: couple,
+            ReceptionId: reception?.Id,
+            ReceptionName: reception?.Name,
+            InvitationTitle: reception?.EffectiveInvitationTitle,
+            StartsAt: reception?.StartsAt,
+            WelcomeAt: reception?.WelcomeAt,
+            Timezone: string.IsNullOrWhiteSpace(reception?.Timezone) ? "Asia/Ho_Chi_Minh" : reception!.Timezone,
+            VenueName: reception?.VenueName,
+            VenueAddress: reception?.VenueAddress,
+            MapUrl: reception?.MapUrl,
+            RsvpDeadline: reception?.RsvpDeadline ?? weddingSettings?.RsvpDeadline);
+        var document = InvitationDynamicResolver.ResolveDocument(rawDocument, baseContext);
 
         IReadOnlyList<WordingPreset> wordingPresets = InvitationWording.Defaults();
         if (snapshot.TryGetProperty("wording", out var wordingEl) && wordingEl.ValueKind == JsonValueKind.Array)

@@ -196,13 +196,20 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             {
                 var recDesign = await db.Set<ReceptionInvitationDesign>().AsNoTracking()
                     .Where(i => i.WeddingId == row.WeddingId && i.ReceptionId == receptionId)
-                    .Select(i => new { i.Status, HasPublished = i.PublishedSnapshotJson != null, HasDraft = i.DraftDocumentJson != null })
+                    .Select(i => new { i.DesignMode, i.Status, i.PublishedSnapshotJson, i.SharedPublishedSnapshotJson, i.PinnedSharedVersion })
                     .SingleOrDefaultAsync(ct);
-                var recPublished = recDesign is { Status: InvitationPublicationStatus.PUBLISHED, HasPublished: true };
-                var inheritsWeddingPublished = (recDesign is null || !recDesign.HasDraft) &&
-                    await db.WeddingSettings.AnyAsync(x => x.WeddingId == row.WeddingId &&
-                        x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED && x.InvitationPublishedSnapshotJson != null, ct);
-                if (!recPublished && !inheritsWeddingPublished) return null;
+                var weddingPublished = await db.WeddingSettings.AsNoTracking()
+                    .Where(x => x.WeddingId == row.WeddingId && x.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED)
+                    .Select(x => x.InvitationPublishedSnapshotJson)
+                    .SingleOrDefaultAsync(ct);
+                var effectiveSnapshot = InvitationDesignStore.EffectiveReceptionSnapshotJson(
+                    recDesign?.DesignMode,
+                    recDesign?.Status,
+                    recDesign?.PublishedSnapshotJson,
+                    recDesign?.SharedPublishedSnapshotJson,
+                    recDesign?.PinnedSharedVersion,
+                    weddingPublished);
+                if (string.IsNullOrWhiteSpace(effectiveSnapshot)) return null;
             }
             scope.Bind(row.WeddingId, receptionId);
         }
@@ -236,16 +243,21 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         if (partyReceptionInvitations.Count > 0)
         {
             var recIds = partyReceptionInvitations.Select(x => x.ReceptionId).ToArray();
-            var weddingDesignPublished = await db.WeddingSettings.AsNoTracking()
-                .AnyAsync(s => s.WeddingId == target.WeddingId && s.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED
-                    && s.InvitationPublishedSnapshotJson != null, ct);
-            var receptionDesignRecIds = weddingDesignPublished
-                ? recIds.ToHashSet()
-                : (await db.Set<InviteMe.Domain.Invitations.ReceptionInvitationDesign>().AsNoTracking()
-                    .Where(d => d.WeddingId == target.WeddingId && recIds.Contains(d.ReceptionId)
-                        && d.Status == InvitationPublicationStatus.PUBLISHED && d.PublishedSnapshotJson != null)
-                    .Select(d => d.ReceptionId)
-                    .ToListAsync(ct)).ToHashSet();
+            var weddingPublishedSnapshot = await db.WeddingSettings.AsNoTracking()
+                .Where(s => s.WeddingId == target.WeddingId && s.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED)
+                .Select(s => s.InvitationPublishedSnapshotJson)
+                .SingleOrDefaultAsync(ct);
+            var recDesignsByRecId = await db.Set<InviteMe.Domain.Invitations.ReceptionInvitationDesign>().AsNoTracking()
+                .Where(d => d.WeddingId == target.WeddingId && recIds.Contains(d.ReceptionId))
+                .ToDictionaryAsync(d => d.ReceptionId, ct);
+            var receptionDesignRecIds = recIds
+                .Where(rid =>
+                {
+                    recDesignsByRecId.TryGetValue(rid, out var d);
+                    return !string.IsNullOrWhiteSpace(InvitationDesignStore.EffectiveReceptionSnapshotJson(
+                        d?.DesignMode, d?.Status, d?.PublishedSnapshotJson, d?.SharedPublishedSnapshotJson, d?.PinnedSharedVersion, weddingPublishedSnapshot));
+                })
+                .ToHashSet();
             var publishedRecIds = (await db.Set<SeatingPlan>().IgnoreQueryFilters().AsNoTracking()
                 .Where(p => p.WeddingId == target.WeddingId && p.PublishedAt != null
                     && EF.Property<Guid?>(p, "ReceptionId") != null

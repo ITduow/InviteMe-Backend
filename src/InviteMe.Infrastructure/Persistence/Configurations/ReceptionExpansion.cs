@@ -49,13 +49,21 @@ internal static class ReceptionExpansion
             .HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
 
         var invitation = model.Entity<ReceptionInvitationDesign>();
-        invitation.ToTable("wedding_reception_invitations", t => t.HasCheckConstraint("ck_reception_invitation_publication",
-            "(\"Status\" = 'DRAFT' AND \"PublishedSnapshotJson\" IS NULL) OR (\"Status\" = 'PUBLISHED' AND \"PublishedSnapshotJson\" IS NOT NULL)"));
+        invitation.ToTable("wedding_reception_invitations", t =>
+        {
+            t.HasCheckConstraint("ck_reception_invitation_publication",
+                "(\"Status\" = 'DRAFT' AND \"PublishedSnapshotJson\" IS NULL) OR (\"Status\" = 'PUBLISHED' AND \"PublishedSnapshotJson\" IS NOT NULL)");
+            t.HasCheckConstraint("ck_reception_invitation_design_mode",
+                "\"DesignMode\" IN ('SHARED','CUSTOM')");
+        });
         invitation.HasKey(x => x.ReceptionId);
+        invitation.Property(x => x.DesignMode).IsRequired().HasMaxLength(16).HasDefaultValue(ReceptionInvitationDesign.ModeShared);
         invitation.Property(x => x.Status).HasConversion<string>().HasMaxLength(16);
         invitation.Property(x => x.Version).IsConcurrencyToken();
         invitation.Property(x => x.DraftDocumentJson).HasColumnType("jsonb");
         invitation.Property(x => x.PublishedSnapshotJson).HasColumnType("jsonb");
+        invitation.Property(x => x.SharedPublishedSnapshotJson).HasColumnType("jsonb");
+        invitation.Property(x => x.PinnedSharedVersion);
         invitation.Property(x => x.MessageDraftJson).HasColumnType("jsonb");
         invitation.Property(x => x.WordingPresetsJson).HasColumnType("jsonb");
         invitation.HasOne<WeddingReception>().WithMany().HasForeignKey(x => new { x.WeddingId, x.ReceptionId })

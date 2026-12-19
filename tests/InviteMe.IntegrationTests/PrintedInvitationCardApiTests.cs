@@ -60,11 +60,11 @@ public sealed class PrintedInvitationCardApiTests
         var onlineSent = await CreateGuest(
             groom.Id,
             new("Lê Minh Online", "Anh", 2, "GROOM", GuestGroupKind.COLLEAGUES, "0901000003", Email: "online@example.test"));
-        // Invite onlineSent to Bride reception as well (where no card or online message has been sent yet)
+        // Invite onlineSent to Bride reception as well: under InviteMe A+ (Sprint 3/4), each reception owns an independent Party
         var onlineBride = await CreateGuest(
             bride.Id,
             new("Lê Minh Online", "Anh", 2, "GROOM", GuestGroupKind.COLLEAGUES, "0901000003", Email: "online@example.test"));
-        Assert.Equal(onlineSent.PartyId, onlineBride.PartyId);
+        Assert.NotEqual(onlineSent.PartyId, onlineBride.PartyId);
 
         var undelivered = await CreateGuest(
             groom.Id,
@@ -133,7 +133,7 @@ public sealed class PrintedInvitationCardApiTests
 
         // 1. WeddingGuestReceptionStatusDto payload exposes HandDelivered & HandDeliveredAt accurately
         var allGuests = (await owner.GetFromJsonAsync<WeddingGuestListPage>($"{planning}/wedding-guests"))!;
-        Assert.Equal(4, allGuests.TotalItems);
+        Assert.Equal(5, allGuests.TotalItems);
 
         var handRow = allGuests.Items.Single(x => x.Id == handAttending.PartyId);
         var handGroomStatus = handRow.Receptions.Single(r => r.ReceptionId == groom.Id);
@@ -181,10 +181,10 @@ public sealed class PrintedInvitationCardApiTests
             $"{planning}/wedding-guests?receptionId={groom.Id}&delivery=DELIVERY_NONE"))!;
         Assert.Equal([undelivered.PartyId!.Value], groomNoneFiltered.Items.Select(x => x.Id));
 
-        // On Bride reception, onlineSent has an invitation with neither online send nor hand delivery -> DELIVERY_NONE matches ONLY onlineSent (uninvited parties excluded)
+        // On Bride reception, onlineBride has an invitation with neither online send nor hand delivery -> DELIVERY_NONE matches ONLY onlineBride
         var brideNoneFiltered = (await owner.GetFromJsonAsync<WeddingGuestListPage>(
             $"{planning}/wedding-guests?receptionId={bride.Id}&delivery=DELIVERY_NONE"))!;
-        Assert.Equal([onlineSent.PartyId!.Value], brideNoneFiltered.Items.Select(x => x.Id));
+        Assert.Equal([onlineBride.PartyId!.Value], brideNoneFiltered.Items.Select(x => x.Id));
         var brideOnlineFiltered = (await owner.GetFromJsonAsync<WeddingGuestListPage>(
             $"{planning}/wedding-guests?receptionId={bride.Id}&delivery=DELIVERY_ONLINE"))!;
         Assert.Empty(brideOnlineFiltered.Items);
@@ -204,7 +204,7 @@ public sealed class PrintedInvitationCardApiTests
         var invalidBody = await invalidFilter.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("INVALID_DELIVERY_FILTER", invalidBody.GetProperty("code").GetString());
 
-        // 6. Re-import CheckImport warns INVITATION_CONTENT when changing RecipientName or Honorific of a hand-delivered guest
+        // 6. Under InviteMe A+ (Sprint 5), legacy UPDATE import decisions are explicitly rejected (IMPORT_ACTION_NOT_SUPPORTED)
         var currentVersion = await db.Set<ReceptionInvitation>()
             .IgnoreQueryFilters()
             .Where(x => x.Id == handPending.Id)
@@ -236,22 +236,15 @@ public sealed class PrintedInvitationCardApiTests
             $"{root}/receptions/{groom.Id}/guest-planning/imports/check",
             reimportInput);
         var preview = await Read<PlanningImportPreview>(previewResponse);
-        Assert.Empty(preview.Errors);
-        var updateCheck = Assert.Single(preview.Updates!);
-        Assert.Contains(updateCheck.Warnings, w => w.Code == "INVITATION_CONTENT" && w.Field == "recipientName");
+        Assert.Contains(preview.Errors, e => e.Code == "IMPORT_ACTION_NOT_SUPPORTED");
 
         // 7. Changing HandDeliveredAt after CheckImport invalidates PreviewToken (proving g.HandDeliveredAt is in RelatedHash)
-        var undeliveredVersion = await db.Set<ReceptionInvitation>()
-            .IgnoreQueryFilters()
-            .Where(x => x.Id == undelivered.Id)
-            .Select(x => x.Version)
-            .SingleAsync();
         var staleInput = new PlanningImport(
             Rows:
             [
                 new PlanningRow(
                     2,
-                    "Phạm Hoàng Đổi Tên",
+                    "Phạm Hoàng Chưa Giao",
                     "Bạn",
                     2,
                     "GROOM",
@@ -261,18 +254,11 @@ public sealed class PrintedInvitationCardApiTests
             ],
             Decisions:
             [
-                new PlanningImportDecision(
-                    2,
-                    "UPDATE",
-                    TargetGuestId: undelivered.Id,
-                    ExpectedVersion: undeliveredVersion,
-                    SelectedFields: ["recipientName"])
+                new PlanningImportDecision(2, "CREATE_SEPARATE")
             ]);
         var beforeHandDeliveryPreview = await Read<PlanningImportPreview>(
             await owner.PostAsJsonAsync($"{root}/receptions/{groom.Id}/guest-planning/imports/check", staleInput));
-        Assert.DoesNotContain(
-            Assert.Single(beforeHandDeliveryPreview.Updates!).Warnings,
-            w => w.Code == "INVITATION_CONTENT");
+        Assert.Empty(beforeHandDeliveryPreview.Errors);
 
         await db.Set<ReceptionInvitation>()
             .IgnoreQueryFilters()

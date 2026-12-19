@@ -2564,11 +2564,21 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("ReceptionId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("DesignMode")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("SHARED");
+
                     b.Property<string>("DraftDocumentJson")
                         .HasColumnType("jsonb");
 
                     b.Property<string>("MessageDraftJson")
                         .HasColumnType("jsonb");
+
+                    b.Property<int?>("PinnedSharedVersion")
+                        .HasColumnType("integer");
 
                     b.Property<DateTimeOffset?>("PublishedAt")
                         .HasColumnType("timestamp with time zone");
@@ -2577,6 +2587,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid");
 
                     b.Property<string>("PublishedSnapshotJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("SharedPublishedSnapshotJson")
                         .HasColumnType("jsonb");
 
                     b.Property<string>("Status")
@@ -2601,6 +2614,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.ToTable("wedding_reception_invitations", "inviteme", t =>
                         {
+                            t.HasCheckConstraint("ck_reception_invitation_design_mode", "\"DesignMode\" IN ('SHARED','CUSTOM')");
+
                             t.HasCheckConstraint("ck_reception_invitation_publication", "(\"Status\" = 'DRAFT' AND \"PublishedSnapshotJson\" IS NULL) OR (\"Status\" = 'PUBLISHED' AND \"PublishedSnapshotJson\" IS NOT NULL)");
                         });
                 });
