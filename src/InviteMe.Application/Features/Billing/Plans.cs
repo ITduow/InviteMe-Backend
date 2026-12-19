@@ -40,9 +40,11 @@ public enum PlanFeature { CustomSlug, Checkin, GiftQr, GiftExport, PremiumTempla
 public sealed record WeddingPlanUsage(int GuestPlaces, int MediaImages = 0, int EmailInvites = 0, int SmsInvites = 0, int ReminderRounds = 0,
     int CoHosts = 0, int SeatingTables = 0, int AiThankYouRuns = 0, int Receptions = 0);
 
+public sealed record ReceptionPlanUsageDto(Guid ReceptionId, string Name, string Status, int GuestPlaces, int SeatingTables);
+
 /// <summary>Legacy = the wedding predates plans and keeps every feature without a subscription row.</summary>
 public sealed record WeddingPlanDto(Guid WeddingId, string PlanCode, string PlanName, bool Legacy, PlanLimits Limits,
-    WeddingPlanUsage Usage, DateTimeOffset? PublicLinkUntil);
+    WeddingPlanUsage Usage, DateTimeOffset? PublicLinkUntil, IReadOnlyList<ReceptionPlanUsageDto>? ReceptionBreakdown = null);
 
 /// <summary>The plan in force for a wedding and the checks every feature calls before it adds something.</summary>
 public interface IWeddingEntitlements

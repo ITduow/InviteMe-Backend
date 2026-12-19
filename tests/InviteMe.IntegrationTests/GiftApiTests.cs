@@ -383,10 +383,9 @@ public sealed class GiftApiTests
         using (var noKey = new HttpRequestMessage(HttpMethod.Post, an + "/items") { Content = JsonContent.Create(new DeclareGuestItem("Ly")) })
             Assert.Equal(HttpStatusCode.BadRequest, (await guest.SendAsync(noKey)).StatusCode);
 
-        // The couple hears about it; the guest sees it next to their transfer codes and cannot say "đã chuyển" for it.
-        var notice = await db.Notifications.AsNoTracking().SingleAsync(x => x.WeddingId == w && x.NotificationType == "GIFT_ITEM_DECLARED");
-        Assert.Equal(ownerId, notice.RecipientUserId);
-        Assert.Equal("Bộ chăn ga", JsonDocument.Parse(notice.Content).RootElement.GetProperty("itemName").GetString());
+        // Recorded in the wedding audit trail; the guest sees it next to their transfer codes and cannot say "đã chuyển" for it.
+        var audit = await db.AuditLogs.AsNoTracking().SingleAsync(x => x.WeddingId == w && x.Action == "GIFT_ITEM_DECLARED");
+        Assert.Equal("Bộ chăn ga", JsonDocument.Parse(audit.Metadata!).RootElement.GetProperty("itemName").GetString());
         Assert.Equal(blanket.Id, Assert.Single((await guest.GetFromJsonAsync<GuestGiftPageDto>(an))!.MyGifts).Id);
         await AssertProblem(HttpStatusCode.NotFound, "GIFT_NOT_FOUND", await guest.PostAsync($"{an}/{blanket.Id}/claim", null));
 

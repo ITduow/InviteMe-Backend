@@ -22,7 +22,7 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
     public async Task<ThankYouGuestPreview?> PreviewAsync(Guid weddingId, Guid weddingGuestId, Guid? receptionId, CancellationToken ct)
     {
         if (receptionId.HasValue && !await db.Set<WeddingReception>().AnyAsync(x => x.WeddingId == weddingId &&
-                x.Id == receptionId && x.Status == WeddingReceptionStatus.ACTIVE, ct)) return null;
+                x.Id == receptionId && (x.Status == WeddingReceptionStatus.ACTIVE || x.Status == WeddingReceptionStatus.FINALIZED), ct)) return null;
         var query = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.Id == weddingGuestId && x.WeddingId == weddingId && x.ArchivedAt == null);
         if (receptionId.HasValue) query = query.Where(x => EF.Property<Guid?>(x, "ReceptionId") == receptionId);
@@ -42,7 +42,7 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
     public async Task<ThankYouAudienceSummary?> AudienceAsync(Guid weddingId, IReadOnlyList<Guid> guestIds, Guid? receptionId, CancellationToken ct)
     {
         if (receptionId.HasValue && !await db.Set<WeddingReception>().AnyAsync(x => x.WeddingId == weddingId &&
-                x.Id == receptionId && x.Status == WeddingReceptionStatus.ACTIVE, ct)) return null;
+                x.Id == receptionId && (x.Status == WeddingReceptionStatus.ACTIVE || x.Status == WeddingReceptionStatus.FINALIZED), ct)) return null;
         var query = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && guestIds.Contains(x.Id));
         if (receptionId.HasValue) query = query.Where(x => EF.Property<Guid?>(x, "ReceptionId") == receptionId);

@@ -62,25 +62,27 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
     private async Task<InvitationGiftSettings?> PublishedGift(Guid weddingId, CancellationToken ct)
     {
-        string? snapshot = null;
+        string? snapshot;
+        var weddingPublishedSnapshot = await db.WeddingSettings.AsNoTracking()
+            .Where(s => s.WeddingId == weddingId && s.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED)
+            .Select(s => s.InvitationPublishedSnapshotJson).SingleOrDefaultAsync(ct);
         if (db.CurrentReceptionId is { } receptionId)
         {
             var receptionDesign = await db.Set<InviteMe.Domain.Invitations.ReceptionInvitationDesign>().AsNoTracking()
                 .Where(s => s.WeddingId == weddingId && s.ReceptionId == receptionId)
-                .Select(s => new { s.Status, s.PublishedSnapshotJson, HasDraft = s.DraftDocumentJson != null })
+                .Select(s => new { s.DesignMode, s.Status, s.PublishedSnapshotJson, s.SharedPublishedSnapshotJson, s.PinnedSharedVersion })
                 .SingleOrDefaultAsync(ct);
-            if (receptionDesign is { Status: InvitationPublicationStatus.PUBLISHED, PublishedSnapshotJson: not null })
-                snapshot = receptionDesign.PublishedSnapshotJson;
-            else if (receptionDesign is not { HasDraft: true })
-                snapshot = await db.WeddingSettings.AsNoTracking()
-                    .Where(s => s.WeddingId == weddingId && s.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED)
-                    .Select(s => s.InvitationPublishedSnapshotJson).SingleOrDefaultAsync(ct);
+            snapshot = InvitationDesignStore.EffectiveReceptionSnapshotJson(
+                receptionDesign?.DesignMode ?? InviteMe.Domain.Invitations.ReceptionInvitationDesign.ModeShared,
+                receptionDesign?.Status,
+                receptionDesign?.PublishedSnapshotJson,
+                receptionDesign?.SharedPublishedSnapshotJson,
+                receptionDesign?.PinnedSharedVersion,
+                weddingPublishedSnapshot);
         }
         else
         {
-            snapshot = await db.WeddingSettings.AsNoTracking()
-                .Where(s => s.WeddingId == weddingId && s.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED)
-                .Select(s => s.InvitationPublishedSnapshotJson).SingleOrDefaultAsync(ct);
+            snapshot = weddingPublishedSnapshot;
         }
         if (snapshot is null) return null;
         using var json = JsonDocument.Parse(snapshot);
@@ -116,7 +118,8 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
     public async Task<GuestGiftResult> CreateQrGiftAsync(string token, string idempotencyKey, CreateGuestGift input, CancellationToken ct)
     {
-        var (wedding, guest) = await Guest(token, ct);
+        var (wedding, guestRow, _, matchedByPartyToken) = await GuestOrParty(token, ct, requireInvitation: true);
+        var guest = guestRow!;
         await plans.RequireFeatureAsync(wedding.Id, InviteMe.Application.Features.Billing.PlanFeature.GiftQr, ct);
         var config = await PublishedGift(wedding.Id, ct);
         if (config is { Mode: "UPLOADED" or "MANUAL" }) throw new ApplicationProblemException(ProblemKind.BusinessRule, "GIFT_UNTRACKED_QR", "Thiệp này không liên kết ngân hàng, không tạo giao dịch theo dõi.");
@@ -144,6 +147,8 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             }
             var gift = Gift.ForQr(wedding.Id, guest.Id, guest.Party!.RecipientName, account.Id, GiftRules.NewCode(), input.Amount, message,
                 input.MessagePublic, key, clock.GetUtcNow());
+            if (!matchedByPartyToken && db.CurrentReceptionId is { } qrRecId)
+                gift.RecordedAtReception(qrRecId);
             db.Add(gift);
             try { await db.SaveChangesAsync(ct); return new(GuestDto(gift, account), true, wedding.Id); }
             catch (DbUpdateException e) when (attempt < 3 && UniqueViolation(e) is "uq_planning_gifts_code" or "uq_planning_gifts_idempotency")
@@ -177,7 +182,8 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
 
     public async Task<GuestGiftResult> DeclareItemAsync(string token, string idempotencyKey, DeclareGuestItem input, CancellationToken ct)
     {
-        var (wedding, guest) = await Guest(token, ct);
+        var (wedding, guestRow, _, matchedByPartyToken) = await GuestOrParty(token, ct, requireInvitation: true);
+        var guest = guestRow!;
         await plans.RequireFeatureAsync(wedding.Id, InviteMe.Application.Features.Billing.PlanFeature.GiftQr, ct);
         var key = $"G:{guest.Id:N}:{idempotencyKey}";
         var itemName = GiftRules.Clean(input.ItemName)!;
@@ -197,6 +203,8 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             throw Rule("GIFT_ITEM_LIMIT", $"Bạn đã báo {Gift.MaxDeclaredPerGuest} món quà đang chờ cô dâu chú rể xác nhận.");
         var gift = Gift.DeclaredItem(wedding.Id, guest.Id, guest.Party!.RecipientName, itemName, input.Quantity, message, input.MessagePublic,
             note, key, clock.GetUtcNow());
+        if (!matchedByPartyToken && db.CurrentReceptionId is { } itemRecId)
+            gift.RecordedAtReception(itemRecId);
         db.Add(gift);
         // audit_logs.actor_guest_id points to the legacy guests table: the planning guest goes in the metadata.
         db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_ITEM_DECLARED", null, null,
@@ -350,8 +358,12 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         await RequireWedding(weddingId, ct);
         var now = clock.GetUtcNow();
-        return (await ReceptionGifts(weddingId).AsNoTracking()
-            .OrderByDescending(x => x.PaidAt ?? x.CreatedAt).ThenBy(x => x.Id).ToListAsync(ct)).Select(g => Dto(g, now)).ToList();
+        var receptionNames = await db.Set<WeddingReception>().AsNoTracking()
+            .Where(r => r.WeddingId == weddingId)
+            .ToDictionaryAsync(r => r.Id, r => r.Name, ct);
+        var rows = await ReceptionGifts(weddingId).AsNoTracking()
+            .OrderByDescending(x => x.PaidAt ?? x.CreatedAt).ThenBy(x => x.Id).ToListAsync(ct);
+        return rows.Select(g => Dto(g, now, g.ReceptionId is { } rid && receptionNames.TryGetValue(rid, out var rName) ? rName : null)).ToList();
     }
 
     private IQueryable<Gift> ReceptionGifts(Guid weddingId)
@@ -567,8 +579,11 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         else
         {
             var giver = await GiverName(weddingId, input.GuestId, input.GiverName, ct);
+            var guestRecId = input.GuestId is null ? null : await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                .Where(g => g.WeddingId == weddingId && g.Id == input.GuestId.Value)
+                .Select(g => EF.Property<Guid?>(g, "ReceptionId")).SingleOrDefaultAsync(ct);
             gift = Gift.FromBankTransfer(weddingId, input.GuestId, giver, transaction.Amount, GiftRules.Clean(input.Message), actor,
-                transaction.TransactionAt, now);
+                transaction.TransactionAt, now).RecordedAtReception(guestRecId);
             db.Add(gift);
         }
         transaction.Assign(gift.Id, actor, now);
@@ -621,9 +636,17 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                 if (await Replay(provider, payload.Id, ct) is { } replayed) return replayed;
                 await LockWedding(recipient.WeddingId, ct);
                 var liveId = recipient.GuestId;
-                if (liveId.HasValue && !await ReceptionGuestPersistence.Active(db).AnyAsync(g => g.Id == liveId, ct)) liveId = null;
+                var liveReceptionId = recipient.ReceptionId;
+                if (liveId.HasValue && !await ReceptionGuestPersistence.ActiveOrFinalized(db).AnyAsync(g => g.Id == liveId, ct))
+                {
+                    liveId = null;
+                    liveReceptionId = null;
+                }
+                if (liveReceptionId.HasValue && !await db.Set<WeddingReception>().AsNoTracking().AnyAsync(r => r.Id == liveReceptionId.Value && r.WeddingId == recipient.WeddingId && r.Status != WeddingReceptionStatus.DELETING, ct))
+                    liveReceptionId = null;
                 var receipt = Gift.FromInvitationQr(recipient.WeddingId, liveId, recipient.Name,
-                    receivingAccount.Id, code, payload.TransferAmount, transaction.TransactionAt, now);
+                    receivingAccount.Id, code, payload.TransferAmount, transaction.TransactionAt, now)
+                    .RecordedAtReception(liveReceptionId);
                 db.Add(receipt);
                 transaction.Resolve(GiftTransaction.Matched, recipient.WeddingId, receipt.Id);
                 db.AuditLogs.Add(Audit(receipt, "GIFT_PAID_BY_BANK", null, transaction.Id));
@@ -703,12 +726,15 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             .Where(x => x.Provider == provider && x.ProviderTransactionId == providerId)
             .Select(x => new GiftWebhookResult(x.Status, x.WeddingId, x.GiftId, true, false)).SingleOrDefaultAsync(ct);
 
-    private async Task<(Guid WeddingId, Guid? GuestId, string Name)?> InvitationRecipient(string code, CancellationToken ct)
+    private async Task<(Guid WeddingId, Guid? GuestId, Guid? ReceptionId, string Name)?> InvitationRecipient(string code, CancellationToken ct)
     {
-        var guest = await db.Set<ReceptionInvitation>().Include(g => g.Party).IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(g => g.GiftTransferCode == code, ct);
-        if (guest is not null) return (guest.WeddingId, guest.Id, guest.Party!.RecipientName);
+        var guest = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(g => g.GiftTransferCode == code)
+            .Select(g => new { g.WeddingId, GuestId = g.Id, ReceptionId = EF.Property<Guid?>(g, "ReceptionId"), g.Party!.RecipientName })
+            .SingleOrDefaultAsync(ct);
+        if (guest is not null) return (guest.WeddingId, guest.GuestId, guest.ReceptionId, guest.RecipientName);
         var retired = await db.Set<RetiredGiftReference>().AsNoTracking().SingleOrDefaultAsync(r => r.Code == code, ct);
-        return retired is null ? null : (retired.WeddingId, null, retired.GiverNameSnapshot);
+        return retired is null ? null : (retired.WeddingId, null, null, retired.GiverNameSnapshot);
     }
 
     private async Task<string> GiverName(Guid weddingId, Guid? guestId, string? giverName, CancellationToken ct, Guid? participantId = null)
@@ -756,9 +782,10 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             g.Code, g.CreatedAt, g.ExpiresAt, g.PaidAt, notice);
     }
 
-    private static GiftDto Dto(Gift g, DateTimeOffset now) => new(g.Id, g.GuestId, g.GiverName, g.Method, g.DisplayStatus(now),
+    private static GiftDto Dto(Gift g, DateTimeOffset now, string? receptionName = null) => new(g.Id, g.GuestId, g.GiverName, g.Method, g.DisplayStatus(now),
         g.Confirmation, g.Code, g.AmountExpected, g.AmountReceived, g.AmountMismatch, g.Message, g.MessagePublic, g.AccountId, g.CreatedAt,
-        g.ClaimedAt, g.PaidAt, g.ItemName, g.ItemQuantity, g.ItemValue, g.ProofId is not null, g.ParticipantId, g.DeclaredByGuest, g.Note);
+        g.ClaimedAt, g.PaidAt, g.ItemName, g.ItemQuantity, g.ItemValue, g.ProofId is not null, g.ParticipantId, g.DeclaredByGuest, g.Note,
+        g.ReceptionId, receptionName);
 
     private static GiftBankAccountDto Dto(GiftBankAccount a) =>
         new(a.Id, a.BankBin, a.BankName, a.AccountNumber, a.AccountName, a.Label, a.BankHubAccountXid is not null, a.ShowInInvitation);

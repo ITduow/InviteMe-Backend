@@ -103,12 +103,14 @@ public sealed record ConfirmGift(long? Amount = null);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AssignGiftTransaction(Guid? GiftId = null, Guid? GuestId = null, string? GiverName = null, string? Message = null);
 
-public sealed record GiftLedgerFilter(string? Status = null, string? Method = null, string? Search = null, Guid? GuestId = null);
+public sealed record GiftLedgerFilter(string? Status = null, string? Method = null, string? Search = null, Guid? GuestId = null,
+    Guid? ReceptionId = null, bool UnassignedReceptionOnly = false);
 
 public sealed record GiftDto(Guid Id, Guid? GuestId, string GiverName, string Method, string Status, string? Confirmation, string? Code,
     long? AmountExpected, long? AmountReceived, bool AmountMismatch, string? Message, bool MessagePublic, Guid? AccountId,
     DateTimeOffset CreatedAt, DateTimeOffset? ClaimedAt, DateTimeOffset? PaidAt, string? ItemName = null, int? ItemQuantity = null,
-    long? ItemValue = null, bool HasProof = false, Guid? ParticipantId = null, bool DeclaredByGuest = false, string? Note = null);
+    long? ItemValue = null, bool HasProof = false, Guid? ParticipantId = null, bool DeclaredByGuest = false, string? Note = null,
+    Guid? ReceptionId = null, string? ReceptionName = null);
 
 /// <summary>
 /// Gift book totals. Received = PAID gifts. Waiting = QR gifts not paid yet (PENDING/CLAIMED, not expired);

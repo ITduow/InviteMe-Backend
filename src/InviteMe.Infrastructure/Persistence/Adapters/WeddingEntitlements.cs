@@ -32,7 +32,37 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
             await Used(weddingId, PlanQuota.ReminderRounds, ct), await Used(weddingId, PlanQuota.CoHosts, ct),
             await Used(weddingId, PlanQuota.SeatingTables, ct), await Used(weddingId, PlanQuota.AiThankYouRuns, ct),
             await Used(weddingId, PlanQuota.Receptions, ct));
-        return new(weddingId, code, name, legacy, limits, usage, PlanRules.PublicLinkUntil(limits, weddingAt));
+        var breakdown = await ReceptionBreakdownAsync(weddingId, ct);
+        return new(weddingId, code, name, legacy, limits, usage, PlanRules.PublicLinkUntil(limits, weddingAt), breakdown);
+    }
+
+    private async Task<IReadOnlyList<ReceptionPlanUsageDto>> ReceptionBreakdownAsync(Guid weddingId, CancellationToken ct)
+    {
+        var receptions = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().IgnoreQueryFilters().AsNoTracking()
+            .Where(r => r.WeddingId == weddingId)
+            .OrderBy(r => r.StartsAt == null).ThenBy(r => r.StartsAt).ThenBy(r => r.CreatedAt).ThenBy(r => r.Id)
+            .Select(r => new { r.Id, r.Name, r.Status })
+            .ToListAsync(ct);
+        if (receptions.Count == 0) return [];
+        var allocations = await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true);
+        var invReceptions = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") != null)
+            .Select(g => new { g.Id, ReceptionId = EF.Property<Guid>(g, "ReceptionId") })
+            .ToListAsync(ct);
+        var placesByReception = invReceptions
+            .GroupBy(x => x.ReceptionId)
+            .ToDictionary(g => g.Key, g => g.Sum(x => allocations.GetValueOrDefault(x.Id)));
+        var tablesByReception = await db.Set<SeatingTable>().IgnoreQueryFilters().AsNoTracking()
+            .Where(t => t.WeddingId == weddingId && EF.Property<Guid?>(t, "ReceptionId") != null)
+            .GroupBy(t => EF.Property<Guid>(t, "ReceptionId"))
+            .Select(g => new { ReceptionId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.ReceptionId, x => x.Count, ct);
+        return receptions.Select(r => new ReceptionPlanUsageDto(
+            r.Id,
+            r.Name,
+            r.Status.ToString(),
+            placesByReception.GetValueOrDefault(r.Id),
+            tablesByReception.GetValueOrDefault(r.Id))).ToList();
     }
 
     public async Task<PlanLimits> LimitsAsync(Guid weddingId, CancellationToken ct) => (await Current(weddingId, ct)).Limits;
