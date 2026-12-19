@@ -34,12 +34,14 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var g = await Read<PlanningGuestDto>(await Post(owner, Root(groom.Id) + "/guest-planning/guests",
             new CreatePlanningGuest("Same invited family", ExpectedPeople: 4, Phone: "0901234567", Email: "family@example.test")));
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == g.Id);
-        await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}/receptions",
-            new SetWeddingGuestReceptions([new(groom.Id, 4), new(bride.Id, 4)])));
-        var bId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.PartyId == invitation.PartyId && EF.Property<Guid?>(x, "ReceptionId") == bride.Id).Select(x => x.Id).SingleAsync();
-        var b = (await owner.GetFromJsonAsync<PlanningGuestDto>(Root(bride.Id) + $"/guest-planning/guests/{bId}"))!;
+        // Under InviteMe A+, cross-reception sharing of a single Party is rejected; each reception manages its own independent Party.
+        var crossAttempt = await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}/receptions",
+            new SetWeddingGuestReceptions([new(groom.Id, 4), new(bride.Id, 4)]));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, crossAttempt.StatusCode);
+        var b = await Read<PlanningGuestDto>(await Post(owner, Root(bride.Id) + "/guest-planning/guests",
+            new CreatePlanningGuest("Same invited family", ExpectedPeople: 4, Phone: "0901234567", Email: "family@example.test")));
         Assert.NotEqual(g.Id, b.Id);
-        Assert.Equal(1, await db.Set<Party>().CountAsync(x => x.WeddingId == wedding.Id));
+        Assert.Equal(2, await db.Set<Party>().CountAsync(x => x.WeddingId == wedding.Id));
         Assert.Equal(8, await Usage());
         output.WriteLine("01: Wedding + GROOM/BRIDE/JOINT; same family independently reserves 4+4=8 commercial places.");
 

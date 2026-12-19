@@ -28,13 +28,45 @@ public sealed class PublicRsvpRosterTests
         create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(create));
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == created.Id);
-        await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}/receptions",
-            new SetWeddingGuestReceptions([new(groom.Id, 3), new(bride.Id, 3)])));
+        using var createBride = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{bride.Id}/guest-planning/guests")
+        { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 3)) };
+        createBride.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var createdBride = await Read<PlanningGuestDto>(await owner.SendAsync(createBride));
+        var brideInvitationEntity = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == createdBride.Id);
+
+        var party = await db.Set<Party>().SingleAsync(x => x.Id == invitation.PartyId);
+        var brideParty = await db.Set<Party>().SingleAsync(x => x.Id == brideInvitationEntity.PartyId);
+        var legacyToken = new string('d', 64);
+        party.InvitationToken = null;
+        brideParty.InvitationToken = null;
+        db.AddRange(
+            new LegacyPartyInvitationLink
+            {
+                Id = Guid.NewGuid(),
+                Token = legacyToken,
+                WeddingId = wedding.Id,
+                OriginalPartyId = party.Id,
+                ReceptionInvitationId = invitation.Id,
+                LocalPartyId = party.Id,
+                GuestIdMapJson = $$"""{"{{party.LeaderGuestId}}":"{{party.LeaderGuestId}}"}"""
+            },
+            new LegacyPartyInvitationLink
+            {
+                Id = Guid.NewGuid(),
+                Token = legacyToken,
+                WeddingId = wedding.Id,
+                OriginalPartyId = party.Id,
+                ReceptionInvitationId = brideInvitationEntity.Id,
+                LocalPartyId = brideParty.Id,
+                GuestIdMapJson = $$"""{"{{party.LeaderGuestId}}":"{{brideParty.LeaderGuestId}}"}"""
+            });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
         await ReceptionRsvpFixture.Open(owner, wedding.Id, groom.Id);
         await ReceptionRsvpFixture.Open(owner, wedding.Id, bride.Id);
-        var party = await db.Set<Party>().AsNoTracking().SingleAsync(x => x.Id == invitation.PartyId);
         using var guest = factory.CreateHttpsClient();
-        var path = $"/api/rsvp/{party.InvitationToken}";
+        var path = $"/api/rsvp/{legacyToken}";
         var members = new CreateRsvpMembers([new(Guid.NewGuid(), "Nhi"), new(Guid.NewGuid(), "Nhi")]);
         var people = await Read<List<CreatedRsvpMemberDto>>(await guest.PostAsJsonAsync(path + "/members/batch", members));
         var retry = await Read<List<CreatedRsvpMemberDto>>(await guest.PostAsJsonAsync(path + "/members/batch", members));
@@ -43,7 +75,7 @@ public sealed class PublicRsvpRosterTests
         var hub = await Read<RsvpHubDto>(await guest.GetAsync(path + "/hub"));
         Assert.Equal("An", hub.LeaderFullName);
         Assert.Equal(2, hub.KnownCompanions.Count);
-        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(x => x.PartyId == party.Id));
+        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(x => x.PartyId == party.Id || x.PartyId == brideParty.Id));
         var groomPath = path + $"/receptions/{created.Id}";
         var brideInvitation = hub.Receptions.Single(x => x.ReceptionId == bride.Id).ReceptionInvitationId;
         var initialEmpty = await Read<RsvpDto>(await guest.PostAsJsonAsync(path + $"/receptions/{brideInvitation}",
@@ -78,7 +110,7 @@ public sealed class PublicRsvpRosterTests
         var noChange = await Read<RsvpDto>(await guest.PutAsJsonAsync(groomPath, new SubmitRsvp(empty.Version, "DECLINED", Attendees: [])));
         Assert.Equal(empty.Version, noChange.Version);
         Assert.Equal(3, await db.Set<Guest>().CountAsync(x => x.PartyId == party.Id));
-        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(x => x.PartyId == party.Id));
+        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(x => x.PartyId == party.Id || x.PartyId == brideParty.Id));
         Assert.True(await db.Set<SeatAssignment>().AnyAsync(x => x.PlaceId == seatedSlot && x.TableId == table.Id));
         var afterEmptyHub = await Read<RsvpHubDto>(await guest.GetAsync(path + "/hub"));
         var unchanged = afterEmptyHub.Receptions.Single(x => x.ReceptionInvitationId == brideReply.GuestId).Rsvp;

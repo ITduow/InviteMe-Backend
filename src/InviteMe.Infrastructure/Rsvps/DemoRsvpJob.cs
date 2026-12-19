@@ -315,14 +315,25 @@ public sealed partial class DemoRsvpJob(
                 .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Party!.ArchivedAt == null)
                 .OrderBy(x => x.Id)
                 .ToListAsync(ct);
-            if (guests.Count == 0 || guests.All(x => string.IsNullOrWhiteSpace(x.InvitationToken ?? x.Party?.InvitationToken)))
+            var ids = guests.Select(x => x.Id).ToArray();
+            var legacyTokens = ids.Length == 0
+                ? new Dictionary<Guid, string>()
+                : (await db.Set<LegacyPartyInvitationLink>().AsNoTracking()
+                    .Where(x => x.WeddingId == weddingId && ids.Contains(x.ReceptionInvitationId))
+                    .OrderBy(x => x.CreatedAt)
+                    .ToListAsync(ct))
+                .GroupBy(x => x.ReceptionInvitationId)
+                .ToDictionary(g => g.Key, g => g.First().Token);
+            string? ResolveToken(ReceptionInvitation x) =>
+                x.InvitationToken ?? x.Party?.InvitationToken ?? legacyTokens.GetValueOrDefault(x.Id);
+
+            if (guests.Count == 0 || guests.All(x => string.IsNullOrWhiteSpace(ResolveToken(x))))
                 throw Problem("DEMO_GUESTS_INVALID", "Import guests with valid invitation tokens first.");
 
             var settings = await rsvps.SettingsAsync(weddingId, ct);
             if (reception.RsvpPhase(DateTimeOffset.UtcNow, settings.RsvpDeadline) != "OPEN" || guests.All(x => x.ExpectedPeople < 1))
                 throw Problem("DEMO_RSVP_NOT_OPEN", "Reception RSVP must be open and guests must have allocated places.");
 
-            var ids = guests.Select(x => x.Id).ToArray();
             var lockedIds = (await db.Set<InvitationRsvpLock>().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId))
                 .Select(x => x.GuestId)
@@ -347,7 +358,7 @@ public sealed partial class DemoRsvpJob(
 
             foreach (var guest in guests)
             {
-                var token = guest.InvitationToken ?? guest.Party?.InvitationToken;
+                var token = ResolveToken(guest);
                 if (string.IsNullOrWhiteSpace(token)
                     || guest.ExpectedPeople < 1
                     || lockedIds.Contains(guest.Id)
@@ -413,7 +424,7 @@ public sealed partial class DemoRsvpJob(
                     };
                     manifest.Add(new(
                         guest.Id,
-                        (guest.InvitationToken ?? guest.Party!.InvitationToken)!,
+                        ResolveToken(guest)!,
                         decision,
                         partySize,
                         decision == RsvpResponse.Attending && i % 10 == 0 ? DemoMarkers.DietaryNote : null,
@@ -432,7 +443,7 @@ public sealed partial class DemoRsvpJob(
                     var existing = responses[guest.Id];
                     manifest.Add(new(
                         guest.Id,
-                        (guest.InvitationToken ?? guest.Party!.InvitationToken)!,
+                        ResolveToken(guest)!,
                         existing.Status,
                         existing.Status == RsvpResponse.Declined ? 0 : Math.Max(1, existing.ConfirmedPartySize),
                         null,

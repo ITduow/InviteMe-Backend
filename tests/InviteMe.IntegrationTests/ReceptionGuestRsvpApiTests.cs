@@ -58,21 +58,26 @@ public sealed class ReceptionGuestRsvpApiTests
         await Read<ArchivePlanningGuestResult>(await owner.DeleteAsync(other + $"/guests/{filling.Id}?expectedVersion={filling.Version}"), HttpStatusCode.OK);
         var restored = await Read<PlanningGuestDto>(await owner.PostAsync(restore, null), HttpStatusCode.OK);
         Assert.Equal(49, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id && x.ArchivedAt == null).SumAsync(x => x.Slots.Count(s => s.ArchivedAt == null)));
-        async Task<HttpResponseMessage> ChangeExpected(int people, int version)
+        // Under A+ Sprint 5, reception-scoped import rejects UPDATE; slot resizing uses the party reception-slots endpoint.
+        var retiredUpdate = new PlanningImport([new(2, restored.RecipientName, ExpectedPeople: 4)],
+            Decisions: [new(2, "UPDATE", restored.Id, restored.Version, ["expectedPeople"])]);
+        var retiredCheck = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(own + "/imports/check", retiredUpdate), HttpStatusCode.OK);
+        Assert.Contains(retiredCheck.Errors, e => e.Code == "IMPORT_ACTION_NOT_SUPPORTED");
+
+        async Task<HttpResponseMessage> ChangeExpected(int people)
         {
-            var update = new PlanningImport([new(2, restored.RecipientName, ExpectedPeople: people)],
-                Decisions: [new(2, "UPDATE", restored.Id, version, ["expectedPeople"])]);
-            var check = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(own + "/imports/check", update), HttpStatusCode.OK);
-            var request = new HttpRequestMessage(HttpMethod.Post, own + "/imports")
-            { Content = JsonContent.Create(update with { PreviewToken = check.PreviewToken }) };
-            request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
-            return await owner.SendAsync(request);
+            var currentRow = await Read<WeddingGuestRowDto>(
+                await owner.GetAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{restored.PartyId}"),
+                HttpStatusCode.OK);
+            return await owner.PutAsJsonAsync(
+                $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{restored.PartyId}/receptions",
+                new SetWeddingGuestReceptions([new(ownReception, people)], currentRow.Version));
         }
-        await Read<PlanningImportResult>(await ChangeExpected(4, restored.Version), HttpStatusCode.Created);
+        await Read<WeddingGuestRowDto>(await ChangeExpected(4), HttpStatusCode.OK);
         var increased = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == restored.Id);
         Assert.Equal(4, increased.ExpectedPeople);
-        Assert.Equal(HttpStatusCode.Forbidden, (await ChangeExpected(5, increased.Version)).StatusCode);
-        await Read<PlanningImportResult>(await ChangeExpected(2, increased.Version), HttpStatusCode.Created);
+        Assert.Equal(HttpStatusCode.Forbidden, (await ChangeExpected(5)).StatusCode);
+        await Read<WeddingGuestRowDto>(await ChangeExpected(2), HttpStatusCode.OK);
         Assert.Equal(48, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
         var retained = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.Id == legacyId)
@@ -100,10 +105,10 @@ public sealed class ReceptionGuestRsvpApiTests
         var bridePath = GuestPath(wedding.Id, bride.Id);
         var a = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, groom.Id, new("Groom guest", ExpectedPeople: 2, Phone: "0901234567")), HttpStatusCode.Created);
         var partyId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.Id == a.Id).Select(x => x.PartyId).SingleAsync();
-        await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyId}/receptions",
-            new SetWeddingGuestReceptions([new(groom.Id, 2), new(bride.Id, 2)])), HttpStatusCode.OK);
-        var b = Assert.Single((await owner.GetFromJsonAsync<PlanningGuestPage>(bridePath + "/guests"))!.Items);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await CreateGuest(owner, wedding.Id, groom.Id, new("Duplicate", Phone: "0901234567"))).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyId}/receptions",
+            new SetWeddingGuestReceptions([new(groom.Id, 2), new(bride.Id, 2)]))).StatusCode);
+        var b = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, bride.Id, new("Groom guest", ExpectedPeople: 2, Phone: "0901234567")), HttpStatusCode.Created);
+        Assert.Equal(HttpStatusCode.Conflict, (await CreateGuest(owner, wedding.Id, groom.Id, new("Groom guest", Phone: "0901234567"))).StatusCode);
         var input = new PlanningImport([new(2, "New import", ExpectedPeople: 1)]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(groomPath + "/imports/check", input), HttpStatusCode.OK);
         using var wrongPreview = new HttpRequestMessage(HttpMethod.Post, bridePath + "/imports")

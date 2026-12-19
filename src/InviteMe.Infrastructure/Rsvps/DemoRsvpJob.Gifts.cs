@@ -172,13 +172,18 @@ public sealed partial class DemoRsvpJob
             if (guests.Count == 0)
                 throw Problem("DEMO_GUESTS_INVALID", "Import guests into this reception first.");
 
-            var partyIds = guests.Select(x => x.PartyId).Distinct().ToArray();
-            var siblingPairs = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && partyIds.Contains(x.PartyId))
+            var canonicalByPartyId = await ResolveCanonicalPartyGroupsAsync(db, weddingId, ct);
+            Guid CanonicalGroup(Guid partyId) => canonicalByPartyId.GetValueOrDefault(partyId, partyId);
+
+            var targetGroups = guests.Select(x => CanonicalGroup(x.PartyId)).ToHashSet();
+            var allWeddingInvs = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.WeddingId == weddingId)
                 .Select(x => new { x.Id, x.PartyId })
                 .ToListAsync(ct);
-            var partyByGuestId = siblingPairs.ToDictionary(x => x.Id, x => x.PartyId);
-            var siblingGuestIds = partyByGuestId.Keys.ToArray();
+            var groupByGuestId = allWeddingInvs
+                .Where(x => targetGroups.Contains(CanonicalGroup(x.PartyId)))
+                .ToDictionary(x => x.Id, x => CanonicalGroup(x.PartyId));
+            var siblingGuestIds = groupByGuestId.Keys.ToArray();
 
             var giftRows = siblingGuestIds.Length == 0
                 ? []
@@ -194,7 +199,7 @@ public sealed partial class DemoRsvpJob
             foreach (var row in giftRows)
             {
                 var linkedId = row.GuestId ?? row.SourceGuestId;
-                if (linkedId is null || !partyByGuestId.TryGetValue(linkedId.Value, out var pid))
+                if (linkedId is null || !groupByGuestId.TryGetValue(linkedId.Value, out var pid))
                     continue;
                 if (DemoMarkers.IsDemoGift(row.Message))
                     demoGiftPartyIds.Add(pid);
@@ -206,7 +211,7 @@ public sealed partial class DemoRsvpJob
             var skippedCount = 0;
             foreach (var guest in guests)
             {
-                if (realGiftPartyIds.Contains(guest.PartyId))
+                if (realGiftPartyIds.Contains(CanonicalGroup(guest.PartyId)))
                 {
                     skippedCount++;
                     continue;
@@ -243,8 +248,9 @@ public sealed partial class DemoRsvpJob
                 var guest = eligible[i];
                 var amount = input.GiftAmounts?.GetValueOrDefault(guest.Party?.Group ?? GuestGroupKind.OTHER, input.DefaultGiftAmount)
                     ?? input.DefaultGiftAmount;
-                var alreadyGifted = !seenRunPartyIds.Add(guest.PartyId);
-                manifest.Add(new(guest.Id, guest.PartyId, amount, AlreadyGifted: alreadyGifted));
+                var canonicalGroup = CanonicalGroup(guest.PartyId);
+                var alreadyGifted = !seenRunPartyIds.Add(canonicalGroup);
+                manifest.Add(new(guest.Id, canonicalGroup, amount, AlreadyGifted: alreadyGifted));
             }
 
             var status = new DemoGiftProgress(
@@ -308,8 +314,15 @@ public sealed partial class DemoRsvpJob
 
                         await EnsureActiveTargetAsync(db, run.WeddingId, run.ReceptionId, run.Actor, guest.Id, itemCt);
 
+                        var canonicalMap = await ResolveCanonicalPartyGroupsAsync(db, run.WeddingId, itemCt);
+                        var siblingPartyIds = canonicalMap
+                            .Where(kvp => kvp.Value == guest.PartyId)
+                            .Select(kvp => kvp.Key)
+                            .Append(guest.PartyId)
+                            .Distinct()
+                            .ToArray();
                         var siblingIds = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                            .Where(x => x.WeddingId == run.WeddingId && x.PartyId == guest.PartyId)
+                            .Where(x => x.WeddingId == run.WeddingId && siblingPartyIds.Contains(x.PartyId))
                             .Select(x => x.Id)
                             .ToArrayAsync(itemCt);
                         var siblingGiftMessages = await db.Set<Gift>().AsNoTracking()
@@ -379,5 +392,28 @@ public sealed partial class DemoRsvpJob
         {
             await AdvisoryUnlockAsync(connection, lockKey);
         }
+    }
+
+    private static async Task<Dictionary<Guid, Guid>> ResolveCanonicalPartyGroupsAsync(
+        InviteMeDbContext db,
+        Guid weddingId,
+        CancellationToken ct)
+    {
+        var map = new Dictionary<Guid, Guid>();
+        var links = await db.Set<LegacyPartyInvitationLink>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId)
+            .Select(x => new { x.LocalPartyId, x.OriginalPartyId })
+            .ToListAsync(ct);
+        foreach (var link in links)
+            map[link.LocalPartyId] = link.OriginalPartyId;
+
+        var reconciliations = await db.Set<PartyMigrationReconciliation>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.LocalPartyId != null && x.Kind != "UNALLOCATED_MEMBER_ISOLATED")
+            .Select(x => new { LocalPartyId = x.LocalPartyId!.Value, x.OriginalPartyId })
+            .ToListAsync(ct);
+        foreach (var rec in reconciliations)
+            map.TryAdd(rec.LocalPartyId, rec.OriginalPartyId);
+
+        return map;
     }
 }

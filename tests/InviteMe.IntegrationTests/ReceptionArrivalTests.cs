@@ -87,7 +87,7 @@ public sealed class ReceptionArrivalTests
         await db.Database.MigrateAsync();await using var factory=new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner=await CoHostPermissionTests.SignIn(factory,"arrival-existing");
         var wedding=await CoHostPermissionTests.CreateWedding(db,owner,"arrival-existing");
-        var rec=await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",new{type="GROOM",maxCapacity=2}));
+        var rec=await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",new{name="Tiệc nhà trai",maxCapacity=2}));
         var root=$"/api/weddings/{wedding.Id}/receptions/{rec.Id}";
         var request=new HttpRequestMessage(HttpMethod.Post,root+"/guest-planning/guests"){Content=JsonContent.Create(new CreatePlanningGuest("Existing An",ExpectedPeople:2))};request.Headers.Add("Idempotency-Key",Guid.NewGuid().ToString());
         var guest=await Read<PlanningGuestDto>(await owner.SendAsync(request));using var anon=factory.CreateHttpsClient();
@@ -117,8 +117,8 @@ public sealed class ReceptionArrivalTests
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
         var root = $"/api/weddings/{wedding.Id}/receptions";
-        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root, new { type = "GROOM", maxCapacity = 12 }));
-        var other = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root, new { type = "BRIDE", maxCapacity = 12 }));
+        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root, new { name = "Tiệc nhà trai", maxCapacity = 12 }));
+        var other = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root, new { name = "Tiệc nhà gái", maxCapacity = 12 }));
         var planning = $"{root}/{rec.Id}/guest-planning";
         var otherPlanning = $"{root}/{other.Id}/guest-planning";
         var seating = planning + "/seating-plan";

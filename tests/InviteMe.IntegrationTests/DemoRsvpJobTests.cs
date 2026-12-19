@@ -299,16 +299,51 @@ public sealed class DemoRsvpJobTests
 
             foreach (var sharedPartyId in new[] { realGiftedPartyId }.Concat(demoGiftedParties))
             {
+                var sourceParty = await db.Set<Party>().AsNoTracking().SingleAsync(p => p.Id == sharedPartyId);
+                var localBrideParty = new Party
+                {
+                    Id = Guid.NewGuid(),
+                    WeddingId = wedding.Id,
+                    ReceptionId = bride.Id,
+                    RecipientName = sourceParty.RecipientName,
+                    Honorific = sourceParty.Honorific,
+                    Side = sourceParty.Side,
+                    Group = sourceParty.Group,
+                    Phone = sourceParty.Phone,
+                    Email = sourceParty.Email,
+                    InvitationToken = null
+                };
+                var localLeader = new Guest
+                {
+                    Id = Guid.NewGuid(),
+                    WeddingId = wedding.Id,
+                    PartyId = localBrideParty.Id,
+                    FullName = sourceParty.RecipientName
+                };
+                localBrideParty.LeaderGuestId = localLeader.Id;
                 var sibling = new ReceptionInvitation
                 {
                     Id = Guid.NewGuid(),
                     WeddingId = wedding.Id,
-                    PartyId = sharedPartyId,
+                    PartyId = localBrideParty.Id,
                     InvitationToken = null
                 };
                 sibling.Resize(1);
+                db.Add(localBrideParty);
+                db.Add(localLeader);
                 db.Add(sibling);
                 db.Entry(sibling).Property("ReceptionId").CurrentValue = bride.Id;
+                db.Add(new PartyMigrationReconciliation
+                {
+                    Id = Guid.NewGuid(),
+                    WeddingId = wedding.Id,
+                    OriginalPartyId = sharedPartyId,
+                    LocalPartyId = localBrideParty.Id,
+                    ReceptionId = bride.Id,
+                    ReceptionInvitationId = sibling.Id,
+                    Kind = "SPLIT_CLONED",
+                    DetailsJson = "{}"
+                });
             }
             await db.SaveChangesAsync();
             db.ChangeTracker.Clear();
@@ -335,10 +370,15 @@ public sealed class DemoRsvpJobTests
             // Total gifts across the wedding: 1 real + 6 groom demo + 4 new bride demo = 11 (NO shared party was double-gifted!).
             var allGifts = await db.Set<Gift>().AsNoTracking().Where(g => g.WeddingId == wedding.Id).ToListAsync();
             Assert.Equal(11, allGifts.Count);
-            var invToParty = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                .Where(x => x.WeddingId == wedding.Id)
-                .ToDictionaryAsync(x => x.Id, x => x.PartyId);
-            var giftedParties = allGifts.Select(g => invToParty[g.GuestId!.Value]).ToList();
+            var originByLocalParty = await db.Set<PartyMigrationReconciliation>().AsNoTracking()
+                .Where(x => x.WeddingId == wedding.Id && x.LocalPartyId != null)
+                .ToDictionaryAsync(x => x.LocalPartyId!.Value, x => x.OriginalPartyId);
+            var invToCanonicalParty = (await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                    .Where(x => x.WeddingId == wedding.Id)
+                    .Select(x => new { x.Id, x.PartyId })
+                    .ToListAsync())
+                .ToDictionary(x => x.Id, x => originByLocalParty.GetValueOrDefault(x.PartyId, x.PartyId));
+            var giftedParties = allGifts.Select(g => invToCanonicalParty[g.GuestId!.Value]).ToList();
             Assert.Equal(giftedParties.Distinct().Count(), giftedParties.Count);
 
             // Seed on Tiệc nhà gái:
@@ -611,21 +651,65 @@ public sealed class DemoRsvpJobTests
             Assert.Equal(HttpStatusCode.OK,
                 (await owner.PutAsJsonAsync(root1 + "/rsvps/locks", new LockRsvps(true, [created[0].Id]))).StatusCode);
 
-            // Guest 1 uses a shared multi-reception Party.InvitationToken across rec1 and rec2.
+            // Guest 1 uses a migrated legacy shared multi-reception link across rec1 and rec2.
             var guest1Entity = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
                 .Include(x => x.Party)
                 .SingleAsync(x => x.Id == created[1].Id);
+            var legacySharedToken = new string('e', 64);
             guest1Entity.InvitationToken = null;
+            guest1Entity.Party!.InvitationToken = null;
+            var rec2Party = new Party
+            {
+                Id = Guid.NewGuid(),
+                WeddingId = wedding.Id,
+                ReceptionId = rec2.Id,
+                RecipientName = guest1Entity.Party.RecipientName,
+                Honorific = guest1Entity.Party.Honorific,
+                Side = guest1Entity.Party.Side,
+                Group = guest1Entity.Party.Group,
+                InvitationToken = null
+            };
+            var rec2Leader = new Guest
+            {
+                Id = Guid.NewGuid(),
+                WeddingId = wedding.Id,
+                PartyId = rec2Party.Id,
+                FullName = guest1Entity.Party.RecipientName
+            };
+            rec2Party.LeaderGuestId = rec2Leader.Id;
             var siblingInRec2 = new ReceptionInvitation
             {
                 Id = Guid.NewGuid(),
                 WeddingId = wedding.Id,
-                PartyId = guest1Entity.PartyId,
+                PartyId = rec2Party.Id,
                 InvitationToken = null
             };
             siblingInRec2.Resize(1);
+            db.Add(rec2Party);
+            db.Add(rec2Leader);
             db.Add(siblingInRec2);
             db.Entry(siblingInRec2).Property("ReceptionId").CurrentValue = rec2.Id;
+            db.AddRange(
+                new LegacyPartyInvitationLink
+                {
+                    Id = Guid.NewGuid(),
+                    Token = legacySharedToken,
+                    WeddingId = wedding.Id,
+                    OriginalPartyId = guest1Entity.PartyId,
+                    ReceptionInvitationId = guest1Entity.Id,
+                    LocalPartyId = guest1Entity.PartyId,
+                    GuestIdMapJson = $$"""{"{{guest1Entity.Party.LeaderGuestId}}":"{{guest1Entity.Party.LeaderGuestId}}"}"""
+                },
+                new LegacyPartyInvitationLink
+                {
+                    Id = Guid.NewGuid(),
+                    Token = legacySharedToken,
+                    WeddingId = wedding.Id,
+                    OriginalPartyId = guest1Entity.PartyId,
+                    ReceptionInvitationId = siblingInRec2.Id,
+                    LocalPartyId = rec2Party.Id,
+                    GuestIdMapJson = $$"""{"{{guest1Entity.Party.LeaderGuestId}}":"{{rec2Leader.Id}}"}"""
+                });
             await db.SaveChangesAsync();
             db.ChangeTracker.Clear();
 
@@ -775,7 +859,7 @@ public sealed class DemoRsvpJobTests
             var lateRealToken = lateRealGuest.InvitationPath!.Split('/')[^1];
 
             Assert.Equal(HttpStatusCode.Accepted,
-                (await owner.PostAsJsonAsync(root + "/demo-check-in", new StartDemoCheckIn(DelaySeconds: 0.5, ArrivalRate: 1.0))).StatusCode);
+                (await owner.PostAsJsonAsync(root + "/demo-check-in", new StartDemoCheckIn(DelaySeconds: 1.5, ArrivalRate: 1.0))).StatusCode);
 
             // Wait until the job enters RUNNING and processes the first guest.
             using (var pollTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(15)))

@@ -91,15 +91,21 @@ public sealed class CapacityAllocationTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PostAsync(root + $"/guest-planning/guests/{guest.Id}/restore?expectedVersion={archived.Version}", null)).StatusCode);
         await Read<ArchivePlanningGuestResult>(await owner.DeleteAsync(root + $"/guest-planning/guests/{filler.Id}?expectedVersion={filler.Version}"), HttpStatusCode.OK);
         guest = await Read<PlanningGuestDto>(await owner.PostAsync(root + $"/guest-planning/guests/{guest.Id}/restore?expectedVersion={archived.Version}", null), HttpStatusCode.OK);
-        var import = new PlanningImport([new(2, "Original", ExpectedPeople: 1), new(3, "Created", ExpectedPeople: 2), new(4, "Skipped", ExpectedPeople: 10)],
-            Decisions: [new(2, "UPDATE", guest.Id, guest.Version, ["expectedPeople"]), new(3, "CREATE_SEPARATE"), new(4, "SKIP")]);
+        // A+ Sprint 5 retired UPDATE in reception-scoped import (only CREATE_SEPARATE and SKIP are supported).
+        var unsupportedUpdate = new PlanningImport(
+            [new(2, "Original", ExpectedPeople: 1)],
+            Decisions: [new(2, "UPDATE", guest.Id, guest.Version, ["expectedPeople"])]);
+        var unsupportedPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", unsupportedUpdate), HttpStatusCode.OK);
+        Assert.Contains(unsupportedPreview.Errors, e => e.Code == "IMPORT_ACTION_NOT_SUPPORTED");
+
+        var import = new PlanningImport([new(2, "Created", ExpectedPeople: 1), new(3, "Skipped", ExpectedPeople: 10)],
+            Decisions: [new(2, "CREATE_SEPARATE"), new(3, "SKIP")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", import), HttpStatusCode.OK);
         Assert.Equal(1, preview.CapacityRemaining);
-        Assert.Equal(-1, Assert.Single(preview.Updates!).PlaceDelta);
         var request = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/imports") { Content = JsonContent.Create(import with { PreviewToken = preview.PreviewToken }) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var result = await Read<PlanningImportResult>(await owner.SendAsync(request), HttpStatusCode.Created);
-        Assert.Equal((1, 1, 1), (result.CreatedGuestCount, result.UpdatedGuestCount, result.SkippedCount));
+        Assert.Equal((1, 0, 1), (result.CreatedGuestCount, result.UpdatedGuestCount, result.SkippedCount));
         var capacity = await owner.GetFromJsonAsync<PlanningCapacityDto>(root + "/guest-planning/capacity");
         Assert.Equal(3, capacity!.Allocated);
         Assert.Equal(0, capacity.Remaining);
