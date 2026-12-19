@@ -46,6 +46,13 @@ internal static class GuestPlanningEndpoints
             if (outcome.Result is null) return Results.UnprocessableEntity(new { code = "IMPORT_VALIDATION_FAILED", errors = outcome.Errors });
             return outcome.Replayed ? Results.Ok(outcome.Result) : Results.Created($"{http.Request.Path.Value![..^8]}/guests", outcome.Result);
         }).Produces<PlanningImportResult>(201).Produces<PlanningImportResult>(200).Produces(422);
+        g.MapGet("/guests/export", async (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct,
+            string? search = null, string? side = null, InviteMe.Domain.Guests.GuestGroupKind? group = null, bool archivedOnly = false) =>
+        {
+            var csv = await handler.ExportCsvAsync(weddingId, new(1, 1000, search, side, group, archivedOnly), ct);
+            var bytes = System.Text.Encoding.UTF8.GetPreamble().Concat(System.Text.Encoding.UTF8.GetBytes(csv)).ToArray();
+            return Results.File(bytes, "text/csv; charset=utf-8", $"khach-moi-{weddingId:N}.csv");
+        }).WithName(namePrefix + "ExportPlanningGuests");
         g.MapGet("/guests", async (Guid weddingId, GuestPlanningHandler handler,
             CancellationToken ct, int page = 1, int pageSize = 20, string? search = null, string? side = null,
             InviteMe.Domain.Guests.GuestGroupKind? group = null, bool archivedOnly = false) =>
@@ -90,8 +97,8 @@ internal static class GuestPlanningEndpoints
             .WithName(namePrefix + "ArchivePlanningGuest")
             .Produces<ArchivePlanningGuestResult>().ProducesValidationProblem().ProducesProblem(403).ProducesProblem(404).ProducesProblem(409);
         g.MapPost("/guests/{guestId:guid}/restore", async (Guid weddingId, Guid guestId, int expectedVersion,
-            GuestPlanningHandler handler, CancellationToken ct) =>
-            Results.Ok(await handler.RestoreAsync(weddingId, guestId, expectedVersion, ct)))
+            GuestPlanningHandler handler, CancellationToken ct, bool confirmDuplicate = false) =>
+            Results.Ok(await handler.RestoreAsync(weddingId, guestId, expectedVersion, ct, confirmDuplicate)))
             .WithName(namePrefix + "RestorePlanningGuest")
             .Produces<PlanningGuestDto>().ProducesValidationProblem().ProducesProblem(403).ProducesProblem(404).ProducesProblem(409);
     }

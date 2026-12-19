@@ -44,8 +44,10 @@ public sealed record PlanningGuestDto(Guid Id, int Version, string RecipientName
     Guid? ReceptionId = null, Guid? ThankYouIdentityId = null, string? ThankYouSendStatus = null, Guid? PartyId = null,
     bool InvitationSent = false, bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null);
 public sealed record PlanningGuestDetail(PlanningGuestDto Guest, IReadOnlyList<PlanningPlaceDto> Places);
+public sealed record LocalDuplicateCandidateDto(Guid PartyId, Guid? GuestId, string RecipientName, string? Phone,
+    string? Email, GuestGroupKind Group, IReadOnlyList<string> MatchedFields, IReadOnlyList<string> ConflictingFields);
 public sealed record UpdatePlanningGuest(int ExpectedVersion, string RecipientName, string? Honorific, string Side,
-    GuestGroupKind Group, string? Phone, string? Note, string? Email);
+    GuestGroupKind Group, string? Phone, string? Note, string? Email, bool ConfirmDuplicate = false);
 public static class GuestPlanningLimits
 {
     public const int MaxPartyPlacesPerReception = 12;
@@ -55,7 +57,9 @@ public static class GuestPlanningLimits
 public sealed record CreatePlanningGuest(string RecipientName, string? Honorific = null, 
     int ExpectedPeople = 0, string Side = "UNSPECIFIED", GuestGroupKind Group = GuestGroupKind.OTHER, string? Phone = null,
     string? Note = null, string? Email = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ManualGuestInvitations? Invitations = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ManualGuestInvitations? Invitations = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Companions = null,
+    bool ConfirmDuplicate = false);
 public sealed record ManualGuestInvitations(IReadOnlyList<string> Companions, IReadOnlyList<ManualReceptionInvitation> Receptions);
 public sealed record ManualReceptionInvitation(Guid ReceptionId, IReadOnlyList<int> CompanionIndexes, int UnnamedPlaces)
 {
@@ -105,7 +109,7 @@ public sealed record WeddingGuestListPage(WeddingGuestListSummaryDto Summary,
 public sealed record SetWeddingGuestReceptions(IReadOnlyList<PlanningImportReceptionAllocation> Allocations, int? ExpectedVersion = null, IReadOnlyDictionary<Guid, int>? ReceptionVersions = null);
 public sealed record ToggleMemberReception(string MemberKey, Guid ReceptionId, bool Invited, string? AttendanceStatus = null, int? ExpectedVersion = null);
 
-public sealed record UpdateParty(int ExpectedVersion, string RecipientName, string? Honorific, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note, Guid? LeaderGuestId, string? LeaderFullName = null);
+public sealed record UpdateParty(int ExpectedVersion, string RecipientName, string? Honorific, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note, Guid? LeaderGuestId, string? LeaderFullName = null, bool ConfirmDuplicate = false);
 
 public interface IGuestPlanningStore
 {
@@ -133,20 +137,27 @@ public interface IGuestPlanningStore
     Task<PlanningGuestDto> UpdateAsync(Guid weddingId, Guid guestId, UpdatePlanningGuest input, Guid actorId, CancellationToken ct,
         IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
     Task<PlanningGuestDto> RestoreAsync(Guid weddingId, Guid guestId, int expectedVersion, Guid actorId,
-        CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope = null) => throw new NotSupportedException();
+        CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope = null, bool confirmDuplicate = false) => throw new NotSupportedException();
     Task<WeddingGuestRowDto> GetPartyAsync(Guid weddingId, Guid partyId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
-    Task<WeddingGuestRowDto> UpdatePartyAsync(Guid weddingId, Guid partyId, UpdateParty input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
-    Task RemovePartyMemberAsync(Guid weddingId, Guid partyId, Guid memberId, int expectedVersion, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
-    Task<PartyMemberDto> CreatePartyMemberAsync(Guid weddingId, Guid partyId, CreatePartyMember input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
+    Task<WeddingGuestRowDto> UpdatePartyAsync(Guid weddingId, Guid partyId, UpdateParty input, Guid actorId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
+    Task RemovePartyMemberAsync(Guid weddingId, Guid partyId, Guid memberId, int expectedVersion, Guid actorId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
+    Task<PartyMemberDto> CreatePartyMemberAsync(Guid weddingId, Guid partyId, CreatePartyMember input, Guid actorId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
     Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize, string? search,
         string? side, GuestGroupKind? group, Guid? receptionId, string? status, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null,
         string? delivery = null) => throw new NotSupportedException();
     Task<WeddingGuestRowDto> SetWeddingGuestReceptionsAsync(Guid weddingId, Guid weddingGuestId,
-        SetWeddingGuestReceptions input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
+        SetWeddingGuestReceptions input, Guid actorId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
     Task<WeddingGuestRowDto> ToggleMemberReceptionAsync(Guid weddingId, Guid weddingGuestId,
-        ToggleMemberReception input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
+        ToggleMemberReception input, Guid actorId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
+    Task<string> ExportCsvAsync(Guid weddingId, PlanningGuestQuery query, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
 }
 
 public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPermissionService permissions,
@@ -184,26 +195,35 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
     }
     public async Task<WeddingGuestRowDto> UpdatePartyAsync(Guid weddingId, Guid partyId, UpdateParty input, CancellationToken ct)
     {
-        await RequireImportAccess(weddingId, ct);
-        await updates.ValidateAsync(new(input.ExpectedVersion, input.RecipientName, input.Honorific, input.Side, input.Group, input.Phone, input.Note, input.Email), ct);
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
+        await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
+        await updates.ValidateAsync(new(input.ExpectedVersion, input.RecipientName, input.Honorific, input.Side, input.Group, input.Phone, input.Note, input.Email, input.ConfirmDuplicate), ct);
         if (input.LeaderFullName is not null && !PlanningText.Valid(input.LeaderFullName, 150, required: true))
             throw new ValidationException([new FluentValidation.Results.ValidationFailure(nameof(input.LeaderFullName), "Tên người đại diện phải có từ 1 đến 150 ký tự và đúng định dạng.")]);
-        var result = await store.UpdatePartyAsync(weddingId, partyId, input, current.UserId!.Value, ct);
+        if (!scope.IsWeddingWide && !scope.GroupIds.Contains(input.Group))
+            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                InviteMe.Application.Common.Errors.ProblemKind.NotFound, "GROUP_NOT_FOUND", "Nhóm khách nằm ngoài phạm vi được phân quyền.");
+        var result = await store.UpdatePartyAsync(weddingId, partyId, input, current.UserId!.Value, ct,
+            scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds);
         await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", partyId), ct);
         return await VisibleParty(weddingId, result, ct);
     }
     public async Task RemovePartyMemberAsync(Guid weddingId, Guid partyId, Guid memberId, int expectedVersion, CancellationToken ct)
     {
-        await RequireImportAccess(weddingId, ct);
-        await store.RemovePartyMemberAsync(weddingId, partyId, memberId, expectedVersion, current.UserId!.Value, ct);
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
+        await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
+        await store.RemovePartyMemberAsync(weddingId, partyId, memberId, expectedVersion, current.UserId!.Value, ct,
+            scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds);
         await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", partyId), ct);
     }
     public async Task<PartyMemberDto> CreatePartyMemberAsync(Guid weddingId, Guid partyId, CreatePartyMember input, CancellationToken ct)
     {
-        await RequireImportAccess(weddingId, ct);
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
+        await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
         if (input.RequestId == Guid.Empty || !PlanningText.Valid(input.FullName, 150, required: true))
             throw new ValidationException("Provide a request ID and a valid name of 1-150 characters.");
-        var result = await store.CreatePartyMemberAsync(weddingId, partyId, input with { FullName = PlanningText.Clean(input.FullName) }, current.UserId!.Value, ct);
+        var result = await store.CreatePartyMemberAsync(weddingId, partyId, input with { FullName = PlanningText.Clean(input.FullName) }, current.UserId!.Value, ct,
+            scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds);
         await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", partyId), ct);
         return result;
     }
@@ -268,6 +288,14 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                     || r.CompanionIndexes.Any(i => i < 0 || i >= invitations.Companions.Count))
                 || receptions.Select(r => r.ReceptionId).Distinct().Count() != receptions.Count)
                 throw new ValidationException([new("Invitations.Receptions", "Chọn tiệc hợp lệ và cấp từ 1 đến 12 suất cho mỗi tiệc.")]);
+        }
+        if (input.Companions is { Count: > 0 } singleReceptionCompanions)
+        {
+            if (singleReceptionCompanions.Count >= GuestPlanningLimits.MaxPartyPlacesPerReception
+                || singleReceptionCompanions.Any(name => !PlanningText.Valid(name, 150, required: true)))
+                throw new ValidationException([new("Companions", "Mỗi nhóm tối đa 12 suất tại một tiệc và mỗi thành viên có tên cần 1–150 ký tự hợp lệ.")]);
+            if (input.ExpectedPeople > 0 && 1 + singleReceptionCompanions.Count > input.ExpectedPeople)
+                throw new ValidationException([new("ExpectedPeople", "Tổng số suất không được nhỏ hơn tổng số người có tên (gồm người đại diện và người đi cùng).")]);
         }
         if (!scope.IsWeddingWide && !scope.GroupIds.Contains(input.Group))
         {
@@ -382,7 +410,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         return result;
     }
 
-    public async Task<PlanningGuestDto> RestoreAsync(Guid weddingId, Guid guestId, int expectedVersion, CancellationToken ct)
+    public async Task<PlanningGuestDto> RestoreAsync(Guid weddingId, Guid guestId, int expectedVersion, CancellationToken ct, bool confirmDuplicate = false)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
         await permissions.RequireGuestAsync(weddingId, WeddingPermission.GUEST_EDIT, guestId, ct);
@@ -391,11 +419,22 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         var actorId = current.UserId ?? throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
             InviteMe.Application.Common.Errors.ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Sign in first.");
         var guest = await store.RestoreAsync(weddingId, guestId, expectedVersion, actorId, ct,
-            scope.IsWeddingWide ? null : scope.GroupIds);
+            scope.IsWeddingWide ? null : scope.GroupIds, confirmDuplicate);
         await changes.PublishAsync(weddingId, new("PlanningGuestRestored", guestId), ct);
         return await permissions.HasPermissionAsync(weddingId, WeddingPermission.INVITATION_SEND, ct)
             ? guest
             : guest with { InvitationPath = null };
+    }
+
+    public async Task<string> ExportCsvAsync(Guid weddingId, PlanningGuestQuery query, CancellationToken ct)
+    {
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
+        if (!scope.IsWeddingWide && query.Group.HasValue && !scope.GroupIds.Contains(query.Group.Value))
+            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                InviteMe.Application.Common.Errors.ProblemKind.NotFound, "GROUP_NOT_FOUND", "Nhóm khách nằm ngoài phạm vi được phân quyền.");
+        var effectiveGroup = scope.IsWeddingWide ? query.Group : query.Group ?? (scope.GroupIds.Count == 1 ? scope.GroupIds.Single() : null);
+        return await store.ExportCsvAsync(weddingId, query with { Group = effectiveGroup }, ct,
+            scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds);
     }
 
     public async Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize,
@@ -429,16 +468,32 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         SetWeddingGuestReceptions input, CancellationToken ct)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
-        if (!scope.IsWeddingWide || scope.IsReceptionRestricted)
-            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
-                InviteMe.Application.Common.Errors.ProblemKind.Forbidden, "GUEST_EDIT_REQUIRES_WEDDING_SCOPE",
-                "Requires wedding-wide guest edit access.");
         if (input.Allocations.Any(a => a is null || a.ReceptionId == Guid.Empty || a.ExpectedPeople is < 0 or > 500) ||
             input.Allocations.Select(a => a.ReceptionId).Distinct().Count() != input.Allocations.Count)
             throw new ValidationException([new("Allocations", "Phân bổ tiệc không hợp lệ (số suất từ 0 đến 500, không trùng tiệc).")]);
+        if (scope.IsReceptionRestricted && input.Allocations.Any(a => !scope.AllowsReception(a.ReceptionId)))
+            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                InviteMe.Application.Common.Errors.ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Reception was not found.");
         var actorId = current.UserId ?? throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
             InviteMe.Application.Common.Errors.ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Sign in first.");
-        var result = await store.SetWeddingGuestReceptionsAsync(weddingId, weddingGuestId, input, actorId, ct);
+        var result = await store.SetWeddingGuestReceptionsAsync(weddingId, weddingGuestId, input, actorId, ct,
+            scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds);
+        if (scope.IsReceptionRestricted)
+        {
+            var allowedReceptions = result.Receptions.Where(r => scope.AllowsReception(r.ReceptionId)).ToArray();
+            var members = result.Members.Select(m => m with
+            {
+                StatusByReception = m.StatusByReception.Where(kv => scope.AllowsReception(kv.Key)).ToDictionary(kv => kv.Key, kv => kv.Value)
+            }).ToArray();
+            result = result with
+            {
+                InvitationPath = null,
+                Receptions = allowedReceptions,
+                Members = members,
+                TotalSlots = allowedReceptions.Sum(r => r.ExpectedPeople),
+                TotalConfirmed = allowedReceptions.Sum(r => r.ConfirmedPartySize)
+            };
+        }
         await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", weddingGuestId), ct);
         if (!await permissions.HasPermissionAsync(weddingId, WeddingPermission.INVITATION_SEND, ct))
             return result with
@@ -453,10 +508,6 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         ToggleMemberReception input, CancellationToken ct)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
-        if (!scope.IsWeddingWide)
-            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
-                InviteMe.Application.Common.Errors.ProblemKind.Forbidden, "GUEST_EDIT_REQUIRES_WEDDING_SCOPE",
-                "Requires wedding-wide guest edit access.");
         if (string.IsNullOrWhiteSpace(input.MemberKey) || input.ReceptionId == Guid.Empty)
             throw new ValidationException([new("MemberKey", "Thông tin thành viên hoặc tiệc không hợp lệ.")]);
         if (scope.IsReceptionRestricted && !scope.AllowsReception(input.ReceptionId))
@@ -464,7 +515,8 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                 InviteMe.Application.Common.Errors.ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Reception was not found.");
         var actorId = current.UserId ?? throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
             InviteMe.Application.Common.Errors.ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Sign in first.");
-        var result = await store.ToggleMemberReceptionAsync(weddingId, weddingGuestId, input, actorId, ct);
+        var result = await store.ToggleMemberReceptionAsync(weddingId, weddingGuestId, input, actorId, ct,
+            scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds);
         if (scope.IsReceptionRestricted)
         {
             var allowedReceptions = result.Receptions.Where(r => scope.AllowsReception(r.ReceptionId)).ToArray();

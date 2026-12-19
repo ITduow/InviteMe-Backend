@@ -96,11 +96,18 @@ public sealed class WeddingAccessReader(InviteMeDbContext db) : IWeddingAccessRe
 
     public async Task<InviteMe.Domain.Guests.GuestGroupKind?> FindGuestGroupIdAsync(Guid weddingId, Guid guestId, CancellationToken cancellationToken)
     {
-        if (db.CurrentReceptionId.HasValue)
+        if (db.CurrentReceptionId is { } scopedReceptionId)
         {
-            return await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null && x.Party!.ArchivedAt == null)
+            var scopedInvitationGroup = await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.Id == guestId && EF.Property<Guid?>(x, "ReceptionId") == scopedReceptionId)
                 .Select(x => (InviteMe.Domain.Guests.GuestGroupKind?)x.Party!.Group)
+                .SingleOrDefaultAsync(cancellationToken);
+            if (scopedInvitationGroup.HasValue)
+                return scopedInvitationGroup;
+
+            return await db.Set<InviteMe.Domain.Guests.Party>().AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ReceptionId == scopedReceptionId)
+                .Select(x => (InviteMe.Domain.Guests.GuestGroupKind?)x.Group)
                 .SingleOrDefaultAsync(cancellationToken);
         }
 
@@ -108,14 +115,14 @@ public sealed class WeddingAccessReader(InviteMeDbContext db) : IWeddingAccessRe
             return null;
 
         var fromInvitation = await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null && x.Party!.ArchivedAt == null)
+            .Where(x => x.WeddingId == weddingId && x.Id == guestId)
             .Select(x => (InviteMe.Domain.Guests.GuestGroupKind?)x.Party!.Group)
             .SingleOrDefaultAsync(cancellationToken);
         if (fromInvitation.HasValue)
             return fromInvitation;
 
         return await db.Set<InviteMe.Domain.Guests.Party>().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null)
+            .Where(x => x.WeddingId == weddingId && x.Id == guestId)
             .Select(x => (InviteMe.Domain.Guests.GuestGroupKind?)x.Group)
             .SingleOrDefaultAsync(cancellationToken);
     }

@@ -43,6 +43,127 @@ public sealed partial class GuestPlanningStore
                 throw Rule("GUEST_CONTACT_IN_USE", ContactConflictMessage(contact.Field));
     }
 
+    private async Task EnsureLocalDuplicateConfirmedAsync(
+        Guid weddingId,
+        Guid? targetReceptionId,
+        string recipientName,
+        string? phone,
+        string? email,
+        Guid? excludePartyId,
+        bool confirmDuplicate,
+        IReadOnlySet<GuestGroupKind>? groupScope,
+        CancellationToken ct)
+    {
+        if (db.ReceptionContext?.Enabled != true && !targetReceptionId.HasValue)
+        {
+            await RequireUniqueContacts(weddingId, phone, email, excludePartyId, ct);
+            return;
+        }
+
+        if (confirmDuplicate || !targetReceptionId.HasValue)
+            return;
+
+        var nameKey = PlanningImportMatching.NameKey(recipientName);
+        var phoneKey = PlanningImportMatching.PhoneKey(phone);
+        var emailKey = PlanningImportMatching.EmailKey(email);
+        if (nameKey.Length == 0 || (phoneKey.Length == 0 && emailKey.Length == 0))
+            return;
+
+        if (groupScope is { Count: 0 })
+            return;
+
+        var allowedGroups = groupScope?.ToArray();
+        var activeQuery = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(g => g.WeddingId == weddingId
+                && g.ArchivedAt == null
+                && EF.Property<Guid?>(g, "ReceptionId") == targetReceptionId.Value
+                && g.Party!.ArchivedAt == null);
+
+        if (excludePartyId.HasValue)
+            activeQuery = activeQuery.Where(g => g.PartyId != excludePartyId.Value);
+        if (allowedGroups is not null)
+            activeQuery = activeQuery.Where(g => allowedGroups.Contains(g.Party!.Group));
+
+        var localActive = await activeQuery
+            .Select(g => new
+            {
+                GuestId = g.Id,
+                g.PartyId,
+                g.Party!.RecipientName,
+                g.Party.Phone,
+                g.Party.Email,
+                g.Party.Group
+            })
+            .ToListAsync(ct);
+
+        var candidates = new List<LocalDuplicateCandidateDto>();
+        foreach (var existing in localActive)
+        {
+            if (PlanningImportMatching.NameKey(existing.RecipientName) != nameKey)
+                continue;
+
+            var existingPhoneKey = PlanningImportMatching.PhoneKey(existing.Phone);
+            var existingEmailKey = PlanningImportMatching.EmailKey(existing.Email);
+            var samePhone = phoneKey.Length > 0 && existingPhoneKey == phoneKey;
+            var sameEmail = emailKey.Length > 0 && existingEmailKey == emailKey;
+            if (!samePhone && !sameEmail)
+                continue;
+
+            var matched = new List<string> { "recipientName" };
+            if (samePhone) matched.Add("phone");
+            if (sameEmail) matched.Add("email");
+
+            var conflicting = new List<string>();
+            if (phoneKey.Length > 0 && existingPhoneKey.Length > 0 && phoneKey != existingPhoneKey)
+                conflicting.Add("phone");
+            if (emailKey.Length > 0 && existingEmailKey.Length > 0 && emailKey != existingEmailKey)
+                conflicting.Add("email");
+
+            candidates.Add(new LocalDuplicateCandidateDto(
+                existing.PartyId,
+                existing.GuestId,
+                existing.RecipientName,
+                existing.Phone,
+                existing.Email,
+                existing.Group,
+                matched,
+                conflicting));
+        }
+
+        if (candidates.Count == 0)
+            return;
+
+        var receptionName = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
+            .Where(r => r.WeddingId == weddingId && r.Id == targetReceptionId.Value)
+            .Select(r => r.Name)
+            .SingleOrDefaultAsync(ct) ?? "tiệc đang chọn";
+
+        var matchedPhone = candidates.Any(c => c.MatchedFields.Contains("phone"));
+        var matchedEmail = candidates.Any(c => c.MatchedFields.Contains("email"));
+        var contactLabel = matchedPhone && matchedEmail
+            ? "số điện thoại và email"
+            : matchedPhone
+                ? "số điện thoại"
+                : "email";
+        var hasOtherContactConflict = candidates.Any(c => c.ConflictingFields.Count > 0);
+        var conflictSuffix = hasOtherContactConflict
+            ? " Thông tin liên hệ còn lại đang khác với hồ sơ đã lưu."
+            : "";
+
+        throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+            InviteMe.Application.Common.Errors.ProblemKind.Conflict,
+            "LOCAL_DUPLICATE_CONFIRMATION_REQUIRED",
+            $"Có nhóm trùng tên và {contactLabel} trong {receptionName}.{conflictSuffix} Bạn có thể hủy để kiểm tra hoặc chọn Vẫn tạo riêng.")
+        {
+            Extensions = new Dictionary<string, object?>
+            {
+                ["receptionId"] = targetReceptionId.Value,
+                ["receptionName"] = receptionName,
+                ["candidates"] = candidates
+            }
+        };
+    }
+
     private static void CheckImportContacts(PlanningImport input, IReadOnlyList<ImportGuestSnapshot> guests,
         UpdatePlans updates, IReadOnlyList<ReusedAllocation>? reused = null)
     {
