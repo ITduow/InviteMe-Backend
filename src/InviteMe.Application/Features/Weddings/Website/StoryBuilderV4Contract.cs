@@ -323,6 +323,7 @@ public static class StoryBuilderV4Contract
     {
         var result = (JsonObject)source.DeepClone();
         result.Remove("sourceDraft");
+        var visibleEventIds = new HashSet<string>(StringComparer.Ordinal);
         if (result["pages"] is JsonArray pages)
         {
             var publicPages = new JsonArray();
@@ -339,6 +340,16 @@ public static class StoryBuilderV4Contract
                         var publicSection = (JsonObject)section.DeepClone();
                         publicSection.Remove("bindings");
                         SanitizePublicReceptionLabels(publicSection);
+                        if (publicSection["type"]?.GetValue<string>() == "events" &&
+                            publicSection["content"] is JsonObject evContent &&
+                            evContent["events"] is JsonArray evArray)
+                        {
+                            foreach (var ev in evArray.OfType<JsonObject>())
+                            {
+                                if (ev["id"]?.GetValue<string>() is { Length: > 0 } evId)
+                                    visibleEventIds.Add(evId);
+                            }
+                        }
                         publicSections.Add(publicSection);
                     }
                     copy["sections"] = publicSections;
@@ -346,6 +357,18 @@ public static class StoryBuilderV4Contract
                 publicPages.Add(copy);
             }
             result["pages"] = publicPages;
+        }
+        if (result["content"] is JsonObject sharedContent && sharedContent["events"] is JsonArray sharedEvents)
+        {
+            var filteredShared = new JsonArray();
+            foreach (var ev in sharedEvents.OfType<JsonObject>())
+            {
+                var id = ev["id"]?.GetValue<string>();
+                if (id is not null && id.StartsWith("reception:", StringComparison.Ordinal) && !visibleEventIds.Contains(id))
+                    continue;
+                filteredShared.Add(ev.DeepClone());
+            }
+            sharedContent["events"] = filteredShared;
         }
         return result;
     }
@@ -423,6 +446,36 @@ public static class StoryBuilderV4Contract
                     resolved.Add(JsonSerializer.SerializeToNode(value, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
             content["events"] = resolved;
         }
+    }
+
+    public static string? FindUnownedReceptionEventReference(JsonElement document, IReadOnlySet<string> ownedReceptionEventIds)
+    {
+        if (!Field(document, "pages", out var pages) || pages.ValueKind != JsonValueKind.Array) return null;
+        foreach (var page in pages.EnumerateArray())
+        {
+            if (!Field(page, "sections", out var sections) || sections.ValueKind != JsonValueKind.Array) continue;
+            foreach (var section in sections.EnumerateArray())
+            {
+                if (!Field(section, "content", out var content) || content.ValueKind != JsonValueKind.Object) continue;
+                var type = GetText(section, "type");
+                if (type == "countdown" && Field(content, "targetEventId", out var target) &&
+                    target.ValueKind == JsonValueKind.String && target.GetString() is { } targetId &&
+                    targetId.StartsWith("reception:", StringComparison.Ordinal) &&
+                    !ownedReceptionEventIds.Contains(targetId))
+                    return targetId;
+                if (type == "events" && Field(content, "eventIds", out var ids) && ids.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in ids.EnumerateArray())
+                    {
+                        if (item.ValueKind == JsonValueKind.String && item.GetString() is { } eventId &&
+                            eventId.StartsWith("reception:", StringComparison.Ordinal) &&
+                            !ownedReceptionEventIds.Contains(eventId))
+                            return eventId;
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     public static string? FindInvalidCountdownEventReference(JsonElement document, IReadOnlyCollection<WeddingEventDto> events)

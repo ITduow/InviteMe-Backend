@@ -405,6 +405,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             throw Rule("GUEST_RECEPTION_SCOPE_REQUIRED", "Tạo nhóm cho nhiều tiệc chỉ khả dụng trong danh sách khách toàn đám cưới.");
         var targetIds = manual?.Receptions.Select(r => r.ReceptionId).ToArray()
             ?? (db.CurrentReceptionId is { } scopedId ? [scopedId] : []);
+        if (db.ReceptionContext?.Enabled == true && targetIds.Length == 0)
+            throw Rule("RECEPTION_SCOPE_REQUIRED", "Vui lòng chọn buổi tiệc cần thêm khách mời.");
         foreach (var targetId in targetIds) await db.RequirePreparationAsync(weddingId, ct, targetId);
         var guests = db.Set<ReceptionInvitation>().AsNoTracking();
         if (manual is not null) guests = guests.IgnoreQueryFilters();

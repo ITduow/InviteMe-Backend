@@ -1,7 +1,11 @@
 using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Billing;
 using InviteMe.Application.Features.Weddings.Receptions;
+using InviteMe.Application.Ports.Authorization;
 using InviteMe.Domain.Audit;
+using InviteMe.Domain.CheckIn;
+using InviteMe.Domain.Guests;
+using InviteMe.Domain.Rsvps;
 using InviteMe.Domain.Weddings;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -176,6 +180,198 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         if (ids.Length == 0) return [];
         return await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id))
             .ToDictionaryAsync(u => u.Id, u => string.IsNullOrWhiteSpace(u.FullName) ? (u.Email ?? "") : u.FullName, ct);
+    }
+
+    public async Task<WeddingOperationalOverviewDto> GetOverviewMetricsAsync(
+        Guid weddingId,
+        Guid actorId,
+        IWeddingAccessReader accessReader,
+        CancellationToken ct)
+    {
+        var baseAccess = await accessReader.FindAsync(weddingId, actorId, ct)
+            ?? throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Access denied.");
+        var isOwner = baseAccess.IsOwner(actorId);
+        var weddingMaxCapacity = await WeddingMaxCapacity(weddingId, ct);
+
+        var allReceptions = await db.Set<WeddingReception>().AsNoTracking()
+            .Where(r => r.WeddingId == weddingId && r.Status != WeddingReceptionStatus.DELETING)
+            .OrderBy(r => r.StartsAt == null).ThenBy(r => r.StartsAt).ThenBy(r => r.CreatedAt).ThenBy(r => r.Id)
+            .ToListAsync(ct);
+
+        var viewableReceptions = baseAccess.ReceptionIds is null
+            ? allReceptions
+            : allReceptions.Where(r => baseAccess.AllowsReception(r.Id)).ToList();
+
+        var viewableIds = viewableReceptions.Select(r => r.Id).ToArray();
+        var invitations = viewableIds.Length == 0
+            ? []
+            : await (from inv in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                     join party in db.Set<Party>().AsNoTracking() on inv.PartyId equals party.Id
+                     where inv.WeddingId == weddingId && inv.ArchivedAt == null && party.ArchivedAt == null &&
+                           EF.Property<Guid?>(inv, "ReceptionId") != null &&
+                           viewableIds.Contains(EF.Property<Guid?>(inv, "ReceptionId")!.Value)
+                     select new
+                     {
+                         inv.Id,
+                         inv.PartyId,
+                         PartyGroup = party.Group,
+                         ReceptionId = EF.Property<Guid?>(inv, "ReceptionId")!.Value
+                     }).ToListAsync(ct);
+
+        var invIds = invitations.Select(i => i.Id).ToArray();
+        var slots = invIds.Length == 0
+            ? []
+            : await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
+                .Where(s => invIds.Contains(s.InvitationId) && s.ArchivedAt == null)
+                .Select(s => new { s.InvitationId, s.GuestId, s.ParticipantId, s.FullName, s.AttendanceStatus })
+                .ToListAsync(ct);
+        var respondedInvIds = invIds.Length == 0
+            ? new HashSet<Guid>()
+            : (await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
+                .Where(r => r.WeddingId == weddingId && invIds.Contains(r.GuestId))
+                .Select(r => r.GuestId)
+                .ToListAsync(ct)).ToHashSet();
+        var checkInsByReception = viewableIds.Length == 0
+            ? new Dictionary<Guid, int>()
+            : await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
+                .Where(c => c.WeddingId == weddingId && EF.Property<Guid?>(c, "ReceptionId") != null &&
+                            viewableIds.Contains(EF.Property<Guid?>(c, "ReceptionId")!.Value))
+                .GroupBy(c => EF.Property<Guid?>(c, "ReceptionId")!.Value)
+                .Select(g => new { ReceptionId = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.ReceptionId, x => x.Count, ct);
+
+        var slotsByInv = slots.ToLookup(s => s.InvitationId);
+        var invsByRec = invitations.ToLookup(i => i.ReceptionId);
+
+        var metrics = new List<ReceptionOperationalMetricsDto>(viewableReceptions.Count);
+        foreach (var rec in viewableReceptions)
+        {
+            WeddingAccess recAccess;
+            using (db.ReceptionContext is { Enabled: true } execution ? execution.EnterReadScope(weddingId, rec.Id) : null)
+            {
+                recAccess = await accessReader.FindAsync(weddingId, actorId, ct) ?? baseAccess;
+            }
+
+            var canGuest = recAccess.Allows(actorId, WeddingPermission.GUEST_VIEW);
+            var canRsvp = recAccess.Allows(actorId, WeddingPermission.RSVP_VIEW);
+            var canCheckIn = isOwner ||
+                recAccess.IsWeddingWide(actorId, WeddingPermission.CHECKIN_MANAGE) ||
+                recAccess.IsWeddingWide(actorId, WeddingPermission.WALK_IN_MANAGE) ||
+                recAccess.IsWeddingWide(actorId, WeddingPermission.RSVP_VIEW);
+
+            var recInvs = invsByRec[rec.Id].ToList();
+            int? invitedParties = null;
+            int? invitedPlaces = null;
+            int? namedGuests = null;
+            if (canGuest || canRsvp)
+            {
+                var wideGuest = recAccess.IsWeddingWide(actorId, WeddingPermission.GUEST_VIEW) ||
+                                recAccess.IsWeddingWide(actorId, WeddingPermission.RSVP_VIEW);
+                var allowedGroups = wideGuest
+                    ? null
+                    : recAccess.GroupsFor(WeddingPermission.GUEST_VIEW)
+                        .Concat(recAccess.GroupsFor(WeddingPermission.RSVP_VIEW))
+                        .ToHashSet();
+                var scopedInvs = allowedGroups is null
+                    ? recInvs
+                    : recInvs.Where(i => allowedGroups.Contains(i.PartyGroup)).ToList();
+                var scopedSlots = scopedInvs.SelectMany(i => slotsByInv[i.Id]).ToList();
+
+                if (canGuest)
+                {
+                    invitedParties = scopedInvs.Count;
+                    invitedPlaces = scopedSlots.Count;
+                    namedGuests = scopedSlots.Count(s =>
+                        s.GuestId.HasValue || s.ParticipantId.HasValue || !string.IsNullOrWhiteSpace(s.FullName));
+                }
+            }
+
+            int? attending = null;
+            int? maybe = null;
+            int? declined = null;
+            int? unrespondedParties = null;
+            int? unrespondedPlaces = null;
+            if (canRsvp)
+            {
+                var wideRsvp = recAccess.IsWeddingWide(actorId, WeddingPermission.RSVP_VIEW);
+                var rsvpGroups = wideRsvp ? null : recAccess.GroupsFor(WeddingPermission.RSVP_VIEW);
+                var rsvpInvs = rsvpGroups is null
+                    ? recInvs
+                    : recInvs.Where(i => rsvpGroups.Contains(i.PartyGroup)).ToList();
+                var rsvpSlots = rsvpInvs.SelectMany(i => slotsByInv[i.Id]).ToList();
+
+                attending = rsvpSlots.Count(s => s.AttendanceStatus == "ATTENDING");
+                maybe = rsvpSlots.Count(s => s.AttendanceStatus == "MAYBE");
+                declined = rsvpSlots.Count(s => s.AttendanceStatus == "DECLINED");
+
+                // Do not treat empty slots on a responded invitation as responded people OR unresponded invitations.
+                var pendingInvs = rsvpInvs.Where(i =>
+                    !respondedInvIds.Contains(i.Id) &&
+                    !slotsByInv[i.Id].Any(s => s.AttendanceStatus is "ATTENDING" or "MAYBE" or "DECLINED")).ToList();
+                unrespondedParties = pendingInvs.Count;
+                unrespondedPlaces = pendingInvs.Sum(i => slotsByInv[i.Id].Count());
+            }
+
+            int? checkedIn = canCheckIn ? checkInsByReception.GetValueOrDefault(rec.Id, 0) : null;
+
+            metrics.Add(new ReceptionOperationalMetricsDto(
+                rec.Id,
+                rec.Name,
+                rec.InvitationTitle,
+                rec.Status,
+                rec.StartsAt,
+                rec.WelcomeAt,
+                rec.EndsAt,
+                rec.Timezone,
+                rec.VenueName,
+                rec.VenueAddress,
+                rec.MaxCapacity,
+                ReadyForGuests: rec.IsLegacy || rec.MaxCapacity is > 0 || weddingMaxCapacity is > 0,
+                ReadyForPublish: rec.IsLegacy || (rec.StartsAt.HasValue && !string.IsNullOrWhiteSpace(rec.VenueName)),
+                canGuest,
+                canRsvp,
+                canCheckIn,
+                invitedParties,
+                invitedPlaces,
+                namedGuests,
+                attending,
+                maybe,
+                declined,
+                unrespondedParties,
+                unrespondedPlaces,
+                checkedIn));
+        }
+
+        LegacyUnscopedMetricsDto? legacyUnscoped = null;
+        if (isOwner)
+        {
+            var unscopedInvIds = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == null)
+                .Select(g => g.Id)
+                .ToListAsync(ct);
+            var unscopedPlaces = unscopedInvIds.Count == 0
+                ? 0
+                : await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
+                    .CountAsync(s => unscopedInvIds.Contains(s.InvitationId) && s.ArchivedAt == null, ct);
+            var unallocatedParties = await db.Set<Party>().AsNoTracking()
+                .CountAsync(p => p.WeddingId == weddingId && p.ArchivedAt == null &&
+                    !db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(inv => inv.WeddingId == weddingId && inv.PartyId == p.Id && inv.ArchivedAt == null), ct);
+            if (unscopedInvIds.Count > 0 || unallocatedParties > 0)
+                legacyUnscoped = new LegacyUnscopedMetricsDto(unscopedInvIds.Count, unscopedPlaces, unallocatedParties);
+        }
+
+        return new WeddingOperationalOverviewDto(
+            metrics,
+            metrics.Sum(m => m.InvitedParties ?? 0),
+            metrics.Sum(m => m.InvitedPlaces ?? 0),
+            metrics.Sum(m => m.NamedGuests ?? 0),
+            metrics.Sum(m => m.AttendingRegistrations ?? 0),
+            metrics.Sum(m => m.MaybeRegistrations ?? 0),
+            metrics.Sum(m => m.DeclinedRegistrations ?? 0),
+            metrics.Sum(m => m.UnrespondedParties ?? 0),
+            metrics.Sum(m => m.UnrespondedPlaces ?? 0),
+            metrics.Sum(m => m.CheckedInCount ?? 0),
+            legacyUnscoped);
     }
 
     private ReceptionDto Dto(WeddingReception row, DateTimeOffset? common, int? weddingMaxCapacity = null, string? finalizedByName = null) =>

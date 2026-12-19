@@ -13,6 +13,7 @@ internal static class ReceptionManagementEndpoints
             ? await next(context)
             : Results.NotFound());
         group.MapGet("", (Guid weddingId, ReceptionManagementHandler handler, CancellationToken ct) => handler.ListAsync(weddingId, ct));
+        group.MapGet("/overview-metrics", (Guid weddingId, ReceptionManagementHandler handler, CancellationToken ct) => handler.GetOverviewMetricsAsync(weddingId, ct));
         group.MapGet("/{receptionId:guid}", (Guid weddingId, Guid receptionId, ReceptionManagementHandler handler, CancellationToken ct) => handler.GetAsync(weddingId, receptionId, ct));
         group.MapPost("", async (Guid weddingId, CreateReception input, ReceptionManagementHandler handler, CancellationToken ct) =>
         {

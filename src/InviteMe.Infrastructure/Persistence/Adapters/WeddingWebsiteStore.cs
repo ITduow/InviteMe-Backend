@@ -131,6 +131,14 @@ public sealed class WeddingWebsiteStore(InviteMeDbContext db, IWeddingMediaStora
         var documentJson = input.Document.GetRawText();
         if (StoryBuilderV4Contract.IsDocument(input.Document))
         {
+            var ownedReceptionIds = (await db.Set<WeddingReception>().AsNoTracking()
+                .Where(r => r.WeddingId == id && r.Status != WeddingReceptionStatus.DELETING)
+                .Select(r => r.Id)
+                .ToListAsync(ct))
+                .Select(rid => $"reception:{rid}")
+                .ToHashSet(StringComparer.Ordinal);
+            if (StoryBuilderV4Contract.FindUnownedReceptionEventReference(input.Document, ownedReceptionIds) is not null)
+                throw Rule("WEBSITE_EVENT_NOT_OWNED", "Lịch trình website chỉ được liên kết với buổi tiệc thuộc cùng đám cưới này.");
             var normalizedDocument = JsonNode.Parse(documentJson)!;
             StoryBuilderV4Contract.NormalizeCountdownTargetDates(normalizedDocument);
             documentJson = normalizedDocument.ToJsonString();

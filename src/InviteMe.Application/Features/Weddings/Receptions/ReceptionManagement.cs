@@ -15,6 +15,48 @@ public sealed record ReceptionDto(Guid Id, Guid WeddingId, string Name, WeddingR
     DateTimeOffset? FinalizedAt = null, Guid? FinalizedBy = null, string? FinalizedByName = null, DateTimeOffset? ReceptionStartedAt = null,
     string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null, bool UsesNameAsInvitationTitle = true,
     bool ReadyForGuests = false, bool ReadyForPublish = false);
+public sealed record ReceptionOperationalMetricsDto(
+    Guid ReceptionId,
+    string Name,
+    string? InvitationTitle,
+    WeddingReceptionStatus Status,
+    DateTimeOffset? StartsAt,
+    DateTimeOffset? WelcomeAt,
+    DateTimeOffset? EndsAt,
+    string Timezone,
+    string? VenueName,
+    string? VenueAddress,
+    int? MaxCapacity,
+    bool ReadyForGuests,
+    bool ReadyForPublish,
+    bool CanViewGuests,
+    bool CanViewRsvp,
+    bool CanViewCheckIn,
+    int? InvitedParties,
+    int? InvitedPlaces,
+    int? NamedGuests,
+    int? AttendingRegistrations,
+    int? MaybeRegistrations,
+    int? DeclinedRegistrations,
+    int? UnrespondedParties,
+    int? UnrespondedPlaces,
+    int? CheckedInCount);
+public sealed record LegacyUnscopedMetricsDto(
+    int UnscopedInvitations,
+    int UnscopedPlaces,
+    int UnallocatedParties);
+public sealed record WeddingOperationalOverviewDto(
+    IReadOnlyList<ReceptionOperationalMetricsDto> Receptions,
+    int TotalInvitedPartiesAcrossReceptions,
+    int TotalInvitedPlacesAcrossReceptions,
+    int TotalNamedRegistrationsAcrossReceptions,
+    int TotalAttendingRegistrations,
+    int TotalMaybeRegistrations,
+    int TotalDeclinedRegistrations,
+    int TotalUnrespondedParties,
+    int TotalUnrespondedPlaces,
+    int TotalCheckedInRegistrations,
+    LegacyUnscopedMetricsDto? LegacyUnscoped);
 public sealed record StartReception(int ExpectedVersion, bool EnableWalkIns = false);
 public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked);
 public sealed record CreateReception(string Name, DateTimeOffset? StartsAt = null,
@@ -39,6 +81,7 @@ public interface IReceptionManagementStore
     Task<ReceptionFinalizationPreviewDto?> PreviewFinalizeAsync(Guid weddingId, Guid receptionId, CancellationToken ct) => throw new NotSupportedException();
     Task<ReceptionDto> FinalizeAsync(Guid weddingId, Guid receptionId, FinalizeReception input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
     Task<PostReceptionSummaryDto?> GetSummaryAsync(Guid weddingId, Guid receptionId, CancellationToken ct) => throw new NotSupportedException();
+    Task<WeddingOperationalOverviewDto> GetOverviewMetricsAsync(Guid weddingId, Guid actorId, IWeddingAccessReader accessReader, CancellationToken ct) => throw new NotSupportedException();
 }
 
 public sealed class CreateReceptionValidator : AbstractValidator<CreateReception>
@@ -155,6 +198,13 @@ public sealed class ReceptionManagementHandler(IReceptionManagementStore store, 
         var grant = await access.FindAsync(weddingId, current.UserId!.Value, ct);
         if (grant is null || !grant.AllowsReception(receptionId)) throw Missing();
         return await store.GetSummaryAsync(weddingId, receptionId, ct) ?? throw Missing();
+    }
+    public async Task<WeddingOperationalOverviewDto> GetOverviewMetricsAsync(Guid weddingId, CancellationToken ct)
+    {
+        await permissions.RequireAsync(weddingId, WeddingPermission.WEDDING_VIEW, ct);
+        var actor = current.UserId ?? throw new ApplicationProblemException(ProblemKind.Unauthenticated,
+            "AUTHENTICATION_REQUIRED", "Sign in first.");
+        return await store.GetOverviewMetricsAsync(weddingId, actor, access, ct);
     }
     // No deletion admission is implemented until all downstream cleanup and recovery checks pass.
     public async Task RejectDeletionAsync(Guid weddingId, Guid receptionId, CancellationToken ct)
