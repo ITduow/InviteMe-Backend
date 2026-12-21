@@ -103,7 +103,7 @@ public sealed record WeddingGuestRowDto(Guid Id, int Version, string RecipientNa
     int TotalSlots, int TotalConfirmed,
     IReadOnlyList<WeddingGuestReceptionStatusDto> Receptions,
     IReadOnlyList<WeddingGuestMemberDto> Members,
-    string? InvitationPath = null, bool Published = false);
+    string? InvitationPath = null, bool Published = false, string? PartyName = null);
 public sealed record WeddingGuestListSummaryDto(int TotalGuests, int TotalInvitations, int TotalSlots,
     int TotalConfirmed, int AttendingCount, int MaybeCount, int DeclinedCount, int PendingCount, int NamedGuests = 0,
     int IncompleteRsvpParties = 0, int IncompleteRsvpSlots = 0, int UniqueAttendingGuests = 0,
@@ -113,6 +113,7 @@ public sealed record WeddingGuestListPage(WeddingGuestListSummaryDto Summary,
 public sealed record SetWeddingGuestReceptions(IReadOnlyList<PlanningImportReceptionAllocation> Allocations, int? ExpectedVersion = null, IReadOnlyDictionary<Guid, int>? ReceptionVersions = null);
 public sealed record ToggleMemberReception(string MemberKey, Guid ReceptionId, bool Invited, string? AttendanceStatus = null, int? ExpectedVersion = null);
 
+public sealed record RenameParty(int ExpectedVersion, string? Name);
 public sealed record UpdateParty(int ExpectedVersion, string? RecipientName, string? Honorific, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note, Guid? MemberId = null, bool ConfirmDuplicate = false);
 
 public sealed record CopyGuestDecision(Guid SourcePartyId, string Action);
@@ -197,6 +198,8 @@ public interface IGuestPlanningStore
         CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope = null, bool confirmDuplicate = false) => throw new NotSupportedException();
     Task<WeddingGuestRowDto> GetPartyAsync(Guid weddingId, Guid partyId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
+    Task<WeddingGuestRowDto> RenamePartyAsync(Guid weddingId, Guid partyId, RenameParty input, Guid actorId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
     Task<WeddingGuestRowDto> UpdatePartyAsync(Guid weddingId, Guid partyId, UpdateParty input, Guid actorId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
     Task RemovePartyMemberAsync(Guid weddingId, Guid partyId, Guid memberId, int expectedVersion, Guid actorId, CancellationToken ct,
@@ -258,6 +261,18 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         }
         return await VisibleParty(weddingId, row, ct);
     }
+    public async Task<WeddingGuestRowDto> RenamePartyAsync(Guid weddingId, Guid partyId, RenameParty input, CancellationToken ct)
+    {
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
+        await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
+        if (!PlanningText.Valid(input.Name, 150))
+            throw new ValidationException([new("Name", "Tên nhóm tối đa 150 ký tự, không bắt đầu bằng =, +, @ hoặc -.")]);
+        var result = await store.RenamePartyAsync(weddingId, partyId, input, current.UserId!.Value, ct,
+            scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds);
+        await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", partyId), ct);
+        return await VisibleParty(weddingId, result, ct);
+    }
+
     public async Task<WeddingGuestRowDto> UpdatePartyAsync(Guid weddingId, Guid partyId, UpdateParty input, CancellationToken ct)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);

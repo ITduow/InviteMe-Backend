@@ -33,6 +33,24 @@ public sealed partial class GuestPlanningStore
             throw Missing("GUEST_NOT_FOUND");
     }
 
+    public async Task<WeddingGuestRowDto> RenamePartyAsync(Guid weddingId, Guid partyId, RenameParty input, Guid actorId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(db, weddingId, ct);
+        var party = await db.Set<Party>().SingleOrDefaultAsync(p => p.Id == partyId && p.WeddingId == weddingId && p.ArchivedAt == null, ct)
+            ?? throw Missing("GUEST_NOT_FOUND");
+        await VerifyPartyScope(party, groupScope, receptionScope, ct);
+        if (party.Version != input.ExpectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
+        party.Name = string.IsNullOrWhiteSpace(input.Name) ? null : PlanningText.Clean(input.Name);
+        party.Version++;
+        party.UpdatedAt = DateTimeOffset.UtcNow;
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "parties", partyId, "PARTY_RENAMED", actorId));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return await PartyRow(weddingId, partyId, ct, groupScope, receptionScope);
+    }
+
     public async Task<WeddingGuestRowDto> UpdatePartyAsync(Guid weddingId, Guid partyId, UpdateParty input, Guid actorId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null)
     {

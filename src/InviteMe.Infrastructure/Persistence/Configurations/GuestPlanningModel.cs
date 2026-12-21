@@ -19,6 +19,7 @@ public sealed class GuestPlanningModel :
         weddingGuests.HasKey(x => x.Id);
         weddingGuests.HasAlternateKey(x => new { x.WeddingId, x.Id });
         weddingGuests.Property(x => x.ReceptionId).HasColumnName("reception_id").IsRequired(false);
+        weddingGuests.Property(x => x.Name).HasMaxLength(150);
         weddingGuests.Property(x => x.RecipientName).HasMaxLength(150).IsRequired();
         weddingGuests.Property(x => x.Honorific).HasMaxLength(50);
         weddingGuests.Property(x => x.Phone).HasMaxLength(30);

@@ -6,6 +6,8 @@ public sealed class Party
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }
     public Guid? ReceptionId { get; set; }
+    // Optional organizer label, independent of recipient and delivery details.
+    public string? Name { get; set; }
     public ICollection<Guest> Members { get; } = new List<Guest>();
     // Read projections for group lists, printing and single-destination integrations.
     // Never use these fields to select a member or route an invitation.

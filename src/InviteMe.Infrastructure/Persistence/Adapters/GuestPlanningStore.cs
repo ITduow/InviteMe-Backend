@@ -1654,7 +1654,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 recStatuses.Sum(r => r.ConfirmedPartySize),
                 recStatuses,
                 members,
-                receptionScope is not null ? null : (w.InvitationToken == null ? null : "/invite/" + w.InvitationToken), archivedPublishedParties.Contains(w.Id));
+                receptionScope is not null ? null : (w.InvitationToken == null ? null : "/invite/" + w.InvitationToken), archivedPublishedParties.Contains(w.Id), w.Name);
         }
 
         static bool IsIncompleteRsvp(WeddingGuestReceptionStatusDto r) =>
@@ -1719,6 +1719,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         {
             var text = search.Trim();
             filtered = filtered.Where(r =>
+                (r.PartyName?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false) ||
                 r.RecipientName.Contains(text, StringComparison.OrdinalIgnoreCase)
                 || (!string.IsNullOrWhiteSpace(r.Honorific) && $"{r.Honorific} {r.RecipientName}".Contains(text, StringComparison.OrdinalIgnoreCase))
                 || r.Members.Any(m => m.FullName.Contains(text, StringComparison.OrdinalIgnoreCase) || m.Email?.Contains(text, StringComparison.OrdinalIgnoreCase) == true || m.Phone?.Contains(text, StringComparison.OrdinalIgnoreCase) == true)

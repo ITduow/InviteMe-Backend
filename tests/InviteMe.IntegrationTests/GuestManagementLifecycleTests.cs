@@ -330,6 +330,22 @@ public sealed class GuestManagementLifecycleTests
         Assert.Equal(2, row.Members.Count);
         Assert.Equal("University", row.Members.Single(m => m.FullName == "An").Note);
         Assert.Equal("Work", row.Members.Single(m => m.FullName == "Mai").Note);
+        Assert.Null(row.PartyName);
+        var labelPath = path + $"/wedding-guests/{row.Id}/name";
+        var named = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(labelPath,
+            new RenameParty(row.Version, "  Gia đình   mẫu  ")));
+        Assert.Equal("Gia đình mẫu", named.PartyName);
+        Assert.Equal(row.RecipientName, named.RecipientName);
+        Assert.Equal(row.Members.Select(m => m.FullName), named.Members.Select(m => m.FullName));
+        Assert.Equal(row.Receptions.Single().InvitationPath, named.Receptions.Single().InvitationPath);
+        var found = await Read<WeddingGuestListPage>(await owner.GetAsync(path + "/wedding-guests?search=" + Uri.EscapeDataString("Gia đình mẫu")));
+        Assert.Equal(row.Id, Assert.Single(found.Items).Id);
+        var staleName = await owner.PutAsJsonAsync(labelPath, new RenameParty(row.Version, "Stale"));
+        Assert.Equal(HttpStatusCode.Conflict, staleName.StatusCode);
+        Assert.Contains("GUEST_VERSION_CONFLICT", await staleName.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsJsonAsync(labelPath, new RenameParty(named.Version, new string('a', 151)))).StatusCode);
+        var cleared = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(labelPath, new RenameParty(named.Version, " ")));
+        Assert.Null(cleared.PartyName);
         var crossed = await owner.GetFromJsonAsync<WeddingGuestListPage>(path + "/wedding-guests?side=GROOM&group=COLLEAGUES");
         Assert.Empty(crossed!.Items);
         var csv = await owner.GetStringAsync(path + "/guests/export?side=BRIDE&group=COLLEAGUES");
