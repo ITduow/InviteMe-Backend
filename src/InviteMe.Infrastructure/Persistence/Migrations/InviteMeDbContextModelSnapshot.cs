@@ -1472,12 +1472,30 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
+                    b.Property<string>("Group")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Honorific")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
                     b.Property<Guid>("PartyId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("Phone")
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
+
+                    b.Property<string>("Side")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
 
                     b.Property<int>("Version")
                         .IsConcurrencyToken()
@@ -1669,58 +1687,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         });
                 });
 
-            modelBuilder.Entity("InviteMe.Domain.Guests.LegacyPartyInvitationLink", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("GuestIdMapJson")
-                        .IsRequired()
-                        .HasColumnType("jsonb")
-                        .HasColumnName("guest_id_map_json");
-
-                    b.Property<Guid>("LocalPartyId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("local_party_id");
-
-                    b.Property<Guid>("OriginalPartyId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("original_party_id");
-
-                    b.Property<Guid>("ReceptionInvitationId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("reception_invitation_id");
-
-                    b.Property<string>("Token")
-                        .IsRequired()
-                        .HasMaxLength(64)
-                        .HasColumnType("character varying(64)")
-                        .HasColumnName("token");
-
-                    b.Property<Guid>("WeddingId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("wedding_id");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("Token")
-                        .HasDatabaseName("ix_legacy_party_links_token");
-
-                    b.HasIndex("Token", "ReceptionInvitationId")
-                        .IsUnique()
-                        .HasDatabaseName("uq_legacy_party_links_token_invitation");
-
-                    b.HasIndex("WeddingId", "LocalPartyId")
-                        .HasDatabaseName("ix_legacy_party_links_wedding_party");
-
-                    b.ToTable("legacy_party_invitation_links", "inviteme");
-                });
-
             modelBuilder.Entity("InviteMe.Domain.Guests.Party", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1749,9 +1715,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<string>("InvitationToken")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
-
-                    b.Property<Guid?>("LeaderGuestId")
-                        .HasColumnType("uuid");
 
                     b.Property<string>("Note")
                         .HasMaxLength(2000)
@@ -1817,55 +1780,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_wedding_guest_side", "\"Side\" IN ('BRIDE','GROOM','MUTUAL','UNSPECIFIED')");
                         });
-                });
-
-            modelBuilder.Entity("InviteMe.Domain.Guests.PartyMigrationReconciliation", b =>
-                {
-                    b.Property<Guid>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("DetailsJson")
-                        .IsRequired()
-                        .HasColumnType("jsonb")
-                        .HasColumnName("details_json");
-
-                    b.Property<string>("Kind")
-                        .IsRequired()
-                        .HasMaxLength(48)
-                        .HasColumnType("character varying(48)")
-                        .HasColumnName("kind");
-
-                    b.Property<Guid?>("LocalPartyId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("local_party_id");
-
-                    b.Property<Guid>("OriginalPartyId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("original_party_id");
-
-                    b.Property<Guid?>("ReceptionId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("reception_id");
-
-                    b.Property<Guid?>("ReceptionInvitationId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("reception_invitation_id");
-
-                    b.Property<Guid>("WeddingId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("wedding_id");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("WeddingId", "Kind")
-                        .HasDatabaseName("ix_party_migration_reconciliations_wedding_kind");
-
-                    b.ToTable("party_migration_reconciliations", "inviteme");
                 });
 
             modelBuilder.Entity("InviteMe.Domain.Guests.ReceptionInvitation", b =>
@@ -2283,6 +2197,10 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("lease_until");
 
+                    b.Property<Guid?>("MemberId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("member_id");
+
                     b.Property<DateTimeOffset>("NextAttemptAt")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("timestamp with time zone")
@@ -2368,18 +2286,18 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("WeddingId", "ReceptionId");
 
-                    b.HasIndex("BatchId", "PartyId", "Channel")
+                    b.HasIndex("Status", "NextAttemptAt", "LeaseUntil")
+                        .HasDatabaseName("ix_invitation_send_jobs_poll");
+
+                    b.HasIndex("BatchId", "PartyId", "Channel", "Recipient")
                         .IsUnique()
                         .HasDatabaseName("uq_invitation_send_jobs_party_channel")
                         .HasFilter("party_id IS NOT NULL");
 
-                    b.HasIndex("BatchId", "ReceptionInvitationId", "Channel")
+                    b.HasIndex("BatchId", "ReceptionInvitationId", "Channel", "Recipient")
                         .IsUnique()
                         .HasDatabaseName("uq_invitation_send_jobs_guest_channel")
                         .HasFilter("reception_invitation_id IS NOT NULL");
-
-                    b.HasIndex("Status", "NextAttemptAt", "LeaseUntil")
-                        .HasDatabaseName("ix_invitation_send_jobs_poll");
 
                     b.ToTable("invitation_send_jobs", "inviteme", t =>
                         {
@@ -5264,7 +5182,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.HasOne("InviteMe.Domain.Guests.Party", null)
-                        .WithMany()
+                        .WithMany("Members")
                         .HasForeignKey("WeddingId", "PartyId")
                         .HasPrincipalKey("WeddingId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
@@ -5330,28 +5248,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Navigation("Guest");
                 });
 
-            modelBuilder.Entity("InviteMe.Domain.Guests.LegacyPartyInvitationLink", b =>
-                {
-                    b.HasOne("InviteMe.Domain.Guests.ReceptionInvitation", null)
-                        .WithMany()
-                        .HasForeignKey("ReceptionInvitationId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("InviteMe.Domain.Weddings.Wedding", null)
-                        .WithMany()
-                        .HasForeignKey("WeddingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("InviteMe.Domain.Guests.Party", null)
-                        .WithMany()
-                        .HasForeignKey("WeddingId", "LocalPartyId")
-                        .HasPrincipalKey("WeddingId", "Id")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
             modelBuilder.Entity("InviteMe.Domain.Guests.Party", b =>
                 {
                     b.HasOne("InviteMe.Domain.Weddings.Wedding", null)
@@ -5365,15 +5261,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasForeignKey("WeddingId", "ReceptionId")
                         .HasPrincipalKey("WeddingId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
-                });
-
-            modelBuilder.Entity("InviteMe.Domain.Guests.PartyMigrationReconciliation", b =>
-                {
-                    b.HasOne("InviteMe.Domain.Weddings.Wedding", null)
-                        .WithMany()
-                        .HasForeignKey("WeddingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
                 });
 
             modelBuilder.Entity("InviteMe.Domain.Guests.ReceptionInvitation", b =>
@@ -6045,6 +5932,11 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_user_tokens_user");
+                });
+
+            modelBuilder.Entity("InviteMe.Domain.Guests.Party", b =>
+                {
+                    b.Navigation("Members");
                 });
 
             modelBuilder.Entity("InviteMe.Domain.Guests.ReceptionInvitation", b =>

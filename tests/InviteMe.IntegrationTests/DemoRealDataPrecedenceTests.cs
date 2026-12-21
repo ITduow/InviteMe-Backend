@@ -360,6 +360,7 @@ public sealed class DemoRealDataPrecedenceTests
                     .Where(g => g.Id == guestA.Id)
                     .Select(g => g.PartyId)
                     .SingleAsync();
+            var existingMemberId = await db.Set<Guest>().IgnoreQueryFilters().Where(m => m.PartyId == partyAId && m.ArchivedAt == null).Select(m => m.Id).SingleAsync();
             var companionMember = await Read<PartyMemberDto>(
                 await owner.PostAsJsonAsync(
                     $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyAId}/members",
@@ -369,7 +370,7 @@ public sealed class DemoRealDataPrecedenceTests
             await Read<WeddingGuestRowDto>(
                 await owner.PutAsJsonAsync(
                     $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyAId}/member-reception",
-                    new ToggleMemberReception("PRIMARY", reception.Id, Invited: true, AttendanceStatus: RsvpResponse.Attending)),
+                    new ToggleMemberReception(existingMemberId.ToString(), reception.Id, Invited: true, AttendanceStatus: RsvpResponse.Attending)),
                 HttpStatusCode.OK);
             await Read<WeddingGuestRowDto>(
                 await owner.PutAsJsonAsync(

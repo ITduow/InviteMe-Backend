@@ -179,7 +179,7 @@ public sealed class Sprint1WorkspaceAndNamedReceptionsTests
             }
             var renamedB = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"{recPath}/{recB.Id}",
                 new UpdateReception(recB.Version, "Tiệc bạn bè Sài Gòn", recB.StartsAt, recB.EndsAt, recB.Timezone,
-                    recB.VenueName, recB.VenueAddress, recB.RsvpDeadlineOverride, recB.MaxCapacity,
+                    recB.VenueName, recB.VenueAddress, recB.RsvpDeadline, recB.MaxCapacity,
                     InvitationTitle: "Đêm Tiệc Báo Hỷ")));
             Assert.Equal(recB.Id, renamedB.Id);
             Assert.Equal("Tiệc bạn bè Sài Gòn", renamedB.Name);

@@ -39,8 +39,7 @@ public sealed partial class InvitationDesignStore(
                     s.InvitationDesignStatus,
                     HasPublishedSnapshot = s.InvitationPublishedSnapshotJson != null,
                     s.WebsiteDraftJson,
-                    s.WebsitePublishedJson,
-                    s.RsvpDeadline
+                    s.WebsitePublishedJson
                 }
             }).SingleOrDefaultAsync(ct);
 
@@ -53,7 +52,6 @@ public sealed partial class InvitationDesignStore(
         var bindingContext = BuildOwnerBindingContext(
             weddingRow?.Title,
             weddingRow?.Settings?.WebsiteDraftJson ?? weddingRow?.Settings?.WebsitePublishedJson,
-            weddingRow?.Settings?.RsvpDeadline,
             firstActiveReception,
             wordingPresets: null,
             party: null,
@@ -499,7 +497,7 @@ public sealed partial class InvitationDesignStore(
                     VenueName: primaryRec?.VenueName ?? wgRow.VenueName,
                     VenueAddress: primaryRec?.VenueAddress ?? wgRow.VenueAddress,
                     MapUrl: primaryRec?.MapUrl,
-                    RsvpDeadline: primaryRec?.RsvpDeadline ?? wgRow.RsvpDeadline,
+                    RsvpDeadline: primaryRec is null ? wgRow.RsvpDeadline : primaryRec.RsvpDeadline,
                     Honorific: wgRow.Honorific,
                     RecipientName: wgRow.RecipientName,
                     RecipientLabel: wgWording.RecipientLabel,
@@ -511,93 +509,6 @@ public sealed partial class InvitationDesignStore(
                     RecipientLabel: wgWording.RecipientLabel,
                     BindingContext: ctx);
             }
-        }
-
-        var legacyLinks = await LegacyPartyTokenPersistence.FindLinksAsync(db, token, ct);
-        if (legacyLinks.Count > 0)
-        {
-            var linkedInvIds = legacyLinks.Select(l => l.ReceptionInvitationId).ToArray();
-            var legacyHeader = await (from pg in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                join wg in db.Set<Party>().AsNoTracking() on pg.PartyId equals wg.Id
-                join wedding in db.Weddings on pg.WeddingId equals wedding.Id
-                join owner in db.Users on wedding.OwnerUserId equals owner.Id
-                join settings in db.WeddingSettings on wedding.Id equals settings.WeddingId
-                where linkedInvIds.Contains(pg.Id) && pg.ArchivedAt == null && wg.ArchivedAt == null && owner.Status == "ACTIVE" &&
-                    (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED")
-                orderby pg.PartyId == legacyLinks[0].OriginalPartyId ? 0 : 1, pg.Id
-                select new
-                {
-                    wg.Id,
-                    wg.WeddingId,
-                    wg.RecipientName,
-                    wg.Honorific,
-                    wedding.Title,
-                    settings.WebsitePublishedJson,
-                    settings.WebsiteDraftJson,
-                    settings.RsvpDeadline,
-                    settings.InvitationDesignStatus,
-                    settings.InvitationPublishedSnapshotJson
-                }).FirstOrDefaultAsync(ct);
-
-            if (legacyHeader is not null)
-            {
-                var primaryRec = await (from pg in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                    join r in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(pg, "ReceptionId") equals r.Id
-                    where linkedInvIds.Contains(pg.Id) && pg.ArchivedAt == null && pg.Party!.ArchivedAt == null &&
-                        r.Status == WeddingReceptionStatus.ACTIVE
-                    orderby r.StartsAt == null, r.StartsAt, r.CreatedAt, r.Id
-                    select r).FirstOrDefaultAsync(ct);
-
-                string? legacySnapshotJson = legacyHeader.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED
-                    ? legacyHeader.InvitationPublishedSnapshotJson
-                    : null;
-                if (legacySnapshotJson is null && primaryRec is not null)
-                {
-                    var inv = await db.Set<ReceptionInvitationDesign>().AsNoTracking()
-                        .SingleOrDefaultAsync(x => x.WeddingId == legacyHeader.WeddingId && x.ReceptionId == primaryRec.Id, ct);
-                    legacySnapshotJson = EffectiveReceptionSnapshotJson(
-                        inv?.DesignMode,
-                        inv?.Status,
-                        inv?.PublishedSnapshotJson,
-                        inv?.SharedPublishedSnapshotJson,
-                        inv?.PinnedSharedVersion,
-                        null);
-                }
-                if (legacySnapshotJson is not null)
-                {
-                    var legacySnapshot = JsonSerializer.Deserialize<JsonElement>(legacySnapshotJson);
-                    var legacyPresets = legacySnapshot.GetProperty("wording").Deserialize<WordingPreset[]>()!;
-                    var legacyWording = InvitationWording.Render(legacyPresets, new(legacyLinks[0].OriginalPartyId, legacyHeader.RecipientName, legacyHeader.Honorific));
-                    var (groom, bride, couple) = InvitationDynamicResolver.ExtractCoupleNames(
-                        legacyHeader.Title, legacyHeader.WebsitePublishedJson ?? legacyHeader.WebsiteDraftJson);
-                    var ctx = new InvitationBindingContext(
-                        IsIllustrativeSample: false,
-                        BrideName: bride,
-                        GroomName: groom,
-                        CoupleNames: couple,
-                        ReceptionId: primaryRec?.Id,
-                        ReceptionName: primaryRec?.Name,
-                        InvitationTitle: primaryRec?.EffectiveInvitationTitle,
-                        StartsAt: primaryRec?.StartsAt,
-                        WelcomeAt: primaryRec?.WelcomeAt,
-                        Timezone: primaryRec?.Timezone ?? "Asia/Ho_Chi_Minh",
-                        VenueName: primaryRec?.VenueName,
-                        VenueAddress: primaryRec?.VenueAddress,
-                        MapUrl: primaryRec?.MapUrl,
-                        RsvpDeadline: primaryRec?.RsvpDeadline ?? legacyHeader.RsvpDeadline,
-                        Honorific: legacyHeader.Honorific,
-                        RecipientName: legacyHeader.RecipientName,
-                        RecipientLabel: legacyWording.RecipientLabel,
-                        WordingContent: legacyWording.Content,
-                        RsvpUrl: rsvpUrl);
-                    var resolvedDoc = InvitationDynamicResolver.ResolveDocument(legacySnapshot.GetProperty("document"), ctx);
-                    return new(resolvedDoc, legacyWording.Content,
-                        Music: InvitationMusicPersistence.Published(legacySnapshot),
-                        RecipientLabel: legacyWording.RecipientLabel,
-                        BindingContext: ctx);
-                }
-            }
-            return null;
         }
 
         // Keep the legacy NULL-reception token path unchanged.

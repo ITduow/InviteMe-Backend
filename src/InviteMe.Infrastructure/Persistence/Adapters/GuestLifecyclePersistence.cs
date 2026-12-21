@@ -22,8 +22,8 @@ internal static class GuestLifecyclePersistence
             : db.Entry(invitation).Property<Guid?>("ReceptionId").CurrentValue;
         var rec = recId is { } id ? await db.Set<WeddingReception>().AsNoTracking().SingleOrDefaultAsync(r => r.Id == id && r.WeddingId == invitation.WeddingId, ct) : null;
         var now = DateTimeOffset.UtcNow;
-        var common = await db.WeddingSettings.Where(w => w.WeddingId == invitation.WeddingId).Select(w => w.RsvpDeadline).SingleOrDefaultAsync(ct);
-        var phase = rec?.RsvpPhase(now, common) ?? (common <= now ? "EXPIRED" : "OPEN");
+        var common = rec is null ? await db.WeddingSettings.Where(w => w.WeddingId == invitation.WeddingId).Select(w => w.RsvpDeadline).SingleOrDefaultAsync(ct) : null;
+        var phase = rec?.RsvpPhase(now) ?? (common <= now ? "EXPIRED" : "OPEN");
         return phase == "OPEN" && await db.Set<InvitationRsvpLock>().IgnoreQueryFilters().AnyAsync(l => l.GuestId == invitation.Id, ct) ? "LOCKED" : phase;
     }
 
@@ -44,9 +44,9 @@ internal static class GuestLifecyclePersistence
         foreach (var invitation in invitations)
             if (await Phase(db, invitation, ct) == "OPEN")
                 throw new ApplicationProblemException(ProblemKind.BusinessRule, "PARTY_NAME_RSVP_OPEN",
-                    "Hãy khóa RSVP của nhóm hoặc toàn tiệc ở tất cả các tiệc đang nhận RSVP trước khi sửa tên hoặc xưng hô.");
+                    "Hãy khóa RSVP của nhóm hoặc toàn tiệc trước khi sửa tên hoặc xưng hô.");
     }
 
     public static ApplicationProblemException IdentityLocked() => new(ProblemKind.BusinessRule, "PARTY_IDENTITY_LOCKED",
-        "Nhóm đã có tiệc mở nhận RSVP hoặc đã có phản hồi. Không thể đổi người đại diện hoặc gỡ tiệc đã mời. Khóa RSVP không mở quyền này.");
+        "Nhóm đã có tiệc mở nhận RSVP hoặc đã có phản hồi. Không thể gỡ tiệc đã mời. Khóa RSVP không mở quyền này.");
 }

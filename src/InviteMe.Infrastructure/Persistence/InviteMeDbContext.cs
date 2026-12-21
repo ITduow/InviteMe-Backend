@@ -79,6 +79,7 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
     {
         ApplyReceptionOwnership();
         NormalizeSlots();
+        RefreshPartySummaries(false, default).GetAwaiter().GetResult();
         var retired = CandidateTokenDigests();
         if (retired.Length > 0 && Set<RevokedInvitationToken>().Any(t => retired.Contains(t.TokenDigest))) throw RetiredTokenError();
         return base.SaveChanges(acceptAllChangesOnSuccess);
@@ -87,10 +88,49 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
     {
         ApplyReceptionOwnership();
         NormalizeSlots();
+        await RefreshPartySummaries(true, cancellationToken);
         var retired = CandidateTokenDigests();
         if (retired.Length > 0 && await Set<RevokedInvitationToken>().AnyAsync(t => retired.Contains(t.TokenDigest), cancellationToken)) throw RetiredTokenError();
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
+    // Rebuild summaries for the whole changed roster in two batched queries, including
+    // additions and removals not yet visible in the database. Never pick a contact on ties.
+    private async Task RefreshPartySummaries(bool asyncQuery, CancellationToken ct)
+    {
+        var edits = ChangeTracker.Entries<Guest>().Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToArray();
+        if (edits.Length == 0) return;
+        var ids = edits.Select(e => e.Entity.PartyId).Distinct().ToArray();
+        var newIds = ChangeTracker.Entries<Party>().Where(e => e.State == EntityState.Added).Select(e => e.Entity.Id).ToHashSet();
+        var existing = ids.Where(id => !newIds.Contains(id)).ToArray();
+        if (existing.Length > 0)
+        {
+            var groups = Set<Party>().Where(p => existing.Contains(p.Id));
+            var persons = Set<Guest>().Where(g => existing.Contains(g.PartyId) && g.ArchivedAt == null);
+            if (asyncQuery) { await groups.LoadAsync(ct); await persons.LoadAsync(ct); }
+            else { groups.Load(); persons.Load(); }
+        }
+        var roster = Set<Guest>().Local.Where(g => g.ArchivedAt == null).ToLookup(g => g.PartyId);
+        var changed = ids.ToHashSet();
+        foreach (var party in Set<Party>().Local.Where(p => changed.Contains(p.Id)))
+        {
+            var members = roster[party.Id].Where(g => g.WeddingId == party.WeddingId).ToArray();
+            if (members.Length == 0) continue;
+            var label = string.Join(" & ", members.Select(m => m.FullName).Order(StringComparer.Ordinal));
+            party.RecipientName = label.Length <= 150 ? label : $"Nhóm {members.Length} khách";
+            party.Honorific = members.Length == 1 ? members[0].Honorific : null;
+            party.Side = members.All(m => m.Side == members[0].Side) ? members[0].Side : "UNSPECIFIED";
+            party.Group = members.All(m => m.Group == members[0].Group) ? members[0].Group : GuestGroupKind.OTHER;
+            party.Note = members.Length == 1 ? members[0].Note : null;
+            party.Email = Unique(members.Select(p => p.Email));
+            party.Phone = Unique(members.Select(p => p.Phone));
+        }
+        static string? Unique(IEnumerable<string?> values)
+        {
+            var distinct = values.Where(v => !string.IsNullOrWhiteSpace(v)).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+            return distinct.Length == 1 ? distinct[0] : null;
+        }
+    }
+
     private void NormalizeSlots()
     {
         foreach (var entry in ChangeTracker.Entries<ReceptionInvitation>().Where(e => e.State == EntityState.Added).ToArray())
@@ -111,12 +151,9 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
             var party = entry.Entity;
             if (party.ReceptionId is null && CurrentReceptionId.HasValue)
                 party.ReceptionId = CurrentReceptionId;
-            if (party.LeaderGuestId is null)
-            {
-                var leader = new Guest { Id = Guid.NewGuid(), WeddingId = party.WeddingId, PartyId = party.Id,
-                    FullName = party.RecipientName, Phone = party.Phone, Email = party.Email };
-                Add(leader); party.LeaderGuestId = leader.Id;
-            }
+            if (!ChangeTracker.Entries<Guest>().Any(g => g.Entity.PartyId == party.Id) && !string.IsNullOrWhiteSpace(party.RecipientName))
+                Add(new Guest { Id = Guid.NewGuid(), WeddingId = party.WeddingId, PartyId = party.Id,
+                    Side = party.Side, Group = party.Group, Note = party.Note, FullName = party.RecipientName, Honorific = party.Honorific, Phone = party.Phone, Email = party.Email });
         }
         ChangeTracker.DetectChanges();
         foreach (var entry in ChangeTracker.Entries<ReceptionInvitation>().Where(e => e.State is EntityState.Added or EntityState.Modified).ToArray())
@@ -147,8 +184,13 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
             slot.WeddingId = invitation.WeddingId; slot.PartyId = invitation.PartyId;
             if (entry.State == EntityState.Added && invitation.ArchivedAt != null) slot.ArchivedAt = invitation.ArchivedAt;
             slot.ReceptionId = Entry(invitation).Property<Guid?>("ReceptionId").CurrentValue;
-            if (slot.Role == "PRIMARY" && slot.GuestId is null && invitation.Party?.LeaderGuestId is { } leaderId)
-                slot.GuestId = leaderId;
+            if (entry.State == EntityState.Added && slot.GuestId is null && slot.ParticipantId.HasValue && slot.Position == 1 && slot.DisplayLabel.Length == 0)
+            {
+                var members = Set<Guest>().Local.Where(g => g.PartyId == slot.PartyId && g.ArchivedAt == null).Take(2).ToArray();
+                if (members.Length == 1 && Entry(members[0]).State == EntityState.Added &&
+                    !invitation.Slots.Any(s => s.GuestId == members[0].Id))
+                    slot.GuestId = members[0].Id;
+            }
             if (slot.ParticipantId.HasValue) slot.ParticipantId = slot.Id;
         }
     }

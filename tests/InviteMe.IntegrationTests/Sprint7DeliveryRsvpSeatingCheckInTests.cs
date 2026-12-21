@@ -260,6 +260,24 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
             Assert.DoesNotContain(tokenMA, auditMeta ?? "", StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain(newTokenMA, auditMeta ?? "", StringComparison.OrdinalIgnoreCase);
             Assert.Contains(RevokedInvitationToken.Digest(tokenMA), auditMeta ?? "", StringComparison.OrdinalIgnoreCase);
+
+        var household = await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning",
+            new CreatePlanningGuest("An", "Anh", 3, Email: "an.family@example.test", Companions: ["Mai", "Nam"],
+                MemberDetails: [new("Mai", "Chị", "0901122334", "mai.family@example.test"), new("Nam", Email:"an.family@example.test")]));
+        var members = await db.Set<Guest>().AsNoTracking().Where(m=>m.PartyId==household.PartyId).ToListAsync();
+        Assert.Equal(3, members.Count);
+        var mai = members.Single(m=>m.FullName=="Mai");
+        var preview = await ReadAsync<InvitationPreviewDto>(await owner.PostAsync($"{msgPathA}/preview/{mai.Id}", null));
+        Assert.Equal("Chị Mai", preview.RecipientName);
+        Assert.Equal(HttpStatusCode.NotFound,(await owner.PostAsync($"{msgPathB}/preview/{mai.Id}", null)).StatusCode);
+        var familyBatch = await SendBatchAsync(owner, msgPathA,"family-emails",new QueueInvitationBatch(members.Select(m=>m.Id).ToArray(),null,["EMAIL"]));
+        var jobs = await db.InvitationSendJobs.IgnoreQueryFilters().Where(j=>j.BatchId==familyBatch.Id).ToListAsync();
+        Assert.Equal(2,jobs.Count);
+        Assert.Single(jobs.Select(j=>j.RsvpLink).Distinct());
+        Assert.Contains(jobs,j=>j.MemberId==mai.Id && j.Recipient=="mai.family@example.test");
+        Assert.All(jobs,j=>Assert.Equal(household.Id,j.ReceptionInvitationId));
+        var onlyMai = await SendBatchAsync(owner,msgPathA,"only-mai",new QueueInvitationBatch([mai.Id],null,["SMS"]));
+        Assert.Equal(mai.Id,Assert.Single(onlyMai.Jobs).GuestId);
         });
 
     [PostgreSqlFact]
@@ -320,12 +338,12 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
 
             var staleVersionRes = await guestClient.PutAsJsonAsync(
                 $"/api/rsvp/{tokens[invitedDecline.Id]}/receptions/{invitedDecline.Id}",
-                new SubmitRsvp(99, "DECLINED", Attendees: [new(null, null, "DECLINED", hubMai.LeaderGuestId)]));
+                new SubmitRsvp(99, "DECLINED", Attendees: [new(null, null, "DECLINED", hubMai.Receptions[0].Rsvp.Participants[0].GuestId)]));
             Assert.Equal(HttpStatusCode.Conflict, staleVersionRes.StatusCode);
 
             var declinedDto = await ReadAsync<RsvpDto>(await guestClient.PutAsJsonAsync(
                 $"/api/rsvp/{tokens[invitedDecline.Id]}/receptions/{invitedDecline.Id}",
-                new SubmitRsvp(maybeDto.Version, "DECLINED", Attendees: [new(null, null, "DECLINED", hubMai.LeaderGuestId)], Note: "Bận công tác")));
+                new SubmitRsvp(maybeDto.Version, "DECLINED", Attendees: [new(null, null, "DECLINED", hubMai.Receptions[0].Rsvp.Participants[0].GuestId)], Note: "Bận công tác")));
             Assert.Equal("DECLINED", declinedDto.Status);
             Assert.Equal(0, declinedDto.PartySize);
 
@@ -339,7 +357,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
                     new(Guid.NewGuid(), "Nguyễn Bé Bình")
                 ])));
             var hub2 = await ReadAsync<RsvpHubDto>(await guestClient.GetAsync(hubPath2 + "/hub"));
-            var submit4Attendees = new List<RsvpAttendee> { new(null, "Ignore Leader Rename", "ATTENDING", hub2.LeaderGuestId) };
+            var submit4Attendees = new List<RsvpAttendee> { new(null, "Ignore Leader Rename", "ATTENDING", hub2.Receptions[0].Rsvp.Participants[0].GuestId) };
             submit4Attendees.AddRange(createdMembers2.Select(m => new RsvpAttendee(null, null, "ATTENDING", m.Id)));
 
             var submit4Res = await guestClient.PostAsJsonAsync(
@@ -356,7 +374,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
                 hubPath1 + "/members/batch",
                 new CreateRsvpMembers(Enumerable.Range(1, 5).Select(i => new CreateRsvpMember(Guid.NewGuid(), $"Bạn Nam {i}")).ToArray())));
             var hub1 = await ReadAsync<RsvpHubDto>(await guestClient.GetAsync(hubPath1 + "/hub"));
-            var submit6Attendees = new List<RsvpAttendee> { new(null, null, "ATTENDING", hub1.LeaderGuestId) };
+            var submit6Attendees = new List<RsvpAttendee> { new(null, null, "ATTENDING", hub1.Receptions[0].Rsvp.Participants[0].GuestId) };
             submit6Attendees.AddRange(createdMembers1.Select(m => new RsvpAttendee(null, null, "ATTENDING", m.Id)));
 
             var submit6Res = await guestClient.PostAsJsonAsync(
@@ -397,7 +415,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
                 new SetReceptionRsvp(recLoaded.Version, recLoaded.RsvpOpensAt, recLoaded.RsvpDeadline, Locked: true)), HttpStatusCode.OK);
             var lockedEdit = await guestClient.PutAsJsonAsync(
                 $"{hubPath2}/receptions/{invited2.Id}",
-                new SubmitRsvp(approved4.Version, "DECLINED", Attendees: [new(null, null, "DECLINED", hub2.LeaderGuestId)]));
+                new SubmitRsvp(approved4.Version, "DECLINED", Attendees: [new(null, null, "DECLINED", hub2.Receptions[0].Rsvp.Participants[0].GuestId)]));
             Assert.Equal(HttpStatusCode.Accepted, lockedEdit.StatusCode);
             Assert.Equal(RsvpChangeRequest.LockedReason, (await lockedEdit.Content.ReadFromJsonAsync<RsvpDto>())!.PendingRequest!.Reason);
 
@@ -406,7 +424,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
                 $"UPDATE inviteme.wedding_receptions SET \"RsvpLocked\" = FALSE, \"RsvpDeadline\" = {now.AddMinutes(-5)} WHERE \"Id\" = {rec.Id}");
             var expiredEdit = await guestClient.PutAsJsonAsync(
                 $"{hubPath1}/receptions/{invited1.Id}",
-                new SubmitRsvp(rejected6.Version, "DECLINED", Attendees: [new(null, null, "DECLINED", hub1.LeaderGuestId)]));
+                new SubmitRsvp(rejected6.Version, "DECLINED", Attendees: [new(null, null, "DECLINED", hub1.Receptions[0].Rsvp.Participants[0].GuestId)]));
             Assert.Equal(HttpStatusCode.Accepted, expiredEdit.StatusCode);
             Assert.Equal(RsvpChangeRequest.LateReason, (await expiredEdit.Content.ReadFromJsonAsync<RsvpDto>())!.PendingRequest!.Reason);
 
@@ -468,47 +486,12 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
                 $"/api/rsvp/{tokenMA}/receptions/{ma.Id}",
                 new SubmitRsvp(0, "ATTENDING", 2, Attendees:
                 [
-                    new(null, null, "ATTENDING", hubA.LeaderGuestId),
+                    new(null, null, "ATTENDING", hubA.Receptions[0].Rsvp.Participants[0].GuestId),
                     new(null, null, "ATTENDING", hungGuestId)
                 ]));
             Assert.Equal(HttpStatusCode.UnprocessableEntity, tamperMemberRes.StatusCode);
             Assert.Equal("RSVP_INVALID_PARTICIPANT", (await tamperMemberRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
             Assert.False(await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(r => r.GuestId == mb.Id));
-
-            // Seed LegacyPartyInvitationLink covering ONLY original A & B -> accesses A & B, blocked from post-migration C
-            var legacySharedToken = InviteMe.Infrastructure.Authentication.InvitationToken.Generate();
-            var leaderAId = hubA.LeaderGuestId!.Value;
-            var leaderBId = await db.Set<Party>().AsNoTracking().Where(p => p.Id == mb.PartyId).Select(p => p.LeaderGuestId!.Value).SingleAsync();
-            db.AddRange(
-                new LegacyPartyInvitationLink
-                {
-                    Id = Guid.NewGuid(),
-                    WeddingId = wedding.Id,
-                    Token = legacySharedToken,
-                    OriginalPartyId = ma.PartyId!.Value,
-                    LocalPartyId = ma.PartyId!.Value,
-                    ReceptionInvitationId = ma.Id,
-                    GuestIdMapJson = JsonSerializer.Serialize(new Dictionary<Guid, Guid> { [leaderAId] = leaderAId }),
-                    CreatedAt = now
-                },
-                new LegacyPartyInvitationLink
-                {
-                    Id = Guid.NewGuid(),
-                    WeddingId = wedding.Id,
-                    Token = legacySharedToken,
-                    OriginalPartyId = ma.PartyId!.Value,
-                    LocalPartyId = mb.PartyId!.Value,
-                    ReceptionInvitationId = mb.Id,
-                    GuestIdMapJson = JsonSerializer.Serialize(new Dictionary<Guid, Guid> { [leaderAId] = leaderBId }),
-                    CreatedAt = now
-                });
-            await db.SaveChangesAsync();
-
-            var legacyHub = await ReadAsync<RsvpHubDto>(await anon.GetAsync($"/api/rsvp/{legacySharedToken}/hub"));
-            Assert.Equal(2, legacyHub.Receptions.Count);
-            Assert.DoesNotContain(legacyHub.Receptions, r => r.ReceptionId == recC.Id);
-            Assert.Equal(HttpStatusCode.NotFound,
-                (await anon.PostAsJsonAsync($"/api/rsvp/{legacySharedToken}/receptions/{mc.Id}", new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
 
             // Reminder triggered on Reception A queues reminder ONLY for MA, never MB
             var remBatch = new InvitationSendBatch

@@ -89,7 +89,7 @@ public sealed partial class ReceptionManagementStore
         await tx.CommitAsync(ct);
 
         var names = await FinalizerNames([row], ct);
-        return Dto(row, await CommonDeadline(weddingId, ct), await WeddingMaxCapacity(weddingId, ct), row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null);
+        return Dto(row, await WeddingMaxCapacity(weddingId, ct), row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null);
     }
 
     public async Task<PostReceptionSummaryDto?> GetSummaryAsync(Guid weddingId, Guid receptionId, CancellationToken ct)

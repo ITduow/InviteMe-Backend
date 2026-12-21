@@ -195,8 +195,8 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         // 1. Update party leader name before RSVP opens -> leader Guest.FullName must stay synchronized
         var partyRow = await Read<WeddingGuestRowDto>(await owner.GetAsync($"{basePath}/guest-planning/wedding-guests/{partyId}"));
         partyRow = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"{basePath}/guest-planning/wedding-guests/{partyId}",
-            new UpdateParty(partyRow.Version, "Phạm Minh Quân Mới", "Anh", partyRow.Side, partyRow.Group, partyRow.Phone, partyRow.Email, partyRow.Note, partyRow.LeaderGuestId)));
-        var leaderGuest = await db.Set<Guest>().AsNoTracking().SingleAsync(g => g.Id == partyRow.LeaderGuestId);
+            new UpdateParty(partyRow.Version, "Phạm Minh Quân Mới", "Anh", partyRow.Side, partyRow.Group, partyRow.Phone, partyRow.Email, partyRow.Note, Guid.Parse(partyRow.Members.First().Key))));
+        var leaderGuest = await db.Set<Guest>().AsNoTracking().SingleAsync(g => g.Id == Guid.Parse(partyRow.Members.First().Key));
         Assert.Equal("Phạm Minh Quân Mới", leaderGuest.FullName);
 
         // 2. A+ (Sprint 7): New messaging requires explicit reception scope and never mints new Party.InvitationToken;
@@ -316,7 +316,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
 
         var reInvited = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(
             $"{basePath}/guest-planning/wedding-guests/{partyId}/member-reception",
-            new ToggleMemberReception(partyRow.LeaderGuestId!.Value.ToString(), groom.Id, true)));
+            new ToggleMemberReception(partyRow.Members.First().Key, groom.Id, true)));
         Assert.NotNull(reInvited.Receptions.Single(r => r.ReceptionId == groom.Id).ReceptionInvitationId);
 
         // Restoring the old archived ReceptionInvitation after re-inviting the same Party returns 409 Conflict instead of 500!
@@ -387,37 +387,9 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         bride = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{bride.Id}/rsvp-window",
             new SetReceptionRsvp(bride.Version, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(5), false)));
 
-        // Seed LegacyPartyInvitationLink to verify pre-migration shared multi-reception links continue working alongside A+ single-reception tokens
-        var partyToken = InviteMe.Infrastructure.Authentication.InvitationToken.Generate();
-        var groomLeaderId = await db.Set<Party>().AsNoTracking().Where(p => p.Id == partyId).Select(p => p.LeaderGuestId!.Value).SingleAsync();
-        var brideLeaderId = await db.Set<Party>().AsNoTracking().Where(p => p.Id == bridePartyId).Select(p => p.LeaderGuestId!.Value).SingleAsync();
-        db.AddRange(
-            new LegacyPartyInvitationLink
-            {
-                Id = Guid.NewGuid(),
-                WeddingId = wedding.Id,
-                Token = partyToken,
-                OriginalPartyId = partyId,
-                LocalPartyId = partyId,
-                ReceptionInvitationId = groomGuest.Id,
-                GuestIdMapJson = JsonSerializer.Serialize(new Dictionary<Guid, Guid> { [groomLeaderId] = groomLeaderId }),
-                CreatedAt = DateTimeOffset.UtcNow
-            },
-            new LegacyPartyInvitationLink
-            {
-                Id = Guid.NewGuid(),
-                WeddingId = wedding.Id,
-                Token = partyToken,
-                OriginalPartyId = partyId,
-                LocalPartyId = bridePartyId,
-                ReceptionInvitationId = brideGuest.Id,
-                GuestIdMapJson = JsonSerializer.Serialize(new Dictionary<Guid, Guid> { [groomLeaderId] = brideLeaderId }),
-                CreatedAt = DateTimeOffset.UtcNow
-            });
-        await db.SaveChangesAsync();
         var groomToken = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(g => g.Id == groomGuest.Id).Select(g => g.InvitationToken!).SingleAsync();
 
-        // 3. Single-reception token isolation on /hub and /receptions/{id}, while partyToken sees both
+        // 3. Single-reception token isolation on /hub and /receptions/{id}
         using var anon = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
         var groomOnlyHub = await Read<RsvpHubDto>(await anon.GetAsync($"/api/rsvp/{groomToken}/hub"));
         Assert.Single(groomOnlyHub.Receptions);
@@ -427,16 +399,10 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             new SubmitRsvp(0, "ATTENDING", 2));
         Assert.Equal(HttpStatusCode.NotFound, crossSubmitAttempt.StatusCode);
 
-        var fullHub = await Read<RsvpHubDto>(await anon.GetAsync($"/api/rsvp/{partyToken}/hub"));
-        Assert.Equal(2, fullHub.Receptions.Count);
-        var singleEndpointMultiParty = await anon.GetAsync($"/api/rsvp/{partyToken}");
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, singleEndpointMultiParty.StatusCode);
-        Assert.Contains("MULTI_RECEPTION_HUB_REQUIRED", await singleEndpointMultiParty.Content.ReadAsStringAsync());
-
         // 4. Detailed RSVP with 2 ATTENDING companions + 1 DECLINED pre-bound leader on 2-slot invitation (AllowExtraSlotRequests: false) succeeds without EXTRA_REQUESTS_DISABLED or RSVP_EXTRA_PEOPLE!
         var familyMembers = await db.Set<Guest>().AsNoTracking()
             .Where(g => g.PartyId == partyId && g.ArchivedAt == null)
-            .OrderBy(g => g.Id == fullHub.LeaderGuestId ? 1 : 0)
+            .OrderBy(g => g.Id == groomOnlyHub.Receptions[0].Rsvp.Participants[0].GuestId ? 1 : 0)
             .ThenBy(g => g.FullName)
             .ToListAsync();
         Assert.Equal(3, familyMembers.Count);
@@ -547,9 +513,10 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal(HttpStatusCode.Forbidden, (await cohost.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/guests/search?q=nam")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await cohost.GetAsync($"{basePath}/receptions/{bride.Id}/gifts/guests/search?q=nam")).StatusCode);
 
-        // 7c. Multi-reception guest pre-declares a physical gift item on shared partyToken: visible on BOTH desks while PENDING,
-        // and once Bride desk clicks /receive, it belongs ONLY to Bride desk (removed from Groom desk)!
-        using (var declareReq = new HttpRequestMessage(HttpMethod.Post, $"/api/gifts/{partyToken}/items")
+        // 7c. Guest pre-declares a physical gift item on their Bride reception token: visible on Bride desk while PENDING,
+        // and once Bride desk clicks /receive, it transitions to PAID on Bride desk without leaking to Groom desk.
+        var brideToken = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(g => g.Id == brideGuest.Id).Select(g => g.InvitationToken!).SingleAsync();
+        using (var declareReq = new HttpRequestMessage(HttpMethod.Post, $"/api/gifts/{brideToken}/items")
         { Content = JsonContent.Create(new InviteMe.Application.Features.Gifts.DeclareGuestItem("Bộ ấm trà sứ", 1, "Chúc mừng hạnh phúc", true, "Mang đến tiệc")) })
         {
             declareReq.Headers.Add("Idempotency-Key", "decl-item-1");
@@ -561,7 +528,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
                 await owner.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/reception"));
             var brideBeforeReceive = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDto>>(
                 await owner.GetAsync($"{basePath}/receptions/{bride.Id}/gifts/reception"));
-            Assert.Contains(groomBeforeReceive, g => g.Id == declared.Id && g.Status == "PENDING");
+            Assert.DoesNotContain(groomBeforeReceive, g => g.Id == declared.Id);
             Assert.Contains(brideBeforeReceive, g => g.Id == declared.Id && g.Status == "PENDING");
 
             var receiveRes = await owner.PostAsync($"{basePath}/receptions/{bride.Id}/gifts/{declared.Id}/receive", null);
@@ -584,14 +551,14 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         var unchangedAttendees = savedGroomRsvp.Response!.Attendees!
             .Select(a => a with { FullName = null }) // mirrors FE persisted-member payload where fullName is omitted
             .ToArray();
-        var noopLockedRes = await anon.PutAsJsonAsync($"/api/rsvp/{partyToken}/receptions/{groomGuest.Id}",
+        var noopLockedRes = await anon.PutAsJsonAsync($"/api/rsvp/{groomToken}/receptions/{groomGuest.Id}",
             new SubmitRsvp(savedGroomRsvp.Version, savedGroomRsvp.Status, savedGroomRsvp.PartySize, Attendees: unchangedAttendees));
         Assert.Equal(HttpStatusCode.OK, noopLockedRes.StatusCode);
         var groomRequestsAfterNoop = await Read<InviteMe.Application.Common.Models.PagedResult<RsvpRequestDto>>(
             await owner.GetAsync($"{basePath}/receptions/{groom.Id}/rsvps/requests"));
         Assert.Empty(groomRequestsAfterNoop.Items);
 
-        var realLockedChangeRes = await anon.PutAsJsonAsync($"/api/rsvp/{partyToken}/receptions/{groomGuest.Id}",
+        var realLockedChangeRes = await anon.PutAsJsonAsync($"/api/rsvp/{groomToken}/receptions/{groomGuest.Id}",
             new SubmitRsvp(savedGroomRsvp.Version, "DECLINED", null, Attendees:
             [
                 unchangedAttendees[0] with { Decision = "DECLINED" }

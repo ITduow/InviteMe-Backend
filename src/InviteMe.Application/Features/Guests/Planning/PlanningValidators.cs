@@ -51,7 +51,8 @@ public sealed class PlanningRowValidator : AbstractValidator<PlanningRow>
         RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE");
         RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value)).WithErrorCode("INVALID_GROUP");
         RuleFor(x => x.Members).Must(members => members is null || members.All(m => m is not null && m.RowNumber > 0 &&
-            PlanningText.Valid(m.FullName, 150, required: true) && PlanningText.ValidPhone(m.Phone) &&
+            PlanningText.Valid(m.FullName, 150, required: true) && PlanningText.Valid(m.Honorific, 50) && PlanningText.ValidPhone(m.Phone) &&
+            PlanningText.ValidSide(m.Side) && (!m.Group.HasValue || Enum.IsDefined(m.Group.Value)) && PlanningText.Valid(m.Note, 2000) &&
             (string.IsNullOrWhiteSpace(m.Email) || PlanningText.Valid(m.Email, 254) && Regex.IsMatch(m.Email, "^[^@]+@[^@]+$"))))
             .WithErrorCode("INVALID_IMPORT_MEMBER").WithMessage("Kiểm tra họ tên, SĐT và email của thành viên.");
         When(x => x.ReceptionAllocations is not null, () =>

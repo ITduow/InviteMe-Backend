@@ -1,15 +1,14 @@
 namespace InviteMe.Domain.Guests;
 
-/// <summary>
-/// Wedding-level guest / household profile (Single Source of Truth for identity and contact info).
-/// Imported once at the wedding level and allocated to one or more receptions via <see cref="ReceptionInvitation"/>.
-/// </summary>
+/// <summary>One shared invitation. Personal data belongs to Guest.</summary>
 public sealed class Party
 {
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }
     public Guid? ReceptionId { get; set; }
-    public Guid? LeaderGuestId { get; set; }
+    public ICollection<Guest> Members { get; } = new List<Guest>();
+    // Read projections for group lists, printing and single-destination integrations.
+    // Never use these fields to select a member or route an invitation.
     public string RecipientName { get; set; } = "";
     public string? Honorific { get; set; }
     public string Side { get; set; } = "UNSPECIFIED";

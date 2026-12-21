@@ -130,27 +130,11 @@ public sealed partial class ReceptionDeletionStore
             .Select(p => new { p.Id, p.InvitationToken })
             .ToListAsync(ct);
         var receptionPartyIds = receptionParties.Select(p => p.Id).ToArray();
-        var legacyLinksToPurge = receptionPartyIds.Length == 0 && ids.Length == 0
-            ? []
-            : await db.Set<LegacyPartyInvitationLink>()
-                .Where(l => l.WeddingId == w && (ids.Contains(l.ReceptionInvitationId) || receptionPartyIds.Contains(l.LocalPartyId)))
-                .ToListAsync(ct);
         foreach (var p in receptionParties)
         {
             if (p.InvitationToken is { } pTok)
             {
                 var digest = PublicTokenPersistence.Digest(pTok);
-                if (!await db.Set<RevokedInvitationToken>().AnyAsync(t => t.TokenDigest == digest, ct))
-                    db.Add(new RevokedInvitationToken { TokenDigest = digest, SourceReceptionId = r, RevokedAt = clock.GetUtcNow() });
-            }
-        }
-        foreach (var legacyToken in legacyLinksToPurge.Select(l => l.Token).Distinct())
-        {
-            var hasSurvivingSibling = await db.Set<LegacyPartyInvitationLink>().AsNoTracking()
-                .AnyAsync(l => l.Token == legacyToken && !ids.Contains(l.ReceptionInvitationId) && !receptionPartyIds.Contains(l.LocalPartyId), ct);
-            if (!hasSurvivingSibling)
-            {
-                var digest = PublicTokenPersistence.Digest(legacyToken);
                 if (!await db.Set<RevokedInvitationToken>().AnyAsync(t => t.TokenDigest == digest, ct))
                     db.Add(new RevokedInvitationToken { TokenDigest = digest, SourceReceptionId = r, RevokedAt = clock.GetUtcNow() });
             }
@@ -178,12 +162,6 @@ public sealed partial class ReceptionDeletionStore
         {
             await db.InvitationSendJobs.IgnoreQueryFilters().Where(j => j.WeddingId == w && j.PartyId.HasValue && receptionPartyIds.Contains(j.PartyId.Value)).ExecuteDeleteAsync(ct);
             await db.Set<GuestImportTask>().IgnoreQueryFilters().Where(t => t.WeddingId == w && t.PartyId.HasValue && receptionPartyIds.Contains(t.PartyId.Value)).ExecuteDeleteAsync(ct);
-        }
-        if (ids.Length > 0 || receptionPartyIds.Length > 0)
-        {
-            await db.Set<LegacyPartyInvitationLink>()
-                .Where(l => l.WeddingId == w && (ids.Contains(l.ReceptionInvitationId) || receptionPartyIds.Contains(l.LocalPartyId)))
-                .ExecuteDeleteAsync(ct);
         }
         await Owned<ReceptionInvitation>(w, r).ExecuteDeleteAsync(ct);
         if (receptionPartyIds.Length > 0)

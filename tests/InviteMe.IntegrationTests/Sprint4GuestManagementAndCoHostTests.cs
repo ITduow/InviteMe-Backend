@@ -175,7 +175,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             Assert.Equal(HttpStatusCode.Created, recARes.StatusCode);
             var recA = (await recARes.Content.ReadFromJsonAsync<ReceptionDto>())!;
 
-            // 1. Create 3 places with 2 named people (1 leader + 1 companion + 1 empty slot) -> consumes ONLY 3 places!
+            // 1. Create 3 places with 2 named people (2 equal members + 1 empty slot) -> consumes ONLY 3 places!
             var create3Res = await CreateGuestRawAsync(owner, wedding.Id, recA.Id,
                 new CreatePlanningGuest(
                     "Phạm Quốc Bảo",
@@ -200,14 +200,16 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             Assert.Equal(1, partyRow.Receptions.Single(r => r.ReceptionId == recA.Id).UnnamedSlots);
 
             // 2. Concurrent edit of same version from two tabs -> second tab gets 409 GUEST_VERSION_CONFLICT
-            var tab1Res = await owner.PutAsJsonAsync(
-                $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/guests/{created3.Id}",
-                new UpdatePlanningGuest(created3.Version, created3.RecipientName, "Chú", created3.Side, created3.Group, created3.Phone, "Tab 1 lưu trước", created3.Email));
+            var partyPath = $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/wedding-guests/{created3.PartyId}";
+            var edited = partyRow.Members.Single(m => m.FullName == "Nguyễn Thu Hà");
+            var edit = new UpdateParty(partyRow.Version, edited.FullName, "Chị", "BRIDE", GuestGroupKind.COLLEAGUES, edited.Phone, edited.Email, "Tab 1 lưu trước", Guid.Parse(edited.Key));
+            var tab1Res = await owner.PutAsJsonAsync(partyPath, edit);
             Assert.Equal(HttpStatusCode.OK, tab1Res.StatusCode);
-
-            var tab2Res = await owner.PutAsJsonAsync(
-                $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/guests/{created3.Id}",
-                new UpdatePlanningGuest(created3.Version, created3.RecipientName, "Bác", created3.Side, created3.Group, created3.Phone, "Tab 2 lưu trễ", created3.Email));
+            var saved = (await tab1Res.Content.ReadFromJsonAsync<WeddingGuestRowDto>())!;
+            Assert.Equal("Tab 1 lưu trước", saved.Members.Single(m => m.Key == edited.Key).Note);
+            Assert.Null(saved.Members.Single(m => m.Key != edited.Key).Note);
+            Assert.Equal(GuestGroupKind.FRIENDS, saved.Members.Single(m => m.Key != edited.Key).Group);
+            var tab2Res = await owner.PutAsJsonAsync(partyPath, edit with { Note = "Tab 2 lưu trễ" });
             Assert.Equal(HttpStatusCode.Conflict, tab2Res.StatusCode);
             Assert.Contains("GUEST_VERSION_CONFLICT", await tab2Res.Content.ReadAsStringAsync());
 
@@ -297,7 +299,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             var updatePartyRes = await cohostA.PutAsJsonAsync(
                 $"{recAPath}/wedding-guests/{allowedFriend.PartyId}",
                 new UpdateParty(refreshedParty!.Version, refreshedParty.RecipientName, "Anh", refreshedParty.Side,
-                    GuestGroupKind.FRIENDS, refreshedParty.Phone, refreshedParty.Email, "Co-host cập nhật", refreshedParty.LeaderGuestId));
+                    GuestGroupKind.FRIENDS, refreshedParty.Phone, refreshedParty.Email, "Co-host cập nhật", Guid.Parse(refreshedParty.Members.First().Key)));
             Assert.Equal(HttpStatusCode.OK, updatePartyRes.StatusCode);
 
             // Moving party to RELATIVES is blocked!
@@ -305,7 +307,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             var forbiddenMoveRes = await cohostA.PutAsJsonAsync(
                 $"{recAPath}/wedding-guests/{allowedFriend.PartyId}",
                 new UpdateParty(moveGroupParty.Version, moveGroupParty.RecipientName, moveGroupParty.Honorific,
-                    moveGroupParty.Side, GuestGroupKind.RELATIVES, moveGroupParty.Phone, moveGroupParty.Email, moveGroupParty.Note, moveGroupParty.LeaderGuestId));
+                    moveGroupParty.Side, GuestGroupKind.RELATIVES, moveGroupParty.Phone, moveGroupParty.Email, moveGroupParty.Note, Guid.Parse(moveGroupParty.Members.First().Key)));
             Assert.Equal(HttpStatusCode.NotFound, forbiddenMoveRes.StatusCode);
 
             // 3. Direct ID / search / export / cross-reception / cross-wedding isolation:
@@ -361,6 +363,18 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             var restoreOkRes = await cohostA.PostAsync(
                 $"{recAPath}/guests/{zeroLeakCreated.Id}/restore?expectedVersion={archivedFriend.Version}", null);
             Assert.Equal(HttpStatusCode.OK, restoreOkRes.StatusCode);
+
+            // A link grants access to the entire roster. A partially authorized co-host cannot open it.
+            var mixedPath = $"{recAPath}/wedding-guests/{allowedFriend.PartyId}";
+            var createMixed = await owner.PostAsJsonAsync(mixedPath + "/members",
+                new CreatePartyMember(Guid.NewGuid(), "Private relative", Group: GuestGroupKind.RELATIVES));
+            Assert.Equal(HttpStatusCode.OK, createMixed.StatusCode);
+            Assert.Equal(HttpStatusCode.NotFound, (await cohostA.GetAsync(mixedPath)).StatusCode);
+            var scopedList = await cohostA.GetFromJsonAsync<WeddingGuestListPage>($"{recAPath}/wedding-guests");
+            Assert.DoesNotContain(scopedList!.Items, item => item.Id == allowedFriend.PartyId);
+            Assert.DoesNotContain("Private relative", await cohostA.GetStringAsync($"{recAPath}/guests/export"));
+            Assert.Equal(HttpStatusCode.NotFound, (await cohostA.PostAsJsonAsync(mixedPath + "/members",
+                new CreatePartyMember(Guid.NewGuid(), "No access", Group: GuestGroupKind.FRIENDS))).StatusCode);
 
             // 6. Owner revokes CoHostA's permissions -> replaying requests immediately fails!
             var revokeRes = await owner.PutAsJsonAsync(

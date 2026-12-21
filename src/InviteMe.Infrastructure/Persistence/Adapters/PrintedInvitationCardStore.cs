@@ -89,7 +89,7 @@ public sealed class PrintedInvitationCardStore(
                 "Publish the invitation before exporting printed QR cards.");
 
         var baseQuery = db.Set<ReceptionInvitation>()
-            .Include(x => x.Party)
+            .Include(x => x.Party).ThenInclude(p => p!.Members)
             .Include(x => x.Slots)
             .Where(x => x.WeddingId == weddingId &&
                         x.ArchivedAt == null &&
@@ -103,7 +103,7 @@ public sealed class PrintedInvitationCardStore(
             candidates = await baseQuery.Where(x => requestedIds.Contains(x.Id)).ToListAsync(ct);
             if (candidates.Count != requestedIds.Length)
                 throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this reception.");
-            if (groupScope is not null && candidates.Any(x => !groupScope.Contains(x.Party!.Group)))
+            if (groupScope is not null && candidates.Any(x => !x.Party!.Members.All(person => person.ArchivedAt != null || groupScope.Contains(person.Group))))
                 throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Wedding permission is required for this guest group.");
         }
         else if (groupScope is not null)
@@ -115,7 +115,7 @@ public sealed class PrintedInvitationCardStore(
             else
             {
                 var allowedGroups = groupScope.ToArray();
-                candidates = await baseQuery.Where(x => allowedGroups.Contains(x.Party!.Group)).ToListAsync(ct);
+                candidates = await baseQuery.Where(x => x.Party!.Members.All(person => person.ArchivedAt != null || allowedGroups.Contains(person.Group))).ToListAsync(ct);
             }
         }
         else
@@ -322,7 +322,7 @@ public sealed class PrintedInvitationCardStore(
             VenueName: reception?.VenueName,
             VenueAddress: reception?.VenueAddress,
             MapUrl: reception?.MapUrl,
-            RsvpDeadline: reception?.RsvpDeadline ?? weddingSettings?.RsvpDeadline);
+            RsvpDeadline: reception is null ? weddingSettings?.RsvpDeadline : reception.RsvpDeadline);
         var document = InvitationDynamicResolver.ResolveDocument(rawDocument, baseContext);
 
         IReadOnlyList<WordingPreset> wordingPresets = InvitationWording.Defaults();
@@ -365,7 +365,7 @@ public sealed class PrintedInvitationCardStore(
 
         var ids = input.GuestIds.Distinct().ToArray();
         var loaded = await db.Set<ReceptionInvitation>()
-            .Include(x => x.Party)
+            .Include(x => x.Party).ThenInclude(p => p!.Members)
             .Where(x => x.WeddingId == weddingId &&
                         x.ArchivedAt == null &&
                         x.Party!.ArchivedAt == null &&
@@ -375,7 +375,7 @@ public sealed class PrintedInvitationCardStore(
 
         if (loaded.Count != ids.Length)
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this reception.");
-        if (groupScope is not null && loaded.Any(x => !groupScope.Contains(x.Party!.Group)))
+        if (groupScope is not null && loaded.Any(x => !x.Party!.Members.All(person => person.ArchivedAt != null || groupScope.Contains(person.Group))))
             throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Wedding permission is required for this guest group.");
 
         // PostgreSQL timestamps preserve microsecond resolution; normalize ticks so API round trips compare equal.

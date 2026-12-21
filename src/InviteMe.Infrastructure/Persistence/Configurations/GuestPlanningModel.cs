@@ -10,9 +10,7 @@ public sealed class GuestPlanningModel :
     IEntityTypeConfiguration<IdempotencyReceipt>,
     IEntityTypeConfiguration<ReceptionInvitation>,
     IEntityTypeConfiguration<Guest>,
-    IEntityTypeConfiguration<InvitationSlot>,
-    IEntityTypeConfiguration<LegacyPartyInvitationLink>,
-    IEntityTypeConfiguration<PartyMigrationReconciliation>
+    IEntityTypeConfiguration<InvitationSlot>
 {
     public void Configure(EntityTypeBuilder<Party> weddingGuests)
     {
@@ -43,41 +41,6 @@ public sealed class GuestPlanningModel :
             .HasForeignKey(x => new { x.WeddingId, x.ReceptionId })
             .HasPrincipalKey(x => new { x.WeddingId, x.Id })
             .OnDelete(DeleteBehavior.Restrict);
-    }
-
-    public void Configure(EntityTypeBuilder<LegacyPartyInvitationLink> links)
-    {
-        links.ToTable("legacy_party_invitation_links");
-        links.HasKey(x => x.Id);
-        links.Property(x => x.Token).HasColumnName("token").HasMaxLength(64).IsRequired();
-        links.Property(x => x.WeddingId).HasColumnName("wedding_id");
-        links.Property(x => x.OriginalPartyId).HasColumnName("original_party_id");
-        links.Property(x => x.ReceptionInvitationId).HasColumnName("reception_invitation_id");
-        links.Property(x => x.LocalPartyId).HasColumnName("local_party_id");
-        links.Property(x => x.GuestIdMapJson).HasColumnName("guest_id_map_json").HasColumnType("jsonb").IsRequired();
-        links.Property(x => x.CreatedAt).HasColumnName("created_at");
-        links.HasIndex(x => x.Token).HasDatabaseName("ix_legacy_party_links_token");
-        links.HasIndex(x => new { x.Token, x.ReceptionInvitationId }).IsUnique().HasDatabaseName("uq_legacy_party_links_token_invitation");
-        links.HasIndex(x => new { x.WeddingId, x.LocalPartyId }).HasDatabaseName("ix_legacy_party_links_wedding_party");
-        links.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);
-        links.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ReceptionInvitationId).OnDelete(DeleteBehavior.Cascade);
-        links.HasOne<Party>().WithMany().HasForeignKey(x => new { x.WeddingId, x.LocalPartyId }).HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Cascade);
-    }
-
-    public void Configure(EntityTypeBuilder<PartyMigrationReconciliation> reconciliations)
-    {
-        reconciliations.ToTable("party_migration_reconciliations");
-        reconciliations.HasKey(x => x.Id);
-        reconciliations.Property(x => x.WeddingId).HasColumnName("wedding_id");
-        reconciliations.Property(x => x.OriginalPartyId).HasColumnName("original_party_id");
-        reconciliations.Property(x => x.LocalPartyId).HasColumnName("local_party_id");
-        reconciliations.Property(x => x.ReceptionId).HasColumnName("reception_id");
-        reconciliations.Property(x => x.ReceptionInvitationId).HasColumnName("reception_invitation_id");
-        reconciliations.Property(x => x.Kind).HasColumnName("kind").HasMaxLength(48).IsRequired();
-        reconciliations.Property(x => x.DetailsJson).HasColumnName("details_json").HasColumnType("jsonb").IsRequired();
-        reconciliations.Property(x => x.CreatedAt).HasColumnName("created_at");
-        reconciliations.HasIndex(x => new { x.WeddingId, x.Kind }).HasDatabaseName("ix_party_migration_reconciliations_wedding_kind");
-        reconciliations.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);
     }
 
     public void Configure(EntityTypeBuilder<IdempotencyReceipt> imports)
@@ -121,10 +84,14 @@ public sealed class GuestPlanningModel :
         people.HasKey(x => x.Id);
         people.HasAlternateKey(x => new { x.WeddingId, x.PartyId, x.Id });
         people.Property(x => x.FullName).HasMaxLength(150).IsRequired();
+        people.Property(x => x.Honorific).HasMaxLength(50);
         people.Property(x => x.Phone).HasMaxLength(30);
         people.Property(x => x.Email).HasMaxLength(254);
+        people.Property(x => x.Side).HasMaxLength(16).IsRequired();
+        people.Property(x => x.Group).HasConversion<string>().HasMaxLength(16).IsRequired();
+        people.Property(x => x.Note).HasMaxLength(2000);
         people.Property(x => x.Version).IsConcurrencyToken();
-        people.HasOne<Party>().WithMany().HasForeignKey(x => new { x.WeddingId, x.PartyId }).HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        people.HasOne<Party>().WithMany(p => p.Members).HasForeignKey(x => new { x.WeddingId, x.PartyId }).HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         people.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
         people.HasIndex(x => new { x.WeddingId, x.PartyId });
     }

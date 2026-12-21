@@ -11,7 +11,7 @@ namespace InviteMe.Application.Features.Rsvps;
 
 // ---------- read model loaded by the store (one wedding) ----------
 
-/// <summary>One person of an invitation: role (PRIMARY / COMPANION), RSVP attendance and the dietary note (kept on the recipient).</summary>
+/// <summary>One person of an invitation: RSVP attendance and optional dietary note.</summary>
 public sealed record RsvpDashboardPerson(Guid GuestId, string Role, string AttendanceStatus, string? DietaryNote, bool HasAssignedSeat = false);
 public sealed record RsvpDashboardGuest(Guid Id, string RecipientName, string Side, InviteMe.Domain.Guests.GuestGroupKind? Group, string? GroupName,
     string? Phone, string? Email, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, int MaxPeople, bool OverLimit, string? Note,
@@ -170,7 +170,7 @@ public static class RsvpDashboardMath
             new(invited, attending, maybe, declined, invited - attending - maybe - declined,
                 invited == 0 ? 0 : Math.Round(100m * (attending + declined) / invited, 1)),
             new(guests.Count(RsvpGuestStatus.WaitsForCouple), guests.Count(g => g.OverLimit), guests.Count(g => g.PendingRequest)),
-            new(confirmed.Count, confirmed.Count(p => p.Role != "PRIMARY"), maybePeople),
+            new(confirmed.Count, guests.Sum(g => Math.Max(0, g.People.Count(p => p.AttendanceStatus == "ATTENDING") - 1)), maybePeople),
             guests.Count(g => g.Locked),
             new(dietary.Count, guests.Count(g => g.Note is not null), topNotes),
             guests.GroupBy(g => g.Side).OrderBy(x => x.Key, StringComparer.Ordinal)
@@ -207,7 +207,7 @@ public static class RsvpDashboardMath
         return [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(sb.ToString())];
     }
 
-    private static string? Dietary(RsvpDashboardGuest g) => g.People.FirstOrDefault(p => p.Role == "PRIMARY")?.DietaryNote;
+    private static string? Dietary(RsvpDashboardGuest g) => g.People.Select(p => p.DietaryNote).FirstOrDefault(note => note != null);
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
     private static void Line(StringBuilder sb, IEnumerable<string?> cells) =>

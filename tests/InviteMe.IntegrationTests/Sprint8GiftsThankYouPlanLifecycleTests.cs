@@ -413,7 +413,7 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
             var hubMB = (await anon.GetFromJsonAsync<RsvpHubDto>($"/api/rsvp/{tokenMB}/hub"))!;
             Assert.Equal(HttpStatusCode.Created, (await anon.PostAsJsonAsync(
                 $"/api/rsvp/{tokenMB}/receptions/{mb.Id}",
-                new SubmitRsvp(0, "ATTENDING", Attendees: [new(null, null, "ATTENDING", hubMB.LeaderGuestId)]))).StatusCode);
+                new SubmitRsvp(0, "ATTENDING", Attendees: [new(null, null, "ATTENDING", hubMB.Receptions[0].Rsvp.Participants[0].GuestId)]))).StatusCode);
 
             // 3. Delete Reception A: A is purged, MA's token is revoked, A's gift remains reconcilable with snapshotted giver name,
             //    late webhook on retired codeA still reconciles, and Reception B + shared template + bank account stay intact!

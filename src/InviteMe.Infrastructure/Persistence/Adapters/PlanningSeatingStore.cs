@@ -236,7 +236,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         {
             var ids = input.PlaceIds!;
             var places = await (from p in db.Set<InvitationSlot>() join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id
-                where g.WeddingId == weddingId && g.ArchivedAt == null && ids.Contains(p.Id) && (scopeIds == null || scopeIds.Contains(g.Party!.Group)) orderby g.Id, p.Position select p.Id).ToListAsync(ct);
+                where g.WeddingId == weddingId && g.ArchivedAt == null && ids.Contains(p.Id) && (scopeIds == null || g.Party!.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group))) orderby g.Id, p.Position select p.Id).ToListAsync(ct);
             if (places.Count != ids.Count) throw Missing("PLACE_NOT_FOUND");
             if (table is not null && scopeIds is not null)
             {
@@ -394,12 +394,12 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         var tables = await tablesQuery.OrderBy(x => x.Name).ThenBy(x => x.Id)
             .Select(x => new PlanningTableDto(x.Id, x.Name, x.Capacity, x.Group, x.Side, x.Row, x.Column, x.IsReserve, x.ReserveOpenedAt)).ToListAsync(ct);
         var guestQuery = db.Set<ReceptionInvitation>().Include(x => x.Party).AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null);
-        if (scopeIds is not null) guestQuery = guestQuery.Where(x => scopeIds.Contains(x.Party!.Group));
+        if (scopeIds is not null) guestQuery = guestQuery.Where(x => x.Party!.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group)));
         var guests = await guestQuery.OrderBy(g => g.Party!.RecipientName).ThenBy(g => g.Id)
             .Select(g => new PlanningGuestDto(g.Id, g.Version, g.Party!.RecipientName, g.Party.Honorific, g.Slots.Count(s => s.ArchivedAt == null), g.Party.Side,
                 g.Party.Group, g.Party.Phone, g.Party.Note, g.Party.Email)).ToListAsync(ct);
         var places = await (from p in db.Set<InvitationSlot>().AsNoTracking()
-            join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id where g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || scopeIds.Contains(g.Party!.Group))
+            join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id where g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || g.Party!.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group)))
             join person in db.Set<InvitationSlot>() on p.ParticipantId equals (Guid?)person.Id into people
             from person in people.DefaultIfEmpty()
             join answer in db.Set<RsvpResponse>() on g.Id equals answer.GuestId into answers

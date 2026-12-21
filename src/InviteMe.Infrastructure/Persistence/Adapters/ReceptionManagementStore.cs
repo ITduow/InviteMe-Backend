@@ -18,21 +18,20 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
 {
     public async Task<IReadOnlyList<ReceptionDto>> ListAsync(Guid weddingId, CancellationToken ct)
     {
-        var common = await CommonDeadline(weddingId, ct);
         var weddingMaxCapacity = await WeddingMaxCapacity(weddingId, ct);
         var rows = await db.Set<WeddingReception>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId)
             .OrderBy(x => x.StartsAt == null).ThenBy(x => x.StartsAt).ThenBy(x => x.CreatedAt).ThenBy(x => x.Id)
             .ToListAsync(ct);
         var names = await FinalizerNames(rows, ct);
-        return rows.Select(row => Dto(row, common, weddingMaxCapacity, row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null)).ToArray();
+        return rows.Select(row => Dto(row, weddingMaxCapacity, row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null)).ToArray();
     }
     public async Task<ReceptionDto?> GetAsync(Guid weddingId, Guid receptionId, CancellationToken ct)
     {
         var row = await db.Set<WeddingReception>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == receptionId, ct);
         if (row is null) return null;
         var names = await FinalizerNames([row], ct);
-        return Dto(row, await CommonDeadline(weddingId, ct), await WeddingMaxCapacity(weddingId, ct), row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null);
+        return Dto(row, await WeddingMaxCapacity(weddingId, ct), row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null);
     }
     public async Task<ReceptionDto> CreateAsync(Guid weddingId, CreateReception input, Guid actorId, CancellationToken ct)
     {
@@ -49,12 +48,12 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             invitationTitle: input.InvitationTitle, updateInvitationTitle: true,
             welcomeAt: input.WelcomeAt, updateWelcomeAt: true,
             mapUrl: input.MapUrl, updateMapUrl: true);
-        ValidateDeadline(row, input.RsvpDeadline ?? await CommonDeadline(weddingId, ct), input.StartsAt);
+        ValidateDeadline(row, input.RsvpDeadline, input.StartsAt);
         db.Add(row);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_CREATED", actorId));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return Dto(row, await CommonDeadline(weddingId, ct), wedding.MaxCapacity);
+        return Dto(row, wedding.MaxCapacity);
     }
     public async Task<ReceptionUpdateImpactDto> PreviewUpdateImpactAsync(Guid weddingId, Guid receptionId, UpdateReception input, CancellationToken ct)
     {
@@ -88,7 +87,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             }
         }
         await RequireCapacityWithinPlan(weddingId, input.MaxCapacity, ct);
-        ValidateDeadline(row, input.RsvpDeadline ?? await CommonDeadline(weddingId, ct), input.StartsAt);
+        ValidateDeadline(row, input.RsvpDeadline, input.StartsAt);
         var guests = await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true);
         var receptionGuestIds = await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().IgnoreQueryFilters()
             .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == receptionId)
@@ -109,7 +108,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_UPDATED", actorId));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return Dto(row, await CommonDeadline(weddingId, ct), wedding.MaxCapacity);
+        return Dto(row, wedding.MaxCapacity);
     }
     public async Task<ReceptionDto> StartAsync(Guid weddingId, Guid receptionId, StartReception input, Guid actorId, CancellationToken ct)
     {
@@ -151,7 +150,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             await db.SaveChangesAsync(ct);
         }
         await tx.CommitAsync(ct);
-        return Dto(reception, await CommonDeadline(weddingId, ct), wedding.MaxCapacity);
+        return Dto(reception, wedding.MaxCapacity);
     }
     public async Task<ReceptionDto> SetRsvpAsync(Guid weddingId, Guid receptionId, SetReceptionRsvp input, Guid actorId, CancellationToken ct)
     {
@@ -162,12 +161,12 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         if (row.Status == WeddingReceptionStatus.FINALIZED)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_FINALIZED", "Tiệc đã kết thúc; không thể thay đổi cài đặt RSVP.");
         if (row.Version != input.ExpectedVersion) throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_CONCURRENCY_CONFLICT", "Cài đặt tiệc đã thay đổi. Hãy tải lại trước khi lưu.");
-        try { row.ConfigureRsvp(input.OpensAt, input.Deadline, input.Locked, clock.GetUtcNow(), await CommonDeadline(weddingId, ct)); }
+        try { row.ConfigureRsvp(input.OpensAt, input.Deadline, input.Locked, clock.GetUtcNow(), input.AllowExtraSlotRequests); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         { throw new ApplicationProblemException(ProblemKind.BusinessRule, "RSVP_WINDOW_INVALID", ex.Message); }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RSVP_WINDOW_UPDATED", actorId));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return Dto(row, await CommonDeadline(weddingId, ct), wedding.MaxCapacity);
+        return Dto(row, wedding.MaxCapacity);
     }
     private async Task RequireCapacityWithinPlan(Guid weddingId, int? requested, CancellationToken ct)
     {
@@ -188,12 +187,11 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         if (!wedding.CanEdit) throw new ApplicationProblemException(ProblemKind.BusinessRule, "WEDDING_CLOSED", "Wedding cannot be edited.");
         return wedding;
     }
-    private Task<DateTimeOffset?> CommonDeadline(Guid weddingId, CancellationToken ct) => db.WeddingSettings.AsNoTracking().Where(s => s.WeddingId == weddingId).Select(s => s.RsvpDeadline).SingleOrDefaultAsync(ct);
     private Task<int?> WeddingMaxCapacity(Guid weddingId, CancellationToken ct) => db.Weddings.AsNoTracking().Where(w => w.Id == weddingId).Select(w => w.MaxCapacity).SingleOrDefaultAsync(ct);
     private static void ValidateDeadline(WeddingReception row, DateTimeOffset? deadline, DateTimeOffset? startsAt)
     {
         if (deadline is not null && (deadline <= row.RsvpOpensAt || deadline > startsAt))
-            throw new ApplicationProblemException(ProblemKind.BusinessRule, "RSVP_WINDOW_INVALID", "Hạn RSVP phải sau giờ mở và trước hoặc bằng giờ bắt đầu tiệc. Hãy chỉnh hạn chung hoặc đặt hạn riêng cho tiệc này.");
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, "RSVP_WINDOW_INVALID", "Hạn RSVP phải sau giờ mở và trước hoặc bằng giờ bắt đầu tiệc.");
     }
     private async Task<Dictionary<Guid, string>> FinalizerNames(IEnumerable<WeddingReception> rows, CancellationToken ct)
     {
@@ -363,24 +361,6 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                 checkedIn));
         }
 
-        LegacyUnscopedMetricsDto? legacyUnscoped = null;
-        if (isOwner)
-        {
-            var unscopedInvIds = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == null)
-                .Select(g => g.Id)
-                .ToListAsync(ct);
-            var unscopedPlaces = unscopedInvIds.Count == 0
-                ? 0
-                : await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                    .CountAsync(s => unscopedInvIds.Contains(s.InvitationId) && s.ArchivedAt == null, ct);
-            var unallocatedParties = await db.Set<Party>().AsNoTracking()
-                .CountAsync(p => p.WeddingId == weddingId && p.ArchivedAt == null &&
-                    !db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(inv => inv.WeddingId == weddingId && inv.PartyId == p.Id && inv.ArchivedAt == null), ct);
-            if (unscopedInvIds.Count > 0 || unallocatedParties > 0)
-                legacyUnscoped = new LegacyUnscopedMetricsDto(unscopedInvIds.Count, unscopedPlaces, unallocatedParties);
-        }
-
         return new WeddingOperationalOverviewDto(
             metrics,
             metrics.Sum(m => m.InvitedParties ?? 0),
@@ -391,8 +371,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             metrics.Sum(m => m.DeclinedRegistrations ?? 0),
             metrics.Sum(m => m.UnrespondedParties ?? 0),
             metrics.Sum(m => m.UnrespondedPlaces ?? 0),
-            metrics.Sum(m => m.CheckedInCount ?? 0),
-            legacyUnscoped);
+            metrics.Sum(m => m.CheckedInCount ?? 0));
     }
 
     private async Task<ReceptionUpdateImpactDto> ComputeUpdateImpactAsync(
@@ -401,7 +380,6 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         UpdateReception input,
         CancellationToken ct)
     {
-        var commonDeadline = await CommonDeadline(weddingId, ct);
         var tz = InvitationDynamicResolver.ResolveTimeZone(string.IsNullOrWhiteSpace(input.Timezone) ? current.Timezone : input.Timezone);
         var currentTz = InvitationDynamicResolver.ResolveTimeZone(current.Timezone);
 
@@ -424,7 +402,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         Diff("venueName", "Tên địa điểm", current.VenueName, input.VenueName);
         Diff("venueAddress", "Địa chỉ địa điểm", current.VenueAddress, input.VenueAddress);
         Diff("mapUrl", "Đường dẫn bản đồ", current.MapUrl, input.MapUrl);
-        Diff("rsvpDeadline", "Hạn xác nhận RSVP", FmtTs(current.RsvpDeadline ?? commonDeadline, currentTz), FmtTs(input.RsvpDeadline ?? commonDeadline, tz));
+        Diff("rsvpDeadline", "Hạn xác nhận RSVP", FmtTs(current.RsvpDeadline, currentTz), FmtTs(input.RsvpDeadline, tz));
 
         var recDesign = await db.Set<ReceptionInvitationDesign>().AsNoTracking()
             .Where(d => d.WeddingId == weddingId && d.ReceptionId == current.Id)
@@ -487,11 +465,10 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             QueuedJobsNotice: "Các lượt gửi đang xếp hàng giữ nguyên bản chụp nội dung tại thời điểm tạo đợt gửi, không tự động viết lại ngầm.");
     }
 
-    private ReceptionDto Dto(WeddingReception row, DateTimeOffset? common, int? weddingMaxCapacity = null, string? finalizedByName = null) =>
+    private ReceptionDto Dto(WeddingReception row, int? weddingMaxCapacity = null, string? finalizedByName = null) =>
         new(row.Id, row.WeddingId, row.Name, row.Status,
-            row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline ?? common, row.MaxCapacity, row.Version,
-            row.DefaultPartySlots, row.AllowExtraSlotRequests, row.RsvpOpensAt, row.RsvpLocked, row.RsvpPhase(clock.GetUtcNow(), common),
-            row.RsvpDeadline, common, row.RsvpDeadline is null,
+            row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline, row.MaxCapacity, row.Version,
+            row.DefaultPartySlots, row.AllowExtraSlotRequests, row.RsvpOpensAt, row.RsvpLocked, row.RsvpPhase(clock.GetUtcNow()),
             row.FinalizedAt, row.FinalizedBy, finalizedByName, row.ReceptionStartedAt,
             row.InvitationTitle, row.WelcomeAt, row.MapUrl, string.IsNullOrWhiteSpace(row.InvitationTitle),
             ReadyForGuests: row.IsLegacy || row.MaxCapacity is > 0 || weddingMaxCapacity is > 0,

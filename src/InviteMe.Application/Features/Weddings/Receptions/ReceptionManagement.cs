@@ -11,7 +11,7 @@ namespace InviteMe.Application.Features.Weddings.Receptions;
 public sealed record ReceptionDto(Guid Id, Guid WeddingId, string Name, WeddingReceptionStatus Status,
     DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, string Timezone, string? VenueName, string? VenueAddress,
     DateTimeOffset? RsvpDeadline, int? MaxCapacity, int Version, int DefaultPartySlots = 1, bool AllowExtraSlotRequests = true,
-    DateTimeOffset? RsvpOpensAt = null, bool RsvpLocked = false, string RsvpPhase = "NOT_OPEN", DateTimeOffset? RsvpDeadlineOverride = null, DateTimeOffset? WeddingRsvpDeadline = null, bool UsesWeddingRsvpDeadline = true,
+    DateTimeOffset? RsvpOpensAt = null, bool RsvpLocked = false, string RsvpPhase = "NOT_OPEN",
     DateTimeOffset? FinalizedAt = null, Guid? FinalizedBy = null, string? FinalizedByName = null, DateTimeOffset? ReceptionStartedAt = null,
     string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null, bool UsesNameAsInvitationTitle = true,
     bool ReadyForGuests = false, bool ReadyForPublish = false);
@@ -41,10 +41,6 @@ public sealed record ReceptionOperationalMetricsDto(
     int? UnrespondedParties,
     int? UnrespondedPlaces,
     int? CheckedInCount);
-public sealed record LegacyUnscopedMetricsDto(
-    int UnscopedInvitations,
-    int UnscopedPlaces,
-    int UnallocatedParties);
 public sealed record WeddingOperationalOverviewDto(
     IReadOnlyList<ReceptionOperationalMetricsDto> Receptions,
     int TotalInvitedPartiesAcrossReceptions,
@@ -55,10 +51,9 @@ public sealed record WeddingOperationalOverviewDto(
     int TotalDeclinedRegistrations,
     int TotalUnrespondedParties,
     int TotalUnrespondedPlaces,
-    int TotalCheckedInRegistrations,
-    LegacyUnscopedMetricsDto? LegacyUnscoped);
+    int TotalCheckedInRegistrations);
 public sealed record StartReception(int ExpectedVersion, bool EnableWalkIns = false);
-public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked);
+public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked, bool? AllowExtraSlotRequests = null);
 public sealed record CreateReception(string Name, DateTimeOffset? StartsAt = null,
     DateTimeOffset? EndsAt = null, string Timezone = "Asia/Ho_Chi_Minh", string? VenueName = null,
     string? VenueAddress = null, DateTimeOffset? RsvpDeadline = null, int? MaxCapacity = null, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null,

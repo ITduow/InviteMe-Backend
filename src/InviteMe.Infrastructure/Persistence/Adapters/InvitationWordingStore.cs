@@ -57,7 +57,7 @@ public sealed class InvitationWordingStore(InviteMeDbContext db) : IInvitationWo
         {
             return await db.Set<ReceptionInvitation>().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null && x.Party!.ArchivedAt == null
-                    && (scopeIds == null || scopeIds.Contains(x.Party.Group)))
+                    && (scopeIds == null || x.Party.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group))))
                 .Select(x => new WordingRecipient(x.Id, x.Party!.RecipientName, x.Party.Honorific))
                 .SingleOrDefaultAsync(ct);
         }
@@ -67,7 +67,7 @@ public sealed class InvitationWordingStore(InviteMeDbContext db) : IInvitationWo
 
         var receptionMatch = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null && x.Party!.ArchivedAt == null
-                && (scopeIds == null || scopeIds.Contains(x.Party.Group)))
+                && (scopeIds == null || x.Party.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group))))
             .Select(x => new WordingRecipient(x.Id, x.Party!.RecipientName, x.Party.Honorific))
             .SingleOrDefaultAsync(ct);
         if (receptionMatch is not null)
@@ -75,7 +75,7 @@ public sealed class InvitationWordingStore(InviteMeDbContext db) : IInvitationWo
 
         return await db.Set<Party>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null
-                && (scopeIds == null || scopeIds.Contains(x.Group)))
+                && (scopeIds == null || x.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group))))
             .Select(x => new WordingRecipient(x.Id, x.RecipientName, x.Honorific))
             .SingleOrDefaultAsync(ct);
     }

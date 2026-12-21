@@ -76,7 +76,7 @@ public sealed class ReceptionFinalizationTests
             FinalizeResult = new ReceptionDto(
                 receptionId, weddingId, "Tiệc ở quê", WeddingReceptionStatus.FINALIZED,
                 Now.AddHours(-5), Now, "Asia/Ho_Chi_Minh", "White Palace", null, null, 200, 3, 2, true,
-                null, false, "CLOSED", null, null, true, Now, ownerId, "Nguyễn Minh Tuấn"),
+                null, false, "CLOSED", Now, ownerId, "Nguyễn Minh Tuấn"),
         };
         var handler = BuildHandler(
             store,

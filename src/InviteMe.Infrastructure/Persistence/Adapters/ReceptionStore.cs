@@ -51,16 +51,16 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
     {
         var scopeIds = groupScope?.ToArray();
         var guestQuery = db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null);
-        if (scopeIds is not null) guestQuery = guestQuery.Where(x => scopeIds.Contains(x.Party!.Group));
+        if (scopeIds is not null) guestQuery = guestQuery.Where(x => x.Party!.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group)));
         var guests = await guestQuery
             .Select(x => new { x.Id, x.Party!.RecipientName, x.Party.Honorific, x.Party.Side, x.Party.Phone }).ToListAsync(ct);
         var people = (await (from p in db.Set<InvitationSlot>().AsNoTracking()
                              join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id
-                             where g.WeddingId == weddingId && (scopeIds == null || scopeIds.Contains(g.Party!.Group))
+                             where g.WeddingId == weddingId && (scopeIds == null || g.Party!.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group)))
                              select new { p.InvitationId, FullName = (p.Guest == null ? p.DisplayLabel : p.Guest.FullName) }).ToListAsync(ct)).ToLookup(x => x.InvitationId, x => x.FullName);
         var places = (await (from place in db.Set<InvitationSlot>().AsNoTracking()
                              join g in db.Set<ReceptionInvitation>() on place.InvitationId equals g.Id
-                             where g.WeddingId == weddingId && (scopeIds == null || scopeIds.Contains(g.Party!.Group))
+                             where g.WeddingId == weddingId && (scopeIds == null || g.Party!.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group)))
                              join assignment in db.Set<SeatAssignment>() on place.Id equals assignment.PlaceId into assignments
                              from assignment in assignments.DefaultIfEmpty()
                              join table in db.Set<SeatingTable>() on assignment.TableId equals table.Id into tables
@@ -224,7 +224,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                           join g in db.Set<ReceptionInvitation>() on place.InvitationId equals g.Id
                           join wg in db.Set<Party>() on g.PartyId equals wg.Id
                           // archived invitations are no longer expected (same rule as RSVP capacity)
-                          where g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || scopeIds.Contains(wg.Group))
+                          where g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || wg.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group)))
                           join person in db.Set<InvitationSlot>() on place.ParticipantId equals (Guid?)person.Id into people
                           from person in people.DefaultIfEmpty()
                           select new
@@ -281,7 +281,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         }
 
         var guestRows = await db.Set<ReceptionInvitation>().AsNoTracking()
-            .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || scopeIds.Contains(g.Party!.Group)))
+            .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || g.Party!.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group))))
             .OrderBy(g => g.Party!.RecipientName).ThenBy(g => g.Id)
             .Select(g => new { g.Id, g.Party!.RecipientName, g.Party.Honorific, g.Party.Side, Group = (GuestGroupKind?)g.Party.Group, ExpectedPeople = g.Slots.Count(s => s.ArchivedAt == null) })
             .ToListAsync(ct);
@@ -293,7 +293,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
 
         var placeAssignments = await (from place in db.Set<InvitationSlot>().AsNoTracking()
                                       join g in db.Set<ReceptionInvitation>().AsNoTracking() on place.InvitationId equals g.Id
-                                      where g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || scopeIds.Contains(g.Party!.Group))
+                                      where g.WeddingId == weddingId && g.ArchivedAt == null && (scopeIds == null || g.Party!.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group)))
                                       join assignment in db.Set<SeatAssignment>().AsNoTracking() on place.Id equals assignment.PlaceId into assignments
                                       from assignment in assignments.DefaultIfEmpty()
                                       join table in db.Set<SeatingTable>().AsNoTracking() on assignment.TableId equals table.Id into tables
@@ -314,7 +314,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var checkInRows = await (from c in db.Set<GuestCheckIn>().AsNoTracking()
                                  join g in db.Set<ReceptionInvitation>().AsNoTracking() on c.GuestId equals g.Id
                                  where c.WeddingId == weddingId && g.WeddingId == weddingId && g.ArchivedAt == null
-                                       && (scopeIds == null || scopeIds.Contains(g.Party!.Group))
+                                       && (scopeIds == null || g.Party!.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group)))
                                  join p in db.Set<InvitationSlot>().AsNoTracking() on (c.ParticipantId ?? c.PlaceId) equals p.Id into people
                                  from p in people.DefaultIfEmpty()
                                  join staff in db.Users.AsNoTracking() on c.CheckedInBy equals staff.Id into staffs
@@ -509,12 +509,11 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         for (var i = 0; i < people.Count; i++)
         {
             var slot = people[i]; slot.Position = ++position;
-            slot.Register(newGuest && i == 0 ? "PRIMARY" : "COMPANION");
+            slot.Register("MEMBER");
             if (newGuest && i == 0 || i - (newGuest ? 1 : 0) < names.Count)
             {
                 var person = new Guest { Id = Guid.NewGuid(), WeddingId = weddingId, PartyId = guest.PartyId, FullName = slot.FullName };
                 db.Add(person); slot.GuestId = person.Id; slot.Guest = person;
-                if (newGuest && i == 0) guest.Party!.LeaderGuestId = person.Id;
             }
             slot.WeddingId = weddingId; slot.PartyId = guest.PartyId;
             guest.Slots.Add(slot); db.Add(slot); placeIds.Add(slot.Id);
@@ -579,7 +578,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 var removedMemberId = slot.GuestId;
                 slot.ArchivedAt = now;
                 guest.Version++;
-                if (removedMemberId is { } mid && mid != guest.Party?.LeaderGuestId &&
+        if (removedMemberId is { } mid &&
                     !await db.Set<InvitationSlot>().IgnoreQueryFilters().AnyAsync(s =>
                         s.WeddingId == weddingId && s.PartyId == guest.PartyId && s.Id != slot.Id && s.ArchivedAt == null && s.GuestId == mid, ct))
                 {

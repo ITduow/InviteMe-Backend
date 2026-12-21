@@ -42,7 +42,11 @@ public sealed record InvitationSendBatchDto(Guid Id, string Status, int TotalCou
     int AcceptedCount = 0, int DeliveredCount = 0, int UnknownCount = 0, int SimulatedCount = 0);
 
 public sealed record InvitationRecipient(Guid Id, string RecipientName, string? Email, string? Phone, string? Token,
-    string CoupleNames = "", GuestGroupKind? Group = null);
+    string CoupleNames = "", GuestGroupKind? Group = null, IReadOnlyList<GuestGroupKind>? MemberGroups = null)
+{
+    public bool VisibleTo(IReadOnlySet<GuestGroupKind> groups) =>
+        MemberGroups is { Count: > 0 } ? MemberGroups.All(groups.Contains) : Group.HasValue && groups.Contains(Group.Value);
+}
 public sealed record InvitationBatchWriteResult(Guid BatchId, bool Replayed);
 public sealed record InvitationMessagingLinks(string FrontendUrl, string PublicApiUrl);
 public sealed record InvitationEmailPreview(string Html, string PlainText, string? ImageUrl);
@@ -759,7 +763,7 @@ public sealed class InvitationMessagingHandler(
         {
             var recipients = await store.FindRecipientsAsync(weddingId, guestIds, ct);
             if (recipients.Count != guestIds.Count || recipients.Any(x => !scope.IsWeddingWide &&
-                    (x.Group is null || !scope.GroupIds.Contains(x.Group.Value))))
+                    !x.VisibleTo(scope.GroupIds)))
                 throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this wedding.");
             foreach (var recipient in recipients)
             {
@@ -827,7 +831,7 @@ public sealed class InvitationMessagingHandler(
         await smsPreflightValidation.ValidateAsync(input, ct);
         var recipients = await store.FindRecipientsAsync(weddingId, input.GuestIds, ct);
         if (recipients.Count != input.GuestIds.Count || recipients.Any(x => !scope.IsWeddingWide &&
-                (x.Group is null || !scope.GroupIds.Contains(x.Group.Value))))
+                !x.VisibleTo(scope.GroupIds)))
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this wedding.");
 
         var draft = await store.GetDraftAsync(weddingId, ct)
@@ -911,7 +915,7 @@ public sealed class InvitationMessagingHandler(
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_DRAFT_NOT_FOUND", "Save or generate a draft first.");
         var guest = await store.FindRecipientAsync(weddingId, guestId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
-        if (!scope.IsWeddingWide && (guest.Group is null || !scope.GroupIds.Contains(guest.Group.Value)))
+        if (!scope.IsWeddingWide && !guest.VisibleTo(scope.GroupIds))
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
         if (guest.Token is not { Length: 64 })
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "GUEST_INVITATION_TOKEN_REQUIRED", "Every selected guest must have an invitation link before sending.");
@@ -993,7 +997,7 @@ public sealed class InvitationMessagingHandler(
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_DRAFT_NOT_FOUND", "Save or generate a draft first.");
         var guest = await store.FindRecipientAsync(weddingId, guestId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
-        if (!scope.IsWeddingWide && (guest.Group is null || !scope.GroupIds.Contains(guest.Group.Value)))
+        if (!scope.IsWeddingWide && !guest.VisibleTo(scope.GroupIds))
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
         if (guest.Token is not { Length: 64 })
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "GUEST_INVITATION_TOKEN_REQUIRED", "Every selected guest must have an invitation link before sending.");

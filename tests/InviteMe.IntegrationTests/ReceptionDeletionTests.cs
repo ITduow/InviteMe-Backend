@@ -51,7 +51,7 @@ public sealed class ReceptionDeletionTests
         var root = Root(weddingId, receptionId);
         var rec = await Read<ReceptionDto>(await owner.GetAsync(root));
         await Read<ReceptionDto>(await owner.PutAsJsonAsync(root + "/rsvp-window", new SetReceptionRsvp(rec.Version,
-            rec.RsvpOpensAt ?? DateTimeOffset.UtcNow.AddMinutes(-1), rec.UsesWeddingRsvpDeadline ? null : rec.RsvpDeadline, true)));
+            rec.RsvpOpensAt ?? DateTimeOffset.UtcNow.AddMinutes(-1), rec.RsvpDeadline, true)));
         await Read<RsvpDto>(await owner.PutAsJsonAsync(root + $"/rsvps/{invitationId}", new SubmitRsvp(0, "ATTENDING", 1)));
     }
     private static async Task<HttpResponseMessage> Submit(HttpClient owner, Guid w, Guid r, ReceptionDeletionImpact impact, string key)

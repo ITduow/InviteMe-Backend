@@ -86,9 +86,10 @@ public sealed class InvitationMessagingConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.DeliveredAt).HasColumnName("delivered_at");
         builder.Property(x => x.LastErrorCode).HasColumnName("last_error_code").HasMaxLength(80);
         builder.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("NOW()");
-        builder.HasIndex(x => new { x.BatchId, x.ReceptionInvitationId, x.Channel }).IsUnique()
+        builder.Property(x => x.MemberId).HasColumnName("member_id");
+        builder.HasIndex(x => new { x.BatchId, x.ReceptionInvitationId, x.Channel, x.Recipient }).IsUnique()
             .HasFilter("reception_invitation_id IS NOT NULL").HasDatabaseName("uq_invitation_send_jobs_guest_channel");
-        builder.HasIndex(x => new { x.BatchId, x.PartyId, x.Channel }).IsUnique()
+        builder.HasIndex(x => new { x.BatchId, x.PartyId, x.Channel, x.Recipient }).IsUnique()
             .HasFilter("party_id IS NOT NULL").HasDatabaseName("uq_invitation_send_jobs_party_channel");
         builder.HasIndex(x => new { x.Status, x.NextAttemptAt, x.LeaseUntil }).HasDatabaseName("ix_invitation_send_jobs_poll");
         builder.HasIndex(x => x.ProviderMessageId).IsUnique().HasFilter("provider_name = 'TEXTBEE' AND provider_message_id IS NOT NULL")

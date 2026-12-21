@@ -82,7 +82,6 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
             Assert.Equal(1, cohostMetrics.Receptions[0].InvitedParties);
             Assert.Equal(4, cohostMetrics.Receptions[0].InvitedPlaces);
             Assert.Null(cohostMetrics.Receptions[0].AttendingRegistrations); // No RSVP_VIEW granted
-            Assert.Null(cohostMetrics.LegacyUnscoped);
             Assert.Equal(4, cohostMetrics.TotalInvitedPlacesAcrossReceptions);
 
             // Direct access to Reception B or C by co-host returns 404.

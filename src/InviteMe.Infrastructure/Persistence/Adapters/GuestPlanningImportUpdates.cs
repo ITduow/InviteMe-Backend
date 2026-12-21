@@ -82,19 +82,12 @@ public sealed partial class GuestPlanningStore
         if (excludePartyId.HasValue)
             activeQuery = activeQuery.Where(g => g.PartyId != excludePartyId.Value);
         if (allowedGroups is not null)
-            activeQuery = activeQuery.Where(g => allowedGroups.Contains(g.Party!.Group));
+            activeQuery = activeQuery.Where(g => g.Party!.Members.All(person => person.ArchivedAt != null || allowedGroups.Contains(person.Group)));
 
-        var localActive = await activeQuery
-            .Select(g => new
-            {
-                GuestId = g.Id,
-                g.PartyId,
-                g.Party!.RecipientName,
-                g.Party.Phone,
-                g.Party.Email,
-                g.Party.Group
-            })
-            .ToListAsync(ct);
+        var localActive = await (from g in activeQuery
+            join m in db.Set<Guest>().AsNoTracking() on g.PartyId equals m.PartyId
+            where m.WeddingId == weddingId && m.ArchivedAt == null
+            select new { GuestId = g.Id, g.PartyId, RecipientName = m.FullName, m.Phone, m.Email, g.Party!.Group }).ToListAsync(ct);
 
         var candidates = new List<LocalDuplicateCandidateDto>();
         foreach (var existing in localActive)
@@ -288,33 +281,20 @@ public sealed partial class GuestPlanningStore
         return result;
     }
 
-    private async Task SyncLeaderIdentityAsync(Party party, string oldName, CancellationToken ct,
-        string? leaderFullName = null)
+    // The old single-person update endpoint can only edit a solo invitation.
+    private async Task UpdateSoloMemberAsync(Party party, CancellationToken ct)
     {
-        if (party.LeaderGuestId is not { } leaderId) return;
-        var leader = await db.Set<Guest>().SingleOrDefaultAsync(x => x.Id == leaderId && x.PartyId == party.Id && x.WeddingId == party.WeddingId && x.ArchivedAt == null, ct);
-        if (leader is not null)
-        {
-            var fullName = leaderFullName ?? (leader.FullName == oldName ? party.RecipientName : leader.FullName);
-            var changed = leader.FullName != fullName || leader.Phone != party.Phone || leader.Email != party.Email;
-            leader.FullName = fullName;
-            leader.Phone = party.Phone;
-            leader.Email = party.Email;
-            if (changed) leader.Version++;
-        }
-        if (oldName != party.RecipientName)
-        {
-            var primarySlots = await db.Set<InvitationSlot>().IgnoreQueryFilters()
-                .Where(x => x.PartyId == party.Id && x.WeddingId == party.WeddingId && x.ArchivedAt == null && (x.GuestId == leaderId || x.Role == "PRIMARY") && x.DisplayLabel == oldName)
-                .ToListAsync(ct);
-            foreach (var slot in primarySlots) slot.DisplayLabel = party.RecipientName;
-        }
-    }
-
-    private async Task SyncPrimaryName(ReceptionInvitation guest, string oldName, CancellationToken ct)
-    {
-        var primary = await db.Set<InvitationSlot>().SingleOrDefaultAsync(x => x.InvitationId == guest.Id && x.Role == "PRIMARY", ct);
-        if (primary is not null && primary.FullName == oldName) primary.FullName = guest.Party!.RecipientName;
+        var members = await db.Set<Guest>().Where(x => x.WeddingId == party.WeddingId && x.PartyId == party.Id && x.ArchivedAt == null).Take(2).ToListAsync(ct);
+        if (members.Count != 1) throw Rule("MEMBER_ID_REQUIRED", "Hãy chọn thành viên cụ thể trong danh sách khách để sửa thông tin cá nhân.");
+        var member = members.Single();
+        member.FullName = party.RecipientName;
+        member.Group = party.Group;
+        member.Side = party.Side;
+        member.Note = party.Note;
+        member.Email = party.Email;
+        member.Phone = party.Phone;
+        member.Honorific = party.Honorific;
+        member.Version++;
     }
 
     private async Task ApplyImportUpdate(Guid weddingId, PlanningImportUpdatePlan plan, Guid actor, CancellationToken ct)
@@ -327,7 +307,6 @@ public sealed partial class GuestPlanningStore
             var afterParty = plan.After;
             if (plan.Fields.Any(f => f is "recipientName" or "honorific") && await GuestLifecyclePersistence.Published(db, weddingId, partyOnly.Id, ct))
                 throw GuestLifecyclePersistence.IdentityLocked();
-            var oldPartyName = partyOnly.RecipientName;
             foreach (var field in plan.Fields)
                 switch (field)
                 {
@@ -339,8 +318,8 @@ public sealed partial class GuestPlanningStore
                     case "group": partyOnly.Group = afterParty.Group; break;
                     case "side": partyOnly.Side = afterParty.Side; break;
                 }
-            if (plan.Fields.Any(f => f is "recipientName" or "phone" or "email"))
-                await SyncLeaderIdentityAsync(partyOnly, oldPartyName, ct);
+            if (plan.Fields.Any(f => f is "recipientName" or "honorific" or "phone" or "email"))
+                await UpdateSoloMemberAsync(partyOnly, ct);
             partyOnly.Version++;
             partyOnly.UpdatedAt = DateTimeOffset.UtcNow;
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "parties", partyOnly.Id, "GUEST_IMPORT_UPDATED", actor,
@@ -358,7 +337,6 @@ public sealed partial class GuestPlanningStore
         var after = plan.After;
         if (plan.Fields.Any(f => f is "recipientName" or "honorific") && await GuestLifecyclePersistence.Published(db, weddingId, wg.Id, ct)) throw GuestLifecyclePersistence.IdentityLocked();
         if (after.ExpectedPeople < guest.ExpectedPeople) await GuestLifecyclePersistence.RequireMemberEdit(db, guest, ct);
-        var oldLeaderName = wg.RecipientName;
         // Write only fields with an actual semantic difference. Blank values were rejected by Plan.
         foreach (var field in plan.Fields)
             switch (field)
@@ -397,9 +375,8 @@ public sealed partial class GuestPlanningStore
                     }
                     guest.ExpectedPeople = after.ExpectedPeople; break;
             }
-        if (plan.Fields.Any(f => f is "recipientName" or "phone" or "email"))
-            await SyncLeaderIdentityAsync(wg, oldLeaderName, ct);
-        if (plan.Fields.Contains("recipientName")) await SyncPrimaryName(guest, plan.Before.RecipientName, ct);
+        if (plan.Fields.Any(f => f is "recipientName" or "honorific" or "phone" or "email"))
+            await UpdateSoloMemberAsync(wg, ct);
         if (plan.Fields.Any(f => f != "expectedPeople")) wg.Version++;
         guest.Version++;
         wg.UpdatedAt = DateTimeOffset.UtcNow;
@@ -428,7 +405,7 @@ public sealed partial class GuestPlanningStore
             join g in db.Set<ReceptionInvitation>().IgnoreQueryFilters() on t.ReceptionInvitationId equals g.Id into gs
             from g in gs.DefaultIfEmpty()
             join wg in db.Set<Party>() on (t.PartyId ?? (g != null ? g.PartyId : (Guid?)null)) equals wg.Id
-            where t.WeddingId == weddingId && (allowedGroups == null || allowedGroups.Contains(wg.Group))
+            where t.WeddingId == weddingId && (allowedGroups == null || wg.Members.All(person => person.ArchivedAt != null || allowedGroups.Contains(person.Group)))
             orderby t.CreatedAt descending
             select new { Task = t, wg.RecipientName, ReceptionId = EF.Property<Guid?>(t, "ReceptionId") ?? (g != null ? EF.Property<Guid?>(g, "ReceptionId") : null) }).ToListAsync(ct);
         return rows.Select(x => TaskDto(x.Task, x.RecipientName, x.ReceptionId)).ToArray();
@@ -446,10 +423,7 @@ public sealed partial class GuestPlanningStore
             var partyId = task.PartyId ?? await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
                 .Where(g => g.WeddingId == weddingId && g.Id == task.ReceptionInvitationId)
                 .Select(g => (Guid?)g.PartyId).SingleOrDefaultAsync(ct);
-            var partyGroup = partyId is null ? null : await db.Set<Party>().AsNoTracking()
-                .Where(p => p.WeddingId == weddingId && p.Id == partyId.Value)
-                .Select(p => (GuestGroupKind?)p.Group).SingleOrDefaultAsync(ct);
-            if (partyGroup is null || !groupScope.Contains(partyGroup.Value))
+            if (!partyId.HasValue || !await AllMembersInScope(partyId.Value, groupScope.ToArray(), ct))
                 throw Missing("IMPORT_TASK_NOT_FOUND");
         }
         task.ResolvedAt = resolved ? DateTimeOffset.UtcNow : null;

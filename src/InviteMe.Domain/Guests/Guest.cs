@@ -6,8 +6,12 @@ public sealed class Guest
     public Guid WeddingId { get; set; }
     public Guid PartyId { get; set; }
     public string FullName { get; set; } = "";
+    public string? Honorific { get; set; }
     public string? Phone { get; set; }
     public string? Email { get; set; }
+    public string Side { get; set; } = "UNSPECIFIED";
+    public GuestGroupKind Group { get; set; } = GuestGroupKind.OTHER;
+    public string? Note { get; set; }
     public int Version { get; set; } = 1;
     public DateTimeOffset? ArchivedAt { get; set; }
 }

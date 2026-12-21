@@ -158,7 +158,6 @@ public sealed partial class InvitationDesignStore
                 SharedDraftJson = settings == null ? null : settings.InvitationDraftDocumentJson,
                 SharedPublishedSnapshotJson = settings == null ? null : settings.InvitationPublishedSnapshotJson,
                 WebsiteJson = settings == null ? null : (settings.WebsiteDraftJson ?? settings.WebsitePublishedJson),
-                CommonRsvpDeadline = settings == null ? null : settings.RsvpDeadline
             }).SingleOrDefaultAsync(ct);
 
         var ownerActive = weddingState?.OwnerActive == true;
@@ -183,7 +182,6 @@ public sealed partial class InvitationDesignStore
         var bindingContext = BuildOwnerBindingContext(
             weddingState?.Title,
             weddingState?.WebsiteJson,
-            weddingState?.CommonRsvpDeadline,
             reception,
             presets,
             party: null,
@@ -271,7 +269,6 @@ public sealed partial class InvitationDesignStore
             {
                 w.Title,
                 WebsiteJson = s == null ? null : (s.WebsiteDraftJson ?? s.WebsitePublishedJson),
-                CommonDeadline = s == null ? null : s.RsvpDeadline,
                 SharedStatus = s == null ? InvitationPublicationStatus.DRAFT : s.InvitationDesignStatus,
                 SharedDraftJson = s == null ? null : s.InvitationDraftDocumentJson,
                 SharedPublishedJson = s == null ? null : s.InvitationPublishedSnapshotJson
@@ -293,13 +290,13 @@ public sealed partial class InvitationDesignStore
         if (guestId is { } gid)
         {
             var invQuery = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                .Include(i => i.Party)
+                .Include(i => i.Party).ThenInclude(p => p!.Members)
                 .Where(i => i.WeddingId == weddingId && i.Id == gid && i.ArchivedAt == null && i.Party!.ArchivedAt == null);
             if (effectiveRecId.HasValue)
                 invQuery = invQuery.Where(i => EF.Property<Guid?>(i, "ReceptionId") == effectiveRecId.Value);
             var inv = await invQuery.SingleOrDefaultAsync(ct)
                 ?? throw Missing("GUEST_NOT_FOUND");
-            if (guestGroupScope is not null && !guestGroupScope.Contains(inv.Party!.Group))
+            if (guestGroupScope is not null && !inv.Party!.Members.All(person => person.ArchivedAt != null || guestGroupScope.Contains(person.Group)))
                 throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Không có quyền xem nhóm khách này.");
             party = inv.Party;
             invitationToken = inv.InvitationToken;
@@ -324,7 +321,6 @@ public sealed partial class InvitationDesignStore
         var context = BuildOwnerBindingContext(
             weddingState.Title,
             weddingState.WebsiteJson,
-            weddingState.CommonDeadline,
             reception,
             presets,
             party,
@@ -372,7 +368,6 @@ public sealed partial class InvitationDesignStore
     private InvitationBindingContext BuildOwnerBindingContext(
         string? weddingTitle,
         string? websiteJson,
-        DateTimeOffset? commonDeadline,
         WeddingReception? reception,
         IReadOnlyList<WordingPreset>? wordingPresets,
         Party? party,
@@ -406,7 +401,7 @@ public sealed partial class InvitationDesignStore
             VenueName: reception.VenueName,
             VenueAddress: reception.VenueAddress,
             MapUrl: reception.MapUrl,
-            RsvpDeadline: reception.RsvpDeadline ?? commonDeadline,
+            RsvpDeadline: reception.RsvpDeadline,
             Honorific: honorific,
             RecipientName: party?.RecipientName,
             RecipientLabel: party is not null ? rendered.RecipientLabel : "Quý khách",
@@ -530,7 +525,6 @@ public sealed partial class InvitationDesignStore
                 wg.Honorific,
                 wedding.Title,
                 WebsiteJson = settings == null ? null : (settings.WebsitePublishedJson ?? settings.WebsiteDraftJson),
-                CommonRsvpDeadline = settings == null ? null : settings.RsvpDeadline,
                 Reception = reception,
                 DesignMode = invitation == null ? null : invitation.DesignMode,
                 CustomStatus = invitation == null ? (InvitationPublicationStatus?)null : invitation.Status,
@@ -575,7 +569,7 @@ public sealed partial class InvitationDesignStore
             VenueName: row.Reception.VenueName,
             VenueAddress: row.Reception.VenueAddress,
             MapUrl: row.Reception.MapUrl,
-            RsvpDeadline: row.Reception.RsvpDeadline ?? row.CommonRsvpDeadline,
+            RsvpDeadline: row.Reception.RsvpDeadline,
             Honorific: row.Honorific,
             RecipientName: row.RecipientName,
             RecipientLabel: wording.RecipientLabel,

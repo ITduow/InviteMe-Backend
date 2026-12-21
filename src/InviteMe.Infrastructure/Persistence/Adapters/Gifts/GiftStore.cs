@@ -820,19 +820,6 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         if (!matchedByPartyToken)
             return [guest.Id];
-        var legacySiblingInvIds = await (from l1 in db.Set<LegacyPartyInvitationLink>().AsNoTracking()
-                                         join l2 in db.Set<LegacyPartyInvitationLink>().AsNoTracking() on l1.Token equals l2.Token
-                                         where l1.WeddingId == guest.WeddingId && l1.ReceptionInvitationId == guest.Id
-                                         select l2.ReceptionInvitationId).Distinct().ToListAsync(ct);
-        if (legacySiblingInvIds.Count > 0)
-        {
-            var activeLegacyIds = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                .Where(g => g.WeddingId == guest.WeddingId && legacySiblingInvIds.Contains(g.Id) && g.ArchivedAt == null)
-                .Select(g => g.Id)
-                .ToListAsync(ct);
-            activeLegacyIds.Add(guest.Id);
-            return activeLegacyIds.ToHashSet();
-        }
         var ids = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(g => g.WeddingId == guest.WeddingId && g.PartyId == guest.PartyId && g.ArchivedAt == null)
             .Select(g => g.Id)
@@ -857,26 +844,6 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         Party? partyOnly = null;
         var matchedByPartyToken = false;
         if (guest is null)
-        {
-            var legacyLinks = await LegacyPartyTokenPersistence.FindLinksAsync(db, token, ct);
-            if (legacyLinks.Count > 0)
-            {
-                matchedByPartyToken = true;
-                var linkedInvIds = legacyLinks.Select(l => l.ReceptionInvitationId).ToArray();
-                var candidates = await (from g in db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters().AsNoTracking()
-                    join r in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(g, "ReceptionId") equals r.Id
-                    join d in db.Set<InviteMe.Domain.Invitations.ReceptionInvitationDesign>().AsNoTracking() on r.Id equals d.ReceptionId into designs
-                    from d in designs.DefaultIfEmpty()
-                    where linkedInvIds.Contains(g.Id) && g.ArchivedAt == null && g.Party!.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE
-                    orderby (d != null && d.Status == InvitationPublicationStatus.PUBLISHED && d.PublishedSnapshotJson != null ? 0 : 1), r.StartsAt == null, r.StartsAt, r.CreatedAt, g.Id
-                    select g).ToListAsync(ct);
-                guest = candidates.FirstOrDefault()
-                    ?? await db.Set<ReceptionInvitation>().Include(x => x.Party).IgnoreQueryFilters().AsNoTracking()
-                        .Where(g => linkedInvIds.Contains(g.Id) && g.ArchivedAt == null && g.Party!.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == null)
-                        .OrderBy(g => g.Id).FirstOrDefaultAsync(ct);
-            }
-        }
-        if (guest is null && !matchedByPartyToken)
         {
             partyOnly = await db.Set<Party>().AsNoTracking()
                 .SingleOrDefaultAsync(p => p.InvitationToken == token && p.ArchivedAt == null, ct);
