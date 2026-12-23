@@ -46,8 +46,10 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         var allTables = await allTablesQuery.ToListAsync(ct);
         var tables = scopeIds is null ? allTables : allTables.Where(x => x.Group != null && scopeIds.Contains(x.Group.Value)).ToList();
         var table = input.TableId is { } id ? tables.SingleOrDefault(x => x.Id == id) ?? throw Missing("TABLE_NOT_FOUND") : null;
-        if (table?.IsReserve == true && input.Action is ("MOVE_PLACES" or "UPDATE_TABLE" or "DELETE_TABLE"))
-            throw Rule("RESERVE_TABLE_ARRIVALS_ONLY", "Bàn dự phòng dành cho khách vãng lai. Hãy quản lý bàn trong phần dự trù hoặc đón khách.");
+        if (table?.IsReserve == true && input.Action is ("UPDATE_TABLE" or "DELETE_TABLE"))
+            throw Rule("RESERVE_TABLE_ARRIVALS_ONLY", "Bàn dự phòng dành cho khách phát sinh. Hãy quản lý bàn trong phần dự trù hoặc đón khách.");
+        if (table?.IsReserve == true && input.Action == "MOVE_PLACES" && table.ReserveOpenedAt is null)
+            throw Rule("RESERVE_TABLE_CLOSED", "Bàn dự phòng chưa mở. Hãy mở bàn ở quầy đón khách trước khi chuyển khách vào.");
         if (scopeIds is not null && input.Side is not null && input.Action == "UPDATE_TABLE") throw Rule("SEATING_LAYOUT_REQUIRES_WEDDING_SCOPE", "Layout requires wedding-wide access.");
         if (input.Side is not null && table is not null)
         {

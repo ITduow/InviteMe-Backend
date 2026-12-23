@@ -107,8 +107,8 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             if (status == RsvpPlaceStatus.Unused)
                 throw Rule(rsvp?.Status == RsvpResponse.Declined ? "RSVP_DECLINED" : "RSVP_PLACE_NOT_ATTENDING",
                     rsvp?.Status == RsvpResponse.Declined
-                        ? "This guest declined the invitation and cannot be checked in."
-                        : "This invited place is not attending and cannot be checked in.");
+                        ? "Khách đã báo không tham dự trước đó. Nếu khách vẫn đến, hãy ghi nhận phát sinh tại quầy đón khách để xếp ghế."
+                        : "Chỗ mời này chưa xác nhận tham dự nên chưa thể check-in chính thức.");
             if (status == RsvpPlaceStatus.Pending && policy == WeddingRsvpSettings.CheckInRequired)
                 throw Rule("RSVP_CONFIRMATION_REQUIRED", "This wedding requires an RSVP response before check-in.");
             toCheckIn.Add((place.Id, place.ParticipantId, place.GuestId, status, place.HasDemoCheckIn));
