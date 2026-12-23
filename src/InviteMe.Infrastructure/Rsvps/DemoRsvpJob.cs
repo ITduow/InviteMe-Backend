@@ -181,7 +181,6 @@ public sealed partial class DemoRsvpJob(
                             .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
                             .ToListAsync(ct);
                         var invIds = invitations.Select(x => x.Id).ToArray();
-                        var leaderByInvId = invitations.ToDictionary(x => x.Id, x => x.Party?.LeaderGuestId);
 
                         var realCheckedInInvIds = invIds.Length == 0
                             ? []
@@ -211,31 +210,11 @@ public sealed partial class DemoRsvpJob(
                                     && c.ExceptionReason == DemoMarkers.CheckIn)
                                 .ExecuteDeleteAsync(ct);
 
-                            var demoSlots = await db.Set<InvitationSlot>()
-                                .Where(s => demoInvIds.Contains(s.InvitationId) && s.ArchivedAt == null)
-                                .ToListAsync(ct);
-                            var demoSlotIds = demoSlots.Select(s => s.Id).ToArray();
-
-                            if (demoSlotIds.Length > 0)
+                            var demoMembers = await db.Set<Guest>().Where(p => p.ReceptionInvitationId.HasValue && demoInvIds.Contains(p.ReceptionInvitationId.Value) && p.ArchivedAt == null).ToListAsync(ct);
+                            foreach (var member in demoMembers)
                             {
-                                await db.Set<SlotDietaryNote>()
-                                    .Where(n => demoSlotIds.Contains(n.ParticipantId) && n.Note == DemoMarkers.DietaryNote)
-                                    .ExecuteDeleteAsync(ct);
-                            }
-
-                            foreach (var slot in demoSlots)
-                            {
-                                slot.AttendanceStatus = "PENDING";
-                                if (slot.GuestId is { } personId)
-                                {
-                                    var isLeader = leaderByInvId.TryGetValue(slot.InvitationId, out var lid) && lid == personId;
-                                    slot.Register(isLeader ? "PRIMARY" : "COMPANION");
-                                }
-                                else
-                                {
-                                    slot.ParticipantId = null;
-                                    slot.Role = "UNASSIGNED";
-                                }
+                                member.AttendanceStatus = "PENDING";
+                                if (member.DietaryNote == DemoMarkers.DietaryNote) member.DietaryNote = null;
                             }
                             await db.SaveChangesAsync(ct);
 
@@ -319,10 +298,11 @@ public sealed partial class DemoRsvpJob(
                 throw Problem("DEMO_GUESTS_INVALID", "Import guests with valid invitation tokens first.");
 
             var settings = await rsvps.SettingsAsync(weddingId, ct);
-            if (reception.RsvpPhase(DateTimeOffset.UtcNow, settings.RsvpDeadline) != "OPEN" || guests.All(x => x.ExpectedPeople < 1))
+            if (reception.RsvpPhase(DateTimeOffset.UtcNow) != "OPEN" || guests.All(x => x.ExpectedPeople < 1))
                 throw Problem("DEMO_RSVP_NOT_OPEN", "Reception RSVP must be open and guests must have allocated places.");
 
             var ids = guests.Select(x => x.Id).ToArray();
+
             var lockedIds = (await db.Set<InvitationRsvpLock>().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId))
                 .Select(x => x.GuestId)
@@ -667,13 +647,9 @@ public sealed partial class DemoRsvpJob(
         }
 
         var expectedAttendance = rsvpStatus == RsvpResponse.Attending ? RsvpResponse.Attending : RsvpResponse.Maybe;
-        var validSlots = await (from place in db.Set<InvitationSlot>().AsNoTracking()
-                                where place.InvitationId == guestId && place.ArchivedAt == null && place.ParticipantId != null
-                                join participant in db.Set<InvitationSlot>().AsNoTracking()
-                                    on place.ParticipantId equals (Guid?)participant.Id
-                                where participant.ArchivedAt == null && participant.AttendanceStatus == expectedAttendance
-                                select new { place.Id, place.ParticipantId })
-            .ToDictionaryAsync(x => x.Id, x => x.ParticipantId, ct);
+        var validSlots = await db.Set<Guest>().AsNoTracking()
+            .Where(p => p.ReceptionInvitationId == guestId && p.ArchivedAt == null && p.AttendanceStatus == expectedAttendance)
+            .ToDictionaryAsync(p => p.Id, p => (Guid?)p.Id, ct);
 
         var invalidIds = demoCheckIns
             .Where(c => !validSlots.ContainsKey(c.PlaceId))

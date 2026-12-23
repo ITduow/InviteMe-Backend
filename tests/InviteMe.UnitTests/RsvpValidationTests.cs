@@ -162,11 +162,11 @@ public sealed class RsvpValidationTests
     public void DashboardCountsInvitationsByAnswerAndPeopleExpected()
     {
         var data = new RsvpDashboardData(Guid.NewGuid(), 6, 5, null, [
-            G("Khoa", "GROOM", "ATTENDING", over: true, people: [("PRIMARY", "ATTENDING", null), ("COMPANION", "ATTENDING", null), ("COMPANION", "ATTENDING", null)]),
-            G("Lan", "BRIDE", "DECLINED", people: [("PRIMARY", "DECLINED", null)]),
-            G("Mai", "BRIDE", "MAYBE", maybe: 3, people: [("PRIMARY", "PENDING", null)]),
-            G("Bao", "BRIDE", "ATTENDING", request: true, people: [("PRIMARY", "ATTENDING", "Chay")]),
-            G("Tu", "BRIDE", null, people: [("PRIMARY", "PENDING", null)])]);
+            G("Khoa", "GROOM", "ATTENDING", over: true, people: [("MEMBER", "ATTENDING", null), ("MEMBER", "ATTENDING", null), ("MEMBER", "ATTENDING", null)]),
+            G("Lan", "BRIDE", "DECLINED", people: [("MEMBER", "DECLINED", null)]),
+            G("Mai", "BRIDE", "MAYBE", maybe: 3, people: [("MEMBER", "PENDING", null)]),
+            G("Bao", "BRIDE", "ATTENDING", request: true, people: [("MEMBER", "ATTENDING", "Chay")]),
+            G("Tu", "BRIDE", null, people: [("MEMBER", "PENDING", null)])]);
         var d = RsvpDashboardMath.Summarize(data, new RsvpDashboardFilter(), DateTimeOffset.UtcNow);
         Assert.Equal((5, 2, 1, 1, 1, 60.0m), (d.Invitations.Invited, d.Invitations.Attending, d.Invitations.Maybe, d.Invitations.Declined,
             d.Invitations.NotResponded, d.Invitations.ResponseRate));

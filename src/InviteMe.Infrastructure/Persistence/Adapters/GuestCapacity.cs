@@ -16,8 +16,8 @@ internal static class GuestCapacity
         var guests = db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.WeddingId == weddingId);
         if (!weddingWide) guests = guests.Where(g => EF.Property<Guid?>(g, "ReceptionId") == db.CurrentReceptionId);
         if (!includeArchived) guests = guests.Where(g => g.ArchivedAt == null);
-        var rows = await guests.Select(g => new { g.Id, Allocated = db.Set<InvitationSlot>().IgnoreQueryFilters()
-            .Count(s => s.InvitationId == g.Id && (s.ArchivedAt == null || includeArchived && s.ArchivedAt == g.ArchivedAt)) }).ToListAsync(ct);
+        var rows = await guests.Select(g => new { g.Id, Allocated = db.Set<Guest>()
+            .Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null) }).ToListAsync(ct);
         return rows.ToDictionary(g => g.Id, g => g.Allocated);
     }
 
@@ -44,7 +44,7 @@ internal static class GuestCapacity
             {
                 g.Id,
                 ReceptionId = EF.Property<Guid?>(g, "ReceptionId")!.Value,
-                Allocated = db.Set<InvitationSlot>().IgnoreQueryFilters().Count(s => s.InvitationId == g.Id && s.ArchivedAt == null)
+                Allocated = db.Set<Guest>().Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null)
             }).ToListAsync(ct);
         var usedByReception = guests.GroupBy(x => x.ReceptionId)
             .ToDictionary(grp => grp.Key, grp => grp.Sum(g => g.Allocated));
@@ -55,17 +55,32 @@ internal static class GuestCapacity
         IReadOnlyDictionary<Guid, int> deltasByReception, CancellationToken ct, bool distinguishWeddingCapacity = false)
     {
         if (deltasByReception.Values.All(d => d <= 0)) return;
-        var remainingByReception = await RemainingByReceptionAsync(db, weddingId, ct);
-        var limits = await db.Set<WeddingReception>().AsNoTracking()
+        var weddingMaxCapacity = await db.Weddings.AsNoTracking().Where(w => w.Id == weddingId).Select(w => w.MaxCapacity).SingleOrDefaultAsync(ct);
+        var receptionMeta = await db.Set<WeddingReception>().AsNoTracking()
             .Where(r => r.WeddingId == weddingId && r.Status == WeddingReceptionStatus.ACTIVE)
-            .ToDictionaryAsync(r => r.Id, r => r.MaxCapacity ?? 0, ct);
+            .Select(r => new { r.Id, r.Name, r.MaxCapacity, r.IsLegacy })
+            .ToDictionaryAsync(r => r.Id, ct);
+        var existingByReception = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") != null)
+            .GroupBy(g => EF.Property<Guid?>(g, "ReceptionId")!.Value)
+            .Select(grp => new { ReceptionId = grp.Key, Count = grp.Count() })
+            .ToDictionaryAsync(x => x.ReceptionId, x => x.Count, ct);
+        var remainingByReception = await RemainingByReceptionAsync(db, weddingId, ct);
         foreach (var (receptionId, delta) in deltasByReception)
         {
             if (delta <= 0) continue;
+            if (receptionMeta.TryGetValue(receptionId, out var meta) &&
+                meta.MaxCapacity is null && weddingMaxCapacity is null && !meta.IsLegacy &&
+                existingByReception.GetValueOrDefault(receptionId) == 0)
+            {
+                throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_REQUIRED",
+                    $"Vui lòng thiết lập sức chứa hợp lệ cho \"{meta.Name}\" trước khi phân bổ khách mời mới.")
+                { Extensions = new Dictionary<string, object?> { ["receptionId"] = receptionId } };
+            }
             if (!remainingByReception.TryGetValue(receptionId, out var remaining)) continue;
             if (remaining is { } available && delta > available)
             {
-                var limit = limits.GetValueOrDefault(receptionId);
+                var limit = receptionMeta.TryGetValue(receptionId, out var rec) ? (rec.MaxCapacity ?? 0) : 0;
                 throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_EXCEEDED",
                     $"Tiệc không đủ sức chứa: còn {Math.Max(0, available)} suất, cần thêm {delta} suất, vượt {delta - available} suất. Vui lòng giảm số suất hoặc tăng sức chứa tiệc.")
                 { Extensions = new Dictionary<string, object?> { ["feature"] = "receptionCapacity", ["receptionId"] = receptionId, ["limit"] = limit, ["used"] = limit - available, ["requested"] = delta } };
@@ -78,6 +93,25 @@ internal static class GuestCapacity
     internal static async Task Require(InviteMeDbContext db, Guid weddingId, int delta, CancellationToken ct, bool distinguishWeddingCapacity = false)
     {
         if (delta <= 0) return;
+        if (db.CurrentReceptionId is { } receptionId)
+        {
+            var weddingMaxCapacity = await db.Weddings.AsNoTracking().Where(w => w.Id == weddingId).Select(w => w.MaxCapacity).SingleOrDefaultAsync(ct);
+            var rec = await db.Set<WeddingReception>().AsNoTracking()
+                .Where(r => r.WeddingId == weddingId && r.Id == receptionId)
+                .Select(r => new { r.Name, r.MaxCapacity, r.IsLegacy })
+                .SingleOrDefaultAsync(ct);
+            if (rec is not null && rec.MaxCapacity is null && weddingMaxCapacity is null && !rec.IsLegacy)
+            {
+                var hasExisting = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                    .AnyAsync(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == receptionId, ct);
+                if (!hasExisting)
+                {
+                    throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_REQUIRED",
+                        $"Vui lòng thiết lập sức chứa hợp lệ cho \"{rec.Name}\" trước khi phân bổ khách mời mới.")
+                    { Extensions = new Dictionary<string, object?> { ["receptionId"] = receptionId } };
+                }
+            }
+        }
         var remaining = await Remaining(db, weddingId, ct);
         if (remaining is { } available && delta > available)
         {

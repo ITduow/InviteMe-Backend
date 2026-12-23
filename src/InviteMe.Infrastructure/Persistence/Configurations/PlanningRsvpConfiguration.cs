@@ -7,9 +7,8 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace InviteMe.Infrastructure.Persistence.Configurations;
 
-/// <summary>RSVP module tables for reception invitations and invitation slots.</summary>
-public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpResponse>, IEntityTypeConfiguration<RsvpResponseHistory>,
-    IEntityTypeConfiguration<SlotDietaryNote>
+/// <summary>RSVP module tables for reception invitations.</summary>
+public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpResponse>, IEntityTypeConfiguration<RsvpResponseHistory>
 {
     public void Configure(EntityTypeBuilder<RsvpResponse> b)
     {
@@ -71,14 +70,6 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpRes
         b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ActorGuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_history_guest");
     }
 
-    public void Configure(EntityTypeBuilder<SlotDietaryNote> b)
-    {
-        b.ToTable("slot_dietary_notes");
-        b.HasKey(x => x.ParticipantId);
-        b.Property(x => x.ParticipantId).HasColumnName("participant_id");
-        b.Property(x => x.Note).HasColumnName("note").HasMaxLength(200);
-        b.HasOne<InvitationSlot>().WithMany().HasForeignKey(x => x.ParticipantId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_dietary_notes_participant");
-    }
 }
 
 public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<RsvpChangeRequest>, IEntityTypeConfiguration<InvitationRsvpLock>,

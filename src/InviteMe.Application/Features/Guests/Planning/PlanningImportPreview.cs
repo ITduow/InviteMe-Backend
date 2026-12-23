@@ -23,7 +23,7 @@ public sealed record PlanningImportCandidate(Guid? GuestId, int? SourceRowNumber
     Guid? MatchedMemberId = null);
 public sealed record PlanningImportDifference(string Field, string? Existing, string? Incoming);
 public sealed record ImportGuestReceptionSummary(Guid ReceptionId, string ReceptionType, int ExpectedPeople);
-public sealed record ImportGuestMemberSummary(Guid Id, string FullName, bool IsLeader, IReadOnlyList<Guid> InvitedReceptionIds, string? Phone = null, string? Email = null);
+public sealed record ImportGuestMemberSummary(Guid Id, string FullName, IReadOnlyList<Guid> InvitedReceptionIds, string? Phone = null, string? Email = null);
 public sealed record ImportGuestSnapshot(Guid? Id, int? RowNumber, string RecipientName, string? Honorific,
     int ExpectedPeople, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
     int Version = 1, bool Seated = false, bool InvitationSent = false, bool HasRsvp = false,
@@ -107,10 +107,7 @@ public static class PlanningImportChecks
                     matches.Add((rank, new(old.Id, old.RowNumber, old.RecipientName, differences, old.Id.HasValue ? old : null)));
             }
             var required = matches.Any(match => match.Rank < 2);
-            if (string.IsNullOrEmpty(row!.Side)) reasons.Add("DEFAULTED_SIDE");
-            if (row.Group is null) reasons.Add("DEFAULTED_GROUP");
-            if (row.ExpectedPeople is null) reasons.Add("DEFAULTED_COUNT");
-            results.Add(new(row.RowNumber, required ? "NEED_DECISION" : reasons.Count > 0 ? "WARNING" : "NEW",
+            results.Add(new(row!.RowNumber, required ? "NEED_DECISION" : reasons.Count > 0 ? "WARNING" : "NEW",
                 reasons.Order().ToArray(), matches.OrderBy(x => x.Rank).ThenBy(x => x.Candidate.GuestId).ThenBy(x => x.Candidate.SourceRowNumber)
                     .Select(x => x.Candidate).ToArray(), matches.Count));
             Index(incoming);

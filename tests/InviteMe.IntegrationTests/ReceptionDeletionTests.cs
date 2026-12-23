@@ -44,14 +44,14 @@ public sealed class ReceptionDeletionTests
         return (await response.Content.ReadFromJsonAsync<T>())!;
     }
     private static string Root(Guid w, Guid r) => $"/api/weddings/{w}/receptions/{r}";
-    private static async Task<ReceptionDto> Reception(HttpClient owner, Guid w, string type) => await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w}/receptions", new { type }));
+    private static async Task<ReceptionDto> Reception(HttpClient owner, Guid w, string type) => await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w}/receptions", new { name = InviteMe.Domain.Weddings.LegacyReceptionLabel.Resolve(type) }));
     // Deletion fixtures record attendance as a host: explicitly open and lock the reception first.
     private static async Task RecordAttendance(HttpClient owner, Guid weddingId, Guid receptionId, Guid invitationId)
     {
         var root = Root(weddingId, receptionId);
         var rec = await Read<ReceptionDto>(await owner.GetAsync(root));
         await Read<ReceptionDto>(await owner.PutAsJsonAsync(root + "/rsvp-window", new SetReceptionRsvp(rec.Version,
-            rec.RsvpOpensAt ?? DateTimeOffset.UtcNow.AddMinutes(-1), rec.UsesWeddingRsvpDeadline ? null : rec.RsvpDeadline, true)));
+            rec.RsvpOpensAt ?? DateTimeOffset.UtcNow.AddMinutes(-1), rec.RsvpDeadline, true)));
         await Read<RsvpDto>(await owner.PutAsJsonAsync(root + $"/rsvps/{invitationId}", new SubmitRsvp(0, "ATTENDING", 1)));
     }
     private static async Task<HttpResponseMessage> Submit(HttpClient owner, Guid w, Guid r, ReceptionDeletionImpact impact, string key)
@@ -214,7 +214,7 @@ public sealed class ReceptionDeletionTests
                 archivedResult = await Read<ArchivePlanningGuestResult>(await owner.DeleteAsync(root + $"/guest-planning/guests/{archivedFixture.Id}?expectedVersion={archivedFixture.Version}"));
             }
             await RecordAttendance(owner, w.Id, r.Id, guest.Id);
-            var place = await db.Set<InvitationSlot>().Where(p => p.InvitationId == guest.Id).OrderBy(p => p.Position).Select(p => p.Id).FirstAsync();
+            var place = await db.Set<Guest>().Where(p => p.ReceptionInvitationId == guest.Id).OrderBy(p => p.InvitationOrder).Select(p => p.Id).FirstAsync();
             HttpRequestMessage change;
             if (mode == "IMPORT")
             {
@@ -312,7 +312,7 @@ public sealed class ReceptionDeletionTests
         var r = await Reception(owner, w.Id, "GROOM");
         var receptionStart = boundary.AddMonths(6);
         var receptionBoundary = receptionStart.AddDays(7);
-        await Read<ReceptionDto>(await owner.PutAsJsonAsync(Root(w.Id, r.Id), new UpdateReception(r.Version, receptionStart, null, "UTC", "Independent reception", null, null, null)));
+        await Read<ReceptionDto>(await owner.PutAsJsonAsync(Root(w.Id, r.Id), new UpdateReception(r.Version, r.Name, receptionStart, null, "UTC", "Independent reception", null, null, 50)));
         var guest = await Guest(owner, w.Id, r.Id, "Expiry recipient"); var token = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == guest.Id).Select(g => g.InvitationToken).SingleAsync();
         var design = await Read<InvitationDesignDto>(await owner.PutAsJsonAsync(Root(w.Id, r.Id) + "/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Guest card"))));
         await Read<InvitationDesignDto>(await owner.PostAsJsonAsync(Root(w.Id, r.Id) + "/invitation-design/publish", new PublishInvitationDesign(design.Version, 0)));
@@ -434,11 +434,11 @@ public sealed class ReceptionDeletionTests
         var ga = await Guest(owner, w.Id, a.Id, "Groom history"); var gb = await Guest(owner, w.Id, b.Id, "Bride history");
         await RecordAttendance(owner, w.Id, a.Id, ga.Id);
         await RecordAttendance(owner, w.Id, b.Id, gb.Id);
-        // Purging a reception must also remove its retired slots, whose query filter hides them.
+        // Purging a reception must also remove its archived guests, whose query filter hides them.
         var gaEntity = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == ga.Id);
-        var retiredSlot = new InvitationSlot { Id = Guid.NewGuid(), InvitationId = ga.Id, WeddingId = w.Id,
-            PartyId = gaEntity.PartyId, Position = 2, ArchivedAt = DateTimeOffset.UtcNow };
-        db.Add(retiredSlot);
+        var retiredGuest = new Guest { Id = Guid.NewGuid(), ReceptionInvitationId = ga.Id, WeddingId = w.Id,
+            PartyId = gaEntity.PartyId, InvitationOrder = 2, FullName = "Retired guest", ArchivedAt = DateTimeOffset.UtcNow };
+        db.Add(retiredGuest);
         await db.SaveChangesAsync();
         var operation = await Delete(owner, w.Id, a.Id, "rollback-key");
         await using (var tx = await db.Database.BeginTransactionAsync())
@@ -464,7 +464,7 @@ public sealed class ReceptionDeletionTests
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER synthetic_purge_fault ON inviteme.reception_invitations; DROP FUNCTION inviteme.synthetic_purge_fault();");
         await Read<ReceptionDeletionStatus>(await owner.PostAsync(Root(w.Id, a.Id) + $"/deletion-operations/{operation.Id}/retry", null)); await Pump(factory, operation.Id);
         Assert.Equal("COMPLETED", (await Read<ReceptionDeletionStatus>(await owner.GetAsync($"/api/weddings/{w.Id}/receptions/deletion-operations/{operation.Id}"))).Stage);
-        Assert.False(await db.Set<InvitationSlot>().IgnoreQueryFilters().AnyAsync(x => x.Id == retiredSlot.Id));
+        Assert.False(await db.Set<Guest>().IgnoreQueryFilters().AnyAsync(x => x.Id == retiredGuest.Id));
         Assert.Equal(1, await db.Set<RsvpResponseHistory>().CountAsync()); Assert.True(await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AnyAsync(g => g.Id == gb.Id));
         await using var guard = await db.Database.BeginTransactionAsync();
         await Assert.ThrowsAnyAsync<Exception>(() => db.Database.ExecuteSqlRawAsync("TRUNCATE inviteme.rsvp_response_history")); await guard.RollbackAsync();
@@ -496,11 +496,11 @@ public sealed class ReceptionDeletionTests
         foreach (var tuple in new[] { (groom.Id, 20), (bride.Id, 14), (joint.Id, 10) })
             for (var i = 0; i < tuple.Item2; i++)
             {
-                var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, RecipientName = $"Synthetic {tuple.Id}-{i}", ExpectedPeople = 10,
+                var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, RecipientName = $"Synthetic {tuple.Id}-{i}", AdditionalGuestAllowance = 10,
                     InvitationToken = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Guid.NewGuid().ToByteArray())).ToLowerInvariant() };
                 db.Add(guest); db.Entry(guest).Property("ReceptionId").CurrentValue = tuple.Id;
             }
-        var legacy = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, RecipientName = "Archived legacy retained", ExpectedPeople = 1, ArchivedAt = now, InvitationToken = new string('d', 64), Version = 7 }; db.Add(legacy);
+        var legacy = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, RecipientName = "Archived legacy retained", AdditionalGuestAllowance = 1, ArchivedAt = now, InvitationToken = new string('d', 64), Version = 7 }; db.Add(legacy);
         await db.SaveChangesAsync();
         var keep = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().FirstAsync(g => EF.Property<Guid?>(g, "ReceptionId") == groom.Id);
         var token = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == target.Id).Select(g => g.InvitationToken).SingleAsync();
@@ -585,7 +585,7 @@ public sealed class ReceptionDeletionTests
         Assert.Equal("Immutable SMS thank-you letter", (await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.Id == smsHistory.Id)).LetterSnapshot);
         Assert.Equal("DELIVERED", (await db.Set<ReceptionDispatchReceipt>().AsNoTracking().SingleAsync(j => j.JobId == smsHistory.Id)).Status);
         var recreated = await Reception(owner, w, "BRIDE"); Assert.NotEqual(bride.Id, recreated.Id);
-        var reused = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, RecipientName = "Forced token reuse", ExpectedPeople = 1, InvitationToken = token };
+        var reused = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, RecipientName = "Forced token reuse", AdditionalGuestAllowance = 1, InvitationToken = token };
         db.Add(reused); db.Entry(reused).Property("ReceptionId").CurrentValue = recreated.Id;
         await Assert.ThrowsAsync<InviteMe.Application.Common.Errors.ApplicationProblemException>(() => db.SaveChangesAsync()); db.Entry(reused).State = EntityState.Detached;
     });

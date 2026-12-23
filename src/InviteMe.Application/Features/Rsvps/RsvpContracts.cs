@@ -35,9 +35,10 @@ public sealed record RsvpParticipantDto(Guid Id, string FullName, string Role, s
 
 public sealed record RsvpHubCompanionDto(Guid GuestId, string FullName, string SourceReceptionType);
 public sealed record RsvpHubReceptionDto(Guid ReceptionInvitationId, Guid ReceptionId, string ReceptionType,
-    string? VenueName, DateTimeOffset? StartsAt, RsvpDto Rsvp);
+    string? VenueName, DateTimeOffset? StartsAt, RsvpDto Rsvp,
+    string? ReceptionName = null, string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null);
 public sealed record RsvpHubDto(Guid WeddingGuestId, string WeddingTitle, string RecipientName, string? Honorific,
-    IReadOnlyList<RsvpHubReceptionDto> Receptions, IReadOnlyList<RsvpHubCompanionDto> KnownCompanions, Guid? LeaderGuestId = null, string? LeaderFullName = null);
+    IReadOnlyList<RsvpHubReceptionDto> Receptions, IReadOnlyList<RsvpHubCompanionDto> KnownCompanions);
 
 /// <summary>One reserved place of the invitation. Status: PENDING (no firm answer), USED, UNUSED (answered, left empty or declined).</summary>
 public sealed record RsvpPlaceDto(Guid Id, int Position, string Status, Guid? ParticipantId);

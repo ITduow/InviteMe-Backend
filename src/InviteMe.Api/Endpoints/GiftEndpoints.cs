@@ -105,8 +105,8 @@ internal static class GiftEndpoints
             .ProducesProblem(StatusCodes.Status422UnprocessableEntity).ProducesProblem(StatusCodes.Status502BadGateway)
             .ProducesProblem(StatusCodes.Status503ServiceUnavailable);
         host.MapGet("", (Guid weddingId, GiftHostHandler h, CancellationToken ct, string? status = null, string? method = null, string? search = null,
-                Guid? guestId = null, int page = 1, int pageSize = 25) =>
-                h.LedgerAsync(weddingId, new GiftLedgerFilter(status, method, search, guestId), new PageRequest(page, pageSize), ct))
+                Guid? guestId = null, Guid? receptionId = null, bool unassignedOnly = false, int page = 1, int pageSize = 25) =>
+                h.LedgerAsync(weddingId, new GiftLedgerFilter(status, method, search, guestId, receptionId, unassignedOnly), new PageRequest(page, pageSize), ct))
             .WithName("ListGifts").Produces<PagedResult<GiftDto>>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden);
         // Reception desk: photo of a guest's transfer screen (camera or file), then RecordGift { method: TRANSFER, proofId }.
         host.MapPost("/proofs", async (Guid weddingId, Microsoft.AspNetCore.Http.IFormFile? image, GiftHostHandler h, CancellationToken ct) =>
@@ -133,18 +133,18 @@ internal static class GiftEndpoints
         host.MapGet("/summary", (Guid weddingId, GiftHostHandler h, CancellationToken ct) => h.SummaryAsync(weddingId, ct))
             .WithName("GetGiftSummary").Produces<GiftSummaryDto>().ProducesProblem(StatusCodes.Status403Forbidden);
         host.MapGet("/export", async (Guid weddingId, GiftHostHandler h, HttpContext http, CancellationToken ct, string? status = null,
-                string? method = null, string? search = null, Guid? guestId = null) =>
+                string? method = null, string? search = null, Guid? guestId = null, Guid? receptionId = null, bool unassignedOnly = false) =>
             {
-                var file = await h.ExportAsync(weddingId, new GiftLedgerFilter(status, method, search, guestId), ct);
+                var file = await h.ExportAsync(weddingId, new GiftLedgerFilter(status, method, search, guestId, receptionId, unassignedOnly), ct);
                 http.Response.Headers.CacheControl = "no-store";
                 // Not text/*: Swagger UI reads text responses as a string and drops the UTF-8 BOM, so Excel shows broken Vietnamese.
                 return Results.File(file.Content, "application/octet-stream", file.FileName);
             })
             .WithName("ExportGifts").Produces(StatusCodes.Status200OK, contentType: "application/octet-stream").ProducesProblem(StatusCodes.Status403Forbidden);
         host.MapGet("/export.xlsx", async (Guid weddingId, GiftHostHandler h, HttpContext http, CancellationToken ct, string? status = null,
-                string? method = null, string? search = null, Guid? guestId = null) =>
+                string? method = null, string? search = null, Guid? guestId = null, Guid? receptionId = null, bool unassignedOnly = false) =>
             {
-                var file = await h.ExportExcelAsync(weddingId, new GiftLedgerFilter(status, method, search, guestId), ct);
+                var file = await h.ExportExcelAsync(weddingId, new GiftLedgerFilter(status, method, search, guestId, receptionId, unassignedOnly), ct);
                 http.Response.Headers.CacheControl = "no-store";
                 return Results.File(file.Content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", file.FileName);
             })

@@ -22,33 +22,47 @@ public sealed class ReceptionArrivalTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "arrival-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "arrival-main");
         var free = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Free);
-        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = 2, Checkin = true }).ToJson(), free.Status);
+        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = 3, Checkin = true }).ToJson(), free.Status);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow)); await db.SaveChangesAsync();
-        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM", maxCapacity = 2 }));
+        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 3 }));
         var root = $"/api/weddings/{wedding.Id}/receptions/{rec.Id}"; var path = root + "/guest-planning/arrivals";
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(root + "/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
-        var input = new RecordArrival(Guid.NewGuid(), "Nguyen An", 3);
+        var input = new RecordArrival(Guid.NewGuid(), "", 3);
         var row = await Read<ArrivalDto>(await owner.PostAsJsonAsync(path, input));
         Assert.Equal(row.Id, (await Read<ArrivalDto>(await owner.PostAsJsonAsync(path, input))).Id);
         Assert.Equal(0, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id));
         Assert.Equal(0, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.WeddingId == wedding.Id));
         var blocked = await owner.PostAsJsonAsync(path + $"/{row.Id}/admit", new AdmitArrival(row.Version));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, blocked.StatusCode);
-        rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(root, new UpdateReception(rec.Version, null, null, "Asia/Ho_Chi_Minh", null, null, null, null)));
-        var quota = await owner.PostAsJsonAsync(path + $"/{row.Id}/admit", new AdmitArrival(row.Version));
+        Assert.Contains("ARRIVAL_NAMES_REQUIRED", await blocked.Content.ReadAsStringAsync());
+        var named = new AdmitArrival(row.Version, MemberNames: ["Nguyễn Thanh An", "Trần Thùy Mai", "Lê Minh Quân"]);
+        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = 2 }).ToJson(), free.Status);
+        await db.SaveChangesAsync();
+        var quota = await owner.PostAsJsonAsync(path + $"/{row.Id}/admit", named);
         Assert.Equal(HttpStatusCode.Forbidden, quota.StatusCode);
         Assert.Contains("PLAN_LIMIT_REACHED", await quota.Content.ReadAsStringAsync());
         Assert.Equal("WAITING", Assert.Single((await owner.GetFromJsonAsync<ArrivalPage>(path))!.Items).Status);
         Assert.Equal(0, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id));
         free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = 3 }).ToJson(), free.Status); await db.SaveChangesAsync();
-        var results = await Task.WhenAll(owner.PostAsJsonAsync(path + $"/{row.Id}/admit", new AdmitArrival(row.Version)), owner.PostAsJsonAsync(path + $"/{row.Id}/admit", new AdmitArrival(row.Version)));
+        await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/start-reception",
+            new StartReception(rec.Version, EnableWalkIns: true)));
+        row = await Read<ArrivalDto>(await owner.PostAsJsonAsync(path + $"/{row.Id}/admit-walk-in", new AdmitArrival(row.Version)));
+        Assert.Equal("WALK_IN_ADMITTED", row.Status);
+        named = named with { ExpectedVersion = row.Version };
+        var results = await Task.WhenAll(owner.PostAsJsonAsync(path + $"/{row.Id}/admit", named), owner.PostAsJsonAsync(path + $"/{row.Id}/admit", named));
         var a = await Read<ArrivalDto>(results[0]); var b = await Read<ArrivalDto>(results[1]);
         Assert.Equal(a.LinkedGuestId, b.LinkedGuestId); Assert.Equal("OFFICIAL", a.Status);
         Assert.Equal(1, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id));
         var report = (await owner.GetFromJsonAsync<ArrivalPage>(path))!;
         Assert.Equal((3, 3, 3, 0), (report.Summary.RecordedPeople, report.Summary.OfficialCheckedIn, report.Summary.ActualEntered, report.Summary.WaitingPeople));
+        var checkedInPeople = db.Set<GuestCheckIn>().IgnoreQueryFilters().Where(c => c.WeddingId == wedding.Id)
+            .Select(c => c.PersonGuestId);
+        Assert.Equal(3, await db.Set<Guest>().CountAsync(p => checkedInPeople.Contains(p.Id)));
+        var canonicalIds = await db.Set<GuestCheckIn>().IgnoreQueryFilters().Where(c => c.WeddingId == wedding.Id)
+            .Select(c => new { c.PlaceId, c.ParticipantId, c.PersonGuestId }).ToListAsync();
+        Assert.All(canonicalIds, c => Assert.Equal(((Guid?)c.PlaceId, (Guid?)c.PlaceId), (c.ParticipantId, c.PersonGuestId)));
         var place = await db.Set<GuestCheckIn>().IgnoreQueryFilters().FirstAsync(c => c.WeddingId == wedding.Id);
-        await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(root + $"/guest-planning/check-ins/{place.PlaceId}/void", new VoidCheckIn("Ghi nham mot nguoi")));
+        await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(root + $"/guest-planning/check-ins/{place.PersonGuestId}/void", new VoidCheckIn("Ghi nham mot nguoi")));
         report = (await owner.GetFromJsonAsync<ArrivalPage>(path))!;
         Assert.Equal((3, 2, 2), (report.Summary.RecordedPeople, report.Summary.OfficialCheckedIn, Assert.Single(report.Items).OfficialCheckedIn));
     });
@@ -61,8 +75,8 @@ public sealed class ReceptionArrivalTests
         using var staff = await CoHostPermissionTests.SignIn(factory, "arrival-staff");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "arrival-exception");
         await CoHostPermissionTests.AddCoHostAsync(owner, staff, wedding.Id, "CHECKIN_MANAGE");
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new {type="GROOM",maxCapacity=1}));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new {type="BRIDE",maxCapacity=1}));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new {name="Tiệc nhà trai",maxCapacity=1}));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new {name="Tiệc nhà gái",maxCapacity=1}));
         var root = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/arrivals";
         var other = $"/api/weddings/{wedding.Id}/receptions/{bride.Id}/guest-planning/arrivals";
         var row = await Read<ArrivalDto>(await staff.PostAsJsonAsync(root, new RecordArrival(Guid.NewGuid(), "Khach ngoai", 4)));
@@ -87,9 +101,9 @@ public sealed class ReceptionArrivalTests
         await db.Database.MigrateAsync();await using var factory=new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner=await CoHostPermissionTests.SignIn(factory,"arrival-existing");
         var wedding=await CoHostPermissionTests.CreateWedding(db,owner,"arrival-existing");
-        var rec=await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",new{type="GROOM",maxCapacity=2}));
+        var rec=await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",new{name="Tiệc nhà trai",maxCapacity=2}));
         var root=$"/api/weddings/{wedding.Id}/receptions/{rec.Id}";
-        var request=new HttpRequestMessage(HttpMethod.Post,root+"/guest-planning/guests"){Content=JsonContent.Create(new CreatePlanningGuest("Existing An",ExpectedPeople:2))};request.Headers.Add("Idempotency-Key",Guid.NewGuid().ToString());
+        var request=new HttpRequestMessage(HttpMethod.Post,root+"/guest-planning/guests"){Content=JsonContent.Create(new CreatePlanningGuest("Existing An", ExpectedPeople: 2, Companions: ["Existing Mai"]))};request.Headers.Add("Idempotency-Key",Guid.NewGuid().ToString());
         var guest=await Read<PlanningGuestDto>(await owner.SendAsync(request));using var anon=factory.CreateHttpsClient();
         await Read<ReceptionDto>(await owner.PutAsJsonAsync(root+"/rsvp-window", new { expectedVersion=rec.Version, opensAt=DateTimeOffset.UtcNow.AddMinutes(-1), locked=false }));
         await Read<RsvpDto>(await anon.PostAsJsonAsync("/api/rsvp/"+guest.InvitationPath!.Split('/').Last(),new SubmitRsvp(0,"ATTENDING",2)));
@@ -117,8 +131,8 @@ public sealed class ReceptionArrivalTests
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
         var root = $"/api/weddings/{wedding.Id}/receptions";
-        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root, new { type = "GROOM", maxCapacity = 12 }));
-        var other = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root, new { type = "BRIDE", maxCapacity = 12 }));
+        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root, new { name = "Tiệc nhà trai", maxCapacity = 12 }));
+        var other = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root, new { name = "Tiệc nhà gái", maxCapacity = 12 }));
         var planning = $"{root}/{rec.Id}/guest-planning";
         var otherPlanning = $"{root}/{other.Id}/guest-planning";
         var seating = planning + "/seating-plan";
@@ -153,7 +167,7 @@ public sealed class ReceptionArrivalTests
         var afterStart = (await owner.GetFromJsonAsync<ArrivalPage>(arrivals))!;
         Assert.True(Assert.Single(afterStart.ReserveTables!).IsOpen);
         var attempts = await Task.WhenAll(new[] { first, second }.Select(r => owner.PutAsJsonAsync($"{arrivals}/{r.Id}/table", new AssignArrivalTable(r.Version, table.Id))));
-        Assert.Single(attempts, response => response.IsSuccessStatusCode);
+        var seated = await Read<ArrivalDto>(Assert.Single(attempts, response => response.IsSuccessStatusCode));
         Assert.Contains("TABLE_FULL", await Assert.Single(attempts, response => !response.IsSuccessStatusCode).Content.ReadAsStringAsync());
         plan = (await owner.GetFromJsonAsync<PlanningSeatingDto>(seating))!;
         Assert.Equal(5, plan.ArrivalSeats!.Count);
@@ -165,14 +179,21 @@ public sealed class ReceptionArrivalTests
         Assert.Equal(5, overview.CheckedInUnassigned);
         Assert.Equal(0, overview.CheckedInExpected);
         Assert.Empty(plan.Assignments);
-        Assert.Empty(await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id).ToListAsync());
+        Assert.Empty(await db.Set<Guest>().Where(x => x.WeddingId == wedding.Id).ToListAsync());
         Assert.Empty(await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id).ToListAsync());
+
+        var converted = await Read<ArrivalDto>(await owner.PostAsJsonAsync($"{arrivals}/{seated.Id}/admit", new AdmitArrival(seated.Version)));
+        Assert.Equal(5, converted.OfficialCheckedIn);
+        plan = (await owner.GetFromJsonAsync<PlanningSeatingDto>(seating))!;
+        Assert.Empty(plan.ArrivalSeats!);
+        Assert.Equal(5, plan.Assignments.Count(a => a.TableId == table.Id));
+        Assert.Equal(5, Assert.Single((await owner.GetFromJsonAsync<ArrivalPage>(arrivals))!.ReserveTables!).Occupied);
 
         await Read<ReceptionDto>(await owner.PostAsJsonAsync($"{root}/{rec.Id}/finalize", new FinalizeReception(rec.Version)));
         var report = (await owner.GetFromJsonAsync<PostReceptionSummaryDto>($"{root}/{rec.Id}/summary"))!;
-        Assert.Equal(10, report.CheckInAndArrival.ArrivalOnlyPeople);
+        Assert.Equal(5, report.CheckInAndArrival.ArrivalOnlyPeople);
         Assert.Equal(1, report.SeatingAndCapacity.OpenReserveTables);
-        Assert.Equal(5, Assert.Single(report.SeatingAndCapacity.Tables, t => t.IsReserve).WalkInSeats);
+        Assert.Equal(0, Assert.Single(report.SeatingAndCapacity.Tables, t => t.IsReserve).WalkInSeats);
         Assert.Equal(HttpStatusCode.UnprocessableEntity,
             (await owner.PutAsJsonAsync($"{arrivals}/{second.Id}/table", new AssignArrivalTable(second.Version, table.Id))).StatusCode);
     });

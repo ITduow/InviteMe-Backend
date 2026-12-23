@@ -24,6 +24,9 @@ internal static class WeddingSetupEndpoints
             .WithName("DeleteWedding").WithSummary("Permanently delete a wedding after owner confirmation. Package benefits end immediately.")
             .Produces<WeddingDeletionAccepted>(202).ProducesValidationProblem().ProducesProblem(401)
             .ProducesProblem(403).ProducesProblem(404).ProducesProblem(409);
+        group.MapPost("/workspace", async ([FromBody] ResolveWorkspaceInput? input, WeddingSetupHandler handler, CancellationToken ct) =>
+            Results.Ok(await handler.ResolveWorkspaceAsync(input, ct)))
+            .WithName("ResolveWeddingWorkspace").Produces<WeddingWorkspaceResolutionDto>().ProducesProblem(401).ProducesProblem(403);
         group.MapPost("", async (CreateWeddingInput input, WeddingSetupHandler handler, CancellationToken ct) =>
         {
             var wedding = await handler.CreateAsync(input, ct);

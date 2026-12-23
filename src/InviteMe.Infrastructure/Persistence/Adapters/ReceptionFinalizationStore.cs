@@ -43,9 +43,9 @@ public sealed partial class ReceptionManagementStore
 
         var existingSlots = invitationIds.Length == 0
             ? new Dictionary<Guid, int>()
-            : await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                .Where(s => s.WeddingId == weddingId && s.ArchivedAt == null && invitationIds.Contains(s.InvitationId))
-                .GroupBy(s => s.InvitationId)
+            : await db.Set<Guest>().AsNoTracking()
+                .Where(p => p.WeddingId == weddingId && p.ArchivedAt == null && p.ReceptionInvitationId.HasValue && invitationIds.Contains(p.ReceptionInvitationId.Value))
+                .GroupBy(p => p.ReceptionInvitationId!.Value)
                 .ToDictionaryAsync(g => g.Key, g => g.Count(), ct);
 
         var extraPlaces = 0;
@@ -59,13 +59,14 @@ public sealed partial class ReceptionManagementStore
 
         return new ReceptionFinalizationPreviewDto(
             row.Id,
-            row.Type,
+            row.Name,
             row.Version,
             pendingRequests.Count,
             extraPlaces,
             pendingArrivals.Count,
             pendingArrivals.Sum(),
-            pendingJobs);
+            pendingJobs,
+            row.InvitationTitle);
     }
 
     public async Task<ReceptionDto> FinalizeAsync(Guid weddingId, Guid receptionId, FinalizeReception input, Guid actorId, CancellationToken ct)
@@ -88,7 +89,7 @@ public sealed partial class ReceptionManagementStore
         await tx.CommitAsync(ct);
 
         var names = await FinalizerNames([row], ct);
-        return Dto(row, await CommonDeadline(weddingId, ct), row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null);
+        return Dto(row, await WeddingMaxCapacity(weddingId, ct), row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null);
     }
 
     public async Task<PostReceptionSummaryDto?> GetSummaryAsync(Guid weddingId, Guid receptionId, CancellationToken ct)
@@ -119,9 +120,10 @@ public sealed partial class ReceptionManagementStore
 
         var slots = invitationIds.Length == 0
             ? []
-            : await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                .Where(s => s.WeddingId == weddingId && s.ArchivedAt == null && invitationIds.Contains(s.InvitationId))
-                .Select(s => new { s.Id, s.InvitationId, s.ParticipantId, s.Role, s.AttendanceStatus })
+            : await db.Set<Guest>().AsNoTracking()
+                .Where(p => p.WeddingId == weddingId && p.ArchivedAt == null && p.ReceptionInvitationId.HasValue && invitationIds.Contains(p.ReceptionInvitationId.Value))
+                .Select(p => new { p.Id, InvitationId = p.ReceptionInvitationId!.Value, ParticipantId = (Guid?)p.Id,
+                    Role = db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.PersonGuestId == p.Id && c.GuestId == p.ReceptionInvitationId && c.Kind == CheckInKind.WalkIn) ? "WALK_IN" : "MEMBER", p.AttendanceStatus })
                 .ToListAsync(ct);
 
         var rsvps = invitationIds.Length == 0
@@ -152,7 +154,7 @@ public sealed partial class ReceptionManagementStore
 
         var checkIns = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
             .Where(c => c.WeddingId == weddingId && EF.Property<Guid?>(c, "ReceptionId") == receptionId)
-            .Select(c => new { c.Id, c.GuestId, c.PlaceId, c.ParticipantId, c.Kind, c.CheckInMethod, c.OriginalRsvpStatus })
+            .Select(c => new { c.Id, c.GuestId, c.PlaceId, c.ParticipantId, c.Kind, c.CheckInMethod, c.OriginalRsvpStatus, c.PersonGuestId })
             .ToListAsync(ct);
 
         var arrivals = await db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking()
@@ -295,9 +297,9 @@ public sealed partial class ReceptionManagementStore
         var varianceVsConfirmed = actualEnteredTotal - attendingPlaces;
 
         // Seating breakdown
-        var checkedInPlaceIds = checkIns.Select(c => c.PlaceId).ToHashSet();
+        var checkedInPlaceIds = checkIns.Select(c => c.PersonGuestId ?? c.PlaceId).ToHashSet();
         var assignedPlaceIds = assignments.Select(a => a.PlaceId).ToHashSet();
-        var checkedInWithAssignedSeat = checkIns.Count(c => assignedPlaceIds.Contains(c.PlaceId)) + arrivalSeats;
+        var checkedInWithAssignedSeat = checkIns.Count(c => assignedPlaceIds.Contains(c.PersonGuestId ?? c.PlaceId)) + arrivalSeats;
         var checkedInWithoutSeat = checkedInTotal + arrivalOnlyPeople - checkedInWithAssignedSeat;
         var allocatedByTable = assignments.GroupBy(a => a.TableId).ToDictionary(g => g.Key, g => g.Count());
         var checkedInByTable = assignments
@@ -389,7 +391,7 @@ public sealed partial class ReceptionManagementStore
             new PostReceptionHeaderDto(
                 row.Id,
                 row.WeddingId,
-                row.Type,
+                row.Name,
                 row.Status,
                 row.StartsAt,
                 row.EndsAt,
@@ -399,7 +401,10 @@ public sealed partial class ReceptionManagementStore
                 row.FinalizedAt,
                 row.FinalizedBy,
                 finalizerName,
-                row.Version),
+                row.Version,
+                row.InvitationTitle,
+                row.WelcomeAt,
+                row.MapUrl),
             new PostReceptionOverviewDto(
                 row.MaxCapacity,
                 invitations.Count,

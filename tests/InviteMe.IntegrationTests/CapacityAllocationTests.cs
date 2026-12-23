@@ -18,7 +18,7 @@ public sealed class CapacityAllocationTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "capacity");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "capacity-partial");
-        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM", maxCapacity = 2 }), HttpStatusCode.Created);
+        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 2 }), HttpStatusCode.Created);
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
         var guest = await Create(owner, root, "Anh An", 2);
         reception = await ReceptionRsvpFixture.Open(owner, wedding.Id, reception.Id);
@@ -38,13 +38,13 @@ public sealed class CapacityAllocationTests
         var commit = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/imports") { Content = JsonContent.Create(import with { PreviewToken = preview.PreviewToken }) };
         commit.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.SendAsync(commit)).StatusCode);
-        reception = await Read<ReceptionDto>(await owner.PutAsJsonAsync(root, new UpdateReception(reception.Version, null, null, "Asia/Ho_Chi_Minh", null, null, null, 5)), HttpStatusCode.OK);
+        reception = await Read<ReceptionDto>(await owner.PutAsJsonAsync(root, new UpdateReception(reception.Version, reception.Name, null, null, "Asia/Ho_Chi_Minh", null, null, null, 5)), HttpStatusCode.OK);
         var accepted = await Read<RsvpDto>(await owner.PostAsync(approve, null), HttpStatusCode.OK);
         Assert.Equal(5, accepted.PartySize);
         Assert.Null(accepted.PendingRequest);
         Assert.Equal(5, accepted.Participants.Count(p => p.AttendanceStatus == "ATTENDING"));
         Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PutAsJsonAsync(root, new UpdateReception(reception.Version, null, null, "Asia/Ho_Chi_Minh", null, null, null, 4))).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PutAsJsonAsync(root, new UpdateReception(reception.Version, reception.Name, null, null, "Asia/Ho_Chi_Minh", null, null, null, 4))).StatusCode);
         var current = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == guest.Id);
         Assert.Equal(5, current.ExpectedPeople);
     });
@@ -59,7 +59,7 @@ public sealed class CapacityAllocationTests
         var free = await db.Set<InviteMe.Domain.Billing.Plan>().SingleAsync(p => p.Code == "FREE");
         db.Add(InviteMe.Domain.Billing.Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
-        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }), HttpStatusCode.Created);
+        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai" }), HttpStatusCode.Created);
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
         var guest = await Create(owner, root, "Anh An", 2);
         foreach (var n in new[] { 10, 10, 10, 10, 8 }) await Create(owner, root, "Filler " + Guid.NewGuid().ToString("N"), n);
@@ -83,7 +83,7 @@ public sealed class CapacityAllocationTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "mixed-capacity");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "mixed-capacity");
-        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM", maxCapacity = 3 }), HttpStatusCode.Created);
+        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 3 }), HttpStatusCode.Created);
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
         var guest = await Create(owner, root, "Original", 2);
         var archived = await Read<ArchivePlanningGuestResult>(await owner.DeleteAsync(root + $"/guest-planning/guests/{guest.Id}?expectedVersion={guest.Version}"), HttpStatusCode.OK);
@@ -91,15 +91,21 @@ public sealed class CapacityAllocationTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PostAsync(root + $"/guest-planning/guests/{guest.Id}/restore?expectedVersion={archived.Version}", null)).StatusCode);
         await Read<ArchivePlanningGuestResult>(await owner.DeleteAsync(root + $"/guest-planning/guests/{filler.Id}?expectedVersion={filler.Version}"), HttpStatusCode.OK);
         guest = await Read<PlanningGuestDto>(await owner.PostAsync(root + $"/guest-planning/guests/{guest.Id}/restore?expectedVersion={archived.Version}", null), HttpStatusCode.OK);
-        var import = new PlanningImport([new(2, "Original", ExpectedPeople: 1), new(3, "Created", ExpectedPeople: 2), new(4, "Skipped", ExpectedPeople: 10)],
-            Decisions: [new(2, "UPDATE", guest.Id, guest.Version, ["expectedPeople"]), new(3, "CREATE_SEPARATE"), new(4, "SKIP")]);
+        // A+ Sprint 5 retired UPDATE in reception-scoped import (only CREATE_SEPARATE and SKIP are supported).
+        var unsupportedUpdate = new PlanningImport(
+            [new(2, "Original", ExpectedPeople: 1)],
+            Decisions: [new(2, "UPDATE", guest.Id, guest.Version, ["expectedPeople"])]);
+        var unsupportedPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", unsupportedUpdate), HttpStatusCode.OK);
+        Assert.Contains(unsupportedPreview.Errors, e => e.Code == "IMPORT_ACTION_NOT_SUPPORTED");
+
+        var import = new PlanningImport([new(2, "Created", ExpectedPeople: 1), new(3, "Skipped", ExpectedPeople: 10)],
+            Decisions: [new(2, "CREATE_SEPARATE"), new(3, "SKIP")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", import), HttpStatusCode.OK);
         Assert.Equal(1, preview.CapacityRemaining);
-        Assert.Equal(-1, Assert.Single(preview.Updates!).PlaceDelta);
         var request = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/imports") { Content = JsonContent.Create(import with { PreviewToken = preview.PreviewToken }) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var result = await Read<PlanningImportResult>(await owner.SendAsync(request), HttpStatusCode.Created);
-        Assert.Equal((1, 1, 1), (result.CreatedGuestCount, result.UpdatedGuestCount, result.SkippedCount));
+        Assert.Equal((1, 0, 1), (result.CreatedGuestCount, result.UpdatedGuestCount, result.SkippedCount));
         var capacity = await owner.GetFromJsonAsync<PlanningCapacityDto>(root + "/guest-planning/capacity");
         Assert.Equal(3, capacity!.Allocated);
         Assert.Equal(0, capacity.Remaining);

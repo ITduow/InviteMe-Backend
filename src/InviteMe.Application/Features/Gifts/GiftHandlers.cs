@@ -191,7 +191,9 @@ public sealed class GiftHostHandler(IGiftStore store, IWeddingPermissionService 
         var isFiltered = !string.IsNullOrWhiteSpace(filter.Status)
             || !string.IsNullOrWhiteSpace(filter.Method)
             || !string.IsNullOrWhiteSpace(filter.Search)
-            || filter.GuestId is not null;
+            || filter.GuestId is not null
+            || filter.ReceptionId is not null
+            || filter.UnassignedReceptionOnly;
         return new(GiftExcelExport.Build(allGifts, filtered, transactions, needsReview, accounts.Count, timezone, isFiltered), "SoQuaMung.xlsx");
     }
 
@@ -452,6 +454,8 @@ public static class GiftBook
             .Where(g => filter.Status is null || g.Status == filter.Status)
             .Where(g => filter.Method is null || g.Method == filter.Method)
             .Where(g => filter.GuestId is null || g.GuestId == filter.GuestId)
+            .Where(g => !filter.UnassignedReceptionOnly || g.ReceptionId is null)
+            .Where(g => filter.ReceptionId is null || g.ReceptionId == filter.ReceptionId)
             .Where(g => string.IsNullOrEmpty(search) || g.GiverName.Contains(search, StringComparison.OrdinalIgnoreCase)
                         || (g.Code?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false)
                         || (g.ItemName?.Contains(search, StringComparison.OrdinalIgnoreCase) ?? false))

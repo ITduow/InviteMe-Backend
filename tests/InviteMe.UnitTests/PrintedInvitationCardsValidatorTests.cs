@@ -266,14 +266,16 @@ public sealed class PrintedInvitationCardsValidatorTests
                 weddingId,
                 "Test Wedding",
                 receptionId,
-                WeddingReceptionType.GROOM,
+                "Tiệc nhà trai",
                 null,
                 null,
                 "Asia/Ho_Chi_Minh",
                 null,
                 null,
                 SampleDocument,
-                []));
+                [],
+                ReceptionName: "Tiệc nhà trai",
+                InvitationTitle: "Tiệc nhà trai"));
         }
 
         public Task<InvitationHandDeliveryResultDto> SetHandDeliveryAsync(

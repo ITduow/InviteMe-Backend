@@ -37,7 +37,7 @@ public sealed class ReceptionInvitationApiTests
         legacy.SaveInvitationDraft(PublicationLifecycleTests.Design("Legacy retained").GetRawText());
         db.Add(legacy); await db.SaveChangesAsync();
         var legacyVersion = legacy.InvitationDesignVersion;
-        async Task<ReceptionDto> Reception(string type) => await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type }));
+        async Task<ReceptionDto> Reception(string type) => await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = InviteMe.Domain.Weddings.LegacyReceptionLabel.Resolve(type), maxCapacity = 100 }));
         var groom = await Reception("GROOM"); var bride = await Reception("BRIDE"); var joint = await Reception("JOINT");
         string Root(Guid id) => $"/api/weddings/{wedding.Id}/receptions/{id}";
         async Task<PlanningGuestDto> Guest(Guid reception, string name)
@@ -49,7 +49,7 @@ public sealed class ReceptionInvitationApiTests
         }
         var g = await Guest(groom.Id, "Groom"); var b = await Guest(bride.Id, "Bride");
         var foreignWedding = await CoHostPermissionTests.CreateWedding(db, outsider, "foreign-invitation-source");
-        var foreignReception = await Read<ReceptionDto>(await outsider.PostAsJsonAsync($"/api/weddings/{foreignWedding.Id}/receptions", new { type = "GROOM" }));
+        var foreignReception = await Read<ReceptionDto>(await outsider.PostAsJsonAsync($"/api/weddings/{foreignWedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
         await Read<InvitationDesignDto>(await outsider.PutAsJsonAsync($"/api/weddings/{foreignWedding.Id}/receptions/{foreignReception.Id}/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Foreign secret"))));
 
         var groomDesign = Root(groom.Id) + "/invitation-design";
@@ -73,8 +73,8 @@ public sealed class ReceptionInvitationApiTests
         using var anonymous = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
         var publicBefore = await Read<PublicInvitationDto>(await anonymous.GetAsync($"/api/guest-invitations/{tokens[g.Id]}"));
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.GetAsync($"/api/guest-invitations/{tokens[b.Id]}")).StatusCode);
-        var groomInfo = new UpdateReception(groom.Version, new DateTimeOffset(2027, 6, 18, 12, 0, 0, TimeSpan.Zero), null, "Asia/Ho_Chi_Minh", "Groom hall", "Groom address", null, 100);
-        var brideInfo = new UpdateReception(bride.Version, new DateTimeOffset(2027, 6, 20, 12, 0, 0, TimeSpan.Zero), null, "Asia/Ho_Chi_Minh", "Bride hall", "Bride address", null, 100);
+        var groomInfo = new UpdateReception(groom.Version, groom.Name, new DateTimeOffset(2027, 6, 18, 12, 0, 0, TimeSpan.Zero), null, "Asia/Ho_Chi_Minh", "Groom hall", "Groom address", null, 100);
+        var brideInfo = new UpdateReception(bride.Version, bride.Name, new DateTimeOffset(2027, 6, 20, 12, 0, 0, TimeSpan.Zero), null, "Asia/Ho_Chi_Minh", "Bride hall", "Bride address", null, 100);
         var groomSaved = await Read<ReceptionDto>(await owner.PutAsJsonAsync(Root(groom.Id), groomInfo));
         var brideSaved = await Read<ReceptionDto>(await owner.PutAsJsonAsync(Root(bride.Id), brideInfo));
         var unchanged = (await owner.GetFromJsonAsync<InvitationDesignDto>(groomDesign))!;

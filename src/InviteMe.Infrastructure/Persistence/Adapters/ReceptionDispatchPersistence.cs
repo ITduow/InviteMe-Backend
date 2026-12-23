@@ -32,8 +32,10 @@ internal static class ReceptionDispatchPersistence
         if (wedding is null || !wedding.CanEdit) return false;
         if (receptionId is { } rid)
         {
+            var allowFinalized = string.Equals(kind, "THANK_YOU", StringComparison.Ordinal);
             if (db.ReceptionContext is not { Enabled: true } || !await db.Set<WeddingReception>().AnyAsync(r =>
-                r.Id == rid && r.WeddingId == weddingId && r.Status == WeddingReceptionStatus.ACTIVE, ct)) return false;
+                r.Id == rid && r.WeddingId == weddingId &&
+                (r.Status == WeddingReceptionStatus.ACTIVE || (allowFinalized && r.Status == WeddingReceptionStatus.FINALIZED)), ct)) return false;
             var row = await db.Set<ReceptionDispatch>().FromSqlInterpolated($"""
                 SELECT * FROM inviteme.reception_dispatches WHERE "JobId"={jobId} AND "Kind"={kind} FOR UPDATE
                 """).SingleOrDefaultAsync(ct);

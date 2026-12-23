@@ -35,7 +35,7 @@ public sealed class ReceptionWalkInApiTests
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
         var cuong = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync();
-        var main = await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).AsNoTracking().SingleAsync(x => x.InvitationId == cuong.Id);
+        var main = await db.Set<Guest>().AsNoTracking().SingleAsync(x => x.ReceptionInvitationId == cuong.Id);
         using var anonymous = factory.CreateHttpsClient();
         Assert.Equal(HttpStatusCode.Created,
             (await anonymous.PostAsJsonAsync($"/api/rsvp/{cuong.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
@@ -79,7 +79,7 @@ public sealed class ReceptionWalkInApiTests
         var voided = await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{na}/void", new VoidCheckIn("Bấm nhầm")));
         Assert.Equal((dung.GuestId, na), (voided.GuestId, voided.PlaceId));
         Assert.DoesNotContain(voided.Seats, x => x.PlaceId == na);
-        Assert.Equal("DECLINED", (await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(p => p.ParticipantId != null).AsNoTracking().SingleAsync(x => x.Guest!.FullName == "Bé Na")).AttendanceStatus);
+        Assert.Equal("DECLINED", (await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.FullName == "Bé Na")).AttendanceStatus);
         await Problem(HttpStatusCode.NotFound, "CHECK_IN_NOT_FOUND", await owner.PostAsJsonAsync(path + $"/check-ins/{na}/void", new VoidCheckIn("Lần hai")));
 
         // Voiding an invited check-in keeps the RSVP answer, so the guest can be checked in again.
@@ -87,7 +87,7 @@ public sealed class ReceptionWalkInApiTests
         var cuongMain = lookup.Seats[0].PlaceId;
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins", new CheckInGuests(null, first, [cuongMain])));
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{cuongMain}/void", new VoidCheckIn("Nhầm người")));
-        Assert.Equal("ATTENDING", (await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).AsNoTracking().SingleAsync(x => x.Id == main.Id)).AttendanceStatus);
+        Assert.Equal("ATTENDING", (await db.Set<Guest>().AsNoTracking().SingleAsync(x => x.Id == main.Id)).AttendanceStatus);
         Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single((await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins",
             new CheckInGuests(null, first, [cuongMain])))).Places).Result);
 
@@ -119,7 +119,7 @@ public sealed class ReceptionWalkInApiTests
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
         var tam = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync();
-        var main = await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).AsNoTracking().SingleAsync(x => x.InvitationId == tam.Id);
+        var main = await db.Set<Guest>().AsNoTracking().SingleAsync(x => x.ReceptionInvitationId == tam.Id);
         using var anonymous = factory.CreateHttpsClient();
         Assert.Equal(HttpStatusCode.Created,
             (await anonymous.PostAsJsonAsync($"/api/rsvp/{tam.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
@@ -132,7 +132,7 @@ public sealed class ReceptionWalkInApiTests
         // The archived invitation takes no extra people, like check-in by guest id, and its attending person no longer
         // uses the capacity (same rule as RSVP): two walk-ins fit in a capacity of 2 without a reason.
         await Problem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(tam.Id, null, 1)));
-        Assert.Equal(1, await db.Set<InvitationSlot>().IgnoreQueryFilters().CountAsync(x => x.InvitationId == tam.Id));
+        Assert.Equal(1, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(x => x.ReceptionInvitationId == tam.Id));
         var walkIn = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(null, "Ngô Thị Hoa", 2)));
         Assert.Equal((true, false, 2), (walkIn.NewGuest, walkIn.OverCapacity, walkIn.Places.Count));
     });
@@ -169,9 +169,9 @@ public sealed class ReceptionWalkInApiTests
         var g1 = guests.Single(x => x.RecipientName == "Khách Một");
         var g2 = guests.Single(x => x.RecipientName == "Khách Hai");
         var g3 = guests.Single(x => x.RecipientName == "Khách Ba");
-        var g1Places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.InvitationId == g1.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
-        var g2Places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.InvitationId == g2.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
-        var g3Places = await db.Set<InvitationSlot>().AsNoTracking().Where(x => x.InvitationId == g3.Id).OrderBy(x => x.Position).Select(x => x.Id).ToListAsync();
+        var g1Places = await db.Set<Guest>().AsNoTracking().Where(x => x.ReceptionInvitationId == g1.Id).OrderBy(x => x.InvitationOrder).Select(x => x.Id).ToListAsync();
+        var g2Places = await db.Set<Guest>().AsNoTracking().Where(x => x.ReceptionInvitationId == g2.Id).OrderBy(x => x.InvitationOrder).Select(x => x.Id).ToListAsync();
+        var g3Places = await db.Set<Guest>().AsNoTracking().Where(x => x.ReceptionInvitationId == g3.Id).OrderBy(x => x.InvitationOrder).Select(x => x.Id).ToListAsync();
 
         // Guest 1 RSVPs ATTENDING (1/2 committed, 0 arrived); Guest 2 & 3 have NOT RSVPed.
         using var anonymous = factory.CreateHttpsClient();

@@ -8,7 +8,29 @@ internal static partial class InvitationDocumentValidator
 {
     private static readonly HashSet<string> Types = ["StudioFrame", "StudioText", "StudioImage", "StudioCalendar",
         "StudioCountdown", "StudioAlbum", "StudioMap", "StudioAction", "StudioWishes", "StudioInterview", "StudioTimeline"];
-    private static readonly HashSet<string> BooleanProps = ["bold", "italic", "underline", "strike", "uppercase", "flipX"];
+    private static readonly HashSet<string> BooleanProps = ["bold", "italic", "underline", "strike", "uppercase", "flipX", "bindReceptionData"];
+    private static readonly HashSet<string> BindableWidgets = ["StudioCalendar", "StudioCountdown", "StudioMap", "StudioAction"];
+    public static readonly string[] AllowedTextBindings =
+    [
+        "invitationWording",
+        "wedding.brideName",
+        "wedding.groomName",
+        "wedding.coupleNames",
+        "reception.invitationTitle",
+        "reception.date",
+        "reception.welcomeTime",
+        "reception.startTime",
+        "reception.dateTime",
+        "reception.timezone",
+        "reception.venueName",
+        "reception.venueAddress",
+        "reception.rsvpDeadline",
+        "guest.honorific",
+        "guest.recipientName",
+        "guest.recipientLabel",
+        "guest.rsvpUrl"
+    ];
+    public static readonly string[] AllowedDateFormats = ["dd/MM/yyyy", "dd.MM.yyyy", "long-vi", "iso"];
     private static readonly Dictionary<string, (double Min, double Max)> NumberProps = new()
     {
         ["revealDuration"] = (100, 3000), ["revealDelay"] = (0, 3000), ["x"] = (-3000, 3000),
@@ -19,7 +41,8 @@ internal static partial class InvitationDocumentValidator
     private static readonly Dictionary<string, string[]> EnumProps = new()
     {
         ["revealPreset"] = ["none", "fade", "slide-up", "scale-in"],
-        ["textBinding"] = ["invitationWording"], ["textAlign"] = ["left", "center", "right", "justify"],
+        ["textBinding"] = AllowedTextBindings, ["dateFormat"] = AllowedDateFormats,
+        ["textAlign"] = ["left", "center", "right", "justify"],
         ["timezone"] = ["Asia/Ho_Chi_Minh", "UTC"], ["fontFamily"] = ["Arial", "Georgia", "EB Garamond"],
         ["objectFit"] = ["cover", "contain"], ["imageShape"] = ["rectangle", "arch", "oval", "scallop"],
         ["action"] = ["rsvp", "calendar", "gift"],
@@ -143,6 +166,8 @@ internal static partial class InvitationDocumentValidator
             children.GetArrayLength() > 100 || children.EnumerateArray().Any(x => x.ValueKind != JsonValueKind.String) ||
             !Get(node, "linkedNodes", out var linked) || !EmptyObject(linked)) return false;
         if (Get(props, "textBinding", out _) && name.GetString() != "StudioText") return false;
+        if (Get(props, "dateFormat", out _) && name.GetString() != "StudioText") return false;
+        if (Get(props, "bindReceptionData", out _) && !BindableWidgets.Contains(name.GetString()!)) return false;
         if (Get(props, "gift", out _) && id != "ROOT") return false;
         if (Get(props, "music", out _) && id != "ROOT") return false;
         if (Get(props, "particles", out _) && id != "ROOT") return false;
@@ -206,7 +231,7 @@ internal static partial class InvitationDocumentValidator
 
     private static bool Cover(JsonElement cover)
     {
-        if (!Object(cover, ["enabled", "style", "particles", "opening", "names", "greeting", "greetingBinding", "date", "background", "decoration"]) ||
+        if (!Object(cover, ["enabled", "style", "particles", "opening", "names", "greeting", "greetingBinding", "date", "background", "decoration", "bindReceptionData"]) ||
             !Get(cover, "enabled", out var enabled) || !Boolean(enabled) ||
             !Get(cover, "names", out var names) || !Text(names, 150) ||
             !Get(cover, "date", out var date) || !Text(date, 100) ||
@@ -216,7 +241,8 @@ internal static partial class InvitationDocumentValidator
             (!Get(cover, "opening", out var opening) || Choice(opening, ["seal", "fly", "fade"])) &&
             (!Get(cover, "greeting", out var greeting) || Text(greeting, 300)) &&
             (!Get(cover, "greetingBinding", out var binding) || Choice(binding, ["invitationWording"])) &&
-            (!Get(cover, "decoration", out var decoration) || Asset(decoration));
+            (!Get(cover, "decoration", out var decoration) || Asset(decoration)) &&
+            (!Get(cover, "bindReceptionData", out var bindRec) || Boolean(bindRec));
     }
 
     private static bool Music(JsonElement music) => Object(music, ["trackId", "enabled", "volume", "loop"]) &&

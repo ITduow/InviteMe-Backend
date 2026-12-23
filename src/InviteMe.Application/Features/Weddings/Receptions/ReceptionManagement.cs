@@ -8,21 +8,80 @@ using InviteMe.Domain.Weddings;
 
 namespace InviteMe.Application.Features.Weddings.Receptions;
 
-public sealed record ReceptionDto(Guid Id, Guid WeddingId, WeddingReceptionType Type, WeddingReceptionStatus Status,
+public sealed record ReceptionDto(Guid Id, Guid WeddingId, string Name, WeddingReceptionStatus Status,
     DateTimeOffset? StartsAt, DateTimeOffset? EndsAt, string Timezone, string? VenueName, string? VenueAddress,
     DateTimeOffset? RsvpDeadline, int? MaxCapacity, int Version, int DefaultPartySlots = 1, bool AllowExtraSlotRequests = true,
-    DateTimeOffset? RsvpOpensAt = null, bool RsvpLocked = false, string RsvpPhase = "NOT_OPEN", DateTimeOffset? RsvpDeadlineOverride = null, DateTimeOffset? WeddingRsvpDeadline = null, bool UsesWeddingRsvpDeadline = true,
-    DateTimeOffset? FinalizedAt = null, Guid? FinalizedBy = null, string? FinalizedByName = null, DateTimeOffset? ReceptionStartedAt = null);
+    DateTimeOffset? RsvpOpensAt = null, bool RsvpLocked = false, string RsvpPhase = "NOT_OPEN",
+    DateTimeOffset? FinalizedAt = null, Guid? FinalizedBy = null, string? FinalizedByName = null, DateTimeOffset? ReceptionStartedAt = null,
+    string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null, bool UsesNameAsInvitationTitle = true,
+    bool ReadyForGuests = false, bool ReadyForPublish = false);
+public sealed record ReceptionOperationalMetricsDto(
+    Guid ReceptionId,
+    string Name,
+    string? InvitationTitle,
+    WeddingReceptionStatus Status,
+    DateTimeOffset? StartsAt,
+    DateTimeOffset? WelcomeAt,
+    DateTimeOffset? EndsAt,
+    string Timezone,
+    string? VenueName,
+    string? VenueAddress,
+    int? MaxCapacity,
+    bool ReadyForGuests,
+    bool ReadyForPublish,
+    bool CanViewGuests,
+    bool CanViewRsvp,
+    bool CanViewCheckIn,
+    int? InvitedParties,
+    int? InvitedPlaces,
+    int? NamedGuests,
+    int? AttendingRegistrations,
+    int? MaybeRegistrations,
+    int? DeclinedRegistrations,
+    int? UnrespondedParties,
+    int? UnrespondedPlaces,
+    int? CheckedInCount);
+public sealed record WeddingOperationalOverviewDto(
+    IReadOnlyList<ReceptionOperationalMetricsDto> Receptions,
+    int TotalInvitedPartiesAcrossReceptions,
+    int TotalInvitedPlacesAcrossReceptions,
+    int TotalNamedRegistrationsAcrossReceptions,
+    int TotalAttendingRegistrations,
+    int TotalMaybeRegistrations,
+    int TotalDeclinedRegistrations,
+    int TotalUnrespondedParties,
+    int TotalUnrespondedPlaces,
+    int TotalCheckedInRegistrations);
 public sealed record StartReception(int ExpectedVersion, bool EnableWalkIns = false);
-public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked);
-public sealed record CreateReception(WeddingReceptionType Type, DateTimeOffset? StartsAt = null,
+public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked, bool? AllowExtraSlotRequests = null);
+public sealed record CreateReception(string Name, DateTimeOffset? StartsAt = null,
     DateTimeOffset? EndsAt = null, string Timezone = "Asia/Ho_Chi_Minh", string? VenueName = null,
-    string? VenueAddress = null, DateTimeOffset? RsvpDeadline = null, int? MaxCapacity = null, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null)
+    string? VenueAddress = null, DateTimeOffset? RsvpDeadline = null, int? MaxCapacity = null, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null,
+    string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null)
 {
-    public UpdateReception Information() => new(1, StartsAt, EndsAt, Timezone, VenueName, VenueAddress, RsvpDeadline, MaxCapacity, DefaultPartySlots, AllowExtraSlotRequests);
+    public UpdateReception Information() => new(1, Name, StartsAt, EndsAt, Timezone, VenueName, VenueAddress, RsvpDeadline, MaxCapacity, DefaultPartySlots, AllowExtraSlotRequests, InvitationTitle, WelcomeAt, MapUrl);
 }
-public sealed record UpdateReception(int ExpectedVersion, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt,
-    string Timezone, string? VenueName, string? VenueAddress, DateTimeOffset? RsvpDeadline, int? MaxCapacity, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null);
+public sealed record ReceptionFieldChangeDto(
+    string Field,
+    string Label,
+    string? Before,
+    string? After);
+
+public sealed record ReceptionUpdateImpactDto(
+    bool RequiresConfirmation,
+    IReadOnlyList<ReceptionFieldChangeDto> Changes,
+    bool InvitationDesignPublished,
+    int ActiveElectronicInvitationsCount,
+    int SentOnlineMessagesCount,
+    int HandDeliveredOrPrintedCount,
+    int QueuedJobsCount,
+    string StaticTextWarning,
+    string SentArtifactNotice,
+    string QueuedJobsNotice);
+
+public sealed record UpdateReception(int ExpectedVersion, string Name, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt,
+    string Timezone, string? VenueName, string? VenueAddress, DateTimeOffset? RsvpDeadline, int? MaxCapacity, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null,
+    string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null, bool? ConfirmInvitationImpact = null);
 
 public interface IReceptionManagementStore
 {
@@ -30,17 +89,23 @@ public interface IReceptionManagementStore
     Task<ReceptionDto?> GetAsync(Guid weddingId, Guid receptionId, CancellationToken ct);
     Task<ReceptionDto> CreateAsync(Guid weddingId, CreateReception input, Guid actorId, CancellationToken ct);
     Task<ReceptionDto> UpdateAsync(Guid weddingId, Guid receptionId, UpdateReception input, Guid actorId, CancellationToken ct);
+    Task<ReceptionUpdateImpactDto> PreviewUpdateImpactAsync(Guid weddingId, Guid receptionId, UpdateReception input, CancellationToken ct) => throw new NotSupportedException();
     Task<ReceptionDto> StartAsync(Guid weddingId, Guid receptionId, StartReception input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
     Task<ReceptionDto> SetRsvpAsync(Guid weddingId, Guid receptionId, SetReceptionRsvp input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
     Task<ReceptionFinalizationPreviewDto?> PreviewFinalizeAsync(Guid weddingId, Guid receptionId, CancellationToken ct) => throw new NotSupportedException();
     Task<ReceptionDto> FinalizeAsync(Guid weddingId, Guid receptionId, FinalizeReception input, Guid actorId, CancellationToken ct) => throw new NotSupportedException();
     Task<PostReceptionSummaryDto?> GetSummaryAsync(Guid weddingId, Guid receptionId, CancellationToken ct) => throw new NotSupportedException();
+    Task<WeddingOperationalOverviewDto> GetOverviewMetricsAsync(Guid weddingId, Guid actorId, IWeddingAccessReader accessReader, CancellationToken ct) => throw new NotSupportedException();
 }
 
 public sealed class CreateReceptionValidator : AbstractValidator<CreateReception>
 {
-    public CreateReceptionValidator() => RuleFor(x => x.Type).Must(x =>
-        x is WeddingReceptionType.GROOM or WeddingReceptionType.BRIDE or WeddingReceptionType.JOINT);
+    public CreateReceptionValidator()
+    {
+        RuleFor(x => x.Name)
+            .Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Tên tiệc là bắt buộc.")
+            .Must(x => x is null || x.Trim().Length <= LegacyReceptionLabel.MaxNameLength).WithMessage("Tên tiệc tối đa 120 ký tự.");
+    }
 }
 
 public sealed class UpdateReceptionValidator : AbstractValidator<UpdateReception>
@@ -48,11 +113,22 @@ public sealed class UpdateReceptionValidator : AbstractValidator<UpdateReception
     public UpdateReceptionValidator()
     {
         RuleFor(x => x.ExpectedVersion).GreaterThan(0);
+        RuleFor(x => x.Name)
+            .Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Tên tiệc là bắt buộc.")
+            .Must(x => x is null || x.Trim().Length <= LegacyReceptionLabel.MaxNameLength).WithMessage("Tên tiệc tối đa 120 ký tự.");
+        RuleFor(x => x.InvitationTitle)
+            .Must(x => string.IsNullOrWhiteSpace(x) || x.Trim().Length <= LegacyReceptionLabel.MaxInvitationTitleLength)
+            .WithMessage("Tiêu đề công khai tối đa 150 ký tự.");
+        RuleFor(x => x.MapUrl)
+            .Must(LegacyReceptionLabel.IsSafeMapUrl)
+            .WithMessage("Đường dẫn bản đồ phải là URL http/https hợp lệ.");
         RuleFor(x => x.DefaultPartySlots).InclusiveBetween(1, 10).When(x => x.DefaultPartySlots.HasValue);
         RuleFor(x => x.Timezone).Must(ValidTimezone).WithMessage("Choose a valid timezone.");
-        RuleFor(x => x.VenueName).MaximumLength(200);
-        RuleFor(x => x.VenueAddress).MaximumLength(2000);
+        RuleFor(x => x.VenueName).Must(x => x is null || x.Trim().Length <= 200).WithMessage("Tên địa điểm tối đa 200 ký tự.");
+        RuleFor(x => x.VenueAddress).Must(x => x is null || x.Trim().Length <= 2000).WithMessage("Địa chỉ địa điểm tối đa 2000 ký tự.");
         RuleFor(x => x.MaxCapacity).GreaterThan(0).When(x => x.MaxCapacity.HasValue);
+        RuleFor(x => x.WelcomeAt).Must((x, welcome) => welcome is null || x.StartsAt is null || welcome <= x.StartsAt)
+            .WithMessage("Giờ đón khách phải trước hoặc bằng giờ khai tiệc.");
         RuleFor(x => x.EndsAt).Must((x, end) => end is null || x.StartsAt.HasValue && end > x.StartsAt)
             .WithMessage("End must follow start.");
         RuleFor(x => x.RsvpDeadline).Must((x, deadline) => deadline is null || x.StartsAt is null || deadline <= x.StartsAt)
@@ -94,6 +170,13 @@ public sealed class ReceptionManagementHandler(IReceptionManagementStore store, 
         await changes.PublishAsync(weddingId, new("ReceptionCreated", created.Id, created.Version), ct);
         return created;
     }
+    public async Task<ReceptionUpdateImpactDto> PreviewUpdateImpactAsync(Guid weddingId, Guid receptionId, UpdateReception input, CancellationToken ct)
+    {
+        await RequireOwner(weddingId, ct);
+        await updates.ValidateAsync(input, ct);
+        return await store.PreviewUpdateImpactAsync(weddingId, receptionId, input, ct);
+    }
+
     public async Task<ReceptionDto> UpdateAsync(Guid weddingId, Guid receptionId, UpdateReception input, CancellationToken ct)
     {
         var actor = await RequireOwner(weddingId, ct);
@@ -136,6 +219,13 @@ public sealed class ReceptionManagementHandler(IReceptionManagementStore store, 
         var grant = await access.FindAsync(weddingId, current.UserId!.Value, ct);
         if (grant is null || !grant.AllowsReception(receptionId)) throw Missing();
         return await store.GetSummaryAsync(weddingId, receptionId, ct) ?? throw Missing();
+    }
+    public async Task<WeddingOperationalOverviewDto> GetOverviewMetricsAsync(Guid weddingId, CancellationToken ct)
+    {
+        await permissions.RequireAsync(weddingId, WeddingPermission.WEDDING_VIEW, ct);
+        var actor = current.UserId ?? throw new ApplicationProblemException(ProblemKind.Unauthenticated,
+            "AUTHENTICATION_REQUIRED", "Sign in first.");
+        return await store.GetOverviewMetricsAsync(weddingId, actor, access, ct);
     }
     // No deletion admission is implemented until all downstream cleanup and recovery checks pass.
     public async Task RejectDeletionAsync(Guid weddingId, Guid receptionId, CancellationToken ct)

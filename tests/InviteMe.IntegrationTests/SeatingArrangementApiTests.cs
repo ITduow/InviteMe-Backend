@@ -17,8 +17,8 @@ public sealed class SeatingArrangementApiTests
         var guests=await PlanningTestData.Guests(db,wedding.Id,"PENDING","A","B");
         guests[0].Side="BRIDE"; guests[1].Side="MUTUAL";
         guests[0].Group=GuestGroupKind.RELATIVES;guests[1].Group=GuestGroupKind.FRIENDS;
-        guests[0].ExpectedPeople=3;guests[1].ExpectedPeople=2;
-        db.AddRange(guests.SelectMany(g => g.Slots).Where(s => s.Position > 1));
+        PlanningTestData.AddNamedMembers(db, guests[0], 3, "PENDING");
+        PlanningTestData.AddNamedMembers(db, guests[1], 2, "PENDING");
         await db.SaveChangesAsync();
         var url=$"/api/weddings/{wedding.Id}/guest-planning/seating-plan";
         var created=await owner.PatchAsJsonAsync(url,new ChangePlanningSeating(0,"CREATE_TABLE",Name:"T01",Capacity:10,Side:"GROOM",Row:1,Column:1));

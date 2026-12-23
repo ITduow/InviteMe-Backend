@@ -145,10 +145,13 @@ public sealed class CoHostInvitationStore(InviteMeDbContext db, InviteMe.Applica
         {
             var receptionGrants = CoHostReceptionGrants.Read(invite.ReceptionGrantsJson);
             var ids = receptionGrants.Select(g => g.ReceptionId).OfType<Guid>().Distinct().ToArray();
-            var types = await db.Set<WeddingReception>().Where(r => r.WeddingId == invite.WeddingId && ids.Contains(r.Id))
-                .ToDictionaryAsync(r => r.Id, r => (WeddingReceptionType?)r.Type, ct);
-            var scoped = receptionGrants.Select(g => new CoHostInvitationGrantDto(g.Permission.ToString(), g.WeddingWide,
-                g.GroupIds, g.ReceptionId, types.GetValueOrDefault(g.ReceptionId ?? Guid.Empty))).ToArray();
+            var names = await db.Set<WeddingReception>().Where(r => r.WeddingId == invite.WeddingId && ids.Contains(r.Id))
+                .ToDictionaryAsync(r => r.Id, r => (string?)r.Name, ct);
+            var scoped = receptionGrants.Select(g =>
+            {
+                var name = names.GetValueOrDefault(g.ReceptionId ?? Guid.Empty);
+                return new CoHostInvitationGrantDto(g.Permission.ToString(), g.WeddingWide, g.GroupIds, g.ReceptionId, name, name);
+            }).ToArray();
             return new(invite.Id, invite.WeddingId, invite.Email, invite.Status, invite.ExpiresAt, title, scoped);
         }
 

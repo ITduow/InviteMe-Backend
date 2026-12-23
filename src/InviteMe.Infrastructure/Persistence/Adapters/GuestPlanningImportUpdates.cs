@@ -26,12 +26,135 @@ public sealed partial class GuestPlanningStore
     {
         var keys = ContactKeys(phone, email).ToHashSet();
         if (keys.Count == 0) return;
-        var contacts = await db.Set<Party>().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Id != weddingGuestId)
+        var currentReceptionId = db.CurrentReceptionId;
+        if (!currentReceptionId.HasValue && weddingGuestId.HasValue)
+        {
+            currentReceptionId = await db.Set<Party>().AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.Id == weddingGuestId.Value)
+                .Select(x => x.ReceptionId)
+                .SingleOrDefaultAsync(ct);
+        }
+        var contacts = await db.Set<Guest>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.PartyId != weddingGuestId
+                && (!currentReceptionId.HasValue || db.Set<Party>().Any(p => p.Id == x.PartyId && p.ArchivedAt == null && p.ReceptionId == currentReceptionId)))
             .Select(x => new { x.Phone, x.Email }).ToListAsync(ct);
         foreach (var contact in contacts.SelectMany(x => ContactKeys(x.Phone, x.Email)))
             if (keys.Contains(contact))
                 throw Rule("GUEST_CONTACT_IN_USE", ContactConflictMessage(contact.Field));
+    }
+
+    private async Task EnsureLocalDuplicateConfirmedAsync(
+        Guid weddingId,
+        Guid? targetReceptionId,
+        string recipientName,
+        string? phone,
+        string? email,
+        Guid? excludePartyId,
+        bool confirmDuplicate,
+        IReadOnlySet<GuestGroupKind>? groupScope,
+        CancellationToken ct)
+    {
+        if (db.ReceptionContext?.Enabled != true && !targetReceptionId.HasValue)
+        {
+            await RequireUniqueContacts(weddingId, phone, email, excludePartyId, ct);
+            return;
+        }
+
+        if (confirmDuplicate || !targetReceptionId.HasValue)
+            return;
+
+        var nameKey = PlanningImportMatching.NameKey(recipientName);
+        var phoneKey = PlanningImportMatching.PhoneKey(phone);
+        var emailKey = PlanningImportMatching.EmailKey(email);
+        if (nameKey.Length == 0 || (phoneKey.Length == 0 && emailKey.Length == 0))
+            return;
+
+        if (groupScope is { Count: 0 })
+            return;
+
+        var allowedGroups = groupScope?.ToArray();
+        var activeQuery = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(g => g.WeddingId == weddingId
+                && g.ArchivedAt == null
+                && EF.Property<Guid?>(g, "ReceptionId") == targetReceptionId.Value
+                && g.Party!.ArchivedAt == null);
+
+        if (excludePartyId.HasValue)
+            activeQuery = activeQuery.Where(g => g.PartyId != excludePartyId.Value);
+        if (allowedGroups is not null)
+            activeQuery = activeQuery.Where(g => g.Party!.Members.All(person => person.ArchivedAt != null || allowedGroups.Contains(person.Group)));
+
+        var localActive = await (from g in activeQuery
+            join m in db.Set<Guest>().AsNoTracking() on g.PartyId equals m.PartyId
+            where m.WeddingId == weddingId && m.ArchivedAt == null
+            select new { GuestId = g.Id, g.PartyId, RecipientName = m.FullName, m.Phone, m.Email, g.Party!.Group }).ToListAsync(ct);
+
+        var candidates = new List<LocalDuplicateCandidateDto>();
+        foreach (var existing in localActive)
+        {
+            if (PlanningImportMatching.NameKey(existing.RecipientName) != nameKey)
+                continue;
+
+            var existingPhoneKey = PlanningImportMatching.PhoneKey(existing.Phone);
+            var existingEmailKey = PlanningImportMatching.EmailKey(existing.Email);
+            var samePhone = phoneKey.Length > 0 && existingPhoneKey == phoneKey;
+            var sameEmail = emailKey.Length > 0 && existingEmailKey == emailKey;
+            if (!samePhone && !sameEmail)
+                continue;
+
+            var matched = new List<string> { "recipientName" };
+            if (samePhone) matched.Add("phone");
+            if (sameEmail) matched.Add("email");
+
+            var conflicting = new List<string>();
+            if (phoneKey.Length > 0 && existingPhoneKey.Length > 0 && phoneKey != existingPhoneKey)
+                conflicting.Add("phone");
+            if (emailKey.Length > 0 && existingEmailKey.Length > 0 && emailKey != existingEmailKey)
+                conflicting.Add("email");
+
+            candidates.Add(new LocalDuplicateCandidateDto(
+                existing.PartyId,
+                existing.GuestId,
+                existing.RecipientName,
+                existing.Phone,
+                existing.Email,
+                existing.Group,
+                matched,
+                conflicting));
+        }
+
+        if (candidates.Count == 0)
+            return;
+
+        var receptionName = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
+            .Where(r => r.WeddingId == weddingId && r.Id == targetReceptionId.Value)
+            .Select(r => r.Name)
+            .SingleOrDefaultAsync(ct) ?? "tiệc đang chọn";
+
+        var matchedPhone = candidates.Any(c => c.MatchedFields.Contains("phone"));
+        var matchedEmail = candidates.Any(c => c.MatchedFields.Contains("email"));
+        var contactLabel = matchedPhone && matchedEmail
+            ? "số điện thoại và email"
+            : matchedPhone
+                ? "số điện thoại"
+                : "email";
+        var hasOtherContactConflict = candidates.Any(c => c.ConflictingFields.Count > 0);
+        var conflictSuffix = hasOtherContactConflict
+            ? " Thông tin liên hệ còn lại đang khác với hồ sơ đã lưu."
+            : "";
+
+        throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+            InviteMe.Application.Common.Errors.ProblemKind.Conflict,
+            "LOCAL_DUPLICATE_CONFIRMATION_REQUIRED",
+            $"Có nhóm trùng tên và {contactLabel} trong {receptionName}.{conflictSuffix} Bạn có thể hủy để kiểm tra hoặc chọn Vẫn tạo riêng.")
+        {
+            Extensions = new Dictionary<string, object?>
+            {
+                ["receptionId"] = targetReceptionId.Value,
+                ["receptionName"] = receptionName,
+                ["candidates"] = candidates
+            }
+        };
     }
 
     private static void CheckImportContacts(PlanningImport input, IReadOnlyList<ImportGuestSnapshot> guests,
@@ -50,9 +173,11 @@ public sealed partial class GuestPlanningStore
             .Select(g =>
             {
                 var first = g.First();
-                var phone = first.SelectedFields!.Contains("phone") ? first.UpdateValues!.Phone : first.Party.Phone;
-                var email = first.SelectedFields!.Contains("email") ? first.UpdateValues!.Email : first.Party.Email;
-                return (PartyId: first.Party.Id, first.Row, Before: (first.Party.Phone, first.Party.Email), After: (phone, email));
+                var existingPhone = PartyContacts.UniquePhone(first.Party.Members);
+                var existingEmail = PartyContacts.UniqueEmail(first.Party.Members);
+                var phone = first.SelectedFields!.Contains("phone") ? first.UpdateValues!.Phone : existingPhone;
+                var email = first.SelectedFields!.Contains("email") ? first.UpdateValues!.Email : existingEmail;
+                return (PartyId: first.Party.Id, first.Row, Before: (existingPhone, existingEmail), After: (phone, email));
             })
             .ToArray();
         var reusedPartyContacts = reusedContactRows
@@ -109,7 +234,7 @@ public sealed partial class GuestPlanningStore
                 update.Plan.Before.PartyId, update.Plan.Before.Id);
         foreach (var reusedUpdate in reusedContactRows)
             Check(reusedUpdate.Row, ContactKeys(reusedUpdate.After.phone, reusedUpdate.After.email)
-                .Except(ContactKeys(reusedUpdate.Before.Phone, reusedUpdate.Before.Email)),
+                .Except(ContactKeys(reusedUpdate.Before.existingPhone, reusedUpdate.Before.existingEmail)),
                 reusedUpdate.PartyId);
     }
 
@@ -158,33 +283,20 @@ public sealed partial class GuestPlanningStore
         return result;
     }
 
-    private async Task SyncLeaderIdentityAsync(Party party, string oldName, CancellationToken ct,
-        string? leaderFullName = null)
+    // The old single-person update endpoint can only edit a solo invitation.
+    private async Task UpdateSoloMemberAsync(Party party, string? phone = null, string? email = null, bool setPhone = false, bool setEmail = false, CancellationToken ct = default)
     {
-        if (party.LeaderGuestId is not { } leaderId) return;
-        var leader = await db.Set<Guest>().SingleOrDefaultAsync(x => x.Id == leaderId && x.PartyId == party.Id && x.WeddingId == party.WeddingId && x.ArchivedAt == null, ct);
-        if (leader is not null)
-        {
-            var fullName = leaderFullName ?? (leader.FullName == oldName ? party.RecipientName : leader.FullName);
-            var changed = leader.FullName != fullName || leader.Phone != party.Phone || leader.Email != party.Email;
-            leader.FullName = fullName;
-            leader.Phone = party.Phone;
-            leader.Email = party.Email;
-            if (changed) leader.Version++;
-        }
-        if (oldName != party.RecipientName)
-        {
-            var primarySlots = await db.Set<InvitationSlot>().IgnoreQueryFilters()
-                .Where(x => x.PartyId == party.Id && x.WeddingId == party.WeddingId && x.ArchivedAt == null && (x.GuestId == leaderId || x.Role == "PRIMARY") && x.DisplayLabel == oldName)
-                .ToListAsync(ct);
-            foreach (var slot in primarySlots) slot.DisplayLabel = party.RecipientName;
-        }
-    }
-
-    private async Task SyncPrimaryName(ReceptionInvitation guest, string oldName, CancellationToken ct)
-    {
-        var primary = await db.Set<InvitationSlot>().SingleOrDefaultAsync(x => x.InvitationId == guest.Id && x.Role == "PRIMARY", ct);
-        if (primary is not null && primary.FullName == oldName) primary.FullName = guest.Party!.RecipientName;
+        var members = await db.Set<Guest>().Where(x => x.WeddingId == party.WeddingId && x.PartyId == party.Id && x.ArchivedAt == null).Take(2).ToListAsync(ct);
+        if (members.Count != 1) throw Rule("MEMBER_ID_REQUIRED", "Hãy chọn thành viên cụ thể trong danh sách khách để sửa thông tin cá nhân.");
+        var member = members.Single();
+        member.FullName = party.RecipientName;
+        member.Group = party.Group;
+        member.Side = party.Side;
+        member.Note = party.Note;
+        if (setEmail) member.Email = email;
+        if (setPhone) member.Phone = phone;
+        member.Honorific = party.Honorific;
+        member.Version++;
     }
 
     private async Task ApplyImportUpdate(Guid weddingId, PlanningImportUpdatePlan plan, Guid actor, CancellationToken ct)
@@ -197,20 +309,19 @@ public sealed partial class GuestPlanningStore
             var afterParty = plan.After;
             if (plan.Fields.Any(f => f is "recipientName" or "honorific") && await GuestLifecyclePersistence.Published(db, weddingId, partyOnly.Id, ct))
                 throw GuestLifecyclePersistence.IdentityLocked();
-            var oldPartyName = partyOnly.RecipientName;
             foreach (var field in plan.Fields)
                 switch (field)
                 {
                     case "recipientName": partyOnly.RecipientName = afterParty.RecipientName; break;
                     case "honorific": partyOnly.Honorific = Optional(afterParty.Honorific); break;
-                    case "phone": partyOnly.Phone = Optional(afterParty.Phone); break;
-                    case "email": partyOnly.Email = Optional(afterParty.Email); break;
+                    case "phone": break;
+                    case "email": break;
                     case "note": partyOnly.Note = Optional(afterParty.Note); break;
                     case "group": partyOnly.Group = afterParty.Group; break;
                     case "side": partyOnly.Side = afterParty.Side; break;
                 }
-            if (plan.Fields.Any(f => f is "recipientName" or "phone" or "email"))
-                await SyncLeaderIdentityAsync(partyOnly, oldPartyName, ct);
+            if (plan.Fields.Any(f => f is "recipientName" or "honorific" or "phone" or "email"))
+                await UpdateSoloMemberAsync(partyOnly, Optional(afterParty.Phone), Optional(afterParty.Email), plan.Fields.Contains("phone"), plan.Fields.Contains("email"), ct);
             partyOnly.Version++;
             partyOnly.UpdatedAt = DateTimeOffset.UtcNow;
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "parties", partyOnly.Id, "GUEST_IMPORT_UPDATED", actor,
@@ -228,48 +339,25 @@ public sealed partial class GuestPlanningStore
         var after = plan.After;
         if (plan.Fields.Any(f => f is "recipientName" or "honorific") && await GuestLifecyclePersistence.Published(db, weddingId, wg.Id, ct)) throw GuestLifecyclePersistence.IdentityLocked();
         if (after.ExpectedPeople < guest.ExpectedPeople) await GuestLifecyclePersistence.RequireMemberEdit(db, guest, ct);
-        var oldLeaderName = wg.RecipientName;
         // Write only fields with an actual semantic difference. Blank values were rejected by Plan.
         foreach (var field in plan.Fields)
             switch (field)
             {
                 case "recipientName": wg.RecipientName = after.RecipientName; break;
                 case "honorific": wg.Honorific = Optional(after.Honorific); break;
-                case "phone": wg.Phone = Optional(after.Phone); break;
-                case "email": wg.Email = Optional(after.Email); break;
+                case "phone": break;
+                case "email": break;
                 case "note": wg.Note = Optional(after.Note); break;
                 case "group": wg.Group = after.Group; break;
                 case "side": wg.Side = after.Side; break;
                 case "expectedPeople":
-                    var places = await db.Set<InvitationSlot>().Where(x => x.InvitationId == guest.Id).OrderBy(x => x.Position).ToListAsync(ct);
-                    if (after.ExpectedPeople < plan.Before.ExpectedPeople)
-                    {
-                        var assigned = await (from s in db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters()
-                            join p in db.Set<InvitationSlot>() on s.PlaceId equals p.Id where p.InvitationId == guest.Id select p.Id).ToArrayAsync(ct);
-                        var checkedIn = (await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-                            .Where(x => x.GuestId == guest.Id).Select(x => x.PlaceId).ToListAsync(ct)).ToHashSet();
-                        // RSVP can legitimately grow places above the invitation threshold. Never remove protected places.
-                        var removeCount = Math.Max(0, places.Count - after.ExpectedPeople);
-                        var removable = places.Where(x => x.ParticipantId is null && !assigned.Contains(x.Id) && !checkedIn.Contains(x.Id))
-                            .OrderByDescending(x => x.Position).Take(removeCount).ToArray();
-                        if (removable.Length != removeCount) throw Rule("PEOPLE_CONFLICT", "Không thể giảm suất đã gắn người, xếp chỗ hoặc check-in.");
-                        foreach (var slot in removable) slot.ArchivedAt = DateTimeOffset.UtcNow;
-                    }
-                    else
-                    {
-                        var next = places.Count == 0 ? 1 : places.Max(x => x.Position) + 1;
-                        for (var count = places.Count; count < after.ExpectedPeople; count++)
-                            {
-                                var added = new InvitationSlot { Id = Guid.NewGuid(), InvitationId = guest.Id, WeddingId = guest.WeddingId,
-                                    PartyId = guest.PartyId, Position = next++ };
-                                guest.Slots.Add(added); db.Add(added);
-                            }
-                    }
-                    guest.ExpectedPeople = after.ExpectedPeople; break;
+                    var named = await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == guest.Id && p.ArchivedAt == null, ct);
+                    if (after.ExpectedPeople < named) throw Rule("PEOPLE_CONFLICT", "Không thể giảm dưới số khách đã có tên.");
+                    guest.AdditionalGuestAllowance = after.ExpectedPeople - named;
+                    break;
             }
-        if (plan.Fields.Any(f => f is "recipientName" or "phone" or "email"))
-            await SyncLeaderIdentityAsync(wg, oldLeaderName, ct);
-        if (plan.Fields.Contains("recipientName")) await SyncPrimaryName(guest, plan.Before.RecipientName, ct);
+        if (plan.Fields.Any(f => f is "recipientName" or "honorific" or "phone" or "email"))
+            await UpdateSoloMemberAsync(wg, Optional(after.Phone), Optional(after.Email), plan.Fields.Contains("phone"), plan.Fields.Contains("email"), ct);
         if (plan.Fields.Any(f => f != "expectedPeople")) wg.Version++;
         guest.Version++;
         wg.UpdatedAt = DateTimeOffset.UtcNow;
@@ -287,26 +375,38 @@ public sealed partial class GuestPlanningStore
             task.Kind, task.Reason, $"{basePath}/{section}", task.ResolvedAt);
     }
 
-    public async Task<IReadOnlyList<PlanningImportTaskDto>> ImportTasksAsync(Guid weddingId, CancellationToken ct)
+    public async Task<IReadOnlyList<PlanningImportTaskDto>> ImportTasksAsync(Guid weddingId, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null)
     {
         var taskSource = db.CurrentReceptionId.HasValue
             ? db.Set<GuestImportTask>().AsNoTracking()
             : db.Set<GuestImportTask>().IgnoreQueryFilters().AsNoTracking();
+        var allowedGroups = groupScope?.ToArray();
         var rows = await (from t in taskSource
             join g in db.Set<ReceptionInvitation>().IgnoreQueryFilters() on t.ReceptionInvitationId equals g.Id into gs
             from g in gs.DefaultIfEmpty()
             join wg in db.Set<Party>() on (t.PartyId ?? (g != null ? g.PartyId : (Guid?)null)) equals wg.Id
-            where t.WeddingId == weddingId orderby t.CreatedAt descending
+            where t.WeddingId == weddingId && (allowedGroups == null || wg.Members.All(person => person.ArchivedAt != null || allowedGroups.Contains(person.Group)))
+            orderby t.CreatedAt descending
             select new { Task = t, wg.RecipientName, ReceptionId = EF.Property<Guid?>(t, "ReceptionId") ?? (g != null ? EF.Property<Guid?>(g, "ReceptionId") : null) }).ToListAsync(ct);
         return rows.Select(x => TaskDto(x.Task, x.RecipientName, x.ReceptionId)).ToArray();
     }
-    public async Task ResolveImportTaskAsync(Guid weddingId, Guid taskId, bool resolved, CancellationToken ct)
+    public async Task ResolveImportTaskAsync(Guid weddingId, Guid taskId, bool resolved, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct); await LockWedding(db, weddingId, ct);
         var taskSource = db.CurrentReceptionId.HasValue
             ? db.Set<GuestImportTask>()
             : db.Set<GuestImportTask>().IgnoreQueryFilters();
         var task = await taskSource.SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == taskId, ct) ?? throw Missing("IMPORT_TASK_NOT_FOUND");
+        if (groupScope is not null)
+        {
+            var partyId = task.PartyId ?? await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                .Where(g => g.WeddingId == weddingId && g.Id == task.ReceptionInvitationId)
+                .Select(g => (Guid?)g.PartyId).SingleOrDefaultAsync(ct);
+            if (!partyId.HasValue || !await AllMembersInScope(partyId.Value, groupScope.ToArray(), ct))
+                throw Missing("IMPORT_TASK_NOT_FOUND");
+        }
         task.ResolvedAt = resolved ? DateTimeOffset.UtcNow : null;
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }

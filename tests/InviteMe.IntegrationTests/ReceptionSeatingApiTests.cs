@@ -25,8 +25,8 @@ public sealed class ReceptionSeatingApiTests
         // Two receptions and public seat lookup both need a paid plan.
         await PlanApiTests.UseBasicPlan(db, wedding.Id);
 
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(Domain.Weddings.WeddingReceptionType.GROOM)), HttpStatusCode.Created);
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception(Domain.Weddings.WeddingReceptionType.BRIDE)), HttpStatusCode.Created);
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai")), HttpStatusCode.Created);
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà gái")), HttpStatusCode.Created);
 
         // Side remains independent of Reception type: BRIDE-side guest in GROOM reception is valid.
         var groomGuest = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, groom.Id,

@@ -57,9 +57,9 @@ public sealed class ExcelExportApiTests
 
         // Create GROOM & BRIDE receptions with separate guests and verify Check-in Excel isolation
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",
-            new CreateReception(Domain.Weddings.WeddingReceptionType.GROOM)), HttpStatusCode.Created);
+            new CreateReception("Tiệc nhà trai", MaxCapacity: 100)), HttpStatusCode.Created);
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",
-            new CreateReception(Domain.Weddings.WeddingReceptionType.BRIDE)), HttpStatusCode.Created);
+            new CreateReception("Tiệc nhà gái", MaxCapacity: 100)), HttpStatusCode.Created);
 
         using var groomGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Khách Nhà Trai", ExpectedPeople: 2, Side: "GROOM"));
         using var brideGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Khách Nhà Gái", ExpectedPeople: 1, Side: "BRIDE"));

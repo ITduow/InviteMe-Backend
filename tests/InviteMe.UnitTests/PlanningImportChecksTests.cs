@@ -78,11 +78,15 @@ public sealed class PlanningImportChecksTests
         Assert.Equal("NEW", result.Status);
     }
     [Fact]
-    public void DefaultsAreVisibleAndDoNotInferFamily()
+    public void EmptyOptionalFieldsAreNotWarningsAndDoNotInferFamily()
     {
-        var row = new PlanningRow(17, "An", ExpectedPeople: 4);
+        var row = new PlanningRow(17, "An", ExpectedPeople: null);
         var result = Check(row);
-        Assert.Contains("DEFAULTED_SIDE", result.Reasons); Assert.Contains("DEFAULTED_GROUP", result.Reasons);
+        Assert.Equal("NEW", result.Status);
+        Assert.Empty(result.Reasons);
+        var snapshot = PlanningImportChecks.FromRow(row);
+        Assert.Equal("UNSPECIFIED", snapshot.Side);
+        Assert.Equal(GuestGroupKind.OTHER, snapshot.Group);
     }
     [Fact]
     public void SnapshotIsOrderIndependentButDetectsChanges()

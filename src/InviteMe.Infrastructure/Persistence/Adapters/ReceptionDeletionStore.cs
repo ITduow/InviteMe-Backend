@@ -52,7 +52,7 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
     {
         var reception = await db.Set<WeddingReception>().AsNoTracking().SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Id == receptionId, ct) ?? throw Missing();
         var guests = await Owned<ReceptionInvitation>(weddingId, receptionId).AsNoTracking().OrderBy(g => g.Id)
-            .Select(g => new { g.Id, g.Version, ExpectedPeople = g.Slots.Count(s => s.ArchivedAt == null), g.ArchivedAt, g.Party!.RecipientName }).ToListAsync(ct);
+            .Select(g => new { g.Id, g.Version, ExpectedPeople = g.Members.Count(p => p.ArchivedAt == null), g.ArchivedAt, g.Party!.RecipientName }).ToListAsync(ct);
         var ids = guests.Select(g => g.Id).ToArray();
         var tables = await Owned<SeatingTable>(weddingId, receptionId).AsNoTracking().OrderBy(t => t.Id).ToListAsync(ct);
         var rsvps = await Owned<RsvpResponse>(weddingId, receptionId).AsNoTracking().OrderBy(r => r.Id).ToListAsync(ct);
@@ -60,7 +60,7 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
         var thanks = await db.ThankYouSendJobs.AsNoTracking().Where(j => j.WeddingId == weddingId && j.GuestId.HasValue && ids.Contains(j.GuestId.Value)).OrderBy(j => j.Id).ToListAsync(ct);
         var gifts = await db.Set<InviteMe.Domain.Gifts.Gift>().AsNoTracking().Where(g => g.WeddingId == weddingId && (g.ReceptionId == receptionId || (g.GuestId.HasValue && ids.Contains(g.GuestId.Value)))).OrderBy(g => g.Id).ToListAsync(ct);
         var invitation = await db.Set<ReceptionInvitationDesign>().AsNoTracking().SingleOrDefaultAsync(i => i.WeddingId == weddingId && i.ReceptionId == receptionId, ct);
-        var places = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking().Where(p => ids.Contains(p.InvitationId)).OrderBy(p => p.Id).ToListAsync(ct);
+        var places = await db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId.HasValue && ids.Contains(p.ReceptionInvitationId.Value)).OrderBy(p => p.Id).ToListAsync(ct);
         var checkIns = await Owned<InviteMe.Domain.CheckIn.GuestCheckIn>(weddingId, receptionId).AsNoTracking().OrderBy(c => c.Id).ToListAsync(ct);
         var reminders = await Owned<RsvpReminder>(weddingId, receptionId).AsNoTracking().OrderBy(r => r.Id).ToListAsync(ct);
         var policy = await db.Set<ReceptionRsvpPolicy>().AsNoTracking().SingleOrDefaultAsync(p => p.WeddingId == weddingId && p.ReceptionId == receptionId, ct);
@@ -68,14 +68,14 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
         var seating = await Owned<SeatingPlan>(weddingId, receptionId).AsNoTracking().ToListAsync(ct);
         var receipts = await Owned<IdempotencyReceipt>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var tasks = await Owned<GuestImportTask>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
-        var participants = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking().Where(p => ids.Contains(p.InvitationId)).OrderBy(p => p.Id).ToListAsync(ct);
+        var participants = await db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId.HasValue && ids.Contains(p.ReceptionInvitationId.Value)).OrderBy(p => p.Id).ToListAsync(ct);
         var assignments = await db.Set<SeatAssignment>().AsNoTracking().Where(a => places.Select(p => p.Id).Contains(a.PlaceId)).OrderBy(a => a.PlaceId).ToListAsync(ct);
         var plan = await entitlements.GetAsync(weddingId, ct);
         var arrivals = await Owned<InviteMe.Domain.CheckIn.ReceptionArrivalRecord>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var hash = Hash(JsonSerializer.Serialize(new { reception, arrivals, guests, tables, rsvps, jobs, thanks, gifts, invitation, places, checkIns, reminders, policy, requests, seating, receipts, tasks, participants, assignments,
             plan.Usage.GuestPlaces, plan.Usage.SeatingTables }));
         var invited = guests.Where(g => g.ArchivedAt is null).Sum(g => g.ExpectedPeople);
-        return new(receptionId, reception.Type.ToString(), reception.Version, hash, guests.Count, invited, tables.Count,
+        return new(receptionId, reception.Name, reception.Version, hash, guests.Count, invited, tables.Count,
             plan.Usage.GuestPlaces, plan.Usage.GuestPlaces - invited, plan.Usage.SeatingTables, plan.Usage.SeatingTables - tables.Count,
             jobs.Count, thanks.Count, gifts.Count, options.Enabled && options.CompatibilityValidated && db.ReceptionContext is { Enabled: true });
     }
@@ -96,8 +96,8 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
         var reception = await db.Set<WeddingReception>().SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Id == receptionId, ct) ?? throw Missing();
         if (reception.Status != WeddingReceptionStatus.ACTIVE) throw PlanningPersistence.Conflict("RECEPTION_DELETING");
         var impact = await Impact(weddingId, receptionId, ct);
-        if (!input.Acknowledged || input.ConfirmationType != reception.Type.ToString())
-            throw PlanningPersistence.Rule("RECEPTION_CONFIRMATION_REQUIRED", "Acknowledge the exact reception type and irreversible impact.");
+        if (!input.Acknowledged || !string.Equals(input.ConfirmationType?.Trim(), reception.Name, StringComparison.Ordinal))
+            throw PlanningPersistence.Rule("RECEPTION_CONFIRMATION_REQUIRED", "Acknowledge the exact reception name and irreversible impact.");
         if (input.ExpectedVersion != reception.Version || input.PreviewHash != impact.PreviewHash)
             throw PlanningPersistence.Conflict("RECEPTION_IMPACT_CHANGED");
         var now = clock.GetUtcNow(); reception.BeginDeletion(now);

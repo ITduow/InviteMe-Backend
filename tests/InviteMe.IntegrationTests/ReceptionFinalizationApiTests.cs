@@ -34,7 +34,7 @@ public sealed class ReceptionFinalizationApiTests
 
         var basePath = $"/api/weddings/{wedding.Id}/receptions";
         var groomRes = await owner.PostAsJsonAsync(basePath, new CreateReception(
-            WeddingReceptionType.GROOM,
+            "Tiệc nhà trai",
             DateTimeOffset.UtcNow.AddDays(5),
             DateTimeOffset.UtcNow.AddDays(5).AddHours(3),
             "Asia/Ho_Chi_Minh",
@@ -51,7 +51,7 @@ public sealed class ReceptionFinalizationApiTests
         groom = (await openRsvpRes.Content.ReadFromJsonAsync<ReceptionDto>())!;
 
         var brideRes = await owner.PostAsJsonAsync(basePath, new CreateReception(
-            WeddingReceptionType.BRIDE,
+            "Tiệc nhà gái",
             DateTimeOffset.UtcNow.AddDays(10),
             DateTimeOffset.UtcNow.AddDays(10).AddHours(3),
             "Asia/Ho_Chi_Minh",
@@ -161,7 +161,7 @@ public sealed class ReceptionFinalizationApiTests
         Assert.Equal((HttpStatusCode)422, (await owner.PostAsJsonAsync($"{basePath}/{groom.Id}/finalize", new FinalizeReception(finalized.Version))).StatusCode);
 
         // 6. Mutations on FINALIZED Groom reception are blocked (422 RECEPTION_FINALIZED)
-        var updateGroomRes = await owner.PutAsJsonAsync($"{basePath}/{groom.Id}", new UpdateReception(finalized.Version, null, null, "Asia/Ho_Chi_Minh", "New Hall", null, null, 250));
+        var updateGroomRes = await owner.PutAsJsonAsync($"{basePath}/{groom.Id}", new UpdateReception(finalized.Version, finalized.Name, null, null, "Asia/Ho_Chi_Minh", "New Hall", null, null, 250));
         Assert.Equal((HttpStatusCode)422, updateGroomRes.StatusCode);
 
         var addGuestRes = await owner.PostAsJsonAsync($"{groomPlanningPath}/guests", new { recipientName = "Blocked Guest", invitedPlaces = 1 });
@@ -171,7 +171,7 @@ public sealed class ReceptionFinalizationApiTests
         Assert.Equal((HttpStatusCode)422, seatingRes.StatusCode);
 
         // 7. Bride reception remains ACTIVE and editable
-        var updateBrideRes = await owner.PutAsJsonAsync($"{basePath}/{bride.Id}", new UpdateReception(bride.Version, bride.StartsAt, bride.EndsAt, "Asia/Ho_Chi_Minh", "Gem Center Updated", bride.VenueAddress, null, 190));
+        var updateBrideRes = await owner.PutAsJsonAsync($"{basePath}/{bride.Id}", new UpdateReception(bride.Version, bride.Name, bride.StartsAt, bride.EndsAt, "Asia/Ho_Chi_Minh", "Gem Center Updated", bride.VenueAddress, null, 190));
         Assert.Equal(HttpStatusCode.OK, updateBrideRes.StatusCode);
 
         // 8. Summary endpoint returns accurate, non-double-counted metrics

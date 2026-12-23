@@ -15,9 +15,9 @@ public sealed record EditThankYouMessage(string Content, int ExpectedVersion, bo
 public sealed record ApproveThankYouMessage(int ExpectedVersion);
 public sealed record LinkThankYouRecipientGuests(IReadOnlyList<Guid> GuestIds);
 public sealed record QueueThankYouMessages(IReadOnlyList<Guid> MessageIds, IReadOnlyList<string> Channels,
-    Guid? ReceptionId = null, bool ConfirmReceptionsEnded = false);
+    Guid? ReceptionId = null, bool ConfirmReceptionsEnded = false, bool AllowSeparateDuplicates = false);
 public sealed record QueueThankYouTemplateMessages(Guid TemplateId, IReadOnlyList<Guid> GuestIds, IReadOnlyList<string> Channels,
-    string? SmsContent = null, Guid? ReceptionId = null, bool ConfirmReceptionsEnded = false);
+    string? SmsContent = null, Guid? ReceptionId = null, bool ConfirmReceptionsEnded = false, bool AllowSeparateDuplicates = false);
 public sealed record ThankYouSmsPreviewRequest(IReadOnlyList<Guid> GuestIds, string? SmsContent, Guid? ReceptionId = null);
 public sealed record ThankYouSmsPreviewItem(Guid GuestId, string GuestName, string Content, string Encoding, int Units, int Segments, bool HasPhone);
 public sealed record ThankYouSmsGenerated(string Content);
@@ -65,10 +65,11 @@ public interface IThankYouMessageStore
     Task<ThankYouMessageDto> EditAsync(Guid weddingId, Guid messageId, Guid actor, EditThankYouMessage input, CancellationToken ct);
     Task<ThankYouMessageDto> ApproveAsync(Guid weddingId, Guid messageId, Guid actor, int expectedVersion, CancellationToken ct);
     Task<ThankYouBatchQueued> QueueAsync(Guid weddingId, Guid actor, string key, IReadOnlyList<Guid> messageIds,
-        IReadOnlyList<string> channels, Guid? receptionId, string frontendUrl, bool confirmReceptionsEnded, CancellationToken ct);
+        IReadOnlyList<string> channels, Guid? receptionId, string frontendUrl, bool confirmReceptionsEnded, CancellationToken ct,
+        bool allowSeparateDuplicates = false);
     Task<ThankYouBatchQueued> QueueTemplateAsync(Guid weddingId, Guid actor, string key, Guid templateId,
         IReadOnlyList<Guid> guestIds, IReadOnlyList<string> channels, Guid? receptionId, string frontendUrl,
-        string? smsContent, bool confirmReceptionsEnded, CancellationToken ct);
+        string? smsContent, bool confirmReceptionsEnded, CancellationToken ct, bool allowSeparateDuplicates = false);
     Task<IReadOnlyList<ThankYouSmsPreviewItem>> PreviewSmsAsync(Guid weddingId, IReadOnlyList<Guid> guestIds, Guid? receptionId, string frontendUrl, string? smsContent, CancellationToken ct);
     Task<ThankYouSendBatchDto> BatchAsync(Guid weddingId, Guid batchId, CancellationToken ct);
     Task<int> RetryAsync(Guid weddingId, Guid batchId, Guid actor, CancellationToken ct);
@@ -146,7 +147,7 @@ public sealed class ThankYouMessageHandler(IThankYouMessageStore store, IWedding
         if (!Uri.TryCreate(links.FrontendUrl, UriKind.Absolute, out var frontend) || frontend.Scheme is not ("http" or "https"))
             throw new ApplicationProblemException(ProblemKind.Unavailable, "THANK_YOU_LINKS_NOT_CONFIGURED", "Frontend URL is not configured.");
         return await store.QueueAsync(weddingId, actor, idempotencyKey.Trim(), input.MessageIds, channels, input.ReceptionId,
-            frontend.ToString().TrimEnd('/'), input.ConfirmReceptionsEnded, ct);
+            frontend.ToString().TrimEnd('/'), input.ConfirmReceptionsEnded, ct, input.AllowSeparateDuplicates);
     }
     public async Task<ThankYouBatchQueued> SendTemplateAsync(Guid weddingId, string? idempotencyKey,
         QueueThankYouTemplateMessages input, CancellationToken ct)
@@ -168,7 +169,7 @@ public sealed class ThankYouMessageHandler(IThankYouMessageStore store, IWedding
             throw new ApplicationProblemException(ProblemKind.Unavailable, "THANK_YOU_LINKS_NOT_CONFIGURED", "Frontend URL is not configured.");
         return await store.QueueTemplateAsync(weddingId, actor, idempotencyKey.Trim(), input.TemplateId, input.GuestIds,
             channels, input.ReceptionId, frontend?.ToString().TrimEnd('/') ?? "", input.SmsContent,
-            input.ConfirmReceptionsEnded, ct);
+            input.ConfirmReceptionsEnded, ct, input.AllowSeparateDuplicates);
     }
     public async Task<IReadOnlyList<ThankYouSmsPreviewItem>> PreviewSmsAsync(Guid weddingId, ThankYouSmsPreviewRequest input, CancellationToken ct)
     {

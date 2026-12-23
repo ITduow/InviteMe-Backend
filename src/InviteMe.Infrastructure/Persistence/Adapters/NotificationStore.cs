@@ -70,7 +70,7 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
             ? new Dictionary<Guid, string>()
             : await db.Set<WeddingReception>().AsNoTracking()
                 .Where(r => receptionIds.Contains(r.Id))
-                .ToDictionaryAsync(r => r.Id, r => r.Type.ToString(), ct);
+                .ToDictionaryAsync(r => r.Id, r => r.Name, ct);
 
         var requestIds = parsed
             .Where(x => x.Row.NotificationType == NotificationTypes.RsvpChangeRequested)

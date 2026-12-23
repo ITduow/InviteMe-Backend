@@ -42,7 +42,11 @@ public sealed record InvitationSendBatchDto(Guid Id, string Status, int TotalCou
     int AcceptedCount = 0, int DeliveredCount = 0, int UnknownCount = 0, int SimulatedCount = 0);
 
 public sealed record InvitationRecipient(Guid Id, string RecipientName, string? Email, string? Phone, string? Token,
-    string CoupleNames = "", GuestGroupKind? Group = null);
+    string CoupleNames = "", GuestGroupKind? Group = null, IReadOnlyList<GuestGroupKind>? MemberGroups = null)
+{
+    public bool VisibleTo(IReadOnlySet<GuestGroupKind> groups) =>
+        MemberGroups is { Count: > 0 } ? MemberGroups.All(groups.Contains) : Group.HasValue && groups.Contains(Group.Value);
+}
 public sealed record InvitationBatchWriteResult(Guid BatchId, bool Replayed);
 public sealed record InvitationMessagingLinks(string FrontendUrl, string PublicApiUrl);
 public sealed record InvitationEmailPreview(string Html, string PlainText, string? ImageUrl);
@@ -678,10 +682,20 @@ public sealed class InvitationMessagingHandler(
     RequestValidation<GenerateInvitationSmsDraft> generateSmsValidation,
     RequestValidation<PreviewInvitationSmsRecipients> smsPreflightValidation,
     RequestValidation<SaveInvitationDraft> saveValidation, RequestValidation<QueueInvitationBatch> batchValidation,
-    InvitationMessagingLinks links, IInvitationChannelSender channels, IAccountStore accounts, IInvitationDesignStore designs)
+    InvitationMessagingLinks links, IInvitationChannelSender channels, IAccountStore accounts, IInvitationDesignStore designs,
+    InviteMe.Application.Features.Weddings.Receptions.ReceptionExecutionContext? receptionContext = null)
 {
     private Guid Actor => currentUser.UserId is { } id && id != Guid.Empty
         ? id : throw new ApplicationProblemException(ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Sign in first.");
+
+    private void RequireReceptionScopeIfEnabled()
+    {
+        if (receptionContext?.Enabled == true && !receptionContext.ReceptionId.HasValue)
+            throw new ApplicationProblemException(
+                ProblemKind.BusinessRule,
+                "RECEPTION_SCOPE_REQUIRED",
+                "Vui lòng chọn buổi tiệc cụ thể để soạn thảo và gửi thiệp mời.");
+    }
 
     public async Task<InvitationDraftDto?> GetDraftAsync(Guid weddingId, CancellationToken ct)
     {
@@ -692,6 +706,7 @@ public sealed class InvitationMessagingHandler(
     public async Task<InvitationDraftDto> GenerateAsync(Guid weddingId, GenerateInvitationDraft input, CancellationToken ct)
     {
         var actor = Actor;
+        RequireReceptionScopeIfEnabled();
         await permissions.RequireAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await generateValidation.ValidateAsync(input, ct);
         var weddingContext = await store.WeddingContextAsync(weddingId, ct)
@@ -736,6 +751,7 @@ public sealed class InvitationMessagingHandler(
     public async Task<InvitationDraftDto> GenerateSmsAsync(Guid weddingId, GenerateInvitationSmsDraft input, CancellationToken ct)
     {
         var actor = Actor;
+        RequireReceptionScopeIfEnabled();
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await generateSmsValidation.ValidateAsync(input, ct);
         var weddingContext = await store.WeddingContextAsync(weddingId, ct)
@@ -747,7 +763,7 @@ public sealed class InvitationMessagingHandler(
         {
             var recipients = await store.FindRecipientsAsync(weddingId, guestIds, ct);
             if (recipients.Count != guestIds.Count || recipients.Any(x => !scope.IsWeddingWide &&
-                    (x.Group is null || !scope.GroupIds.Contains(x.Group.Value))))
+                    !x.VisibleTo(scope.GroupIds)))
                 throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this wedding.");
             foreach (var recipient in recipients)
             {
@@ -810,11 +826,12 @@ public sealed class InvitationMessagingHandler(
     public async Task<InvitationSmsPreflightDto> PreviewSmsRecipientsAsync(Guid weddingId,
         PreviewInvitationSmsRecipients input, CancellationToken ct)
     {
+        RequireReceptionScopeIfEnabled();
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await smsPreflightValidation.ValidateAsync(input, ct);
         var recipients = await store.FindRecipientsAsync(weddingId, input.GuestIds, ct);
         if (recipients.Count != input.GuestIds.Count || recipients.Any(x => !scope.IsWeddingWide &&
-                (x.Group is null || !scope.GroupIds.Contains(x.Group.Value))))
+                !x.VisibleTo(scope.GroupIds)))
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this wedding.");
 
         var draft = await store.GetDraftAsync(weddingId, ct)
@@ -884,6 +901,7 @@ public sealed class InvitationMessagingHandler(
 
     public async Task<InvitationDraftDto> SaveDraftAsync(Guid weddingId, SaveInvitationDraft input, CancellationToken ct)
     {
+        RequireReceptionScopeIfEnabled();
         await permissions.RequireAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await saveValidation.ValidateAsync(input, ct);
         return await store.SaveDraftAsync(weddingId, Actor, input, false, false, ct);
@@ -891,12 +909,13 @@ public sealed class InvitationMessagingHandler(
 
     public async Task<InvitationPreviewDto> PreviewAsync(Guid weddingId, Guid guestId, CancellationToken ct)
     {
+        RequireReceptionScopeIfEnabled();
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         var draft = await store.GetDraftAsync(weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_DRAFT_NOT_FOUND", "Save or generate a draft first.");
         var guest = await store.FindRecipientAsync(weddingId, guestId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
-        if (!scope.IsWeddingWide && (guest.Group is null || !scope.GroupIds.Contains(guest.Group.Value)))
+        if (!scope.IsWeddingWide && !guest.VisibleTo(scope.GroupIds))
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
         if (guest.Token is not { Length: 64 })
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "GUEST_INVITATION_TOKEN_REQUIRED", "Every selected guest must have an invitation link before sending.");
@@ -933,6 +952,7 @@ public sealed class InvitationMessagingHandler(
 
     public async Task<InvitationSendBatchDto> QueueAsync(Guid weddingId, string? idempotencyKey, QueueInvitationBatch input, CancellationToken ct)
     {
+        RequireReceptionScopeIfEnabled();
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await RequirePublished(weddingId, ct);
         await batchValidation.ValidateAsync(input, ct);
@@ -958,6 +978,7 @@ public sealed class InvitationMessagingHandler(
 
     public async Task<int> RetryFailedAsync(Guid weddingId, Guid batchId, CancellationToken ct)
     {
+        RequireReceptionScopeIfEnabled();
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         return await store.RetryFailedAsync(weddingId, batchId, Actor, ct, scope.IsWeddingWide ? null : scope.GroupIds);
     }
@@ -965,6 +986,7 @@ public sealed class InvitationMessagingHandler(
     public async Task SendTestAsync(Guid weddingId, Guid guestId, CancellationToken ct)
     {
         var actor = Actor;
+        RequireReceptionScopeIfEnabled();
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         await RequirePublished(weddingId, ct);
         if (!channels.IsAvailable("EMAIL"))
@@ -975,7 +997,7 @@ public sealed class InvitationMessagingHandler(
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_DRAFT_NOT_FOUND", "Save or generate a draft first.");
         var guest = await store.FindRecipientAsync(weddingId, guestId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
-        if (!scope.IsWeddingWide && (guest.Group is null || !scope.GroupIds.Contains(guest.Group.Value)))
+        if (!scope.IsWeddingWide && !guest.VisibleTo(scope.GroupIds))
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is unavailable in this wedding.");
         if (guest.Token is not { Length: 64 })
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "GUEST_INVITATION_TOKEN_REQUIRED", "Every selected guest must have an invitation link before sending.");

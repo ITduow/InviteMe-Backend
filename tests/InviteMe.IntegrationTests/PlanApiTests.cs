@@ -255,26 +255,26 @@ public sealed class PlanApiTests
         using var owner = await SignIn(factory, "reception-plan");
         var w = await CreateFreeWedding(owner, "reception-plan");
         var path = $"/api/weddings/{w}/receptions";
-        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 51)),
+        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà trai", MaxCapacity: 51)),
             "guestPlaces", 50, 0, 51, Plan.Basic);
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 50)), HttpStatusCode.Created);
-        var capacityUpdate = new UpdateReception(groom.Version, groom.StartsAt, groom.EndsAt, groom.Timezone, null, null, null, 51);
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà trai", MaxCapacity: 50)), HttpStatusCode.Created);
+        var capacityUpdate = new UpdateReception(groom.Version, groom.Name, groom.StartsAt, groom.EndsAt, groom.Timezone, null, null, null, 51);
         await AssertLimit(await owner.PutAsJsonAsync($"{path}/{groom.Id}", capacityUpdate), "guestPlaces", 50, 0, 51, Plan.Basic);
-        // The same type again is a duplicate, not a plan problem.
-        Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM))).StatusCode);
-        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.BRIDE)), "receptions", 1, 1, 1, Plan.Basic);
+        // Even with the same name, creating a 2nd reception on FREE hits the plan reception limit (A+ allows duplicate names within quota).
+        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà trai")), "receptions", 1, 1, 1, Plan.Basic);
+        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà gái")), "receptions", 1, 1, 1, Plan.Basic);
         var plan = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!;
         Assert.Equal(((int?)1, 1), (plan.Limits.Receptions, plan.Usage.Receptions));
 
         await UseBasicPlan(db, w);
         var updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"{path}/{groom.Id}", capacityUpdate), HttpStatusCode.OK);
         Assert.Equal(51, updated.MaxCapacity);
-        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.BRIDE))).StatusCode);
-        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.JOINT)), "receptions", 2, 2, 1, Plan.Premium);
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà gái"))).StatusCode);
+        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc chung")), "receptions", 2, 2, 1, Plan.Premium);
 
         // An admin raising the BASIC limit takes effect on the next request.
         await SetReceptionLimit(db, Plan.Basic, 3);
-        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.JOINT))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception("Tiệc chung"))).StatusCode);
         Assert.Equal(3, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.Receptions);
     });
 
@@ -287,8 +287,8 @@ public sealed class PlanApiTests
         var w = await CreateFreeWedding(owner, "reception-race");
         var path = $"/api/weddings/{w}/receptions";
         var results = await Task.WhenAll(
-            owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM)),
-            owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.BRIDE)));
+            owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà trai")),
+            owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà gái")));
         Assert.Equal(new[] { HttpStatusCode.Created, HttpStatusCode.Forbidden }, results.Select(x => x.StatusCode).OrderBy(x => x).ToArray());
         Assert.Equal(1, await db.Set<WeddingReception>().CountAsync(x => x.WeddingId == w));
     });
@@ -302,8 +302,8 @@ public sealed class PlanApiTests
         var w = await CreateFreeWedding(owner, "reception-downgrade");
         var path = $"/api/weddings/{w}/receptions";
         await UseBasicPlan(db, w);
-        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.GROOM))).StatusCode);
-        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.BRIDE))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà trai"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà gái"))).StatusCode);
 
         // Back to FREE: existing receptions stay, a new one is refused.
         var ownerId = (await db.Weddings.AsNoTracking().SingleAsync(x => x.Id == w)).OwnerUserId;
@@ -312,12 +312,12 @@ public sealed class PlanApiTests
         db.Add(Subscription.ForWedding(ownerId, await db.Set<Plan>().Where(x => x.Code == Plan.Free).Select(x => x.Id).SingleAsync(), w, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
         Assert.Equal(2, (await owner.GetFromJsonAsync<ReceptionDto[]>(path))!.Length);
-        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception(WeddingReceptionType.JOINT)), "receptions", 1, 2, 1, Plan.Premium);
+        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc chung")), "receptions", 1, 2, 1, Plan.Premium);
 
-        // A wedding from before plans (no subscription) keeps every reception type.
+        // A wedding from before plans (no subscription) keeps creating named receptions without limit.
         var legacy = await CoHostPermissionTests.CreateWedding(db, owner, "reception-plan-legacy");
-        foreach (var type in new[] { WeddingReceptionType.GROOM, WeddingReceptionType.BRIDE, WeddingReceptionType.JOINT })
-            Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync($"/api/weddings/{legacy.Id}/receptions", new CreateReception(type))).StatusCode);
+        foreach (var name in new[] { "Tiệc nhà trai", "Tiệc nhà gái", "Tiệc chung" })
+            Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync($"/api/weddings/{legacy.Id}/receptions", new CreateReception(name))).StatusCode);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -535,8 +535,8 @@ public sealed class PlanApiTests
         await db.SaveChangesAsync();
 
         var wSeat = await CreateFreeWedding(owner, "seat-race");
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wSeat}/receptions", new CreateReception(WeddingReceptionType.GROOM)), HttpStatusCode.Created);
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wSeat}/receptions", new CreateReception(WeddingReceptionType.BRIDE)), HttpStatusCode.Created);
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wSeat}/receptions", new CreateReception("Tiệc nhà trai")), HttpStatusCode.Created);
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wSeat}/receptions", new CreateReception("Tiệc nhà gái")), HttpStatusCode.Created);
         var gPath = $"/api/weddings/{wSeat}/receptions/{groom.Id}/guest-planning/seating-plan";
         var bPath = $"/api/weddings/{wSeat}/receptions/{bride.Id}/guest-planning/seating-plan";
         var gVer = (await owner.GetFromJsonAsync<PlanningSeatingDto>(gPath))!.Version;
@@ -606,16 +606,16 @@ public sealed class PlanApiTests
             new CreateWeddingInput("Anchor Max", "anchor-max", mainAt, "Hall", "Address", 150, mainAt.AddDays(-7))), HttpStatusCode.Created)).Id;
 
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w1}/receptions",
-            new CreateReception(WeddingReceptionType.BRIDE)), HttpStatusCode.Created);
+            new CreateReception("Tiệc nhà gái")), HttpStatusCode.Created);
         await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{w1}/receptions/{bride.Id}",
-            new UpdateReception(bride.Version, mainAt.AddDays(-5), null, "UTC", "Bride Hall", null, null, null)), HttpStatusCode.OK);
+            new UpdateReception(bride.Version, bride.Name, mainAt.AddDays(-5), null, "UTC", "Bride Hall", null, null, null)), HttpStatusCode.OK);
         var afterEarlierReception = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w1}/plan"))!;
         Assert.Equal(mainAt.AddDays(7).ToUnixTimeSeconds(), afterEarlierReception.PublicLinkUntil!.Value.ToUnixTimeSeconds());
 
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w1}/receptions",
-            new CreateReception(WeddingReceptionType.GROOM)), HttpStatusCode.Created);
+            new CreateReception("Tiệc nhà trai")), HttpStatusCode.Created);
         await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{w1}/receptions/{groom.Id}",
-            new UpdateReception(groom.Version, mainAt.AddDays(10), null, "UTC", "Groom Hall", null, null, null)), HttpStatusCode.OK);
+            new UpdateReception(groom.Version, groom.Name, mainAt.AddDays(10), null, "UTC", "Groom Hall", null, null, null)), HttpStatusCode.OK);
         var afterLaterReception = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w1}/plan"))!;
         Assert.Equal(mainAt.AddDays(17).ToUnixTimeSeconds(), afterLaterReception.PublicLinkUntil!.Value.ToUnixTimeSeconds());
 
@@ -655,10 +655,10 @@ public sealed class PlanApiTests
 
         // Adding a future reception later lifts the fallback and re-opens the public website.
         var w2Groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w2}/receptions",
-            new CreateReception(WeddingReceptionType.GROOM)), HttpStatusCode.Created);
+            new CreateReception("Tiệc nhà trai")), HttpStatusCode.Created);
         var w2ReceptionDate = backdated.AddDays(40);
         await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{w2}/receptions/{w2Groom.Id}",
-            new UpdateReception(w2Groom.Version, w2ReceptionDate, null, "UTC", "Future Hall", null, null, null)), HttpStatusCode.OK);
+            new UpdateReception(w2Groom.Version, w2Groom.Name, w2ReceptionDate, null, "UTC", "Future Hall", null, null, null)), HttpStatusCode.OK);
         Assert.Equal(w2ReceptionDate.AddDays(7), (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!.PublicLinkUntil);
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync("/api/public/weddings/no-date-free")).StatusCode);
     });

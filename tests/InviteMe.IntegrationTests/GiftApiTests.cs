@@ -290,8 +290,11 @@ public sealed class GiftApiTests
         await AssertProblem(HttpStatusCode.NotFound, "GIFT_PROOF_NOT_FOUND", await Send(owner, path,
             new RecordGift(Gift.Transfer, 200_000, GiverName: "Lại ảnh cũ", ProofId: proof.Id), "owner-book-3"));
         // A sealed envelope in the gift box: only who gave it, here Lan's companion; the couple counts the money later.
-        var hoa = new InvitationSlot { Id = Guid.NewGuid(), InvitationId = guests["Lan"].Id, Position = 99, FullName = "Chị Hoa", Role = "COMPANION" };
-        db.Add(hoa); await db.SaveChangesAsync();
+        var invitation = await db.Set<ReceptionInvitation>().SingleAsync(i => i.Id == guests["Lan"].Id);
+        var hoa = new Guest { Id = Guid.NewGuid(), WeddingId = w, PartyId = invitation.PartyId, FullName = "Chị Hoa" };
+        db.Add(hoa);
+        hoa.ReceptionInvitationId = invitation.Id; hoa.InvitationOrder = 99;
+        await db.SaveChangesAsync();
         var sealedEnvelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(Gift.Cash, GuestId: guests["Lan"].Id,
             ParticipantId: hoa.Id), "desk-5"), HttpStatusCode.Created);
         Assert.Equal(("Chị Hoa", (Guid?)hoa.Id, guests["Lan"].Id, Gift.Claimed, (long?)null),
@@ -383,10 +386,9 @@ public sealed class GiftApiTests
         using (var noKey = new HttpRequestMessage(HttpMethod.Post, an + "/items") { Content = JsonContent.Create(new DeclareGuestItem("Ly")) })
             Assert.Equal(HttpStatusCode.BadRequest, (await guest.SendAsync(noKey)).StatusCode);
 
-        // The couple hears about it; the guest sees it next to their transfer codes and cannot say "đã chuyển" for it.
-        var notice = await db.Notifications.AsNoTracking().SingleAsync(x => x.WeddingId == w && x.NotificationType == "GIFT_ITEM_DECLARED");
-        Assert.Equal(ownerId, notice.RecipientUserId);
-        Assert.Equal("Bộ chăn ga", JsonDocument.Parse(notice.Content).RootElement.GetProperty("itemName").GetString());
+        // Recorded in the wedding audit trail; the guest sees it next to their transfer codes and cannot say "đã chuyển" for it.
+        var audit = await db.AuditLogs.AsNoTracking().SingleAsync(x => x.WeddingId == w && x.Action == "GIFT_ITEM_DECLARED");
+        Assert.Equal("Bộ chăn ga", JsonDocument.Parse(audit.Metadata!).RootElement.GetProperty("itemName").GetString());
         Assert.Equal(blanket.Id, Assert.Single((await guest.GetFromJsonAsync<GuestGiftPageDto>(an))!.MyGifts).Id);
         await AssertProblem(HttpStatusCode.NotFound, "GIFT_NOT_FOUND", await guest.PostAsync($"{an}/{blanket.Id}/claim", null));
 

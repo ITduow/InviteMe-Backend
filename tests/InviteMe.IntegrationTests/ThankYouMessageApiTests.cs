@@ -108,7 +108,8 @@ public sealed class ThankYouMessageApiTests
             Enumerable.Range(1, 179).Select(index => $"Bulk guest {index}").ToArray());
         foreach (var guest in extra)
         {
-            guest.Email = $"bulk-{guest.Id:N}@example.test";
+            var member = await db.Set<Guest>().FirstOrDefaultAsync(m => m.PartyId == guest.PartyId);
+            if (member is not null) member.Email = $"bulk-{guest.Id:N}@example.test";
             guest.InvitationToken = Convert.ToHexString(global::System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         }
         await db.SaveChangesAsync();
@@ -154,12 +155,16 @@ public sealed class ThankYouMessageApiTests
     {
         var premium = await db.Plans.SingleAsync(p => p.Code == InviteMe.Domain.Billing.Plan.Premium);
         db.Add(InviteMe.Domain.Billing.Subscription.ForWedding(f.OwnerId, premium.Id, f.WeddingId, DateTimeOffset.UtcNow));
-        var reception = InviteMe.Domain.Weddings.WeddingReception.Create(f.WeddingId, InviteMe.Domain.Weddings.WeddingReceptionType.GROOM, DateTimeOffset.UtcNow);
+        var reception = InviteMe.Domain.Weddings.WeddingReception.Create(f.WeddingId, "Tiệc nhà trai", DateTimeOffset.UtcNow);
         reception.Configure(DateTimeOffset.UtcNow.AddHours(-2), DateTimeOffset.UtcNow.AddHours(3), "Asia/Ho_Chi_Minh", "Sảnh A", null, null, null, DateTimeOffset.UtcNow);
         db.Set<InviteMe.Domain.Weddings.WeddingReception>().Add(reception);
         var duplicateGuest = (await PlanningTestData.Guests(db, f.WeddingId, "PENDING", "Personalized Guest"))[0];
-        duplicateGuest.Email = "guest@example.test";
-        duplicateGuest.Phone = "+84912345678";
+        var dupMember = await db.Set<Guest>().FirstOrDefaultAsync(m => m.PartyId == duplicateGuest.PartyId);
+        if (dupMember is not null)
+        {
+            dupMember.Email = "guest@example.test";
+            dupMember.Phone = "+84912345678";
+        }
         duplicateGuest.InvitationToken = Convert.ToHexString(global::System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         await db.SaveChangesAsync();
 

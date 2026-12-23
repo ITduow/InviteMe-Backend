@@ -27,19 +27,21 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         await using var factory = Factory(db.Database.GetConnectionString()!);
         using var owner = await CoHostPermissionTests.SignIn(factory, "audit-lifecycle");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "audit-lifecycle");
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "BRIDE" }));
-        await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "JOINT" }));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
+        await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc chung", maxCapacity = 100 }));
         string Root(Guid r) => $"/api/weddings/{wedding.Id}/receptions/{r}";
         var g = await Read<PlanningGuestDto>(await Post(owner, Root(groom.Id) + "/guest-planning/guests",
             new CreatePlanningGuest("Same invited family", ExpectedPeople: 4, Phone: "0901234567", Email: "family@example.test")));
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == g.Id);
-        await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}/receptions",
-            new SetWeddingGuestReceptions([new(groom.Id, 4), new(bride.Id, 4)])));
-        var bId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.PartyId == invitation.PartyId && EF.Property<Guid?>(x, "ReceptionId") == bride.Id).Select(x => x.Id).SingleAsync();
-        var b = (await owner.GetFromJsonAsync<PlanningGuestDto>(Root(bride.Id) + $"/guest-planning/guests/{bId}"))!;
+        // Under InviteMe A+, cross-reception sharing of a single Party is rejected; each reception manages its own independent Party.
+        var crossAttempt = await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}/receptions",
+            new SetWeddingGuestReceptions([new(groom.Id, 4), new(bride.Id, 4)]));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, crossAttempt.StatusCode);
+        var b = await Read<PlanningGuestDto>(await Post(owner, Root(bride.Id) + "/guest-planning/guests",
+            new CreatePlanningGuest("Same invited family", ExpectedPeople: 4, Phone: "0901234567", Email: "family@example.test")));
         Assert.NotEqual(g.Id, b.Id);
-        Assert.Equal(1, await db.Set<Party>().CountAsync(x => x.WeddingId == wedding.Id));
+        Assert.Equal(2, await db.Set<Party>().CountAsync(x => x.WeddingId == wedding.Id));
         Assert.Equal(8, await Usage());
         output.WriteLine("01: Wedding + GROOM/BRIDE/JOINT; same family independently reserves 4+4=8 commercial places.");
 
@@ -101,11 +103,11 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         await using var factory = Factory(db.Database.GetConnectionString()!);
         using var owner = await CoHostPermissionTests.SignIn(factory, "audit-import-arrival");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "audit-import-arrival");
-        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }));
+        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(root + "/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", false)));
         var g = await Read<PlanningGuestDto>(await Post(owner, root + "/guest-planning/guests", new CreatePlanningGuest("Counter verified family", ExpectedPeople: 4)));
-        var places = await db.Set<InvitationSlot>().Where(x => x.InvitationId == g.Id).OrderBy(x => x.Position).Select(x => x.Id).ToArrayAsync();
+        var places = await db.Set<Guest>().Where(x => x.ReceptionInvitationId == g.Id).OrderBy(x => x.InvitationOrder).Select(x => x.Id).ToArrayAsync();
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(root + "/guest-planning/check-ins", new CheckInGuests(null, g.Id, [places[3]])));
         Assert.Equal(1, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id));
         var input = new PlanningImport([new(2, g.RecipientName, ExpectedPeople: 2)],
@@ -115,7 +117,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         output.WriteLine($"Shrink import HTTP {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         Assert.Contains(response.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.UnprocessableEntity });
         var actual = await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id);
-        output.WriteLine($"Actual attendance before=1; after={actual}; remaining places={await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == g.Id)}");
+        output.WriteLine($"Actual attendance before=1; after={actual}; remaining places={await db.Set<Guest>().CountAsync(x => x.ReceptionInvitationId == g.Id)}");
         // Either reject the shrink or preserve checked-in places; never silently erase a real arrival.
         Assert.Equal(1, actual);
     });
@@ -128,8 +130,8 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         await using var factory = Factory(connection);
         using var owner = await CoHostPermissionTests.SignIn(factory, "audit-table-race");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "audit-table-race");
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "BRIDE" }));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
         var free = await db.Plans.SingleAsync(x => x.Code == Plan.Free);
         free.Update(free.Name, 0, (PlanLimits.Unlimited with { SeatingTables = 1 }).ToJson(), Plan.Active);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
@@ -171,7 +173,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         await using var factory = Factory(db.Database.GetConnectionString()!);
         using var owner = await CoHostPermissionTests.SignIn(factory, "audit-rsvp-quota");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "audit-rsvp-quota");
-        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { type = "GROOM" }));
+        var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
         var free = await db.Plans.SingleAsync(x => x.Code == Plan.Free);
         free.Update(free.Name, 0, (PlanLimits.Unlimited with { GuestPlaces = 2 }).ToJson(), Plan.Active);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
@@ -188,7 +190,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         Assert.False(answer.OverLimit);
         Assert.Equal("EXTRA_PEOPLE", answer.PendingRequest?.Reason);
         Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
-        Assert.Equal(2, await db.Set<InvitationSlot>().CountAsync(x => x.InvitationId == g.Id));
+        Assert.Equal(2, await db.Set<Guest>().CountAsync(x => x.ReceptionInvitationId == g.Id));
         var addition = await Post(owner, root + "/guest-planning/walk-ins", new AddWalkIn(g.Id, null, 1));
         Assert.Equal(HttpStatusCode.Forbidden, addition.StatusCode);
         Assert.Equal(0, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id));

@@ -36,11 +36,11 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         var basePath = $"/api/weddings/{wedding.Id}";
 
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 30, DefaultPartySlots: 2)));
+            new CreateReception("Tiệc nhà trai", MaxCapacity: 30, DefaultPartySlots: 2)));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception(WeddingReceptionType.BRIDE, MaxCapacity: 30, DefaultPartySlots: 2)));
+            new CreateReception("Tiệc nhà gái", MaxCapacity: 30, DefaultPartySlots: 2)));
         var joint = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception(WeddingReceptionType.JOINT, MaxCapacity: 30, DefaultPartySlots: 1)));
+            new CreateReception("Tiệc chung", MaxCapacity: 30, DefaultPartySlots: 1)));
 
         async Task<HttpResponseMessage> ManualAddResponse(Guid receptionId, CreatePlanningGuest input)
         {
@@ -63,77 +63,68 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             new SetReceptionRsvp(groom.Version, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(5), false)));
         Assert.Equal("OPEN", groom.RsvpPhase);
 
-        // 3. Switch to Bride reception and manually add Nguyễn Văn An with formatted phone -> must reuse same PartyId without GUEST_CONTACT_IN_USE!
+        // 3. InviteMe A+ behavioral contract (Sprint 3–5):
+        // Each reception owns an independent Party roster (Party.ReceptionId), so adding Nguyễn Văn An to Bride
+        // while Groom RSVP is OPEN creates an isolated Bride Party without cross-reception coupling or PARTY_IDENTITY_LOCKED.
         var anBride = await Read<PlanningGuestDto>(await ManualAddResponse(bride.Id,
             new CreatePlanningGuest("Nguyễn Văn An", ExpectedPeople: 3, Side: "BRIDE", Group: GuestGroupKind.FRIENDS, Phone: "+84 901 234 567")));
-        Assert.Equal(anGroom.PartyId, anBride.PartyId);
+        Assert.NotEqual(anGroom.PartyId, anBride.PartyId);
         Assert.NotEqual(anGroom.Id, anBride.Id);
 
-        // Trying to manually add Nguyễn Văn An AGAIN to Bride reception rejects as duplicate in the same reception
+        // Adding Nguyễn Văn An AGAIN to the SAME Bride reception requires local duplicate confirmation (409 LOCAL_DUPLICATE_CONFIRMATION_REQUIRED)
         var duplicateSameRec = await ManualAddResponse(bride.Id,
             new CreatePlanningGuest("Nguyễn Văn An", ExpectedPeople: 1, Phone: "0901234567"));
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, duplicateSameRec.StatusCode);
-        Assert.Contains("GUEST_CONTACT_IN_USE", await duplicateSameRec.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Conflict, duplicateSameRec.StatusCode);
+        Assert.Contains("LOCAL_DUPLICATE_CONFIRMATION_REQUIRED", await duplicateSameRec.Content.ReadAsStringAsync());
 
-        // Trying to add a DIFFERENT person with An's phone on Joint reception rejects as GUEST_CONTACT_IN_USE
-        var wrongPersonSamePhone = await ManualAddResponse(joint.Id,
+        // Different name sharing An's phone on Joint reception is allowed in A+ without GUEST_CONTACT_IN_USE blocking
+        var sharedPhoneDifferentPerson = await ManualAddResponse(joint.Id,
             new CreatePlanningGuest("Lê Thị Khác", ExpectedPeople: 1, Phone: "0901234567"));
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, wrongPersonSamePhone.StatusCode);
-        Assert.Contains("GUEST_CONTACT_IN_USE", await wrongPersonSamePhone.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Created, sharedPhoneDifferentPerson.StatusCode);
 
-        // 4. Import Excel list for Bride reception containing Trần Văn Bình (even with identical fields to Groom!) ->
-        // must NOT emit false EXACT_DUPLICATE_IN_WEDDING (which would trick FE "Skip all exact duplicates" into skipping Bride invite),
-        // must emit SAME_NAME_AND_CONTACT_CHANGED for confident 1-click ALLOCATE_EXISTING, and must succeed even though Groom RSVP is OPEN!
-        var importPath = $"{basePath}/guest-planning/imports";
-        var identicalCrossRecCheck = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(importPath + "/check",
+        // 4. Reception-scoped Excel import in A+:
+        // Importing Trần Văn Bình into Bride reception has ZERO cross-reception duplicate coupling with Groom reception,
+        // whereas importing Trần Văn Bình into Groom reception flags EXACT_DUPLICATE_IN_WEDDING locally.
+        var brideImportPath = $"{basePath}/receptions/{bride.Id}/guest-planning/imports";
+        var groomImportPath = $"{basePath}/receptions/{groom.Id}/guest-planning/imports";
+        var identicalCrossRecCheck = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(brideImportPath + "/check",
             new PlanningImport(
-                [new(2, "Trần Văn Bình", ExpectedPeople: 2, Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test")],
-                DefaultReceptionIds: [bride.Id])));
+                [new(2, "Trần Văn Bình", ExpectedPeople: 2, Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test")])));
         var identicalRowCheck = Assert.Single(identicalCrossRecCheck.Rows);
-        Assert.DoesNotContain("EXACT_DUPLICATE_IN_WEDDING", identicalRowCheck.Reasons);
-        Assert.Contains("SAME_NAME_AND_CONTACT_CHANGED", identicalRowCheck.Reasons);
+        Assert.Equal("NEW", identicalRowCheck.Status);
+        Assert.Empty(identicalRowCheck.Matches);
 
-        // Re-importing the exact same row into Groom reception (where Bình already IS invited) DOES emit EXACT_DUPLICATE_IN_WEDDING
-        var sameRecExactCheck = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(importPath + "/check",
+        var sameRecExactCheck = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(groomImportPath + "/check",
             new PlanningImport(
-                [new(2, "Trần Văn Bình", ExpectedPeople: 2, Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test")],
-                DefaultReceptionIds: [groom.Id])));
+                [new(2, "Trần Văn Bình", ExpectedPeople: 2, Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test")])));
         Assert.Contains("EXACT_DUPLICATE_IN_WEDDING", Assert.Single(sameRecExactCheck.Rows).Reasons);
 
         var importInput = new PlanningImport(
-            [new(2, "Trần Văn Bình", ExpectedPeople: 2, Side: "BRIDE", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test")],
-            DefaultReceptionIds: [bride.Id]);
-        var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(importPath + "/check", importInput));
-        var targetId = Assert.Single(Assert.Single(preview.Rows).Matches).GuestId;
-        importInput = importInput with { Decisions = [new(2, "ALLOCATE_EXISTING", targetId)] };
-        preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(importPath + "/check", importInput));
+            [new(2, "Trần Văn Bình", ExpectedPeople: 2, Side: "BRIDE", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test")]);
+        var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(brideImportPath + "/check", importInput));
         Assert.Empty(preview.Errors);
 
-        using var commitReq = new HttpRequestMessage(HttpMethod.Post, importPath)
+        using var commitReq = new HttpRequestMessage(HttpMethod.Post, brideImportPath)
         {
-            Content = JsonContent.Create(importInput with { PreviewToken = preview.PreviewToken })
+            Content = JsonContent.Create(importInput with { PreviewToken = preview.PreviewToken, Decisions = [new(2, "CREATE_SEPARATE")] })
         };
         commitReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var imported = await Read<PlanningImportResult>(await owner.SendAsync(commitReq));
-        Assert.Equal(1, imported.UpdatedGuestCount);
+        Assert.Equal(1, imported.CreatedGuestCount);
 
-        // Still exactly 2 Party rows total, now 4 ReceptionInvitation rows total (2 Groom + 2 Bride)
-        Assert.Equal(2, await db.Set<Party>().CountAsync(p => p.WeddingId == wedding.Id && p.ArchivedAt == null));
-        Assert.Equal(4, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id && g.ArchivedAt == null));
+        // 5 independent Party rows & 5 ReceptionInvitation rows total (2 Groom + 2 Bride + 1 Joint)
+        Assert.Equal(5, await db.Set<Party>().CountAsync(p => p.WeddingId == wedding.Id && p.ArchivedAt == null));
+        Assert.Equal(5, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id && g.ArchivedAt == null));
 
-        // 5. SetWeddingGuestReceptions & ToggleMemberReception allow adding Joint reception, while removing Groom reception remains PARTY_IDENTITY_LOCKED
-        var partyPath = $"{basePath}/guest-planning/wedding-guests/{anGroom.PartyId}";
+        // 5. Groom party remains PARTY_IDENTITY_LOCKED if trying to remove its open Groom invitation
+        var partyPath = $"{basePath}/receptions/{groom.Id}/guest-planning/wedding-guests/{anGroom.PartyId}";
         var partyRow = await Read<WeddingGuestRowDto>(await owner.GetAsync(partyPath));
         var removePublished = await owner.PutAsJsonAsync(partyPath + "/receptions",
-            new SetWeddingGuestReceptions([new(bride.Id, 3)], partyRow.Version));
+            new SetWeddingGuestReceptions([], partyRow.Version));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, removePublished.StatusCode);
         Assert.Contains("PARTY_IDENTITY_LOCKED", await removePublished.Content.ReadAsStringAsync());
 
-        var addedJoint = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(partyPath + "/receptions",
-            new SetWeddingGuestReceptions([new(groom.Id, 2), new(bride.Id, 3), new(joint.Id, 1)], partyRow.Version)));
-        Assert.Equal(6, addedJoint.TotalSlots);
-
-        // 6. Reception-restricted co-host cannot mutate or read cross-reception allocations on shared party
+        // 6. Reception-restricted co-host on Groom is isolated from Bride & unscoped endpoints, but CAN import & create locally in Groom!
         using var cohost = await CoHostPermissionTests.SignIn(factory, "cross-rec-restricted-cohost");
         var cohostMe = await cohost.GetFromJsonAsync<JsonElement>("/api/auth/me");
         var cohostEmail = cohostMe.GetProperty("email").GetString()!;
@@ -146,18 +137,12 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         var inviteToken = DatabaseApiFactory.GetInvitationToken(cohostEmail);
         Assert.Equal(HttpStatusCode.NoContent, (await cohost.PostAsJsonAsync("/api/co-host-invitations/accept", new { token = inviteToken })).StatusCode);
 
-        Assert.Equal(HttpStatusCode.Forbidden, (await cohost.GetAsync(partyPath)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await cohost.GetAsync($"{basePath}/guest-planning/wedding-guests?receptionId={bride.Id}")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await cohost.PutAsJsonAsync(partyPath + "/member-reception",
-            new ToggleMemberReception(addedJoint.LeaderGuestId!.Value.ToString(), bride.Id, true))).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await cohost.PostAsJsonAsync(importPath + "/check", importInput)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await cohost.PostAsJsonAsync($"{basePath}/receptions/{groom.Id}/guest-planning/imports/check", importInput)).StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await cohost.PostAsJsonAsync($"{basePath}/guest-planning/imports/check", importInput)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await cohost.PostAsJsonAsync($"{groomImportPath}/check", importInput)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await cohost.GetAsync($"{basePath}/receptions/{bride.Id}/guest-planning/guests")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await cohost.PutAsJsonAsync(partyPath,
-            new UpdateParty(addedJoint.Version, addedJoint.RecipientName, addedJoint.Honorific, addedJoint.Side, addedJoint.Group, addedJoint.Phone, addedJoint.Email, addedJoint.Note, addedJoint.LeaderGuestId))).StatusCode);
 
-        // 7. Reception-restricted co-host on Groom reception CAN manually invite a guest who currently only exists in Bride reception
-        // (matching Name + Phone), reusing the shared Party without GUEST_CONTACT_IN_USE and without overwriting Bride's shared fields
+        // 7. Co-host on Groom reception creates Lê Văn Cường locally in Groom with independent PartyId & Groom attributes
         var cuongBride = await Read<PlanningGuestDto>(await ManualAddResponse(bride.Id,
             new CreatePlanningGuest("Lê Văn Cường", Honorific: "Anh", ExpectedPeople: 1, Side: "BRIDE", Group: GuestGroupKind.FRIENDS, Phone: "0903456789")));
         using var cohostAddReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/guests")
@@ -166,10 +151,12 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         };
         cohostAddReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var cuongGroom = await Read<PlanningGuestDto>(await cohost.SendAsync(cohostAddReq));
-        Assert.Equal(cuongBride.PartyId, cuongGroom.PartyId);
-        Assert.Equal("BRIDE", cuongGroom.Side);
-        Assert.Equal("Anh", cuongGroom.Honorific);
-        Assert.Equal(2, cuongGroom.ExpectedPeople);
+        Assert.NotEqual(cuongBride.PartyId, cuongGroom.PartyId);
+        Assert.Equal("GROOM", cuongGroom.Side);
+        Assert.Equal("Chú", cuongGroom.Honorific);
+        Assert.Equal(1, cuongGroom.ExpectedPeople);
+        Assert.Equal(1, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == cuongGroom.Id)
+            .Select(i => i.AdditionalGuestAllowance).SingleAsync());
     });
 
     [PostgreSqlFact]
@@ -195,8 +182,8 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
 
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions", new { type = "GROOM" }));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions", new { type = "BRIDE" }));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{groom.Id}/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
 
         using var createReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/guests")
@@ -210,12 +197,14 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         // 1. Update party leader name before RSVP opens -> leader Guest.FullName must stay synchronized
         var partyRow = await Read<WeddingGuestRowDto>(await owner.GetAsync($"{basePath}/guest-planning/wedding-guests/{partyId}"));
         partyRow = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync($"{basePath}/guest-planning/wedding-guests/{partyId}",
-            new UpdateParty(partyRow.Version, "Phạm Minh Quân Mới", "Anh", partyRow.Side, partyRow.Group, partyRow.Phone, partyRow.Email, partyRow.Note, partyRow.LeaderGuestId)));
-        var leaderGuest = await db.Set<Guest>().AsNoTracking().SingleAsync(g => g.Id == partyRow.LeaderGuestId);
+            new UpdateParty(partyRow.Version, "Phạm Minh Quân Mới", "Anh", partyRow.Side, partyRow.Group, partyRow.Phone, partyRow.Email, partyRow.Note, Guid.Parse(partyRow.Members.First().Key))));
+        var leaderGuest = await db.Set<Guest>().AsNoTracking().SingleAsync(g => g.Id == Guid.Parse(partyRow.Members.First().Key));
         Assert.Equal("Phạm Minh Quân Mới", leaderGuest.FullName);
 
-        // 2. Simulate migrated legacy party with NULL InvitationToken
-        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.parties SET \"InvitationToken\" = NULL WHERE \"Id\" = {partyId}");
+        // 2. A+ (Sprint 7): New messaging requires explicit reception scope and never mints new Party.InvitationToken;
+        // pre-existing legacy Party.InvitationToken values created before migration remain compatible for public card, QR, seats, and check-in.
+        var preMigrationLegacyPartyToken = InviteMe.Infrastructure.Authentication.InvitationToken.Generate();
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.parties SET \"InvitationToken\" = {preMigrationLegacyPartyToken} WHERE \"Id\" = {partyId}");
 
         // Publish ONLY wedding-level invitation design (no reception-specific design)
         var savedDesign = await Read<InvitationDesignDto>(await owner.PutAsJsonAsync($"{basePath}/invitation-design",
@@ -224,26 +213,37 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             new PublishInvitationDesign(savedDesign.Version, 0)));
         Assert.Equal("PUBLISHED", publishedDesign.Status);
 
-        // 3. Save wedding-level message draft, then preview & queue using PartyId -> auto-backfills Party.InvitationToken!
-        await Read<InvitationDraftDto>(await owner.PutAsJsonAsync($"{basePath}/invitation-messages/draft",
+        // Unscoped wedding-level messaging write is rejected in A+ with 422 RECEPTION_SCOPE_REQUIRED
+        var unscopedDraftRes = await owner.PutAsJsonAsync($"{basePath}/invitation-messages/draft",
+            new SaveInvitationDraft("Thiệp mời đám cưới", InvitationMessageTemplate.Default(), 0));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, unscopedDraftRes.StatusCode);
+
+        // 3. Save reception-scoped message draft, then preview & queue using ReceptionInvitation.Id -> issues single-reception link
+        var groomMsgPath = $"{basePath}/receptions/{groom.Id}/invitation-messages";
+        await Read<InvitationDraftDto>(await owner.PutAsJsonAsync($"{groomMsgPath}/draft",
             new SaveInvitationDraft("Thiệp mời đám cưới", InvitationMessageTemplate.Default(), 0)));
-        var previewMsg = await Read<InvitationPreviewDto>(await owner.PostAsync($"{basePath}/invitation-messages/preview/{partyId}", null));
+        var previewMsg = await Read<InvitationPreviewDto>(await owner.PostAsync($"{groomMsgPath}/preview/{created.Id}", null));
         Assert.Contains("/invite/", previewMsg.RsvpLink);
 
-        using var sendReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/invitation-messages/send")
+        using var sendReq = new HttpRequestMessage(HttpMethod.Post, $"{groomMsgPath}/send")
         {
-            Content = JsonContent.Create(new QueueInvitationBatch([partyId], null, ["EMAIL"]))
+            Content = JsonContent.Create(new QueueInvitationBatch([created.Id], null, ["EMAIL"]))
         };
         sendReq.Headers.Add("Idempotency-Key", "unified-send-1");
         var batch = await Read<InvitationSendBatchDto>(await owner.SendAsync(sendReq));
         Assert.Equal(1, batch.TotalCount);
 
-        // Durable delivery consumption recorded for wedding-level PartyId job
+        // Claim & mark job SENT via store -> durable InvitationDeliveryConsumption recorded, InvitationSent = true, and Invited = true on reception RSVP reminders
+        await using (var workerScope = factory.Services.CreateAsyncScope())
+        {
+            var msgStore = workerScope.ServiceProvider.GetRequiredService<IInvitationMessagingStore>();
+            var lease = Guid.NewGuid();
+            var claimed = await msgStore.ClaimDueAsync(lease, 10, default);
+            var job = Assert.Single(claimed);
+            await msgStore.MarkSentAsync(job.JobId, lease, "synthetic-provider-id", default);
+        }
         Assert.True(await db.Set<InvitationDeliveryConsumption>().AsNoTracking().AnyAsync(c => c.WeddingId == wedding.Id && c.Channel == "EMAIL"));
 
-        // Mark job SENT and verify InvitationSent = true on wedding-guests AND Invited = true on reception RSVP reminders
-        await db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE inviteme.invitation_send_jobs SET status = 'SENT', sent_at = CURRENT_TIMESTAMP WHERE batch_id = {batch.Id}");
         var listAfterSend = await Read<WeddingGuestListPage>(await owner.GetAsync($"{basePath}/guest-planning/wedding-guests"));
         var listedParty = Assert.Single(listAfterSend.Items);
         Assert.NotNull(listedParty.InvitationPath);
@@ -257,10 +257,11 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             Assert.True(Assert.Single(reminderCtx.Guests).InvitationEmailSent);
         }
 
-        // 4. Both Party.InvitationToken AND ReceptionInvitation.InvitationToken open public card, QR, BrandingBadge, seats, and counter check-in
+        // 4. Both legacy Party.InvitationToken AND ReceptionInvitation.InvitationToken open public card, QR, BrandingBadge, seats, and counter check-in
         var partyToken = await db.Set<Party>().AsNoTracking().Where(p => p.Id == partyId).Select(p => p.InvitationToken).SingleAsync();
         var groomToken = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(g => g.Id == created.Id).Select(g => g.InvitationToken).SingleAsync();
-        Assert.False(string.IsNullOrWhiteSpace(partyToken));
+        Assert.Equal(preMigrationLegacyPartyToken, partyToken);
+        Assert.NotEqual(partyToken, groomToken);
 
         using var anonymous = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
         var publicByPartyToken = await Read<PublicInvitationDto>(await anonymous.GetAsync($"/api/guest-invitations/{partyToken}"));
@@ -271,8 +272,8 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync($"/api/guest-invitations/{groomToken}/qr")).StatusCode);
 
         // Seat in Groom reception and publish Groom seating plan -> Party.InvitationToken /seats sees published table
-        var groomSlot = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-            .OrderBy(s => s.Position).FirstAsync(s => s.InvitationId == created.Id);
+        var groomSlot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+            .OrderBy(s => s.InvitationOrder).FirstAsync(s => s.ReceptionInvitationId == created.Id);
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Bàn VIP 1", Capacity = 10 };
         db.Add(table);
         db.Entry(table).Property("ReceptionId").CurrentValue = groom.Id;
@@ -312,12 +313,12 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             .Where(g => g.Id == created.Id).Select(g => g.Version).SingleAsync();
         Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync(
             $"{basePath}/receptions/{groom.Id}/guest-planning/guests/{created.Id}?expectedVersion={currentInvVersion}")).StatusCode);
-        Assert.All(await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking().Where(s => s.InvitationId == created.Id).ToListAsync(),
+        Assert.All(await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking().Where(s => s.ReceptionInvitationId == created.Id).ToListAsync(),
             s => Assert.NotNull(s.ArchivedAt));
 
         var reInvited = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(
             $"{basePath}/guest-planning/wedding-guests/{partyId}/member-reception",
-            new ToggleMemberReception(partyRow.LeaderGuestId!.Value.ToString(), groom.Id, true)));
+            new ToggleMemberReception(partyRow.Members.First().Key, groom.Id, true)));
         Assert.NotNull(reInvited.Receptions.Single(r => r.ReceptionId == groom.Id).ReceptionInvitationId);
 
         // Restoring the old archived ReceptionInvitation after re-inviting the same Party returns 409 Conflict instead of 500!
@@ -357,9 +358,9 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
 
         // 2. Create Groom (AllowExtraSlotRequests: false) & Bride receptions, open RSVP on both, and invite 1 shared Party to both
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception(WeddingReceptionType.GROOM, MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
+            new CreateReception("Tiệc nhà trai", MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception(WeddingReceptionType.BRIDE, MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
+            new CreateReception("Tiệc nhà gái", MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{groom.Id}/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
 
         async Task<PlanningGuestDto> AddGuest(Guid recId, CreatePlanningGuest input)
@@ -372,13 +373,15 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
 
         var groomGuest = await AddGuest(groom.Id, new CreatePlanningGuest("Lê Hoàng Nam", ExpectedPeople: 2, Side: "GROOM", Phone: "0933444555", Email: "nam@example.test"));
         var brideGuest = await AddGuest(bride.Id, new CreatePlanningGuest("Lê Hoàng Nam", ExpectedPeople: 2, Side: "BRIDE", Phone: "0933444555", Email: "nam@example.test"));
-        Assert.Equal(groomGuest.PartyId, brideGuest.PartyId);
+        // A+ (Sprint 3–5): Each reception creates an independent local Party (no automatic cross-reception Party merge).
+        Assert.NotEqual(groomGuest.PartyId, brideGuest.PartyId);
         var partyId = groomGuest.PartyId!.Value;
+        var bridePartyId = brideGuest.PartyId!.Value;
 
-        // Add 2 companions so the 4-member family has 2 reserved slots in Groom
-        await Read<PartyMemberDto>(await owner.PostAsJsonAsync($"{basePath}/guest-planning/wedding-guests/{partyId}/members",
+        // Add 2 companions so the 3-member Groom family has 2 reserved slots in Groom
+        await Read<PartyMemberDto>(await owner.PostAsJsonAsync($"{basePath}/receptions/{groom.Id}/guest-planning/wedding-guests/{partyId}/members",
             new CreatePartyMember(Guid.NewGuid(), "Vợ Nam")));
-        await Read<PartyMemberDto>(await owner.PostAsJsonAsync($"{basePath}/guest-planning/wedding-guests/{partyId}/members",
+        await Read<PartyMemberDto>(await owner.PostAsJsonAsync($"{basePath}/receptions/{groom.Id}/guest-planning/wedding-guests/{partyId}/members",
             new CreatePartyMember(Guid.NewGuid(), "Con Nam")));
 
         groom = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{groom.Id}/rsvp-window",
@@ -386,12 +389,9 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         bride = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{bride.Id}/rsvp-window",
             new SetReceptionRsvp(bride.Version, DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(5), false)));
 
-        // Ensure Party.InvitationToken is populated
-        await Read<WeddingGuestListPage>(await owner.GetAsync($"{basePath}/guest-planning/wedding-guests"));
-        var partyToken = await db.Set<Party>().AsNoTracking().Where(p => p.Id == partyId).Select(p => p.InvitationToken!).SingleAsync();
         var groomToken = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(g => g.Id == groomGuest.Id).Select(g => g.InvitationToken!).SingleAsync();
 
-        // 3. Single-reception token isolation on /hub and /receptions/{id}, while partyToken sees both
+        // 3. Single-reception token isolation on /hub and /receptions/{id}
         using var anon = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
         var groomOnlyHub = await Read<RsvpHubDto>(await anon.GetAsync($"/api/rsvp/{groomToken}/hub"));
         Assert.Single(groomOnlyHub.Receptions);
@@ -401,16 +401,10 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             new SubmitRsvp(0, "ATTENDING", 2));
         Assert.Equal(HttpStatusCode.NotFound, crossSubmitAttempt.StatusCode);
 
-        var fullHub = await Read<RsvpHubDto>(await anon.GetAsync($"/api/rsvp/{partyToken}/hub"));
-        Assert.Equal(2, fullHub.Receptions.Count);
-        var singleEndpointMultiParty = await anon.GetAsync($"/api/rsvp/{partyToken}");
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, singleEndpointMultiParty.StatusCode);
-        Assert.Contains("MULTI_RECEPTION_HUB_REQUIRED", await singleEndpointMultiParty.Content.ReadAsStringAsync());
-
         // 4. Detailed RSVP with 2 ATTENDING companions + 1 DECLINED pre-bound leader on 2-slot invitation (AllowExtraSlotRequests: false) succeeds without EXTRA_REQUESTS_DISABLED or RSVP_EXTRA_PEOPLE!
         var familyMembers = await db.Set<Guest>().AsNoTracking()
             .Where(g => g.PartyId == partyId && g.ArchivedAt == null)
-            .OrderBy(g => g.Id == fullHub.LeaderGuestId ? 1 : 0)
+            .OrderBy(g => g.Id == groomOnlyHub.Receptions[0].Rsvp.Participants[0].GuestId ? 1 : 0)
             .ThenBy(g => g.FullName)
             .ToListAsync();
         Assert.Equal(3, familyMembers.Count);
@@ -422,7 +416,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
                 new RsvpAttendee(null, familyMembers[2].FullName, "DECLINED", familyMembers[2].Id)
             ]));
         Assert.Equal(HttpStatusCode.Created, detailedRes.StatusCode);
-        Assert.Equal(2, await db.Set<InvitationSlot>().IgnoreQueryFilters().CountAsync(s => s.InvitationId == groomGuest.Id && s.ArchivedAt == null));
+        Assert.Equal(2, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(s => s.ReceptionInvitationId == groomGuest.Id && s.ArchivedAt == null));
 
         // 5. Scoped Co-Host with GUEST_VIEW on Groom and ONLY SEATING_VIEW on Bride cannot read Bride guests via Groom route
         using var cohost = await CoHostPermissionTests.SignIn(factory, "scoped-priv-cohost");
@@ -456,8 +450,8 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
 
         var walkInPartyId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(g => g.Id == walkIn.GuestId).Select(g => g.PartyId).SingleAsync();
-        var walkInPlaceId = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-            .Where(s => s.InvitationId == walkIn.GuestId).Select(s => s.Id).SingleAsync();
+        var walkInPlaceId = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+            .Where(s => s.ReceptionInvitationId == walkIn.GuestId).Select(s => s.Id).SingleAsync();
 
         using var voidWalkInReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/check-ins/{walkInPlaceId}/void")
         { Content = JsonContent.Create(new VoidCheckIn("Nhập nhầm khách vãng lai")) };
@@ -468,7 +462,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         var voidedWalkInParty = await db.Set<Party>().AsNoTracking().SingleAsync(p => p.Id == walkInPartyId);
         Assert.NotNull(voidedWalkInParty.ArchivedAt);
         Assert.Null(voidedWalkInParty.InvitationToken);
-        Assert.Equal(0, await db.Set<InvitationSlot>().IgnoreQueryFilters().CountAsync(s => s.InvitationId == walkIn.GuestId && s.ArchivedAt == null));
+        Assert.Equal(0, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(s => s.ReceptionInvitationId == walkIn.GuestId && s.ArchivedAt == null));
 
         // 7. Walk-in sealed cash envelope at reception counter (GuestId == null, Amount == null) succeeds + multi-reception Thank-You deduplicates Party & sums PAID gifts across Groom + Bride!
         using (var walkInGiftReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/gifts")
@@ -521,9 +515,10 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal(HttpStatusCode.Forbidden, (await cohost.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/guests/search?q=nam")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await cohost.GetAsync($"{basePath}/receptions/{bride.Id}/gifts/guests/search?q=nam")).StatusCode);
 
-        // 7c. Multi-reception guest pre-declares a physical gift item on shared partyToken: visible on BOTH desks while PENDING,
-        // and once Bride desk clicks /receive, it belongs ONLY to Bride desk (removed from Groom desk)!
-        using (var declareReq = new HttpRequestMessage(HttpMethod.Post, $"/api/gifts/{partyToken}/items")
+        // 7c. Guest pre-declares a physical gift item on their Bride reception token: visible on Bride desk while PENDING,
+        // and once Bride desk clicks /receive, it transitions to PAID on Bride desk without leaking to Groom desk.
+        var brideToken = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(g => g.Id == brideGuest.Id).Select(g => g.InvitationToken!).SingleAsync();
+        using (var declareReq = new HttpRequestMessage(HttpMethod.Post, $"/api/gifts/{brideToken}/items")
         { Content = JsonContent.Create(new InviteMe.Application.Features.Gifts.DeclareGuestItem("Bộ ấm trà sứ", 1, "Chúc mừng hạnh phúc", true, "Mang đến tiệc")) })
         {
             declareReq.Headers.Add("Idempotency-Key", "decl-item-1");
@@ -535,7 +530,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
                 await owner.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/reception"));
             var brideBeforeReceive = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDto>>(
                 await owner.GetAsync($"{basePath}/receptions/{bride.Id}/gifts/reception"));
-            Assert.Contains(groomBeforeReceive, g => g.Id == declared.Id && g.Status == "PENDING");
+            Assert.DoesNotContain(groomBeforeReceive, g => g.Id == declared.Id);
             Assert.Contains(brideBeforeReceive, g => g.Id == declared.Id && g.Status == "PENDING");
 
             var receiveRes = await owner.PostAsync($"{basePath}/receptions/{bride.Id}/gifts/{declared.Id}/receive", null);
@@ -558,14 +553,14 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         var unchangedAttendees = savedGroomRsvp.Response!.Attendees!
             .Select(a => a with { FullName = null }) // mirrors FE persisted-member payload where fullName is omitted
             .ToArray();
-        var noopLockedRes = await anon.PutAsJsonAsync($"/api/rsvp/{partyToken}/receptions/{groomGuest.Id}",
+        var noopLockedRes = await anon.PutAsJsonAsync($"/api/rsvp/{groomToken}/receptions/{groomGuest.Id}",
             new SubmitRsvp(savedGroomRsvp.Version, savedGroomRsvp.Status, savedGroomRsvp.PartySize, Attendees: unchangedAttendees));
         Assert.Equal(HttpStatusCode.OK, noopLockedRes.StatusCode);
         var groomRequestsAfterNoop = await Read<InviteMe.Application.Common.Models.PagedResult<RsvpRequestDto>>(
             await owner.GetAsync($"{basePath}/receptions/{groom.Id}/rsvps/requests"));
         Assert.Empty(groomRequestsAfterNoop.Items);
 
-        var realLockedChangeRes = await anon.PutAsJsonAsync($"/api/rsvp/{partyToken}/receptions/{groomGuest.Id}",
+        var realLockedChangeRes = await anon.PutAsJsonAsync($"/api/rsvp/{groomToken}/receptions/{groomGuest.Id}",
             new SubmitRsvp(savedGroomRsvp.Version, "DECLINED", null, Attendees:
             [
                 unchangedAttendees[0] with { Decision = "DECLINED" }
@@ -575,9 +570,14 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             await owner.GetAsync($"{basePath}/receptions/{groom.Id}/rsvps/requests"));
         Assert.Single(groomRequestsAfterChange.Items);
 
+        // A+ (Sprint 7/8): Separate parties across receptions are NOT auto-merged; explicit link-duplicates links ThankYouIdentityId
+        var thankYouBeforeLink = await Read<PlanningGuestPage>(await owner.GetAsync($"{basePath}/ai/thank-you-messages/recipients"));
+        Assert.Equal(3, thankYouBeforeLink.Items.Count);
+        Assert.Equal(HttpStatusCode.OK, (await owner.PostAsJsonAsync($"{basePath}/ai/thank-you-messages/recipients/link-duplicates",
+            new { guestIds = new[] { groomGuest.Id, brideGuest.Id } })).StatusCode);
+
         var thankYouRecipients = await Read<PlanningGuestPage>(await owner.GetAsync($"{basePath}/ai/thank-you-messages/recipients"));
-        Assert.Equal(2, thankYouRecipients.Items.Count); // 3 ReceptionInvitations (Nam x2 + Khách Riêng x1) deduplicate to 2 Parties ("gửi chung")!
-        Assert.Single(thankYouRecipients.Items, x => x.PartyId == partyId);
+        Assert.Equal(2, thankYouRecipients.Items.Count); // Linked ThankYouIdentityId deduplicates Nam x2 + Khách Riêng x1 -> 2!
 
         await using (var previewScope = factory.Services.CreateAsyncScope())
         {

@@ -17,7 +17,7 @@ public sealed class ReceptionFinalizationTests
     {
         var weddingId = Guid.NewGuid();
         var actorId = Guid.NewGuid();
-        var reception = WeddingReception.Create(weddingId, WeddingReceptionType.GROOM, Now.AddDays(-10));
+        var reception = WeddingReception.Create(weddingId, "Tiệc ở quê", Now.AddDays(-10));
         var initialVersion = reception.Version;
 
         reception.Finalize(actorId, Now);
@@ -36,7 +36,7 @@ public sealed class ReceptionFinalizationTests
     [Fact]
     public void DeletingReceptionCannotBeFinalized()
     {
-        var reception = WeddingReception.Create(Guid.NewGuid(), WeddingReceptionType.BRIDE, Now.AddDays(-5));
+        var reception = WeddingReception.Create(Guid.NewGuid(), "Tiệc bạn bè", Now.AddDays(-5));
         reception.BeginDeletion(Now);
 
         Assert.Throws<InvalidOperationException>(() => reception.Finalize(Guid.NewGuid(), Now));
@@ -72,11 +72,11 @@ public sealed class ReceptionFinalizationTests
         var ownerId = Guid.NewGuid();
         var store = new FakeStore
         {
-            PreviewResult = new ReceptionFinalizationPreviewDto(receptionId, WeddingReceptionType.GROOM, 2, 1, 2, 1, 3, 0),
+            PreviewResult = new ReceptionFinalizationPreviewDto(receptionId, "Tiệc ở quê", 2, 1, 2, 1, 3, 0),
             FinalizeResult = new ReceptionDto(
-                receptionId, weddingId, WeddingReceptionType.GROOM, WeddingReceptionStatus.FINALIZED,
+                receptionId, weddingId, "Tiệc ở quê", WeddingReceptionStatus.FINALIZED,
                 Now.AddHours(-5), Now, "Asia/Ho_Chi_Minh", "White Palace", null, null, 200, 3, 2, true,
-                null, false, "CLOSED", null, null, true, Now, ownerId, "Nguyễn Minh Tuấn"),
+                null, false, "CLOSED", Now, ownerId, "Nguyễn Minh Tuấn"),
         };
         var handler = BuildHandler(
             store,

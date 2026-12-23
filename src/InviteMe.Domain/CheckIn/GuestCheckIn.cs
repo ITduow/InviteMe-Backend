@@ -10,6 +10,7 @@ public sealed class GuestCheckIn
     public Guid PlaceId { get; set; }
     // The person on the place at check-in time; null for an unnamed companion place.
     public Guid? ParticipantId { get; set; }
+    public Guid? PersonGuestId { get; set; }
     public DateTimeOffset CheckedInAt { get; set; }
     public Guid CheckedInBy { get; set; }
     // Kept for historical rows and legacy capacity notes. New check-in flows never use it to bypass a declined RSVP.

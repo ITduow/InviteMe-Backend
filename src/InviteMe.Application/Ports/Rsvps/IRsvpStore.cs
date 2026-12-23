@@ -4,7 +4,7 @@ using InviteMe.Application.Features.Rsvps;
 namespace InviteMe.Application.Ports.Rsvps;
 
 /// <summary>
-/// RSVP persistence over ReceptionInvitation and InvitationSlot. Each write locks
+/// RSVP persistence over ReceptionInvitation and Guest. Each write locks
 /// the wedding row, then the invitation row in one transaction.
 /// </summary>
 public interface IRsvpStore

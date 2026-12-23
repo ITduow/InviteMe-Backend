@@ -31,6 +31,7 @@ public sealed class SeatingTable
 public sealed class SeatAssignment
 {
     public Guid PlaceId { get; set; }
+    public Guid? PersonGuestId { get; set; }
     public Guid TableId { get; set; }
     public int SeatNumber { get; set; }
 }

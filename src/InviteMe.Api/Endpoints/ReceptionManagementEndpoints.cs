@@ -13,6 +13,7 @@ internal static class ReceptionManagementEndpoints
             ? await next(context)
             : Results.NotFound());
         group.MapGet("", (Guid weddingId, ReceptionManagementHandler handler, CancellationToken ct) => handler.ListAsync(weddingId, ct));
+        group.MapGet("/overview-metrics", (Guid weddingId, ReceptionManagementHandler handler, CancellationToken ct) => handler.GetOverviewMetricsAsync(weddingId, ct));
         group.MapGet("/{receptionId:guid}", (Guid weddingId, Guid receptionId, ReceptionManagementHandler handler, CancellationToken ct) => handler.GetAsync(weddingId, receptionId, ct));
         group.MapPost("", async (Guid weddingId, CreateReception input, ReceptionManagementHandler handler, CancellationToken ct) =>
         {
@@ -20,6 +21,7 @@ internal static class ReceptionManagementEndpoints
             return Results.Created($"/api/weddings/{weddingId}/receptions/{row.Id}", row);
         });
         group.MapPut("/{receptionId:guid}", (Guid weddingId, Guid receptionId, UpdateReception input, ReceptionManagementHandler handler, CancellationToken ct) => handler.UpdateAsync(weddingId, receptionId, input, ct));
+        group.MapPost("/{receptionId:guid}/impact-preview", (Guid weddingId, Guid receptionId, UpdateReception input, ReceptionManagementHandler handler, CancellationToken ct) => handler.PreviewUpdateImpactAsync(weddingId, receptionId, input, ct));
         group.MapPut("/{receptionId:guid}/rsvp-window", (Guid weddingId, Guid receptionId, SetReceptionRsvp input, ReceptionManagementHandler handler, CancellationToken ct) => handler.SetRsvpAsync(weddingId, receptionId, input, ct));
         group.MapGet("/{receptionId:guid}/finalization-preview", (Guid weddingId, Guid receptionId, ReceptionManagementHandler handler, CancellationToken ct) => handler.PreviewFinalizeAsync(weddingId, receptionId, ct));
         group.MapPost("/{receptionId:guid}/start-reception", (Guid weddingId, Guid receptionId, StartReception input, ReceptionManagementHandler handler, CancellationToken ct) => handler.StartAsync(weddingId, receptionId, input, ct));

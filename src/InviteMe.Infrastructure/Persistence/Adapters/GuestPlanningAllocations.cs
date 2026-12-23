@@ -48,7 +48,7 @@ public sealed partial class GuestPlanningStore
             if (decision.SelectedFields is { Count: > 0 } && decision.SelectedFields.Contains("side") &&
                 !string.IsNullOrWhiteSpace(effectiveValues.Side) && effectiveValues.Side != party.Side &&
                 await (from seat in db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters()
-                       join slot in db.Set<InvitationSlot>().IgnoreQueryFilters() on seat.PlaceId equals slot.Id
+                       join slot in db.Set<Guest>() on seat.PersonGuestId equals (Guid?)slot.Id
                        where slot.PartyId == party.Id && slot.WeddingId == weddingId
                        select seat).AnyAsync(ct))
             {
@@ -58,10 +58,12 @@ public sealed partial class GuestPlanningStore
             if (!plannedMembersByParty.TryGetValue(party.Id, out var partyPlannedMembers))
                 plannedMembersByParty[party.Id] = partyPlannedMembers = [];
             var combinedRoster = roster.Concat(partyPlannedMembers).ToList();
-            var representative = combinedRoster.FirstOrDefault(g => g.Id == (candidate.MatchedMemberId ?? party.LeaderGuestId));
+            var possible = combinedRoster.Where(g => candidate.MatchedMemberId is { } id ? g.Id == id :
+                PlanningImportMatching.NameKey(g.FullName) == PlanningImportMatching.NameKey(row.RecipientName)).ToList();
+            if (possible.Count > 1) throw Rule("AMBIGUOUS_IMPORT_MEMBER", "Nhiều thành viên trùng tên trong nhóm đã chọn.");
             var byLine = new Dictionary<int, Guest>();
             var newMembers = new List<Guest>();
-            if (representative is not null) byLine.Add(row.RowNumber, representative);
+            if (possible.Count == 1) byLine.Add(row.RowNumber, possible.Single());
             var names = combinedRoster.ToLookup(g => PlanningImportMatching.NameKey(g.FullName));
             foreach (var member in row.Members ?? [])
             {
@@ -70,7 +72,7 @@ public sealed partial class GuestPlanningStore
                 if (matches.Length > 1) throw Rule("AMBIGUOUS_IMPORT_MEMBER", $"Có nhiều người tên {member.FullName} trong nhóm đã chọn.");
                 if (!decision.AddMissingMembers && decision.AddMissingMemberRowNumbers?.Contains(member.RowNumber) != true) continue;
                 var person = new Guest { Id = Guid.NewGuid(), WeddingId = weddingId, PartyId = party.Id,
-                    FullName = PlanningText.Clean(member.FullName), Phone = Optional(member.Phone), Email = Optional(member.Email) };
+                    FullName = PlanningText.Clean(member.FullName), Honorific = Optional(member.Honorific), Phone = Optional(member.Phone), Email = Optional(member.Email) };
                 byLine.Add(member.RowNumber, person);
                 newMembers.Add(person);
                 partyPlannedMembers.Add(person);
@@ -81,8 +83,8 @@ public sealed partial class GuestPlanningStore
             {
                 "recipientName" => !string.IsNullOrWhiteSpace(effectiveValues.RecipientName) && PlanningText.Clean(effectiveValues.RecipientName) != party.RecipientName,
                 "honorific" => Optional(effectiveValues.Honorific) != party.Honorific,
-                "phone" => PlanningImportMatching.PhoneKey(effectiveValues.Phone) != PlanningImportMatching.PhoneKey(party.Phone),
-                "email" => PlanningImportMatching.EmailKey(effectiveValues.Email) != PlanningImportMatching.EmailKey(party.Email),
+                "phone" => PlanningImportMatching.PhoneKey(effectiveValues.Phone) != PlanningImportMatching.PhoneKey(PartyContacts.UniquePhone(party.Members)),
+                "email" => PlanningImportMatching.EmailKey(effectiveValues.Email) != PlanningImportMatching.EmailKey(PartyContacts.UniqueEmail(party.Members)),
                 "note" => Optional(effectiveValues.Note) != party.Note,
                 "group" => effectiveValues.Group.HasValue && effectiveValues.Group.Value != party.Group,
                 "side" => !string.IsNullOrWhiteSpace(effectiveValues.Side) && effectiveValues.Side != party.Side,
@@ -117,6 +119,8 @@ public sealed partial class GuestPlanningStore
                 if (allocation.ReceptionId != Guid.Empty && !await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AnyAsync(r => r.Id == allocation.ReceptionId
                     && r.WeddingId == weddingId && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE, ct)) throw Missing("RECEPTION_NOT_FOUND");
                 Guid? receptionId = allocation.ReceptionId == Guid.Empty ? null : allocation.ReceptionId;
+                if (party.ReceptionId.HasValue && party.ReceptionId != receptionId)
+                    throw Rule("CROSS_RECEPTION_PARTY_FORBIDDEN", "Nhóm khách của từng buổi tiệc là độc lập; không thể phân bổ nhóm khách sang tiệc khác.");
                 var existing = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleOrDefaultAsync(g => g.WeddingId == weddingId
                     && g.PartyId == party.Id && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == receptionId, ct);
                 if (existing is not null && decisionsToCheck.Any(d => d.Action == "UPDATE" && d.TargetGuestId == existing.Id))
@@ -185,8 +189,7 @@ public sealed partial class GuestPlanningStore
                 db.AddRange(identities);
                 rowUpdated = true;
             }
-            var oldLeaderName = plan.Party.RecipientName;
-            var syncLeader = false;
+            var editPerson = false;
             if (plan.SelectedFields is { Count: > 0 } && plan.UpdateValues is { } values && appliedPartyUpdates.Add(plan.Party.Id))
             {
                 foreach (var field in plan.SelectedFields)
@@ -194,16 +197,16 @@ public sealed partial class GuestPlanningStore
                     {
                         case "recipientName" when !string.IsNullOrWhiteSpace(values.RecipientName):
                             var cleaned = PlanningText.Clean(values.RecipientName);
-                            if (cleaned != plan.Party.RecipientName) { plan.Party.RecipientName = cleaned; rowUpdated = true; syncLeader = true; }
+                            if (cleaned != plan.Party.RecipientName) { plan.Party.RecipientName = cleaned; rowUpdated = true; editPerson = true; }
                             break;
                         case "honorific":
-                            if (Optional(values.Honorific) != plan.Party.Honorific) { plan.Party.Honorific = Optional(values.Honorific); rowUpdated = true; }
+                            if (Optional(values.Honorific) != plan.Party.Honorific) { plan.Party.Honorific = Optional(values.Honorific); rowUpdated = true; editPerson = true; }
                             break;
                         case "phone":
-                            if (Optional(values.Phone) != plan.Party.Phone) { plan.Party.Phone = Optional(values.Phone); rowUpdated = true; syncLeader = true; }
+                            if (Optional(values.Phone) != PartyContacts.UniquePhone(plan.Party.Members)) { rowUpdated = true; editPerson = true; }
                             break;
                         case "email":
-                            if (Optional(values.Email) != plan.Party.Email) { plan.Party.Email = Optional(values.Email); rowUpdated = true; syncLeader = true; }
+                            if (Optional(values.Email) != PartyContacts.UniqueEmail(plan.Party.Members)) { rowUpdated = true; editPerson = true; }
                             break;
                         case "note":
                             if (Optional(values.Note) != plan.Party.Note) { plan.Party.Note = Optional(values.Note); rowUpdated = true; }
@@ -216,8 +219,11 @@ public sealed partial class GuestPlanningStore
                             break;
                     }
             }
-            if (syncLeader)
-                await SyncLeaderIdentityAsync(plan.Party, oldLeaderName, ct);
+            if (editPerson) await UpdateSoloMemberAsync(plan.Party,
+                plan.SelectedFields?.Contains("phone") == true ? Optional(plan.UpdateValues?.Phone) : null,
+                plan.SelectedFields?.Contains("email") == true ? Optional(plan.UpdateValues?.Email) : null,
+                plan.SelectedFields?.Contains("phone") == true,
+                plan.SelectedFields?.Contains("email") == true, ct);
             if (plan.MemberUpdates is { Count: > 0 })
             {
                 foreach (var mu in plan.MemberUpdates)
@@ -257,10 +263,12 @@ public sealed partial class GuestPlanningStore
         var invitation = plan.Existing;
         if (invitation is null)
         {
+            var named = db.ReceptionContext?.Enabled == true ? plan.People.Count : plan.Count;
             invitation = AddGuest(weddingId, new CreatePlanningGuest(plan.Party.RecipientName, plan.Party.Honorific,
-                plan.Count, plan.Party.Side, plan.Party.Group, plan.Party.Phone, plan.Party.Note, plan.Party.Email), plan.Party.Id);
+                named, plan.Party.Side, plan.Party.Group, PartyContacts.FirstPhone(plan.People), plan.Party.Note, PartyContacts.FirstEmail(plan.People)), plan.Party.Id);
+            invitation.AdditionalGuestAllowance = Math.Max(0, plan.Count - named);
             db.Entry(invitation).Property("ReceptionId").CurrentValue = plan.ReceptionId == Guid.Empty ? null : plan.ReceptionId;
-            if (plan.People.Count > 0 || plan.Party.LeaderGuestId.HasValue) AssignImportSlots(invitation, plan.People);
+            AssignNamedMembers(invitation, plan.People);
         }
         return new(plan.Row, invitation.Id, invitation.ExpectedPeople, plan.Existing is null || rowUpdated ? "UPDATE" : "NO_CHANGE");
     }
