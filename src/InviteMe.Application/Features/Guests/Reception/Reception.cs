@@ -91,6 +91,8 @@ public interface IReceptionStore
     Task<Guid?> FindGuestIdByPlaceAsync(Guid weddingId, Guid placeId, CancellationToken ct) => Task.FromResult<Guid?>(null);
     // Idempotent by key: the same key and body replays the first outcome. Adds ATTENDING people with WALK_IN check-ins.
     Task<WalkInOutcome> AddWalkInAsync(Guid weddingId, Guid key, AddWalkIn input, Guid actor, CancellationToken ct);
+    Task<WalkInOutcome> AdmitNamedArrivalAsync(Guid weddingId, Guid key, AddWalkIn input, Guid actor, CancellationToken ct) =>
+        AddWalkInAsync(weddingId, key, input, actor, ct);
     // Removes the check-in (a walk-in person stops attending); null when the place is not checked in.
     Task<VoidedCheckIn?> VoidAsync(Guid weddingId, Guid placeId, Guid actor, string reason, CancellationToken ct);
 }

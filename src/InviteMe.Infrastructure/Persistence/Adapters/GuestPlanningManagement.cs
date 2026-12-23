@@ -74,8 +74,8 @@ public sealed partial class GuestPlanningStore
                 await EnsureLocalDuplicateConfirmedAsync(weddingId, party.ReceptionId ?? db.CurrentReceptionId, name,
                     input.Phone, input.Email, partyId, input.ConfirmDuplicate, groupScope, ct);
             if (member.Side != input.Side && await (from seat in db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters()
-                join slot in db.Set<InvitationSlot>().IgnoreQueryFilters() on seat.PlaceId equals slot.Id
-                where slot.PartyId == partyId && slot.WeddingId == weddingId && slot.GuestId == memberId select seat).AnyAsync(ct))
+                join slot in db.Set<Guest>() on seat.PersonGuestId equals (Guid?)slot.Id
+                where slot.PartyId == partyId && slot.WeddingId == weddingId && slot.Id == memberId select seat).AnyAsync(ct))
                 throw Rule("SEATED_SIDE_LOCKED", "Gỡ chỗ đã xếp của khách trước khi đổi phía.");
             member.Side = input.Side;
             member.Group = input.Group;
@@ -105,7 +105,8 @@ public sealed partial class GuestPlanningStore
         if (party.Version != expectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
         if (!await db.Set<Guest>().AnyAsync(g => g.WeddingId == weddingId && g.PartyId == partyId && g.Id != memberId && g.ArchivedAt == null, ct))
             throw Rule("PARTY_LAST_MEMBER", "Hãy lưu trữ nhóm nếu không còn người nào được mời.");
-        if (await db.Set<InvitationSlot>().IgnoreQueryFilters().AnyAsync(s => s.WeddingId == weddingId && s.PartyId == partyId && s.GuestId == memberId && s.ArchivedAt == null, ct))
+        if (await db.Set<Guest>().AnyAsync(p => p.Id == memberId && p.ReceptionInvitationId != null &&
+            db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(i => i.Id == p.ReceptionInvitationId && i.ArchivedAt == null), ct))
             throw Rule("MEMBER_HAS_SLOTS", "Thành viên đang được gắn suất. Hãy bỏ chọn người này ở các tiệc trước khi xóa khỏi nhóm.");
         var person = await db.Set<Guest>().SingleOrDefaultAsync(g => g.Id == memberId && g.PartyId == partyId && g.WeddingId == weddingId && g.ArchivedAt == null, ct) ?? throw Missing("PARTICIPANT_NOT_FOUND");
         person.ArchivedAt = DateTimeOffset.UtcNow; person.Version++; party.Version++;

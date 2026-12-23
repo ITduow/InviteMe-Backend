@@ -249,8 +249,8 @@ public sealed class InvitationMessagingApiTests
             Enumerable.Range(1, 180).Select(index => $"Invitation guest {index}").ToArray());
         foreach (var extraGuest in extraRecipients)
         {
-            extraGuest.Slots.Single().Guest!.Email = $"invitation-{extraGuest.Id:N}@example.test";
-            extraGuest.Slots.Single().Guest!.Group = groupId;
+            extraGuest.Members.Single().Email = $"invitation-{extraGuest.Id:N}@example.test";
+            extraGuest.Members.Single().Group = groupId;
             extraGuest.InvitationToken = Convert.ToHexString(global::System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         }
         await db.SaveChangesAsync();

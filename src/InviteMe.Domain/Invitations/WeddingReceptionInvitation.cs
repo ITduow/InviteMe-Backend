@@ -70,6 +70,14 @@ public sealed class ReceptionInvitationDesign
         PublishedBy = actorId; PublishedAt = now.ToUniversalTime(); Version++;
     }
 
+    public void UpdateWidgets(string? draft, string? published, string? shared, int? sharedVersion)
+    {
+        if (draft is not null) DraftDocumentJson = draft;
+        if (published is not null) PublishedSnapshotJson = published;
+        if (shared is not null) PinSharedSnapshot(shared, sharedVersion);
+        Version++;
+    }
+
     public void Unpublish()
     {
         if (Status != InvitationPublicationStatus.PUBLISHED)

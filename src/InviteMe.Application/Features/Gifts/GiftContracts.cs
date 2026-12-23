@@ -65,7 +65,7 @@ public sealed record SetGiftAccountDisplay(bool? ShowInInvitation, string? Label
 /// no Amount). GiverName is required without GuestId. TRANSFER by the owner = seen in the bank app (received); TRANSFER by a
 /// co-host = shown at the reception desk, waits for the couple to confirm the money (ProofId, a photo uploaded first, is optional).
 /// CASH without Amount = a sealed envelope: the couple enters the amount when they confirm it.
-/// ParticipantId (with GuestId) = the person of the invitation who gave, e.g. a companion; their name becomes the giver.
+/// ParticipantId is the Guest.Id of the giver. GuestId is the corresponding invitation ID.
 /// FromDesk = recorded on the reception desk screen: a transfer there is only what the guest's phone shows, so it waits for the
 /// couple to confirm the money even when the owner records it.
 /// </summary>
@@ -77,7 +77,7 @@ public sealed record RecordGift(string Method, long? Amount = null, Guid? GuestI
 /// <summary>A transfer photo uploaded at the reception desk, to put in RecordGift.ProofId.</summary>
 public sealed record GiftProofDto(Guid Id);
 
-public sealed record GiftDeskGuestSearchDto(Guid GuestId, string RecipientName, string? Honorific, string Side);
+public sealed record GiftDeskGuestSearchDto(Guid GuestId, string RecipientName, string? Honorific, string Side, Guid? ParticipantId = null);
 
 public sealed record GiftProofFile(byte[] Content, string ContentType);
 

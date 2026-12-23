@@ -141,87 +141,20 @@ public static class InvitationDynamicResolver
         if (rootNode is null || !rootNode.TryGetPropertyValue("nodes", out var nodesVal) || nodesVal is not JsonObject nodes)
             return document;
 
-        var tz = ResolveTimeZone(context.Timezone);
-        var widgetTimezone = string.Equals(context.Timezone, "UTC", StringComparison.OrdinalIgnoreCase)
-            ? "UTC"
-            : "Asia/Ho_Chi_Minh";
-
-        if (nodes.TryGetPropertyValue("ROOT", out var rootFrameNode) && rootFrameNode is JsonObject rootFrame &&
-            rootFrame.TryGetPropertyValue("props", out var rootPropsNode) && rootPropsNode is JsonObject rootProps &&
-            rootProps.TryGetPropertyValue("cover", out var coverNode) && coverNode is JsonObject coverObj &&
-            coverObj.TryGetPropertyValue("bindReceptionData", out var coverBind) && coverBind?.GetValue<bool>() == true)
+        foreach (var node in nodes.Select(entry => entry.Value).OfType<JsonObject>())
         {
-            if (!string.IsNullOrWhiteSpace(context.CoupleNames))
-                coverObj["names"] = Truncate(context.CoupleNames, 150);
-            coverObj["date"] = context.StartsAt.HasValue
-                ? Truncate(FormatDate(context.StartsAt.Value, tz, "dd.MM.yyyy"), 100)
-                : "";
-        }
-
-        foreach (var kv in nodes)
-        {
-            if (kv.Value is not JsonObject nodeObj) continue;
-            var typeName = (nodeObj["type"] as JsonObject)?["resolvedName"]?.GetValue<string>();
-            if (nodeObj["props"] is not JsonObject props) continue;
-
-            if (typeName == "StudioText" &&
-                props.TryGetPropertyValue("textBinding", out var bindingNode) &&
-                bindingNode is not null)
+            if (node["props"] is not JsonObject props) continue;
+            props.Remove("bindReceptionData");
+            if (props["cover"] is JsonObject cover) cover.Remove("bindReceptionData");
+            var binding = props["textBinding"]?.GetValue<string>();
+            if (binding?.StartsWith("reception.", StringComparison.Ordinal) == true)
             {
-                var binding = bindingNode.GetValue<string>();
-                if (!string.IsNullOrWhiteSpace(binding) && binding != "invitationWording")
-                {
-                    var dateFormat = props.TryGetPropertyValue("dateFormat", out var fmtNode) && fmtNode is not null
-                        ? fmtNode.GetValue<string>()
-                        : null;
-                    props["text"] = Truncate(ResolveTextBinding(binding, dateFormat, context, tz), 10000);
-                }
+                props.Remove("textBinding");
+                props.Remove("dateFormat");
             }
-            else if (props.TryGetPropertyValue("bindReceptionData", out var bindNode) && bindNode?.GetValue<bool>() == true)
+            else if (binding is not null && binding != "invitationWording")
             {
-                if (typeName is "StudioCalendar" or "StudioCountdown")
-                {
-                    if (context.StartsAt.HasValue)
-                    {
-                        var local = TimeZoneInfo.ConvertTime(context.StartsAt.Value, tz);
-                        props["eventDate"] = local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                        if (typeName == "StudioCountdown")
-                        {
-                            props["eventTime"] = local.ToString("HH:mm", CultureInfo.InvariantCulture);
-                            props["timezone"] = widgetTimezone;
-                        }
-                    }
-                    else
-                    {
-                        props.Remove("eventDate");
-                        if (typeName == "StudioCountdown") props.Remove("eventTime");
-                    }
-                }
-                else if (typeName == "StudioMap")
-                {
-                    var combinedAddress = JoinNonEmpty(" · ", context.VenueName, context.VenueAddress);
-                    props["address"] = Truncate(combinedAddress, 500);
-                }
-                else if (typeName == "StudioAction" &&
-                         props.TryGetPropertyValue("action", out var actionNode) &&
-                         actionNode?.GetValue<string>() == "calendar")
-                {
-                    if (context.StartsAt.HasValue)
-                    {
-                        var local = TimeZoneInfo.ConvertTime(context.StartsAt.Value, tz);
-                        props["eventDate"] = local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                        props["eventTime"] = local.ToString("HH:mm", CultureInfo.InvariantCulture);
-                        props["timezone"] = widgetTimezone;
-                    }
-                    var combinedAddress = JoinNonEmpty(", ", context.VenueName, context.VenueAddress);
-                    if (!string.IsNullOrWhiteSpace(combinedAddress))
-                        props["address"] = Truncate(combinedAddress, 500);
-                    if (!string.IsNullOrWhiteSpace(context.InvitationTitle) &&
-                        (!props.TryGetPropertyValue("message", out var msgNode) || string.IsNullOrWhiteSpace(msgNode?.GetValue<string>())))
-                    {
-                        props["message"] = Truncate(context.InvitationTitle, 2000);
-                    }
-                }
+                props["text"] = Truncate(ResolveTextBinding(binding, null, context), 10000);
             }
         }
 

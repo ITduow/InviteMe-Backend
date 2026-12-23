@@ -1,0 +1,143 @@
+using System.Text.Json;
+using InviteMe.Application.Features.Guests.Planning;
+using InviteMe.Application.Features.Rsvps;
+using InviteMe.Domain.Audit;
+using InviteMe.Domain.CheckIn;
+using InviteMe.Domain.Common;
+using InviteMe.Domain.Guests;
+using InviteMe.Domain.Rsvps;
+using InviteMe.Domain.Seating;
+using InviteMe.Domain.Weddings;
+using Microsoft.EntityFrameworkCore;
+using static InviteMe.Infrastructure.Persistence.Adapters.PlanningPersistence;
+
+namespace InviteMe.Infrastructure.Persistence.Adapters.Rsvps;
+
+public sealed partial class RsvpStore
+{
+    private async Task<RsvpWriteResult> SaveNamedRsvp(Wedding wedding, ReceptionInvitation invitation, RsvpResponse? response,
+        List<Guest> members, Guid? actor, SubmitRsvp input, string status, bool allowIdentityEdits,
+        RsvpChangeRequest? approved, DateTimeOffset now, CancellationToken ct)
+    {
+        var original = members.ToDictionary(p => p.Id, p => p.AttendanceStatus);
+        var originalNames = members.ToDictionary(p => p.Id, p => p.FullName);
+        var originalStatus = response?.Status;
+        var originalSize = response?.ConfirmedPartySize;
+        var first = members.FirstOrDefault();
+        var originalDietary = first?.DietaryNote;
+        var targets = members.ToDictionary(p => p.Id, _ => Pending);
+        var (confirm, maybe) = Headcount(input);
+        var orders = members.Select(p => p.InvitationOrder).DefaultIfEmpty().Max();
+        if (input.Note != DemoMarkers.Rsvp)
+            await db.Set<GuestCheckIn>().Where(c => c.GuestId == invitation.Id && c.ExceptionReason == DemoMarkers.CheckIn).ExecuteDeleteAsync(ct);
+        var checkedIn = await db.Set<GuestCheckIn>().Where(c => c.GuestId == invitation.Id && c.ExceptionReason != DemoMarkers.CheckIn && c.PersonGuestId.HasValue)
+            .Select(c => c.PersonGuestId!.Value).ToHashSetAsync(ct);
+        if (input.Attendees is { } attendees)
+        {
+            var claimed = new HashSet<Guid>();
+            var answers = new List<RsvpAttendee>(attendees.Count);
+            foreach (var entry in attendees)
+            {
+                var id = entry.GuestId ?? entry.ParticipantId;
+                var member = id.HasValue ? members.Find(p => p.Id == id) : null;
+                if (member is null && id is { } rosterId)
+                    member = await db.Set<Guest>().SingleOrDefaultAsync(p => p.Id == rosterId && p.WeddingId == wedding.Id &&
+                        p.PartyId == invitation.PartyId && p.ArchivedAt == null && p.ReceptionInvitationId == null, ct)
+                        ?? throw Rule("RSVP_INVALID_PARTICIPANT", "Người tham dự không thuộc lời mời này.");
+                if (entry.Decision == Declined && (member is null || member.ReceptionInvitationId is null))
+                {
+                    answers.Add(entry with { ParticipantId = null, FullName = member?.FullName ?? Normalize(entry.FullName) });
+                    continue;
+                }
+                if (member is null)
+                {
+                    if (!PlanningText.Valid(entry.FullName, 150, required: true))
+                        throw Rule("RSVP_COMPANION_NAME_REQUIRED", "Vui lòng nhập tên người đi cùng.");
+                    member = new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyId = invitation.PartyId,
+                        Side = invitation.Party!.Side, Group = invitation.Party.Group, FullName = PlanningText.Clean(entry.FullName) };
+                    db.Add(member);
+                }
+                if (!claimed.Add(member.Id)) throw Rule("RSVP_INVALID_PARTICIPANT", "Mỗi người chỉ được phản hồi một lần.");
+                if (member.ReceptionInvitationId is null)
+                {
+                    member.ReceptionInvitationId = invitation.Id;
+                    member.InvitationOrder = ++orders;
+                    members.Add(member);
+                }
+                if (allowIdentityEdits && Normalize(entry.FullName) is { } corrected && member.FullName != corrected)
+                {
+                    member.FullName = corrected;
+                    member.Version++;
+                }
+                targets[member.Id] = entry.Decision;
+                answers.Add(entry with { ParticipantId = member.Id, GuestId = member.Id, FullName = member.FullName });
+            }
+            input = input with { Attendees = answers };
+        }
+        else
+        {
+            var ordered = members.OrderBy(p => !checkedIn.Contains(p.Id)).ThenBy(p => p.InvitationOrder).ToArray();
+            var accepted = status == RsvpResponse.Maybe ? maybe : confirm;
+            foreach (var (member, index) in ordered.Select((member, index) => (member, index)))
+                targets[member.Id] = index < accepted ? status : status == Declined || member.AttendanceStatus != Pending ? Declined : Pending;
+            if (input.People is { } names)
+            {
+                var specified = names.Where(p => p.ParticipantId.HasValue).Select(p => p.ParticipantId!.Value).ToHashSet();
+                var available = new Queue<Guest>(ordered.Where(p => !specified.Contains(p.Id) && targets[p.Id] == status));
+                foreach (var name in names)
+                {
+                    var person = name.ParticipantId is { } id ? members.Find(p => p.Id == id) : available.Count == 0 ? null : available.Dequeue();
+                    if (person is null || targets[person.Id] != status) throw Rule("RSVP_INVALID_PARTICIPANT", "Danh sách tên không khớp với số người tham dự.");
+                    if (allowIdentityEdits && Normalize(name.FullName) is { } text && person.FullName != text)
+                    { person.FullName = text; person.Version++; }
+                }
+            }
+        }
+        if (checkedIn.Any(id => targets.GetValueOrDefault(id) != Attending))
+            throw Rule("RSVP_ALREADY_CHECKED_IN", "Khách đã check-in. Hãy hủy check-in trước khi đổi trạng thái tham dự.");
+
+        first ??= members.FirstOrDefault();
+        if (first is not null && input.DietaryNote is not null) first.DietaryNote = Normalize(input.DietaryNote);
+        var note = input.Note is null ? response?.Note : Normalize(input.Note);
+        var payload = input.Attendees is null ? null : JsonSerializer.Serialize(input with { ExpectedVersion = 0, Source = null }, SnapshotJson);
+        var additions = members.Count - original.Count;
+        var changed = originalStatus != status || originalSize != confirm || response?.MaybePartySize != maybe ||
+            members.Any(p => original.GetValueOrDefault(p.Id) != targets[p.Id]);
+        var otherChanges = !SameResponse(response?.ResponsePayload, payload) || note != response?.Note ||
+            first?.DietaryNote != originalDietary || members.Any(p => originalNames.GetValueOrDefault(p.Id) != p.FullName);
+        var hostAccepts = actor is not null && status == Attending;
+        if (changed || otherChanges || hostAccepts && response?.AcceptedPartySize != confirm)
+        {
+            foreach (var member in members) member.AttendanceStatus = targets[member.Id];
+            if (additions > 0)
+            {
+                invitation.AdditionalGuestAllowance = Math.Max(0, invitation.AdditionalGuestAllowance - additions);
+                invitation.Version++;
+                db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "reception_invitations", invitation.Id, "RSVP_EXTRA_GUESTS_ADDED", actor,
+                    metadata: JsonSerializer.Serialize(new { addedGuests = additions }, SnapshotJson)));
+            }
+            var reason = approved is not null ? "RSVP_CHANGE_APPROVED" : response is null ? "RSVP_SUBMITTED" : "RSVP_UPDATED";
+            if (response is null) { response = RsvpResponse.Create(wedding.Id, invitation.Id, now); db.Add(response); }
+            response.Submit(status, confirm, maybe, now);
+            response.SetNote(note, now); response.SetResponse(payload); response.Advance();
+            if (hostAccepts) response.Accept(now);
+            if (changed) db.Add(RsvpResponseHistory.Record(response.Id, originalStatus, originalSize, status, confirm,
+                originalStatus is null ? null : NamedSnapshot(originalStatus, originalSize!.Value, original), NamedSnapshot(status, confirm, targets),
+                actor, invitation.Id, reason, now));
+            db.AuditLogs.Add(Audit(wedding.Id, response.Id, reason, actor, invitation.Id, input, approved));
+        }
+        var originalIds = original.Keys.ToArray();
+        var seatedIds = await db.Set<SeatAssignment>().Where(a => a.PersonGuestId.HasValue && originalIds.Contains(a.PersonGuestId.Value))
+            .Select(a => a.PersonGuestId!.Value).ToListAsync(ct);
+        var attention = seatedIds.Where(id => original[id] != targets[id] && targets[id] != Attending).ToArray();
+        foreach (var id in attention)
+            db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "seat_assignments", id, "SEAT_NEEDS_ATTENTION", actor));
+        await Settle(invitation.Id, approved, actor, now, ct);
+        await db.SaveChangesAsync(ct);
+        return new(wedding.Id, await State(invitation, ct), attention.Length > 0 || additions > 0 && seatedIds.Count > 0);
+    }
+
+    private static string NamedSnapshot(string status, int confirmedPartySize, Dictionary<Guid, string> attendance) =>
+        JsonSerializer.Serialize(new { status, confirmedPartySize, guests = attendance.OrderBy(p => p.Key)
+            .Select(p => new { guestId = p.Key, attendanceStatus = p.Value }) }, SnapshotJson);
+}

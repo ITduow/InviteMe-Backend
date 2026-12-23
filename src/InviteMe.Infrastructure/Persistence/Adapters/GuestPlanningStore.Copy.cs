@@ -70,7 +70,7 @@ public sealed partial class GuestPlanningStore
 
         var sourceQuery = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Include(g => g.Party)
-            .Include(g => g.Slots)
+
             .Where(g => g.WeddingId == weddingId
                 && g.ArchivedAt == null
                 && EF.Property<Guid?>(g, "ReceptionId") == input.SourceReceptionId
@@ -135,8 +135,8 @@ public sealed partial class GuestPlanningStore
                 GuestId = g.Id,
                 g.PartyId,
                 g.Party!.RecipientName,
-                g.Party.Phone,
-                g.Party.Email,
+                Phone = g.Party.Members.Where(m => m.ArchivedAt == null && m.Phone != null && m.Phone != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Phone).FirstOrDefault(),
+                Email = g.Party.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
                 g.Party.Group
             })
             .ToListAsync(ct);
@@ -147,28 +147,17 @@ public sealed partial class GuestPlanningStore
         foreach (var inv in sourceInvitations)
         {
             var party = inv.Party!;
-            var sourceSlots = Math.Max(1, inv.Slots.Count(s => s.ArchivedAt == null));
+            var companions = (membersByParty.GetValueOrDefault(party.Id) ?? []).Where(p => p.ReceptionInvitationId == inv.Id)
+                .OrderBy(p => p.InvitationOrder).ToArray();
+            var sourceSlots = Math.Max(1, companions.Length + inv.AdditionalGuestAllowance);
             var effectiveGroup = input.TargetGroupOverride ?? party.Group;
-            var phone = input.CopyContacts ? Optional(party.Phone) : null;
-            var email = input.CopyContacts ? Optional(party.Email) : null;
-
-            IReadOnlyList<Guest> companions = [];
-            if (membersByParty.TryGetValue(party.Id, out var partyMembers))
-            {
-                var invitedGuestIds = inv.Slots
-                    .Where(s => s.ArchivedAt == null && s.GuestId.HasValue)
-                    .Select(s => s.GuestId!.Value)
-                    .ToHashSet();
-
-                companions = partyMembers
-                    .Where(m => invitedGuestIds.Contains(m.Id))
-                    .ToArray();
-            }
+            var phone = input.CopyContacts ? Optional(PartyContacts.FirstPhone(companions)) : null;
+            var email = input.CopyContacts ? Optional(PartyContacts.FirstEmail(companions)) : null;
 
             var baseTargetPlaces = input.KeepExpectedPeople ? sourceSlots : defaultTargetSlots;
-            if (!input.CopyMembers && companions.Count > 1)
+            if (!input.CopyMembers && companions.Length > 1)
                 throw Rule("COPY_MEMBERS_REQUIRED", "Chọn sao chép thành viên khi sao chép một nhóm nhiều người.");
-            var targetPlaces = Math.Max(baseTargetPlaces, Math.Max(1, companions.Count));
+            var targetPlaces = Math.Max(baseTargetPlaces, Math.Max(1, companions.Length));
 
             string? errorCode = null;
             string? errorMessage = null;
@@ -298,7 +287,7 @@ public sealed partial class GuestPlanningStore
         {
             if (item.PreviewRow.Status == "ERROR") return 0;
             var action = decisionByParty.TryGetValue(item.SourceParty.Id, out var dec) ? dec : null;
-            return action == "SKIP" ? 0 : item.TargetExpectedPeople;
+            return action == "SKIP" ? 0 : Math.Max(1, item.CopiedCompanions.Count);
         });
 
         var plan = await entitlements.GetAsync(weddingId, ct);
@@ -379,7 +368,7 @@ public sealed partial class GuestPlanningStore
             toCreate.Add(item);
         }
 
-        var totalCreatedPlaces = toCreate.Sum(x => x.TargetExpectedPeople);
+        var totalCreatedPlaces = toCreate.Sum(x => Math.Max(1, x.CopiedCompanions.Count));
         if (totalCreatedPlaces > 0)
         {
             await GuestCapacity.RequireForReceptionsAsync(
@@ -412,8 +401,6 @@ public sealed partial class GuestPlanningStore
                 Honorific = Optional(item.SourceParty.Honorific),
                 Side = string.IsNullOrWhiteSpace(item.SourceParty.Side) ? "UNSPECIFIED" : item.SourceParty.Side,
                 Group = item.EffectiveTargetGroup,
-                Phone = item.Phone,
-                Email = item.Email,
                 Note = Optional(item.SourceParty.Note),
                 InvitationToken = null
             };
@@ -444,9 +431,8 @@ public sealed partial class GuestPlanningStore
                 GiftTransferCode = null,
                 HandDeliveredAt = null
             };
-            newInvitation.Resize(item.TargetExpectedPeople);
-
-            AssignImportSlots(newInvitation, newCompanions);
+            newInvitation.AdditionalGuestAllowance = Math.Max(0, item.TargetExpectedPeople - newCompanions.Length);
+            AssignNamedMembers(newInvitation, newCompanions);
 
             db.Add(newInvitation);
             createdIds.Add(newInvitation.Id);

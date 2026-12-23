@@ -476,8 +476,8 @@ public sealed class Sprint5ImportAndCopyTests
             }
 
             // Attach operational history to MA in RecA (seat + gift + RSVP) to prove NONE of it leaks to copy
-            var maSlot = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                .OrderBy(s => s.Position).FirstAsync(s => s.InvitationId == ma.Id);
+            var maSlot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+                .OrderBy(s => s.InvitationOrder).FirstAsync(s => s.ReceptionInvitationId == ma.Id);
             var tableA = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Bàn A1", Capacity = 10 };
             db.Add(tableA);
             db.Entry(tableA).Property("ReceptionId").CurrentValue = recA.Id;
@@ -566,7 +566,7 @@ public sealed class Sprint5ImportAndCopyTests
 
             var copiedInv = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
                 .Include(g => g.Party)
-                .Include(g => g.Slots)
+                .Include(g => g.Members)
                 .AsNoTracking()
                 .SingleAsync(g => g.Id == copiedInvId);
             Assert.NotEqual(ma.PartyId, copiedInv.PartyId);
@@ -582,7 +582,7 @@ public sealed class Sprint5ImportAndCopyTests
             Assert.Equal(3, copiedGuestIds.Count);
             Assert.Empty(sourceGuestIds.Intersect(copiedGuestIds));
 
-            var copiedPlaceIds = copiedInv.Slots.Select(s => s.Id).ToArray();
+            var copiedPlaceIds = copiedInv.Members.Select(s => s.Id).ToArray();
             Assert.False(await db.Set<SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => copiedPlaceIds.Contains(s.PlaceId)));
             var copiedGifts = await owner.GetFromJsonAsync<JsonElement>($"{basePath}/receptions/{recB.Id}/gifts/reception");
             Assert.Equal(0, copiedGifts.GetArrayLength());
@@ -602,9 +602,9 @@ public sealed class Sprint5ImportAndCopyTests
                     "changed@example.test",
                     ConfirmDuplicate: true))).StatusCode);
 
-            var copiedAfterSourceEdit = await db.Set<Party>().AsNoTracking().SingleAsync(p => p.Id == copiedInv.PartyId);
+            var copiedAfterSourceEdit = await db.Set<Party>().Include(p => p.Members).AsNoTracking().SingleAsync(p => p.Id == copiedInv.PartyId);
             Assert.Equal("Nguyễn Văn Minh", copiedAfterSourceEdit.RecipientName);
-            Assert.Equal("0901234567", copiedAfterSourceEdit.Phone);
+            Assert.Equal("0901234567", PartyContacts.FirstPhone(copiedAfterSourceEdit.Members));
 
             // 5. Security & lifecycle guards: copy to itself (422), copy from other wedding (404), copy to finalized reception (422), forbidden co-host (404/403)
             Assert.Equal(

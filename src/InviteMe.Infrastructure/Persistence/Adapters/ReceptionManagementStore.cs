@@ -50,6 +50,16 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             mapUrl: input.MapUrl, updateMapUrl: true);
         ValidateDeadline(row, input.RsvpDeadline, input.StartsAt);
         db.Add(row);
+        var shared = await db.WeddingSettings.AsNoTracking()
+            .Where(settings => settings.WeddingId == weddingId && settings.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED)
+            .Select(settings => new { settings.InvitationPublishedSnapshotJson, settings.InvitationDesignVersion })
+            .SingleOrDefaultAsync(ct);
+        if (shared?.InvitationPublishedSnapshotJson is { } snapshot)
+        {
+            var design = new ReceptionInvitationDesign { WeddingId = weddingId, ReceptionId = row.Id };
+            design.PinSharedSnapshot(ReceptionInvitationWidgets.SeedSnapshot(snapshot, row), shared.InvitationDesignVersion);
+            db.Add(design);
+        }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_CREATED", actorId));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -75,17 +85,13 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_DELETING", "Reception is being deleted.");
         if (row.Version != input.ExpectedVersion)
             throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_CONCURRENCY_CONFLICT", "Reception changed. Reload before saving.");
-        if (input.ConfirmInvitationImpact == false)
-        {
-            var impact = await ComputeUpdateImpactAsync(weddingId, row, input, ct);
-            if (impact.RequiresConfirmation)
-            {
-                throw new ApplicationProblemException(
-                    ProblemKind.Conflict,
-                    "RECEPTION_UPDATE_IMPACT_CONFIRMATION_REQUIRED",
-                    "Thay đổi thông tin buổi tiệc ảnh hưởng tới thiệp đang hoạt động. Vui lòng xem trước và xác nhận tác động trước khi lưu.");
-            }
-        }
+        var widgets = await GetWidgetUpdatesAsync(weddingId, row, input, ct);
+        if (widgets.Changes.Count > 0 && input.ConfirmInvitationImpact != true)
+            throw new ApplicationProblemException(
+                ProblemKind.Conflict,
+                "RECEPTION_UPDATE_IMPACT_CONFIRMATION_REQUIRED",
+                "Xác nhận cập nhật widget Lịch hoặc Bản đồ trên thiệp trước khi lưu.");
+
         await RequireCapacityWithinPlan(weddingId, input.MaxCapacity, ct);
         ValidateDeadline(row, input.RsvpDeadline, input.StartsAt);
         var guests = await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true);
@@ -105,6 +111,16 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             invitationTitle: input.InvitationTitle, updateInvitationTitle: true,
             welcomeAt: input.WelcomeAt, updateWelcomeAt: true,
             mapUrl: input.MapUrl, updateMapUrl: true);
+        if (widgets.Changes.Count > 0)
+        {
+            var design = widgets.Design;
+            if (design is null)
+            {
+                design = new ReceptionInvitationDesign { WeddingId = weddingId, ReceptionId = receptionId };
+                db.Add(design);
+            }
+            design.UpdateWidgets(widgets.Draft, widgets.Published, widgets.Shared, widgets.SharedVersion);
+        }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RECEPTION_UPDATED", actorId));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
@@ -240,9 +256,9 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         var invIds = invitations.Select(i => i.Id).ToArray();
         var slots = invIds.Length == 0
             ? []
-            : await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                .Where(s => invIds.Contains(s.InvitationId) && s.ArchivedAt == null)
-                .Select(s => new { s.InvitationId, s.GuestId, s.ParticipantId, s.FullName, s.AttendanceStatus })
+            : await db.Set<Guest>().AsNoTracking()
+                .Where(p => p.ReceptionInvitationId.HasValue && invIds.Contains(p.ReceptionInvitationId.Value) && p.ArchivedAt == null)
+                .Select(p => new { InvitationId = p.ReceptionInvitationId!.Value, p.AttendanceStatus })
                 .ToListAsync(ct);
         var respondedInvIds = invIds.Length == 0
             ? new HashSet<Guid>()
@@ -300,8 +316,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                 {
                     invitedParties = scopedInvs.Count;
                     invitedPlaces = scopedSlots.Count;
-                    namedGuests = scopedSlots.Count(s =>
-                        s.GuestId.HasValue || s.ParticipantId.HasValue || !string.IsNullOrWhiteSpace(s.FullName));
+                    namedGuests = scopedSlots.Count;
                 }
             }
 
@@ -374,51 +389,51 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             metrics.Sum(m => m.CheckedInCount ?? 0));
     }
 
-    private async Task<ReceptionUpdateImpactDto> ComputeUpdateImpactAsync(
-        Guid weddingId,
-        WeddingReception current,
-        UpdateReception input,
-        CancellationToken ct)
+    private sealed record WidgetUpdates(ReceptionInvitationDesign? Design, string? Draft, string? Published,
+        string? Shared, int? SharedVersion, bool IsPublished, IReadOnlyList<ReceptionFieldChangeDto> Changes);
+
+    private async Task<WidgetUpdates> GetWidgetUpdatesAsync(Guid weddingId, WeddingReception current,
+        UpdateReception input, CancellationToken ct)
     {
-        var tz = InvitationDynamicResolver.ResolveTimeZone(string.IsNullOrWhiteSpace(input.Timezone) ? current.Timezone : input.Timezone);
-        var currentTz = InvitationDynamicResolver.ResolveTimeZone(current.Timezone);
+        var timezone = string.IsNullOrWhiteSpace(input.Timezone) ? current.Timezone : input.Timezone;
+        var updateCalendar = current.StartsAt != input.StartsAt ||
+            (input.StartsAt.HasValue && !string.Equals(current.Timezone, timezone, StringComparison.Ordinal));
+        var location = ReceptionInvitationWidgets.Location(input.VenueName, input.VenueAddress);
+        var updateMap = !string.Equals(ReceptionInvitationWidgets.Location(current.VenueName, current.VenueAddress),
+            location, StringComparison.Ordinal);
+        if (!updateCalendar && !updateMap) return new(null, null, null, null, null, false, []);
 
-        string? FmtTs(DateTimeOffset? ts, TimeZoneInfo zone) =>
-            ts.HasValue ? $"{InvitationDynamicResolver.FormatTime(ts.Value, zone)} · {InvitationDynamicResolver.FormatDate(ts.Value, zone, "dd/MM/yyyy")}" : null;
-
-        var changes = new List<ReceptionFieldChangeDto>();
-        void Diff(string field, string label, string? before, string? after)
+        var design = await db.Set<ReceptionInvitationDesign>()
+            .SingleOrDefaultAsync(d => d.WeddingId == weddingId && d.ReceptionId == current.Id, ct);
+        var custom = design?.DesignMode == ReceptionInvitationDesign.ModeCustom;
+        var sharedSnapshot = custom ? null : design?.SharedPublishedSnapshotJson;
+        var sharedVersion = design?.PinnedSharedVersion;
+        if (!custom && sharedSnapshot is null && sharedVersion != 0)
         {
-            var b = string.IsNullOrWhiteSpace(before) ? null : before.Trim();
-            var a = string.IsNullOrWhiteSpace(after) ? null : after.Trim();
-            if (!string.Equals(b, a, StringComparison.Ordinal))
-                changes.Add(new ReceptionFieldChangeDto(field, label, b, a));
+            var shared = await db.WeddingSettings.AsNoTracking()
+                .Where(w => w.WeddingId == weddingId && w.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED)
+                .Select(w => new { w.InvitationPublishedSnapshotJson, w.InvitationDesignVersion }).SingleOrDefaultAsync(ct);
+            sharedSnapshot = shared?.InvitationPublishedSnapshotJson;
+            sharedVersion = shared?.InvitationDesignVersion;
         }
 
-        var nextPublicTitle = string.IsNullOrWhiteSpace(input.InvitationTitle) ? input.Name.Trim() : input.InvitationTitle.Trim();
-        Diff("invitationTitle", "Tiêu đề hiển thị trên thiệp", current.EffectiveInvitationTitle, nextPublicTitle);
-        Diff("welcomeAt", "Giờ đón khách", FmtTs(current.WelcomeAt, currentTz), FmtTs(input.WelcomeAt, tz));
-        Diff("startsAt", "Ngày giờ khai tiệc", FmtTs(current.StartsAt, currentTz), FmtTs(input.StartsAt, tz));
-        Diff("venueName", "Tên địa điểm", current.VenueName, input.VenueName);
-        Diff("venueAddress", "Địa chỉ địa điểm", current.VenueAddress, input.VenueAddress);
-        Diff("mapUrl", "Đường dẫn bản đồ", current.MapUrl, input.MapUrl);
-        Diff("rsvpDeadline", "Hạn xác nhận RSVP", FmtTs(current.RsvpDeadline, currentTz), FmtTs(input.RsvpDeadline, tz));
+        var draft = ReceptionInvitationWidgets.Rewrite(custom ? design?.DraftDocumentJson : null, false,
+            input.StartsAt, timezone, location, updateCalendar, updateMap);
+        var published = ReceptionInvitationWidgets.Rewrite(custom ? design?.PublishedSnapshotJson : null, true,
+            input.StartsAt, timezone, location, updateCalendar, updateMap);
+        var sharedUpdate = ReceptionInvitationWidgets.Rewrite(sharedSnapshot, true, input.StartsAt, timezone, location, updateCalendar, updateMap);
+        var changes = published.Changes.Concat(sharedUpdate.Changes).Concat(draft.Changes).Distinct()
+            .Select(change => new ReceptionFieldChangeDto(change.Field, change.Label, change.Before, change.After)).ToArray();
+        return new(design, draft.Json, published.Json, sharedUpdate.Json, sharedVersion,
+            sharedSnapshot is not null || design?.PublishedSnapshotJson is not null, changes);
+    }
 
-        var recDesign = await db.Set<ReceptionInvitationDesign>().AsNoTracking()
-            .Where(d => d.WeddingId == weddingId && d.ReceptionId == current.Id)
-            .Select(d => new { d.DesignMode, d.Status, d.PublishedSnapshotJson, d.SharedPublishedSnapshotJson, d.PinnedSharedVersion })
-            .SingleOrDefaultAsync(ct);
-        var weddingPublished = await db.WeddingSettings.AsNoTracking()
-            .Where(s => s.WeddingId == weddingId && s.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED)
-            .Select(s => s.InvitationPublishedSnapshotJson)
-            .SingleOrDefaultAsync(ct);
-        var effectivePublished = !string.IsNullOrWhiteSpace(InvitationDesignStore.EffectiveReceptionSnapshotJson(
-            recDesign?.DesignMode,
-            recDesign?.Status,
-            recDesign?.PublishedSnapshotJson,
-            recDesign?.SharedPublishedSnapshotJson,
-            recDesign?.PinnedSharedVersion,
-            weddingPublished));
+    private async Task<ReceptionUpdateImpactDto> ComputeUpdateImpactAsync(
+        Guid weddingId, WeddingReception current, UpdateReception input, CancellationToken ct)
+    {
+        var widgets = await GetWidgetUpdatesAsync(weddingId, current, input, ct);
+        if (widgets.Changes.Count == 0)
+            return new(false, [], widgets.IsPublished, 0, 0, 0, 0, "", "", "");
 
         var activeInvs = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && g.Party!.ArchivedAt == null &&
@@ -449,18 +464,15 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             .AnyAsync(a => a.WeddingId == weddingId && a.EntityId == current.Id && a.Action == "INVITATION_PRINT_CARDS_EXPORTED", ct);
         var printedOrDeliveredCount = Math.Max(handDeliveredCount, hasPrintedExportAudit ? activeElectronicCount : 0);
 
-        var requiresConfirmation = changes.Count > 0 &&
-            (effectivePublished || activeElectronicCount > 0 || sentOnlineCount > 0 || printedOrDeliveredCount > 0 || queuedJobsCount > 0);
-
         return new ReceptionUpdateImpactDto(
-            RequiresConfirmation: requiresConfirmation,
-            Changes: changes,
-            InvitationDesignPublished: effectivePublished,
+            RequiresConfirmation: true,
+            Changes: widgets.Changes,
+            InvitationDesignPublished: widgets.IsPublished,
             ActiveElectronicInvitationsCount: activeElectronicCount,
             SentOnlineMessagesCount: sentOnlineCount,
             HandDeliveredOrPrintedCount: printedOrDeliveredCount,
             QueuedJobsCount: queuedJobsCount,
-            StaticTextWarning: "Các trường dữ liệu động, lịch, đếm ngược và bản đồ liên kết với tiệc sẽ tự cập nhật trên thiệp điện tử đang hoạt động. Văn bản tự gõ tay trong thiết kế thiệp không tự thay đổi — hãy rà soát lại mẫu thiệp nếu bạn có nhập giờ hoặc địa chỉ cố định.",
+            StaticTextWarning: "Chỉ cập nhật widget có thay đổi nêu trên. Các khối chữ và bố cục giữ nguyên.",
             SentArtifactNotice: "Email, SMS đã gửi và thiệp giấy/QR đã in hoặc đã phát không tự thay đổi nội dung cũ.",
             QueuedJobsNotice: "Các lượt gửi đang xếp hàng giữ nguyên bản chụp nội dung tại thời điểm tạo đợt gửi, không tự động viết lại ngầm.");
     }

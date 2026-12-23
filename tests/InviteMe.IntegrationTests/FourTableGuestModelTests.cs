@@ -58,7 +58,7 @@ public sealed class FourTableGuestModelTests
         Assert.Equal(2, await db.Set<Party>().CountAsync(p => p.WeddingId == wedding.Id));
         Assert.Equal(2, await db.Set<Guest>().CountAsync(p => p.WeddingId == wedding.Id));
         Assert.Equal(2, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(p => p.WeddingId == wedding.Id));
-        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(p => p.WeddingId == wedding.Id));
+        Assert.Equal(6, await db.Set<Guest>().CountAsync(p => p.WeddingId == wedding.Id));
 
         // Atomic capacity enforcement on bride (maxCapacity = 3, already 2 allocated): adding 2 more rolls back cleanly.
         var mixed = new PlanningImport([new(2, "An", ExpectedPeople: 3), new(3, "Binh", ExpectedPeople: 2)],
@@ -68,7 +68,7 @@ public sealed class FourTableGuestModelTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity, rejected.StatusCode);
         Assert.Contains("RECEPTION_CAPACITY_EXCEEDED", await rejected.Content.ReadAsStringAsync());
         Assert.Equal(2, await db.Set<Guest>().CountAsync(p => p.WeddingId == wedding.Id));
-        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(p => p.WeddingId == wedding.Id));
+        Assert.Equal(6, await db.Set<Guest>().CountAsync(p => p.WeddingId == wedding.Id));
 
         // A companion can hold the sole active slot on a reception without the leader occupying a slot.
         var ceremony = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Ceremony", maxCapacity = 1 }));
@@ -87,9 +87,9 @@ public sealed class FourTableGuestModelTests
             new ToggleMemberReception(ceremonyRow.Members.First().Key, ceremony.Id, false)));
         await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(memberPath + "/member-reception",
             new ToggleMemberReception(companion.Id.ToString(), ceremony.Id, true, "PENDING")));
-        var companionOnly = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-            .SingleAsync(p => p.WeddingId == wedding.Id && p.ReceptionId == ceremony.Id && p.ArchivedAt == null);
-        Assert.Equal(companion.Id, companionOnly.GuestId);
+        var companionOnly = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+            .SingleAsync(p => p.WeddingId == wedding.Id && p.ReceptionInvitationId == ceremonyGuest.Id && p.ArchivedAt == null);
+        Assert.Equal(companion.Id, companionOnly.Id);
         Assert.Equal("PENDING", companionOnly.AttendanceStatus);
     });
 
@@ -103,7 +103,7 @@ public sealed class FourTableGuestModelTests
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         var invitation = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(g => g.Id == created.Id);
-        var slots = invitation.Slots.OrderBy(s => s.Position).ToArray();
+        var slots = invitation.Members.OrderBy(s => s.InvitationOrder).ToArray();
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Anonymous seats", Capacity = 4 };
         db.Add(table);
         for (var i = 0; i < slots.Length; i++) db.Add(new SeatAssignment { TableId = table.Id, PlaceId = slots[i].Id, SeatNumber = i + 1 });
@@ -113,7 +113,7 @@ public sealed class FourTableGuestModelTests
         var confirmed = await Read<RsvpDto>(await guest.PostAsJsonAsync(path, new SubmitRsvp(0, "ATTENDING", 4)));
         Assert.Equal(4, confirmed.PartySize);
         Assert.Equal(1, await db.Set<Guest>().CountAsync(g => g.PartyId == invitation.PartyId));
-        Assert.Equal(3, await db.Set<InvitationSlot>().CountAsync(s => s.InvitationId == invitation.Id && s.GuestId == null));
+        Assert.Equal(3, invitation.AdditionalGuestAllowance);
         db.Add(new GuestCheckIn { Id = Guid.NewGuid(), WeddingId = wedding.Id, GuestId = invitation.Id,
             PlaceId = slots[1].Id, ParticipantId = slots[1].Id, CheckedInAt = DateTimeOffset.UtcNow,
             CheckedInBy = wedding.OwnerUserId, Kind = "INVITED" });
@@ -131,7 +131,7 @@ public sealed class FourTableGuestModelTests
     });
 
     [PostgreSqlFact]
-    public Task PopulatedUpgradePreservesContactsPlaceIdsAndCheckInBindings() => SchemaV2MigrationTests.InDatabase(async db =>
+    public Task PopulatedUpgradeArchivesOldSlotIdsAndMovesCheckInToGuestId() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.GetService<IMigrator>().MigrateAsync("20261203091347_IndividualRsvpResponses");
         var owner = Guid.NewGuid(); var wedding = Guid.NewGuid(); var invitation = Guid.NewGuid();
@@ -149,15 +149,16 @@ public sealed class FourTableGuestModelTests
             """);
         await db.Database.MigrateAsync();
         var migrated = await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == invitation);
-        Assert.Equal(4, migrated.ExpectedPeople);
-        Assert.Equal("0901234567", migrated.Party!.Phone);
-        Assert.Equal("an@example.test", migrated.Party.Email);
-        var slot = await db.Set<InvitationSlot>().SingleAsync(x => x.Id == place);
-        Assert.Equal(participant, slot.LegacyParticipantId);
-        Assert.Equal(slot.Id, slot.ParticipantId);
-        Assert.Equal((await db.Set<Guest>().SingleAsync()).Id, slot.GuestId);
+        Assert.Equal(1, migrated.ExpectedPeople);
+        Assert.Equal(4, await db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM inviteme.archived_invitation_slots WHERE \"InvitationId\" = {invitation}").SingleAsync());
+        var person = await db.Set<Guest>().SingleAsync();
+        Assert.Equal("0901234567", person.Phone);
+        Assert.Equal("an@example.test", person.Email);
+        Assert.Equal(invitation, person.ReceptionInvitationId);
+        var archivedId = await db.Database.SqlQuery<Guid>($"SELECT \"LegacyParticipantId\" AS \"Value\" FROM inviteme.archived_invitation_slots WHERE \"Id\"={place}").SingleAsync();
+        Assert.Equal(participant, archivedId);
         var binding = await db.Database.SqlQuery<Guid>($"SELECT \"ParticipantId\" AS \"Value\" FROM inviteme.guest_check_ins WHERE \"Id\"={checkIn}").SingleAsync();
-        Assert.Equal(place, binding);
+        Assert.Equal(person.Id, binding);
         Assert.Equal(1, await db.Set<Guest>().CountAsync());
         Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM information_schema.columns WHERE table_schema='inviteme' AND table_name='reception_invitations' AND column_name='ExpectedPeople'").SingleAsync());
     });
@@ -230,10 +231,10 @@ public sealed class FourTableGuestModelTests
 
         Assert.Equal(4, await db.Set<Guest>().CountAsync(g => g.PartyId == party.Id));
         var nhiIds = await db.Set<Guest>().Where(g => g.WeddingId == wedding.Id && g.FullName == "Nhi").Select(g => g.Id).ToArrayAsync();
-        Assert.Equal(2, await db.Set<InvitationSlot>().CountAsync(s => s.GuestId != null && nhiIds.Contains(s.GuestId.Value)));
-        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(s => s.PartyId == party.Id || s.PartyId == brideParty.Id));
+        Assert.Equal(2, await db.Set<Guest>().CountAsync(s => nhiIds.Contains(s.Id)));
+        Assert.Equal(6, await db.Set<Guest>().CountAsync(s => s.PartyId == party.Id || s.PartyId == brideParty.Id));
         // Replacing an occupant keeps the stable slot/seat, but records a changed identity even at equal headcount.
-        var occupied = await db.Set<InvitationSlot>().AsNoTracking().SingleAsync(s => s.GuestId == linh.Id && s.ReceptionId == groom.Id);
+        var occupied = await db.Set<Guest>().AsNoTracking().SingleAsync(s => s.Id == linh.Id);
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Family table", Capacity = 10 };
         db.Add(table); db.Entry(table).Property("ReceptionId").CurrentValue = groom.Id;
         db.Add(new SeatAssignment { PlaceId = occupied.Id, TableId = table.Id, SeatNumber = 1 });
@@ -251,13 +252,13 @@ public sealed class FourTableGuestModelTests
         Assert.True(await db.Set<Guest>().AnyAsync(g => g.Id == linh.Id));
         var history = await db.Set<RsvpResponseHistory>().Select(h => h.NewSnapshot).ToListAsync();
         Assert.Contains(history, snapshot => snapshot != null && snapshot.Contains(mai.Id.ToString()));
-        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(s => s.PartyId == party.Id || s.PartyId == brideParty.Id));
+        Assert.Equal(6, await db.Set<Guest>().CountAsync(s => s.PartyId == party.Id || s.PartyId == brideParty.Id));
         // Two people may have the same name; adding a known member does not allocate more seats.
         var extra = await Read<PartyMemberDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{party.Id}/members",
             new CreatePartyMember(Guid.NewGuid(), "Nhi")));
         Assert.NotEqual(nhi.Id, extra.Id);
         Assert.Equal(2, await db.Set<Guest>().CountAsync(g => g.PartyId == party.Id && g.FullName == "Nhi"));
-        Assert.Equal(6, await db.Set<InvitationSlot>().CountAsync(s => s.PartyId == party.Id || s.PartyId == brideParty.Id));
+        Assert.Equal(6, await db.Set<Guest>().CountAsync(s => s.PartyId == party.Id || s.PartyId == brideParty.Id));
         Assert.Equal(HttpStatusCode.NotFound, (await guest.PostAsJsonAsync(groomTokenPath + $"/receptions/{Guid.NewGuid()}",
             new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
         // Database constraints protect the model even when an application guard is bypassed.

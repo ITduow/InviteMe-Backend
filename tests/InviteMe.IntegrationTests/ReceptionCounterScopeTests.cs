@@ -37,17 +37,17 @@ public sealed class ReceptionCounterScopeTests
             using var request = new HttpRequestMessage(HttpMethod.Post, Root(reception) + "/guest-planning/" + suffix) { Content = JsonContent.Create(input) };
             request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString()); return await owner.SendAsync(request);
         }
-        var invited = await Read<PlanningGuestDto>(await Post(groom.Id, "guests", new CreatePlanningGuest("Invited party", ExpectedPeople: 2)));
-        var walkIn = await Read<WalkInResultDto>(await Post(bride.Id, "walk-ins", new AddWalkIn(null, "Bride walk-in", 2)));
+        var invited = await Read<PlanningGuestDto>(await Post(groom.Id, "guests", new CreatePlanningGuest("Invited party", ExpectedPeople: 2, Companions: ["Invited named companion"])));
+        var walkIn = await Read<WalkInResultDto>(await Post(bride.Id, "walk-ins", new AddWalkIn(null, "Bride walk-in", 2, Names: ["Bride walk-in companion"])));
         var race = await Task.WhenAll(Post(groom.Id, "walk-ins", new AddWalkIn(null, "Groom final place", 1)),
             Post(bride.Id, "walk-ins", new AddWalkIn(null, "Bride final place", 1)));
         Assert.Single(race, r => r.StatusCode == HttpStatusCode.OK);
         var rejection = Assert.Single(race, r => r.StatusCode == HttpStatusCode.Forbidden);
         Assert.Equal(PlanRules.LimitReached, (await rejection.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
-        var companion = await Post(groom.Id, "walk-ins", new AddWalkIn(invited.Id, null, 1));
+        var companion = await Post(groom.Id, "walk-ins", new AddWalkIn(invited.Id, null, 1, Names: ["Groom walk-in companion"]));
         Assert.Equal(HttpStatusCode.Forbidden, companion.StatusCode);
         Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
-        Assert.Equal(2, await db.Set<InvitationSlot>().CountAsync(p => p.InvitationId == invited.Id));
+        Assert.Equal(2, await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == invited.Id));
         Assert.Equal(HttpStatusCode.NotFound, (await Post(bride.Id, "walk-ins", new AddWalkIn(invited.Id, null, 1))).StatusCode);
         var token = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == invited.Id).Select(g => g.InvitationToken).SingleAsync();
         var wrongReceptionLookup = await owner.GetAsync(Root(bride.Id) + $"/guest-planning/seat-lookup?code={token}");
@@ -62,7 +62,7 @@ public sealed class ReceptionCounterScopeTests
         var legacyBody = await legacyLookup.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("WRONG_RECEPTION", legacyBody.GetProperty("code").GetString());
         Assert.Equal("Tiệc nhà trai", legacyBody.GetProperty("receptionType").GetString());
-        var places = await db.Set<InvitationSlot>().Where(p => p.InvitationId == invited.Id).OrderBy(p => p.Position).Select(p => p.Id).ToListAsync();
+        var places = await db.Set<Guest>().Where(p => p.ReceptionInvitationId == invited.Id).OrderBy(p => p.InvitationOrder).Select(p => p.Id).ToListAsync();
         Assert.Equal(HttpStatusCode.NotFound, (await Post(bride.Id, "check-ins", new CheckInGuests(null, invited.Id, places))).StatusCode);
         var wrongReceptionCheckIn = await Post(bride.Id, "check-ins", new CheckInGuests(token, null, places));
         Assert.Equal(HttpStatusCode.Conflict, wrongReceptionCheckIn.StatusCode);

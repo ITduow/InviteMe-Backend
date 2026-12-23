@@ -79,7 +79,7 @@ public sealed class PlanningImportPreviewApiTests
         var response = await Send(body, key); Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var first = (await response.Content.ReadFromJsonAsync<PlanningImportResult>())!;
         Assert.Equal((5, 11), (first.CreatedGuestCount, first.CreatedPlaceCount));
-        Assert.Equal(5, await db.Set<InvitationSlot>().Where(p => p.ParticipantId != null).CountAsync()); Assert.Equal(11, await db.Set<InvitationSlot>().CountAsync());
+        Assert.Equal(5, await db.Set<Guest>().CountAsync()); Assert.Equal(11, await db.Set<Guest>().CountAsync());
         var replay = await Send(body, key); Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.Equal(first.Items.Select(x => x.GuestId), (await replay.Content.ReadFromJsonAsync<PlanningImportResult>())!.Items.Select(x => x.GuestId));
         Assert.Equal(HttpStatusCode.Conflict, (await Send(body with { Decisions = body.Decisions!.Select(x => x with { Action = "SKIP" }).ToArray() }, key)).StatusCode);
@@ -153,7 +153,7 @@ public sealed class PlanningImportPreviewApiTests
             catch (ApplicationProblemException error) { Assert.Equal("PREVIEW_STALE", error.Code); return false; }
         }
         var outcomes = await Task.WhenAll(Attempt(), Attempt()); Assert.Single(outcomes, x => x);
-        Assert.Equal(3, await db.Set<ReceptionInvitation>().SumAsync(x => x.Slots.Count(s => s.ArchivedAt == null)));
+        Assert.Equal(3, await db.Set<ReceptionInvitation>().SumAsync(x => x.Members.Count(s => s.ArchivedAt == null)));
         var larger = new GuestPlanningStore(db, new TestQuota(db, 10), protection);
         var retryInput = new PlanningImport([new(20, "Retry đồng thời", ExpectedPeople: 1)]);
         var retryBody = Commit(retryInput, await larger.CheckImportAsync(wedding.Id, retryInput, default));
@@ -185,12 +185,14 @@ public sealed class PlanningImportPreviewApiTests
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "import-rollback-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "import-rollback");
-        var old = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, RecipientName = "Archived", ExpectedPeople = 1, ArchivedAt = DateTimeOffset.UtcNow };
-        var bad = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, RecipientName = "Old", ExpectedPeople = 1, Phone = "invalid old" };
+        var old = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, RecipientName = "Archived", AdditionalGuestAllowance = 1, ArchivedAt = DateTimeOffset.UtcNow };
+        var bad = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, RecipientName = "Old", AdditionalGuestAllowance = 1 };
         // Archive the group as well: archiving one reception invitation no longer retires shared identity.
         old.Party!.ArchivedAt = old.ArchivedAt;
-        db.AddRange(old, bad); await db.SaveChangesAsync();
-        var existingSlots = await db.Set<InvitationSlot>().IgnoreQueryFilters().Select(s => s.Id).OrderBy(id => id).ToArrayAsync();
+        db.AddRange(old, bad);
+        db.Add(new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyId = bad.PartyId, ReceptionInvitationId = bad.Id, InvitationOrder = 1, FullName = "Old", Phone = "invalid old" });
+        await db.SaveChangesAsync();
+        var existingSlots = await db.Set<Guest>().IgnoreQueryFilters().Select(s => s.Id).OrderBy(id => id).ToArrayAsync();
         var store = new GuestPlanningStore(db, new TestQuota(db, 100), new EphemeralDataProtectionProvider());
         var input = new PlanningImport([new(2, "Archived", ExpectedPeople: 1), new(3, "New", ExpectedPeople: 2, Phone: "0912345678")]);
         var preview = await store.CheckImportAsync(wedding.Id, input, default);
@@ -200,7 +202,7 @@ public sealed class PlanningImportPreviewApiTests
         await Assert.ThrowsAsync<DbUpdateException>(() => store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default));
         db.ChangeTracker.Clear();
         Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync()); Assert.Equal(0, await db.Set<IdempotencyReceipt>().CountAsync());
-        Assert.Equal(existingSlots, await db.Set<InvitationSlot>().IgnoreQueryFilters().Select(s => s.Id).OrderBy(id => id).ToArrayAsync());
+        Assert.Equal(existingSlots, await db.Set<Guest>().IgnoreQueryFilters().Select(s => s.Id).OrderBy(id => id).ToArrayAsync());
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER test_fail_import ON inviteme.invitation_slots; DROP FUNCTION inviteme.test_fail_import();");
         var successful = await store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default);
         Assert.Equal(2, successful.Result!.CreatedGuestCount);
@@ -209,7 +211,7 @@ public sealed class PlanningImportPreviewApiTests
 
     private sealed class TestQuota(InviteMeDbContext db, int maximum) : IWeddingEntitlements
     {
-        private Task<int> Used(Guid id, CancellationToken ct) => db.Set<ReceptionInvitation>().Where(x => x.WeddingId == id && x.ArchivedAt == null).SumAsync(x => x.Slots.Count(s => s.ArchivedAt == null), ct);
+        private Task<int> Used(Guid id, CancellationToken ct) => db.Set<ReceptionInvitation>().Where(x => x.WeddingId == id && x.ArchivedAt == null).SumAsync(x => x.Members.Count(s => s.ArchivedAt == null), ct);
         public async Task<WeddingPlanDto> GetAsync(Guid id, CancellationToken ct) => new(id, "TEST", "Test", false, new PlanLimits(GuestPlaces: maximum), new(await Used(id, ct)), null);
         public async Task RequireQuotaAsync(Guid id, PlanQuota quota, int adding, CancellationToken ct)
         { if (await Used(id, ct) + adding > maximum) throw new ApplicationProblemException(ProblemKind.Forbidden, "PLAN_LIMIT_REACHED", "Vượt quota"); }

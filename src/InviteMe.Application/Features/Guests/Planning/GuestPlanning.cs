@@ -95,7 +95,7 @@ public sealed record ManualGuestCapacityDto(int? WeddingRemaining, int? PlanRema
 public sealed record WeddingGuestReceptionStatusDto(Guid ReceptionId, string ReceptionType, Guid? ReceptionInvitationId,
     int ExpectedPeople, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, string? InvitationPath,
     bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0, int UnregisteredSlots = 0,
-    bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null);
+    bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null, int AdditionalGuestAllowance = 0);
 public sealed record WeddingGuestMemberDto(string Key, string FullName, string Role, IReadOnlyDictionary<Guid, string> StatusByReception,
     string? Phone = null, string? Email = null, string? Honorific = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null);
 public sealed record WeddingGuestRowDto(Guid Id, int Version, string RecipientName, string? Honorific,

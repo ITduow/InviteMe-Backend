@@ -270,11 +270,11 @@ public sealed partial class InvitationDesignStore(
         IReadOnlyList<Guid>? targetReceptionIds,
         CancellationToken ct)
     {
-        var activeReceptionIds = await db.Set<WeddingReception>().AsNoTracking()
+        var activeReceptions = await db.Set<WeddingReception>().AsNoTracking()
             .Where(r => r.WeddingId == weddingId && r.Status != WeddingReceptionStatus.DELETING)
-            .Select(r => r.Id)
             .ToListAsync(ct);
-        if (activeReceptionIds.Count == 0) return;
+        var activeReceptionIds = activeReceptions.Select(r => r.Id).ToArray();
+        if (activeReceptionIds.Length == 0) return;
 
         HashSet<Guid>? selectedSet = null;
         if (targetReceptionIds is not null)
@@ -288,8 +288,9 @@ public sealed partial class InvitationDesignStore(
             .Where(d => d.WeddingId == weddingId && activeReceptionIds.Contains(d.ReceptionId))
             .ToDictionaryAsync(d => d.ReceptionId, ct);
 
-        foreach (var recId in activeReceptionIds)
+        foreach (var reception in activeReceptions)
         {
+            var recId = reception.Id;
             existingDesigns.TryGetValue(recId, out var recDesign);
             var mode = recDesign?.DesignMode ?? ReceptionInvitationDesign.ModeShared;
             if (mode != ReceptionInvitationDesign.ModeShared) continue;
@@ -302,7 +303,7 @@ public sealed partial class InvitationDesignStore(
                     recDesign = new ReceptionInvitationDesign { WeddingId = weddingId, ReceptionId = recId };
                     db.Add(recDesign);
                 }
-                recDesign.PinSharedSnapshot(newSnapshotJson, newSharedVersion);
+                recDesign.PinSharedSnapshot(ReceptionInvitationWidgets.SeedSnapshot(newSnapshotJson, reception), newSharedVersion);
             }
             else
             {

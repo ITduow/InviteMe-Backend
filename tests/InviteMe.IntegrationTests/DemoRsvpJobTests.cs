@@ -108,19 +108,19 @@ public sealed class DemoRsvpJobTests
             await Read<RsvpDto>(
                 await anon.PostAsJsonAsync($"/api/rsvp/{token1}", new SubmitRsvp(0, RsvpResponse.Attending, 1, "Đi 1 người thật")),
                 HttpStatusCode.Created);
-            var guest1Slot = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                .Where(s => s.InvitationId == guests[1].Id && s.ArchivedAt == null && s.AttendanceStatus == "ATTENDING")
+            var guest1Slot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+                .Where(s => s.ReceptionInvitationId == guests[1].Id && s.ArchivedAt == null && s.AttendanceStatus == "ATTENDING")
                 .SingleAsync();
             await Read<CheckInResultDto>(
                 await owner.PostAsJsonAsync(root + "/guest-planning/check-ins", new CheckInGuests(null, guests[1].Id, [guest1Slot.Id])),
                 HttpStatusCode.OK);
 
             // Guest 2 has NO RSVP yet, but already has a real check-in row (ExceptionReason == null).
-            var guest2FirstSlot = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                .Where(s => s.InvitationId == guests[2].Id && s.ArchivedAt == null)
-                .OrderBy(s => s.Position)
+            var guest2FirstSlot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+                .Where(s => s.ReceptionInvitationId == guests[2].Id && s.ArchivedAt == null)
+                .OrderBy(s => s.InvitationOrder)
                 .FirstAsync();
-            await InsertCheckInRow(db, wedding.Id, reception.Id, guests[2].Id, guest2FirstSlot.Id, guest2FirstSlot.ParticipantId,
+            await InsertCheckInRow(db, wedding.Id, reception.Id, guests[2].Id, guest2FirstSlot.Id, guest2FirstSlot.Id,
                 wedding.OwnerUserId, CheckInMethod.CounterVerified, "NOT_RESPONDED", exceptionReason: null);
 
             // Guest 3 already has a [DEMO_GIFT_V1] gift BEFORE Demo RSVP runs -> Demo RSVP must still answer Guest 3!
@@ -150,8 +150,8 @@ public sealed class DemoRsvpJobTests
                 .AnyAsync(r => r.GuestId == guests[2].Id));
 
             // Demo dietary notes use DemoMarkers.DietaryNote.
-            Assert.True(await db.Set<SlotDietaryNote>().AsNoTracking()
-                .AnyAsync(n => n.Note == DemoMarkers.DietaryNote));
+            Assert.True(await db.Set<Guest>().AsNoTracking()
+                .AnyAsync(n => n.DietaryNote == DemoMarkers.DietaryNote));
 
             // Run Demo Gifts and Demo Check-in on the same reception.
             Assert.Equal(HttpStatusCode.Accepted,
@@ -190,7 +190,7 @@ public sealed class DemoRsvpJobTests
                 .Where(r => r.WeddingId == wedding.Id).ToListAsync();
             Assert.Equal(2, remainingRsvps.Count);
             Assert.DoesNotContain(remainingRsvps, r => r.Note == DemoMarkers.Rsvp);
-            Assert.False(await db.Set<SlotDietaryNote>().AsNoTracking().AnyAsync(n => n.Note == DemoMarkers.DietaryNote));
+            Assert.False(await db.Set<Guest>().AsNoTracking().AnyAsync(n => n.DietaryNote == DemoMarkers.DietaryNote));
 
             // All [DEMO_GIFT_V1] gifts remain 100% untouched!
             Assert.Equal(giftCountBeforeRsvpReset,
@@ -539,9 +539,9 @@ public sealed class DemoRsvpJobTests
             var ownerUserId = await db.Weddings.AsNoTracking().Where(w => w.Id == freeWedding.Id).Select(w => w.OwnerUserId).SingleAsync();
             for (var i = 0; i < 5; i++)
             {
-                var slot = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                    .SingleAsync(s => s.InvitationId == optGuests[i].Id && s.ArchivedAt == null);
-                await InsertCheckInRow(db, freeWedding.Id, optionalReception.Id, optGuests[i].Id, slot.Id, slot.ParticipantId,
+                var slot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+                    .SingleAsync(s => s.ReceptionInvitationId == optGuests[i].Id && s.ArchivedAt == null);
+                await InsertCheckInRow(db, freeWedding.Id, optionalReception.Id, optGuests[i].Id, slot.Id, slot.Id,
                     ownerUserId, CheckInMethod.CounterVerified, "NOT_RESPONDED", exceptionReason: null);
             }
             await AssertProblem(HttpStatusCode.Conflict, "CAPACITY_EXCEEDED",
@@ -608,14 +608,11 @@ public sealed class DemoRsvpJobTests
 
             // Reset restores slots to PENDING (MEMBER + UNASSIGNED) and allows running from scratch again.
             await Read<DemoRsvpProgress>(await owner.DeleteAsync(demoPath), HttpStatusCode.OK);
-            var resetSlots = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                .Where(s => s.InvitationId == created[2].Id && s.ArchivedAt == null)
-                .OrderBy(s => s.Position)
+            var resetSlots = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+                .Where(s => s.ReceptionInvitationId == created[2].Id && s.ArchivedAt == null)
+                .OrderBy(s => s.InvitationOrder)
                 .ToListAsync();
-            Assert.Equal(2, resetSlots.Count);
-            Assert.Equal(("PENDING", "MEMBER"), (resetSlots[0].AttendanceStatus, resetSlots[0].Role));
-            Assert.Equal(("PENDING", "UNASSIGNED"), (resetSlots[1].AttendanceStatus, resetSlots[1].Role));
-            Assert.Null(resetSlots[1].ParticipantId);
+            Assert.Equal("PENDING", Assert.Single(resetSlots).AttendanceStatus);
 
             Assert.Equal(HttpStatusCode.Accepted, (await owner.PostAsJsonAsync(demoPath, new StartDemoRsvp(0.0))).StatusCode);
             var done3 = await Wait<DemoRsvpProgress>(owner, demoPath, p => p.Status, p => p.ErrorCode);
@@ -668,7 +665,7 @@ public sealed class DemoRsvpJobTests
             var checkInRows = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
                 .Where(c => c.WeddingId == wedding.Id)
                 .ToListAsync();
-            var slotsById = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
+            var slotsById = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
                 .Where(s => s.WeddingId == wedding.Id)
                 .ToDictionaryAsync(s => s.Id);
             var rsvpsByGuestId = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
@@ -684,10 +681,8 @@ public sealed class DemoRsvpJobTests
 
                 var slot = slotsById[row.PlaceId];
                 Assert.Null(slot.ArchivedAt);
-                Assert.NotEqual("UNASSIGNED", slot.Role);
-                Assert.NotNull(slot.ParticipantId);
                 Assert.NotEqual(RsvpResponse.Declined, slot.AttendanceStatus);
-                Assert.Equal(slot.ParticipantId, row.ParticipantId);
+                Assert.Equal(slot.Id, row.ParticipantId);
             }
 
             var summary = await Read<CheckInSummaryDto>(
@@ -784,10 +779,10 @@ public sealed class DemoRsvpJobTests
             Assert.Equal(shrunkDemoGuest.Id, keptCheckIn.GuestId);
             Assert.Equal(CheckInMethod.Normal, keptCheckIn.CheckInMethod);
             Assert.Equal(RsvpResponse.Attending, keptCheckIn.OriginalRsvpStatus);
-            var shrunkAttendingSlot = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                .SingleAsync(s => s.InvitationId == shrunkDemoGuest.Id && s.ArchivedAt == null && s.AttendanceStatus == RsvpResponse.Attending);
+            var shrunkAttendingSlot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+                .SingleAsync(s => s.ReceptionInvitationId == shrunkDemoGuest.Id && s.ArchivedAt == null && s.AttendanceStatus == RsvpResponse.Attending);
             Assert.Equal(shrunkAttendingSlot.Id, keptCheckIn.PlaceId);
-            Assert.Equal(shrunkAttendingSlot.ParticipantId, keptCheckIn.ParticipantId);
+            Assert.Equal(shrunkAttendingSlot.Id, keptCheckIn.ParticipantId);
         });
 
     private static async Task InsertCheckInRow(InviteMeDbContext db, Guid weddingId, Guid receptionId, Guid guestId,

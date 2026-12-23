@@ -26,7 +26,7 @@ public sealed class ReceptionGuestRsvpApiTests
             new CreateWeddingInput("Quota test", "scoped-quota", at, "Shared hall", "Shared address", 200, at.AddDays(-7))), HttpStatusCode.Created);
         var legacyId = Guid.NewGuid();
         var legacy = new ReceptionInvitation { Id = legacyId, WeddingId = wedding.Id, RecipientName = "Preserved legacy",
-            ExpectedPeople = 46, InvitationToken = new string('b', 64), Version = 7 };
+            AdditionalGuestAllowance = 45, InvitationToken = new string('b', 64), Version = 7 };
         db.Add(legacy); await db.SaveChangesAsync();
         // Two receptions on FREE so the shared FREE guest quota (50) is what this test exercises.
         await PlanApiTests.SetReceptionLimit(db, InviteMe.Domain.Billing.Plan.Free, 2);
@@ -57,7 +57,7 @@ public sealed class ReceptionGuestRsvpApiTests
         Assert.Equal(50, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
         await Read<ArchivePlanningGuestResult>(await owner.DeleteAsync(other + $"/guests/{filling.Id}?expectedVersion={filling.Version}"), HttpStatusCode.OK);
         var restored = await Read<PlanningGuestDto>(await owner.PostAsync(restore, null), HttpStatusCode.OK);
-        Assert.Equal(49, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id && x.ArchivedAt == null).SumAsync(x => x.Slots.Count(s => s.ArchivedAt == null)));
+        Assert.Equal(49, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id && x.ArchivedAt == null).SumAsync(x => x.Members.Count(s => s.ArchivedAt == null)));
         // Under A+ Sprint 5, reception-scoped import rejects UPDATE; slot resizing uses the party reception-slots endpoint.
         var retiredUpdate = new PlanningImport([new(2, restored.RecipientName, ExpectedPeople: 4)],
             Decisions: [new(2, "UPDATE", restored.Id, restored.Version, ["expectedPeople"])]);

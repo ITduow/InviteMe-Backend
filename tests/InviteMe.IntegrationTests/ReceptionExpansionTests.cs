@@ -50,7 +50,7 @@ public sealed class ReceptionExpansionTests
         Assert.Equal(7, await Scalar<int>(db, $"SELECT \"Version\" FROM inviteme.planning_seating_plans WHERE \"WeddingId\"='{wedding}'"));
         // Both historical writers must also survive the complete upgrade to the final schema.
         await db.Database.MigrateAsync();
-        Assert.Equal(5, await db.Set<InvitationSlot>().CountAsync(x => x.WeddingId == wedding));
+        Assert.Equal(5, await db.Set<Guest>().CountAsync(x => x.WeddingId == wedding));
         Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding));
         Assert.Equal("Legacy guest", (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest)).Party!.RecipientName);
         Assert.Equal(token, (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest)).InvitationToken);
@@ -87,7 +87,7 @@ public sealed class ReceptionExpansionTests
         await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE inviteme.wedding_receptions SET \"Name\" = '   ' WHERE \"Id\" = {groom.Id}"));
         db.ChangeTracker.Clear();
-        var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = firstWedding, RecipientName = "Foreign reception", ExpectedPeople = 1 };
+        var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = firstWedding, RecipientName = "Foreign reception", AdditionalGuestAllowance = 1 };
         db.Add(guest); db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue = other.Id;
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         db.ChangeTracker.Clear();

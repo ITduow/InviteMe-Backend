@@ -90,7 +90,7 @@ public sealed class PrintedInvitationCardStore(
 
         var baseQuery = db.Set<ReceptionInvitation>()
             .Include(x => x.Party).ThenInclude(p => p!.Members)
-            .Include(x => x.Slots)
+
             .Where(x => x.WeddingId == weddingId &&
                         x.ArchivedAt == null &&
                         x.Party!.ArchivedAt == null &&
@@ -215,7 +215,7 @@ public sealed class PrintedInvitationCardStore(
                 Honorific: party.Honorific,
                 RecipientName: party.RecipientName,
                 Group: party.Group,
-                ExpectedPeople: g.Slots.Count(s => s.ArchivedAt == null),
+                ExpectedPeople: g.Members.Count(p => p.ArchivedAt == null),
                 OnlineSent: IsOnlineSent(g),
                 HandDeliveredAt: g.HandDeliveredAt,
                 InvitationUrl: invitationUrl,

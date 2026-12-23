@@ -102,6 +102,7 @@ public sealed partial class InvitationDesignStore
             ? settings.InvitationPublishedSnapshotJson
             : null;
         var weddingPublishedVersion = weddingPublishedSnapshot is not null ? settings?.InvitationDesignVersion : null;
+        var reception = await db.Set<WeddingReception>().AsNoTracking().SingleAsync(r => r.Id == row.ReceptionId && r.WeddingId == id, ct);
 
         if (input.Mode == ReceptionInvitationDesign.ModeShared)
         {
@@ -114,7 +115,7 @@ public sealed partial class InvitationDesignStore
                     "INVITATION_SWITCH_CONFIRMATION_REQUIRED",
                     "Buổi tiệc này đang có thiết kế riêng. Xác nhận chuyển về dùng mẫu thiệp chung (bản nháp riêng vẫn được giữ lại để bạn có thể bật lại sau).");
             }
-            row.SwitchToShared(weddingPublishedSnapshot, weddingPublishedVersion);
+            row.SwitchToShared(ReceptionInvitationWidgets.SeedSnapshot(weddingPublishedSnapshot, reception), weddingPublishedVersion);
             db.AuditLogs.Add(AuditLog.ForEntity(id, "reception_invitation", row.ReceptionId, "INVITATION_MODE_SHARED", actorId));
         }
         else
@@ -126,8 +127,8 @@ public sealed partial class InvitationDesignStore
             }
             var seedDraft = row.DraftDocumentJson
                 ?? ExtractDocumentFromSnapshot(row.SharedPublishedSnapshotJson)?.GetRawText()
-                ?? settings?.InvitationDraftDocumentJson
-                ?? ExtractDocumentFromSnapshot(weddingPublishedSnapshot)?.GetRawText();
+                ?? ReceptionInvitationWidgets.SeedDocument(settings?.InvitationDraftDocumentJson
+                    ?? ExtractDocumentFromSnapshot(weddingPublishedSnapshot)?.GetRawText(), reception);
             row.SwitchToCustom(seedDraft);
             db.AuditLogs.Add(AuditLog.ForEntity(id, "reception_invitation", row.ReceptionId, "INVITATION_MODE_CUSTOM", actorId));
         }
@@ -449,7 +450,8 @@ public sealed partial class InvitationDesignStore
                 throw Rule("INVITATION_DRAFT_REQUIRED", "Hãy xuất bản mẫu thiệp chung hoặc tạo thiết kế riêng cho buổi tiệc này trước.");
             row ??= await ReceptionInvitationPersistence.GetOrCreate(db, id, ct);
             Version(row.Version, input.ExpectedVersion);
-            row.PinSharedSnapshot(settings.InvitationPublishedSnapshotJson, settings.InvitationDesignVersion);
+            var reception = await db.Set<WeddingReception>().AsNoTracking().SingleAsync(r => r.Id == row.ReceptionId && r.WeddingId == id, ct);
+            row.PinSharedSnapshot(ReceptionInvitationWidgets.SeedSnapshot(settings.InvitationPublishedSnapshotJson, reception), settings.InvitationDesignVersion);
             db.AuditLogs.Add(AuditLog.ForEntity(id, "reception_invitation", row.ReceptionId, "INVITATION_SHARED_APPLIED", actorId));
             await db.SaveChangesAsync(ct);
             return;

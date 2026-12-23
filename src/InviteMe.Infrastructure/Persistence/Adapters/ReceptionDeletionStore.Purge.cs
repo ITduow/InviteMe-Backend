@@ -20,9 +20,9 @@ public sealed partial class ReceptionDeletionStore
         await Owned<ReceptionArrivalRecord>(w, r).ExecuteDeleteAsync(ct);
         var guests = await Owned<ReceptionInvitation>(w, r).Include(g => g.Party).AsNoTracking().ToListAsync(ct);
         var ids = guests.Select(g => g.Id).ToArray(); var names = guests.ToDictionary(g => g.Id, g => g.Party!.RecipientName);
-        var participants = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking().Where(p => ids.Contains(p.InvitationId)).ToListAsync(ct);
-        var participantIds = participants.Select(p => p.Id).ToArray();
-        var placeIds = await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(p => ids.Contains(p.InvitationId)).Select(p => p.Id).ToListAsync(ct);
+        var participants = await db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId.HasValue && ids.Contains(p.ReceptionInvitationId.Value)).ToListAsync(ct);
+        var personIds = participants.Select(p => p.Id).ToArray();
+        var placeIds = personIds;
         var tableIds = await Owned<SeatingTable>(w, r).Select(t => t.Id).ToListAsync(ct);
         var rsvpIds = await Owned<RsvpResponse>(w, r).Select(x => x.Id).ToListAsync(ct);
         var assignments = await db.Set<SeatAssignment>().AsNoTracking().Where(a => placeIds.Contains(a.PlaceId) || tableIds.Contains(a.TableId)).ToListAsync(ct);
@@ -55,7 +55,7 @@ public sealed partial class ReceptionDeletionStore
             }
         }
         var gifts = await db.Set<Gift>().Where(g => g.WeddingId == w &&
-            (g.ReceptionId == r || (g.GuestId.HasValue && ids.Contains(g.GuestId.Value)) || (g.ParticipantId.HasValue && participantIds.Contains(g.ParticipantId.Value)))).ToListAsync(ct);
+            (g.ReceptionId == r || (g.GuestId.HasValue && ids.Contains(g.GuestId.Value)) || (g.ParticipantId.HasValue && personIds.Contains(g.ParticipantId.Value)))).ToListAsync(ct);
         var candidateDemoGiftIds = gifts.Where(g => DemoMarkers.IsDemoGift(g.Message)).Select(g => g.Id).ToArray();
         HashSet<Guid> matchedGiftIds = candidateDemoGiftIds.Length == 0
             ? []
@@ -71,11 +71,11 @@ public sealed partial class ReceptionDeletionStore
         {
             if (gift.ReceptionId == r)
                 gift.RetireReception();
-            if ((gift.GuestId.HasValue && ids.Contains(gift.GuestId.Value)) || (gift.ParticipantId.HasValue && participantIds.Contains(gift.ParticipantId.Value)))
+            if ((gift.GuestId.HasValue && ids.Contains(gift.GuestId.Value)) || (gift.ParticipantId.HasValue && personIds.Contains(gift.ParticipantId.Value)))
             {
                 var source = gift.GuestId is { } gid && ids.Contains(gid)
                     ? gid
-                    : participants.Single(p => p.Id == gift.ParticipantId).InvitationId;
+                    : participants.First(p => p.Id == gift.ParticipantId).ReceptionInvitationId!.Value;
                 gift.RetireRecipient(names[source]);
             }
         }
@@ -151,8 +151,6 @@ public sealed partial class ReceptionDeletionStore
         await db.Set<RsvpResponseHistory>().Where(h => rsvpIds.Contains(h.RsvpId)).ExecuteDeleteAsync(ct);
         await Owned<RsvpResponse>(w, r).ExecuteDeleteAsync(ct);
         await Owned<WeddingRsvpSettings>(w, r).ExecuteDeleteAsync(ct);
-        await db.Set<SlotDietaryNote>().Where(n => participantIds.Contains(n.ParticipantId)).ExecuteDeleteAsync(ct);
-        await db.Set<InvitationSlot>().IgnoreQueryFilters().Where(p => ids.Contains(p.InvitationId)).ExecuteDeleteAsync(ct);
         await Owned<InvitationSendJob>(w, r).ExecuteDeleteAsync(ct);
         await Owned<InvitationSendBatch>(w, r).ExecuteDeleteAsync(ct);
         await Owned<InvitationDraft>(w, r).ExecuteDeleteAsync(ct);

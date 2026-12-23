@@ -39,20 +39,17 @@ internal static class ReceptionGuestPersistence
     // Venue places committed by ATTENDING people plus un-RSVPed/MAYBE places already checked in under OPTIONAL.
     public static async Task<long> CommittedCountAsync(InviteMeDbContext db, Guid weddingId, CancellationToken ct, GuestGroupKind[]? groups = null)
     {
-        var attending = await (from p in db.Set<InvitationSlot>()
-                               join g in db.Set<ReceptionInvitation>() on p.InvitationId equals g.Id
-                               where g.WeddingId == weddingId && g.ArchivedAt == null && p.AttendanceStatus == Attending
-                                     && (groups == null || g.Party!.Members.All(person => person.ArchivedAt != null || groups.Contains(person.Group)))
-                               select p).LongCountAsync(ct);
-        var counterVerifiedExtra = await (from c in db.Set<GuestCheckIn>()
-                                          join g in db.Set<ReceptionInvitation>() on c.GuestId equals g.Id
-                                          where c.WeddingId == weddingId && g.WeddingId == weddingId && g.ArchivedAt == null
-                                                && (groups == null || g.Party!.Members.All(person => person.ArchivedAt != null || groups.Contains(person.Group)))
-                                          join p in db.Set<InvitationSlot>() on c.ParticipantId equals (Guid?)p.Id into people
-                                          from p in people.DefaultIfEmpty()
-                                          where p == null || p.AttendanceStatus != Attending
-                                          select c).LongCountAsync(ct);
-        return attending + counterVerifiedExtra;
+            var invitations = db.Set<ReceptionInvitation>().Where(g => g.WeddingId == weddingId && g.ArchivedAt == null &&
+                (groups == null || g.Party!.Members.All(p => p.ArchivedAt != null || groups.Contains(p.Group))));
+            var attendingPeople = from person in db.Set<Guest>()
+                                  join invitation in invitations on person.ReceptionInvitationId equals (Guid?)invitation.Id
+                                  where person.ArchivedAt == null && person.AttendanceStatus == Attending
+                                  select person.Id;
+            var extra = from checkIn in db.Set<GuestCheckIn>()
+                        join invitation in invitations on checkIn.GuestId equals invitation.Id
+                        where checkIn.PersonGuestId == null || !attendingPeople.Contains(checkIn.PersonGuestId.Value)
+                        select checkIn.Id;
+            return await attendingPeople.LongCountAsync(ct) + await extra.LongCountAsync(ct);
     }
 
     // Physical arrivals currently checked in for active guests of the current wedding / reception scope.

@@ -142,8 +142,8 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
             }
 
             // Simulate MA responding ATTENDING for 1 named slot while leaving 9 unnamed slots untouched!
-            var maInv = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(x => x.Slots).SingleAsync(x => x.Id == firstInvAId);
-            var primarySlot = maInv.Slots.OrderBy(s => s.Position).First();
+            var maInv = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(x => x.Members).SingleAsync(x => x.Id == firstInvAId);
+            var primarySlot = maInv.Members.OrderBy(s => s.InvitationOrder).First();
             primarySlot.AttendanceStatus = "ATTENDING";
             var rsvpRow = RsvpResponse.Create(weddingId, firstInvAId, now);
             rsvpRow.Submit(RsvpResponse.Attending, 1, 0, now);
@@ -153,10 +153,10 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
 
             var overview = await Read<WeddingOperationalOverviewDto>(
                 await owner.GetAsync($"/api/weddings/{weddingId}/receptions/overview-metrics"));
-            var sqlPlacesA = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                .CountAsync(s => s.WeddingId == weddingId && s.ArchivedAt == null && s.ReceptionId == recA.Id);
-            var sqlPlacesB = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                .CountAsync(s => s.WeddingId == weddingId && s.ArchivedAt == null && s.ReceptionId == recB.Id);
+            var sqlPlacesA = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+                .CountAsync(s => s.WeddingId == weddingId && s.ArchivedAt == null && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(i => i.Id == s.ReceptionInvitationId && EF.Property<Guid?>(i, "ReceptionId") == recA.Id));
+            var sqlPlacesB = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+                .CountAsync(s => s.WeddingId == weddingId && s.ArchivedAt == null && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(i => i.Id == s.ReceptionInvitationId && EF.Property<Guid?>(i, "ReceptionId") == recB.Id));
             Assert.Equal(200, sqlPlacesA);
             Assert.Equal(300, sqlPlacesB);
             Assert.Equal(500, overview.TotalInvitedPlacesAcrossReceptions);

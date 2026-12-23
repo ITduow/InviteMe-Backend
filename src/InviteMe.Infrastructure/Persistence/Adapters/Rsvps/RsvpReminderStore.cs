@@ -33,7 +33,9 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
             auto = await db.Set<ReceptionRsvpPolicy>().Where(p => p.WeddingId == weddingId && p.ReceptionId == receptionId).Select(p => (bool?)p.AutoRemindersEnabled).SingleOrDefaultAsync(ct) ?? true;
         }
         var guests = await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Party!.ArchivedAt == null)
-            .Select(x => new { x.Id, x.PartyId, x.Party!.RecipientName, x.Party.Email, Token = x.InvitationToken ?? x.Party.InvitationToken, ReceptionId = EF.Property<Guid?>(x, "ReceptionId") }).ToListAsync(ct);
+            .Select(x => new { x.Id, x.PartyId, x.Party!.RecipientName,
+                Email = x.Party.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
+                Token = x.InvitationToken ?? x.Party.InvitationToken, ReceptionId = EF.Property<Guid?>(x, "ReceptionId") }).ToListAsync(ct);
         var answers = await db.Set<RsvpResponse>().AsNoTracking().Where(x => x.WeddingId == weddingId).ToDictionaryAsync(x => x.GuestId, x => x.MaybePartySize > 0 ? RsvpResponse.Maybe : x.Status, ct);
         var windows = await db.Set<WeddingReception>().AsNoTracking().Where(r => r.WeddingId == weddingId).ToDictionaryAsync(r => r.Id, ct);
         var locked = (await db.Set<InvitationRsvpLock>().AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
@@ -207,7 +209,8 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
             {
                 x.Id,
                 x.Party!.RecipientName,
-                Email = x.ArchivedAt != null || x.Party.ArchivedAt != null ? null : x.Party.Email,
+                Email = x.ArchivedAt != null || x.Party.ArchivedAt != null ? null :
+                    x.Party.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
                 Token = x.ArchivedAt != null || x.Party.ArchivedAt != null ? null : (x.InvitationToken ?? x.Party.InvitationToken),
                 ReceptionId = EF.Property<Guid?>(x, "ReceptionId")
             }).ToDictionaryAsync(x => x.Id, ct);

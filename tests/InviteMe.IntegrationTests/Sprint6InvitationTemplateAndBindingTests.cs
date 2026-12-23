@@ -161,7 +161,7 @@ public sealed class Sprint6InvitationTemplateAndBindingTests
             "n_cal": {
               "type": { "resolvedName": "StudioCalendar" },
               "isCanvas": false,
-              "props": { "x": 40, "y": 600, "width": 370, "height": 310, "title": "Ngày vui", "eventDate": "2027-01-01", "bindReceptionData": true },
+              "props": { "x": 40, "y": 600, "width": 370, "height": 310, "title": "Ngày vui", "eventDate": "2027-01-01", "eventTime": "17:45", "bindReceptionData": true },
               "displayName": "Lịch",
               "custom": {},
               "hidden": false,
@@ -345,29 +345,30 @@ public sealed class Sprint6InvitationTemplateAndBindingTests
             // Verify A and B share template V1 but resolve completely distinct ceremony, leap-year date, times, venue, and guest!
             Assert.False(pubA.BindingContext!.IsIllustrativeSample);
             Assert.Equal("Thiệp chung V1", NodeProp(pubA.Document, "n_static", "text"));
-            Assert.Equal("Lễ Vu Quy", NodeProp(pubA.Document, "n_title", "text"));
-            Assert.Equal("29/02/2028", NodeProp(pubA.Document, "n_date", "text"));
-            Assert.Equal("01:00", NodeProp(pubA.Document, "n_time", "text"));
-            Assert.Equal("00:30", NodeProp(pubA.Document, "n_welcome", "text"));
+            Assert.Equal("", NodeProp(pubA.Document, "n_title", "text"));
+            Assert.Equal("", NodeProp(pubA.Document, "n_date", "text"));
+            Assert.Equal("", NodeProp(pubA.Document, "n_time", "text"));
+            Assert.Equal("", NodeProp(pubA.Document, "n_welcome", "text"));
             Assert.Equal("2028-02-29", NodeProp(pubA.Document, "n_cal", "eventDate"));
-            Assert.Equal("01:00", NodeProp(pubA.Document, "n_cd", "eventTime"));
+            Assert.Equal("01:00", NodeProp(pubA.Document, "n_cal", "eventTime"));
+            Assert.Equal("10:00", NodeProp(pubA.Document, "n_cd", "eventTime"));
             Assert.Equal("Nhà hàng Phố Cổ Đà Nẵng · 88 Bạch Đằng, Hải Châu, Đà Nẵng", NodeProp(pubA.Document, "n_map", "address"));
             Assert.Contains("Nguyễn Văn Minh — Trưởng Phòng Đổi Mới & Sáng Tạo", NodeProp(pubA.Document, "n_guest", "text"));
 
             // Verify B omits missing WelcomeAt & VenueAddress cleanly (empty string, never "null" or "undefined" or illustrative sample)
             Assert.Equal("Thiệp chung V1", NodeProp(pubB.Document, "n_static", "text"));
-            Assert.Equal("Tiệc Báo Hỷ", NodeProp(pubB.Document, "n_title", "text"));
-            Assert.Equal("10/03/2028", NodeProp(pubB.Document, "n_date", "text"));
-            Assert.Equal("18:00", NodeProp(pubB.Document, "n_time", "text"));
+            Assert.Equal("", NodeProp(pubB.Document, "n_title", "text"));
+            Assert.Equal("", NodeProp(pubB.Document, "n_date", "text"));
+            Assert.Equal("", NodeProp(pubB.Document, "n_time", "text"));
             Assert.Equal("", NodeProp(pubB.Document, "n_welcome", "text"));
-            Assert.Equal("Gem Center", NodeProp(pubB.Document, "n_venue", "text"));
+            Assert.Equal("", NodeProp(pubB.Document, "n_venue", "text"));
             Assert.Equal("", NodeProp(pubB.Document, "n_addr", "text"));
             Assert.Equal("Gem Center", NodeProp(pubB.Document, "n_map", "address"));
 
             // Verify C uses its custom design & long-vi date format
             Assert.Equal("Thiết kế riêng tiệc C", NodeProp(pubC.Document, "n_static", "text"));
-            Assert.Equal("After Party Đặc Biệt", NodeProp(pubC.Document, "n_title", "text"));
-            Assert.Equal("Ngày 11 tháng 03 năm 2028", NodeProp(pubC.Document, "n_date", "text"));
+            Assert.Equal("", NodeProp(pubC.Document, "n_title", "text"));
+            Assert.Equal("", NodeProp(pubC.Document, "n_date", "text"));
         });
 
     [PostgreSqlFact]
@@ -501,7 +502,7 @@ public sealed class Sprint6InvitationTemplateAndBindingTests
             var unconfirmedUpdate = await owner.PutAsJsonAsync($"{basePath}/receptions/{recA.Id}", updateInput);
             Assert.Equal(HttpStatusCode.Conflict, unconfirmedUpdate.StatusCode);
 
-            // Confirm update -> token unchanged, dynamic startTime/countdown updated to 12:30, static text & B/C untouched!
+            // The saved calendar changes only after confirmation. Text, countdown and other receptions stay the same.
             await Read<ReceptionDto>(await owner.PutAsJsonAsync(
                 $"{basePath}/receptions/{recA.Id}",
                 updateInput with { ConfirmInvitationImpact = true }));
@@ -511,10 +512,48 @@ public sealed class Sprint6InvitationTemplateAndBindingTests
 
             var updatedPubA = await Read<PublicInvitationDto>(await anon.GetAsync($"/api/guest-invitations/{tokA}"));
             var unchangedPubB = await Read<PublicInvitationDto>(await anon.GetAsync($"/api/guest-invitations/{tokB}"));
-            Assert.Equal("12:30", NodeProp(updatedPubA.Document, "n_time", "text"));
-            Assert.Equal("12:30", NodeProp(updatedPubA.Document, "n_cd", "eventTime"));
+            Assert.Equal("", NodeProp(updatedPubA.Document, "n_time", "text"));
+            Assert.Equal("12:30", NodeProp(updatedPubA.Document, "n_cal", "eventTime"));
+            Assert.Equal("10:00", NodeProp(updatedPubA.Document, "n_cd", "eventTime"));
             Assert.Equal("Mẫu chung Phiên bản 2 — Đã đổi bố cục", NodeProp(updatedPubA.Document, "n_static", "text"));
-            Assert.Equal("18:00", NodeProp(unchangedPubB.Document, "n_time", "text"));
+            Assert.Equal("18:00", NodeProp(unchangedPubB.Document, "n_cal", "eventTime"));
+
+            var previewNameOnly = await Read<ReceptionUpdateImpactDto>(
+                await owner.PostAsJsonAsync($"{basePath}/receptions/{recA.Id}/impact-preview", updateInput with
+                { Name = "Tên quản lý mới", InvitationTitle = "Không ghi đè lời mời" }));
+            Assert.False(previewNameOnly.RequiresConfirmation);
+            Assert.Empty(previewNameOnly.Changes);
+
+            var latestA = await Read<ReceptionDto>(await owner.GetAsync($"{basePath}/receptions/{recA.Id}"));
+            var mapUpdate = updateInput with {
+                ExpectedVersion = latestA.Version, VenueName = "Sảnh mới", VenueAddress = null
+            };
+            var mapImpact = await Read<ReceptionUpdateImpactDto>(
+                await owner.PostAsJsonAsync($"{basePath}/receptions/{recA.Id}/impact-preview", mapUpdate));
+            Assert.True(mapImpact.RequiresConfirmation);
+            Assert.Equal("location", Assert.Single(mapImpact.Changes).Field);
+            await Read<ReceptionDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{recA.Id}",
+                mapUpdate with { ConfirmInvitationImpact = true }));
+            var updatedMap = await Read<PublicInvitationDto>(await anon.GetAsync($"/api/guest-invitations/{tokA}"));
+            Assert.Equal("Sảnh mới", NodeProp(updatedMap.Document, "n_map", "address"));
+            Assert.Equal("12:30", NodeProp(updatedMap.Document, "n_cal", "eventTime"));
+
+            Assert.Equal("17:45", NodeProp(afterSelectiveC.Document, "n_cal", "eventTime"));
+            var customUpdate = new UpdateReception(recC.Version, recC.Name,
+                new DateTimeOffset(2027, 6, 27, 13, 0, 0, TimeSpan.Zero), recC.EndsAt, recC.Timezone,
+                recC.VenueName, recC.VenueAddress, recC.RsvpDeadline, recC.MaxCapacity, InvitationTitle: recC.InvitationTitle);
+            var customImpact = await Read<ReceptionUpdateImpactDto>(
+                await owner.PostAsJsonAsync($"{basePath}/receptions/{recC.Id}/impact-preview", customUpdate));
+            Assert.Contains(customImpact.Changes, change =>
+                change.Field == "startsAt" && change.Before!.Contains("17:45") && change.After!.Contains("20:00"));
+            await Read<ReceptionDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{recC.Id}",
+                customUpdate with { ConfirmInvitationImpact = true }));
+            var customPublic = await Read<PublicInvitationDto>(await anon.GetAsync($"/api/guest-invitations/{tokC}"));
+            var customDraft = await Read<InvitationDesignDto>(await owner.GetAsync($"{basePath}/receptions/{recC.Id}/invitation-design"));
+            Assert.Equal("20:00", NodeProp(customPublic.Document, "n_cal", "eventTime"));
+            Assert.Equal("20:00", NodeProp(customDraft.Document!.Value, "n_cal", "eventTime"));
+            Assert.Equal("Địa chỉ mặc định", NodeProp(customPublic.Document, "n_map", "address"));
+            Assert.Equal("Thiết kế riêng C V1", NodeProp(customPublic.Document, "n_static", "text"));
 
             // 4. Revert Reception C back to SHARED requires confirmation and preserves custom draft!
             var cCurrent = await Read<InvitationDesignDto>(await owner.GetAsync($"{basePath}/receptions/{recC.Id}/invitation-design"));
@@ -531,7 +570,7 @@ public sealed class Sprint6InvitationTemplateAndBindingTests
 
             var pubCAfterRevert = await Read<PublicInvitationDto>(await anon.GetAsync($"/api/guest-invitations/{tokC}"));
             Assert.Equal("Mẫu chung Phiên bản 2 — Đã đổi bố cục", NodeProp(pubCAfterRevert.Document, "n_static", "text"));
-            Assert.Equal("Dạ Tiệc", NodeProp(pubCAfterRevert.Document, "n_title", "text"));
+            Assert.Equal("", NodeProp(pubCAfterRevert.Document, "n_title", "text"));
         });
 
     [PostgreSqlFact]
@@ -627,9 +666,9 @@ public sealed class Sprint6InvitationTemplateAndBindingTests
             Assert.Equal("Lễ Vu Quy", printed.InvitationTitle);
 
             Assert.Equal(NodeProp(studioPreview1.Document.Value, "n_date", "text"), NodeProp(pub1.Document, "n_date", "text"));
-            Assert.Equal("12/09/2027", NodeProp(printed.Document, "n_date", "text"));
-            Assert.Equal("11:00", NodeProp(printed.Document, "n_time", "text"));
-            Assert.Equal("Khách sạn Hoàng Gia", NodeProp(printed.Document, "n_venue", "text"));
+            Assert.Equal("", NodeProp(printed.Document, "n_date", "text"));
+            Assert.Equal("", NodeProp(printed.Document, "n_time", "text"));
+            Assert.Equal("", NodeProp(printed.Document, "n_venue", "text"));
 
             Assert.Equal(studioPreview1.Content, pub1.Content);
             Assert.Equal(pub1.Content, card1.WordingContent);

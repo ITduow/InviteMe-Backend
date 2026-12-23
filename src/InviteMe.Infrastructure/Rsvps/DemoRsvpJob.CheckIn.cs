@@ -19,7 +19,7 @@ using Npgsql;
 
 namespace InviteMe.Infrastructure.Rsvps;
 
-internal sealed record DemoCheckInSlot(Guid PlaceId, Guid? ParticipantId);
+internal sealed record DemoCheckInSlot(Guid PlaceId, Guid? ParticipantId, Guid? PersonGuestId);
 
 internal sealed record DemoCheckInGuest(
     Guid Id,
@@ -163,12 +163,12 @@ public sealed partial class DemoRsvpJob
 
             var guests = await db.Set<ReceptionInvitation>()
                 .Include(x => x.Party)
-                .Include(x => x.Slots)
+                .Include(x => x.Members)
                 .AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Party!.ArchivedAt == null)
                 .OrderBy(x => x.Id)
                 .ToListAsync(ct);
-            if (guests.Count == 0 || guests.All(x => x.Slots.All(s => s.ArchivedAt != null)))
+            if (guests.Count == 0 || guests.All(x => x.Members.All(s => s.ArchivedAt != null)))
                 throw Problem("DEMO_GUESTS_INVALID", "Import guests with allocated places into this reception first.");
 
             var ids = guests.Select(x => x.Id).ToArray();
@@ -186,7 +186,7 @@ public sealed partial class DemoRsvpJob
             var policy = (await ReceptionPolicyPersistence.Read(db, weddingId, ct)).RsvpCheckInPolicy;
             var required = policy == WeddingRsvpSettings.CheckInRequired;
 
-            var eligible = new List<(ReceptionInvitation Guest, RsvpResponse? Rsvp, InvitationSlot[] Slots)>();
+            var eligible = new List<(ReceptionInvitation Guest, RsvpResponse? Rsvp, Guest[] Slots)>();
             var skippedCount = 0;
             var hasAnyAttendingSlotInReception = false;
             var hasAnyRealCheckedInNonDeclined = false;
@@ -194,9 +194,9 @@ public sealed partial class DemoRsvpJob
             foreach (var guest in guests)
             {
                 responses.TryGetValue(guest.Id, out var rsvp);
-                var activeSlots = guest.Slots.Where(s => s.ArchivedAt == null).OrderBy(s => s.Position).ToArray();
+                var activeSlots = guest.Members.Where(s => s.ArchivedAt == null).OrderBy(s => s.InvitationOrder).ToArray();
                 var attendingSlots = rsvp?.Status == RsvpResponse.Attending
-                    ? activeSlots.Where(s => s.ParticipantId != null && s.AttendanceStatus == RsvpResponse.Attending).ToArray()
+                    ? activeSlots.Where(s => s.AttendanceStatus == RsvpResponse.Attending).ToArray()
                     : [];
                 if (attendingSlots.Length > 0)
                     hasAnyAttendingSlotInReception = true;
@@ -228,7 +228,7 @@ public sealed partial class DemoRsvpJob
                     var selectedSlots = rsvp?.Status == RsvpResponse.Attending
                         ? attendingSlots
                         : rsvp?.Status == RsvpResponse.Maybe
-                            ? activeSlots.Where(s => s.ParticipantId != null && s.AttendanceStatus != RsvpResponse.Declined).ToArray()
+                            ? activeSlots.Where(s => s.AttendanceStatus != RsvpResponse.Declined).ToArray()
                             : activeSlots.Where(s => s.AttendanceStatus != RsvpResponse.Declined).ToArray();
                     if (selectedSlots.Length > 0)
                         eligible.Add((guest, rsvp, selectedSlots));
@@ -279,7 +279,7 @@ public sealed partial class DemoRsvpJob
 
             var targetCount = Math.Max(1, (int)Math.Round(eligible.Count * input.ArrivalRate, MidpointRounding.AwayFromZero));
             var chosenIndices = SpreadIndices(eligible.Count, targetCount, offset: 1);
-            var chosen = new List<(ReceptionInvitation Guest, RsvpResponse? Rsvp, InvitationSlot[] Slots)>(chosenIndices.Count);
+            var chosen = new List<(ReceptionInvitation Guest, RsvpResponse? Rsvp, Guest[] Slots)>(chosenIndices.Count);
             for (var i = 0; i < eligible.Count; i++)
             {
                 if (chosenIndices.Contains(i))
@@ -437,51 +437,13 @@ public sealed partial class DemoRsvpJob
                             return;
                         }
 
-                        var liveActiveSlots = await (from place in db.Set<InvitationSlot>().AsNoTracking()
-                                                     where place.InvitationId == guest.Id && place.ArchivedAt == null
-                                                     join participant in db.Set<InvitationSlot>().AsNoTracking()
-                                                         on place.ParticipantId equals (Guid?)participant.Id into participants
-                                                     from participant in participants.DefaultIfEmpty()
-                                                     orderby place.Position
-                                                     select new
-                                                     {
-                                                         place.Id,
-                                                         place.ParticipantId,
-                                                         PlaceAttendance = place.AttendanceStatus,
-                                                         ParticipantAttendance = participant == null ? null : participant.AttendanceStatus,
-                                                         ParticipantArchived = participant != null && participant.ArchivedAt != null
-                                                     }).ToListAsync(itemCt);
-
-                        DemoCheckInSlot[] targetSlots;
-                        if (liveRsvpStatus == RsvpResponse.Attending)
-                        {
-                            targetSlots = liveActiveSlots
-                                .Where(s => s.ParticipantId != null
-                                    && !s.ParticipantArchived
-                                    && s.ParticipantAttendance == RsvpResponse.Attending)
-                                .Select(s => new DemoCheckInSlot(s.Id, s.ParticipantId))
-                                .ToArray();
-                        }
-                        else if (liveRsvpStatus == RsvpResponse.Maybe)
-                        {
-                            targetSlots = liveActiveSlots
-                                .Where(s => s.ParticipantId != null
-                                    && !s.ParticipantArchived
-                                    && s.ParticipantAttendance != RsvpResponse.Declined)
-                                .Take(guest.MaxSlotBudget)
-                                .Select(s => new DemoCheckInSlot(s.Id, s.ParticipantId))
-                                .ToArray();
-                        }
-                        else
-                        {
-                            targetSlots = liveActiveSlots
-                                .Where(s => !s.ParticipantArchived
-                                    && s.ParticipantAttendance != RsvpResponse.Declined
-                                    && s.PlaceAttendance != RsvpResponse.Declined)
-                                .Take(guest.MaxSlotBudget)
-                                .Select(s => new DemoCheckInSlot(s.Id, s.ParticipantId))
-                                .ToArray();
-                        }
+                        var liveActiveGuests = await db.Set<Guest>().AsNoTracking()
+                            .Where(p => p.ReceptionInvitationId == guest.Id && p.ArchivedAt == null)
+                            .OrderBy(p => p.InvitationOrder).ToListAsync(itemCt);
+                        var targetSlots = liveActiveGuests.Where(p => liveRsvpStatus == RsvpResponse.Attending
+                                ? p.AttendanceStatus == RsvpResponse.Attending : p.AttendanceStatus != RsvpResponse.Declined)
+                            .Take(liveRsvpStatus == RsvpResponse.Attending ? liveActiveGuests.Count : guest.MaxSlotBudget)
+                            .Select(p => new DemoCheckInSlot(p.Id, p.Id, p.Id)).ToArray();
 
                         if (targetSlots.Length == 0)
                         {
@@ -635,9 +597,9 @@ public sealed partial class DemoRsvpJob
         CancellationToken ct) =>
         db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO inviteme.guest_check_ins
-                ("Id", "WeddingId", "GuestId", "PlaceId", "ParticipantId", "CheckedInAt", "CheckedInBy", "ExceptionReason", "Kind", "CheckInMethod", "OriginalRsvpStatus", reception_id)
+                ("Id", "WeddingId", "GuestId", "PlaceId", "ParticipantId", "PersonGuestId", "CheckedInAt", "CheckedInBy", "ExceptionReason", "Kind", "CheckInMethod", "OriginalRsvpStatus", reception_id)
             VALUES
-                ({Guid.NewGuid()}, {weddingId}, {guestId}, {slot.PlaceId}, {slot.ParticipantId}, {now}, {actor}, {DemoMarkers.CheckIn},
+                ({Guid.NewGuid()}, {weddingId}, {guestId}, {slot.PlaceId}, {slot.ParticipantId}, {slot.PersonGuestId}, {now}, {actor}, {DemoMarkers.CheckIn},
                  {CheckInKind.Invited}, {method}, {originalRsvpStatus}, {receptionId})
             ON CONFLICT ("PlaceId") DO NOTHING
             """, ct);
@@ -652,6 +614,7 @@ public sealed partial class DemoRsvpJob
             .Where(c => c.PlaceId == slot.PlaceId && c.ExceptionReason == DemoMarkers.CheckIn)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(c => c.ParticipantId, slot.ParticipantId)
+                .SetProperty(c => c.PersonGuestId, slot.PersonGuestId)
                 .SetProperty(c => c.CheckInMethod, method)
                 .SetProperty(c => c.OriginalRsvpStatus, originalRsvpStatus), ct);
 }

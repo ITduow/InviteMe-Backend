@@ -48,7 +48,7 @@ public sealed class GuestManagementLifecycleTests
         var summary = (await Read<WeddingGuestListPage>(await owner.GetAsync(guestsUrl))).Summary;
         Assert.Equal((12, 2, 2), (summary.TotalSlots, summary.NamedGuests, summary.PendingCount));
         // Simulate a partially answered group for the dashboard query.
-        var memberPlace = db.Set<InvitationSlot>().IgnoreQueryFilters().Where(s => s.GuestId == member.Id);
+        var memberPlace = db.Set<Guest>().IgnoreQueryFilters().Where(s => s.Id == member.Id);
         await memberPlace.ExecuteUpdateAsync(set => set.SetProperty(s => s.AttendanceStatus, "ATTENDING"));
         var pending = await Read<WeddingGuestListPage>(await owner.GetAsync(guestsUrl + "?status=PENDING"));
         Assert.Equal(scoped.PartyId, Assert.Single(pending.Items).Id);
@@ -216,7 +216,7 @@ public sealed class GuestManagementLifecycleTests
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(nhi.Id.ToString(), groom.Id, true, "PENDING")));
         Assert.Equal("PENDING", row.Members.Single(m => m.Key == nhi.Id.ToString()).StatusByReception[groom.Id]);
         Assert.False(row.Members.Single(m => m.Key == nhi.Id.ToString()).StatusByReception.ContainsKey(bride.Id));
-        var slot = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking().SingleAsync(s => s.ReceptionId == groom.Id && s.GuestId == nhi.Id);
+        var slot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking().SingleAsync(s => s.Id == nhi.Id);
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Family table", Capacity = 5 };
         db.Add(table); db.Entry(table).Property("ReceptionId").CurrentValue = groom.Id;
         var seat = new SeatAssignment { PlaceId = slot.Id, TableId = table.Id, SeatNumber = 1 };

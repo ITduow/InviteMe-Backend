@@ -230,44 +230,34 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         var rsvpsByInvitation = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => effectiveGuestIds.Contains(x.GuestId))
             .ToDictionaryAsync(x => x.GuestId, ct);
-        var rows = await (from place in db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-                          where effectiveGuestIds.Contains(place.InvitationId) && place.ArchivedAt == null
-                          join person in db.Set<InvitationSlot>().IgnoreQueryFilters() on place.ParticipantId equals (Guid?)person.Id into people
-                          from person in people.DefaultIfEmpty()
-                          join assignment in db.Set<SeatAssignment>().IgnoreQueryFilters() on place.Id equals assignment.PlaceId into assignments
-                          from assignment in assignments.DefaultIfEmpty()
-                          join table in db.Set<SeatingTable>().IgnoreQueryFilters() on assignment.TableId equals table.Id into tables
-                          from table in tables.DefaultIfEmpty()
-                          join checkIn in db.Set<GuestCheckIn>().IgnoreQueryFilters() on place.Id equals checkIn.PlaceId into checkIns
-                          from checkIn in checkIns.DefaultIfEmpty()
-                          orderby place.InvitationId, place.Position
-                          select new
-                          {
-                              place.InvitationId, place.Id, place.Position, place.ParticipantId,
-                              PersonName = person == null ? null : (person.Guest == null ? (person.DisplayLabel == "" ? "Khách đi cùng" : person.DisplayLabel) : person.Guest!.FullName),
-                              Attending = person != null && person.AttendanceStatus == "ATTENDING",
-                              Declined = person != null && person.AttendanceStatus == "DECLINED",
-                              Undecided = person != null && (person.AttendanceStatus == "PENDING" || person.AttendanceStatus == "MAYBE"),
-                              Table = table == null ? null : table.Name, SeatNumber = assignment == null ? null : (int?)assignment.SeatNumber,
-                              CheckedInAt = checkIn == null ? null : (DateTimeOffset?)checkIn.CheckedInAt,
-                              CheckInKind = checkIn == null ? null : checkIn.Kind,
-                              CheckInMethod = checkIn == null ? null : checkIn.CheckInMethod,
-                              CheckInRsvpStatus = checkIn == null ? null : checkIn.OriginalRsvpStatus
-                          }).ToListAsync(ct);
-        return rows.Select(x =>
-        {
-            rsvpsByInvitation.TryGetValue(x.InvitationId, out var rsvp);
-            var answered = rsvp is not null && rsvp.Status is RsvpResponse.Attending or RsvpResponse.Declined;
-            var tableName = x.Table is not null && receptionLabelByInvitation is not null && receptionLabelByInvitation.TryGetValue(x.InvitationId, out var label)
-                ? $"{label} · {x.Table}"
-                : x.Table;
-            return new ReceptionSeatDto(x.Id, x.Position, x.ParticipantId, x.PersonName,
-                x.CheckInKind is CheckInKind.WalkIn or CheckInKind.InvitedCompanion
-                    ? RsvpPlaceStatus.Used
-                    : RsvpPlaceStatus.Of(answered && !x.Undecided, x.Attending, x.Declined),
-                tableName, x.SeatNumber, x.CheckedInAt, x.CheckInKind, x.CheckInMethod,
-                x.CheckInKind == CheckInKind.WalkIn ? null : x.CheckInRsvpStatus ?? rsvp?.Status ?? "NOT_RESPONDED");
-        }).ToList();
+            var named = await (from person in db.Set<Guest>().AsNoTracking()
+                               where person.ReceptionInvitationId.HasValue && effectiveGuestIds.Contains(person.ReceptionInvitationId.Value)
+                                     && person.ArchivedAt == null
+                               join assignment in db.Set<SeatAssignment>() on (Guid?)person.Id equals assignment.PersonGuestId into assignments
+                               from assignment in assignments.DefaultIfEmpty()
+                               join table in db.Set<SeatingTable>().IgnoreQueryFilters() on assignment.TableId equals table.Id into tables
+                               from table in tables.DefaultIfEmpty()
+                               join c in db.Set<GuestCheckIn>().IgnoreQueryFilters()
+                                   on new { GuestId = (Guid?)person.Id, InvitationId = person.ReceptionInvitationId }
+                                   equals new { GuestId = c.PersonGuestId, InvitationId = (Guid?)c.GuestId } into checkIns
+                               from checkIn in checkIns.DefaultIfEmpty()
+                               orderby person.ReceptionInvitationId, person.InvitationOrder
+                               select new { person.Id, person.ReceptionInvitationId, person.InvitationOrder, person.FullName, person.AttendanceStatus,
+                                   TableName = table == null ? null : table.Name, SeatNumber = assignment == null ? (int?)null : assignment.SeatNumber,
+                                   CheckedInAt = checkIn == null ? (DateTimeOffset?)null : checkIn.CheckedInAt,
+                                   Kind = checkIn == null ? null : checkIn.Kind, Method = checkIn == null ? null : checkIn.CheckInMethod,
+                                   Original = checkIn == null ? null : checkIn.OriginalRsvpStatus }).ToListAsync(ct);
+            return named.Select(p =>
+            {
+                rsvpsByInvitation.TryGetValue(p.ReceptionInvitationId!.Value, out var rsvp);
+                var status = p.Kind is CheckInKind.WalkIn or CheckInKind.InvitedCompanion ? RsvpPlaceStatus.Used
+                    : RsvpPlaceStatus.Of(rsvp?.Status is RsvpResponse.Attending or RsvpResponse.Declined && p.AttendanceStatus is not ("PENDING" or "MAYBE"),
+                        p.AttendanceStatus == RsvpResponse.Attending, p.AttendanceStatus == RsvpResponse.Declined);
+                var table = p.TableName is not null && receptionLabelByInvitation?.TryGetValue(p.ReceptionInvitationId.Value, out var label) == true
+                    ? $"{label} · {p.TableName}" : p.TableName;
+                return new ReceptionSeatDto(p.Id, p.InvitationOrder, p.Id, p.FullName, status, table, p.SeatNumber,
+                    p.CheckedInAt, p.Kind, p.Method, p.Kind == CheckInKind.WalkIn ? null : p.Original ?? rsvp?.Status ?? "NOT_RESPONDED");
+            }).ToList();
     }
 
     public async Task<ReceptionPolicyDto> CheckInPolicyAsync(Guid weddingId, CancellationToken ct)

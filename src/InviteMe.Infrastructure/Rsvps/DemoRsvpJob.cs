@@ -210,30 +210,11 @@ public sealed partial class DemoRsvpJob(
                                     && c.ExceptionReason == DemoMarkers.CheckIn)
                                 .ExecuteDeleteAsync(ct);
 
-                            var demoSlots = await db.Set<InvitationSlot>()
-                                .Where(s => demoInvIds.Contains(s.InvitationId) && s.ArchivedAt == null)
-                                .ToListAsync(ct);
-                            var demoSlotIds = demoSlots.Select(s => s.Id).ToArray();
-
-                            if (demoSlotIds.Length > 0)
+                            var demoMembers = await db.Set<Guest>().Where(p => p.ReceptionInvitationId.HasValue && demoInvIds.Contains(p.ReceptionInvitationId.Value) && p.ArchivedAt == null).ToListAsync(ct);
+                            foreach (var member in demoMembers)
                             {
-                                await db.Set<SlotDietaryNote>()
-                                    .Where(n => demoSlotIds.Contains(n.ParticipantId) && n.Note == DemoMarkers.DietaryNote)
-                                    .ExecuteDeleteAsync(ct);
-                            }
-
-                            foreach (var slot in demoSlots)
-                            {
-                                slot.AttendanceStatus = "PENDING";
-                                if (slot.GuestId is { } personId)
-                                {
-                                    slot.Register("MEMBER");
-                                }
-                                else
-                                {
-                                    slot.ParticipantId = null;
-                                    slot.Role = "UNASSIGNED";
-                                }
+                                member.AttendanceStatus = "PENDING";
+                                if (member.DietaryNote == DemoMarkers.DietaryNote) member.DietaryNote = null;
                             }
                             await db.SaveChangesAsync(ct);
 
@@ -666,13 +647,9 @@ public sealed partial class DemoRsvpJob(
         }
 
         var expectedAttendance = rsvpStatus == RsvpResponse.Attending ? RsvpResponse.Attending : RsvpResponse.Maybe;
-        var validSlots = await (from place in db.Set<InvitationSlot>().AsNoTracking()
-                                where place.InvitationId == guestId && place.ArchivedAt == null && place.ParticipantId != null
-                                join participant in db.Set<InvitationSlot>().AsNoTracking()
-                                    on place.ParticipantId equals (Guid?)participant.Id
-                                where participant.ArchivedAt == null && participant.AttendanceStatus == expectedAttendance
-                                select new { place.Id, place.ParticipantId })
-            .ToDictionaryAsync(x => x.Id, x => x.ParticipantId, ct);
+        var validSlots = await db.Set<Guest>().AsNoTracking()
+            .Where(p => p.ReceptionInvitationId == guestId && p.ArchivedAt == null && p.AttendanceStatus == expectedAttendance)
+            .ToDictionaryAsync(p => p.Id, p => (Guid?)p.Id, ct);
 
         var invalidIds = demoCheckIns
             .Where(c => !validSlots.ContainsKey(c.PlaceId))

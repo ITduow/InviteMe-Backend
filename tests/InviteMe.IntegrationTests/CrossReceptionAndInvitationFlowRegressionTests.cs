@@ -154,7 +154,9 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.NotEqual(cuongBride.PartyId, cuongGroom.PartyId);
         Assert.Equal("GROOM", cuongGroom.Side);
         Assert.Equal("Chú", cuongGroom.Honorific);
-        Assert.Equal(2, cuongGroom.ExpectedPeople);
+        Assert.Equal(1, cuongGroom.ExpectedPeople);
+        Assert.Equal(1, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == cuongGroom.Id)
+            .Select(i => i.AdditionalGuestAllowance).SingleAsync());
     });
 
     [PostgreSqlFact]
@@ -270,8 +272,8 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync($"/api/guest-invitations/{groomToken}/qr")).StatusCode);
 
         // Seat in Groom reception and publish Groom seating plan -> Party.InvitationToken /seats sees published table
-        var groomSlot = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-            .OrderBy(s => s.Position).FirstAsync(s => s.InvitationId == created.Id);
+        var groomSlot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+            .OrderBy(s => s.InvitationOrder).FirstAsync(s => s.ReceptionInvitationId == created.Id);
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Bàn VIP 1", Capacity = 10 };
         db.Add(table);
         db.Entry(table).Property("ReceptionId").CurrentValue = groom.Id;
@@ -311,7 +313,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             .Where(g => g.Id == created.Id).Select(g => g.Version).SingleAsync();
         Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync(
             $"{basePath}/receptions/{groom.Id}/guest-planning/guests/{created.Id}?expectedVersion={currentInvVersion}")).StatusCode);
-        Assert.All(await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking().Where(s => s.InvitationId == created.Id).ToListAsync(),
+        Assert.All(await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking().Where(s => s.ReceptionInvitationId == created.Id).ToListAsync(),
             s => Assert.NotNull(s.ArchivedAt));
 
         var reInvited = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(
@@ -414,7 +416,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
                 new RsvpAttendee(null, familyMembers[2].FullName, "DECLINED", familyMembers[2].Id)
             ]));
         Assert.Equal(HttpStatusCode.Created, detailedRes.StatusCode);
-        Assert.Equal(2, await db.Set<InvitationSlot>().IgnoreQueryFilters().CountAsync(s => s.InvitationId == groomGuest.Id && s.ArchivedAt == null));
+        Assert.Equal(2, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(s => s.ReceptionInvitationId == groomGuest.Id && s.ArchivedAt == null));
 
         // 5. Scoped Co-Host with GUEST_VIEW on Groom and ONLY SEATING_VIEW on Bride cannot read Bride guests via Groom route
         using var cohost = await CoHostPermissionTests.SignIn(factory, "scoped-priv-cohost");
@@ -448,8 +450,8 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
 
         var walkInPartyId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(g => g.Id == walkIn.GuestId).Select(g => g.PartyId).SingleAsync();
-        var walkInPlaceId = await db.Set<InvitationSlot>().IgnoreQueryFilters().AsNoTracking()
-            .Where(s => s.InvitationId == walkIn.GuestId).Select(s => s.Id).SingleAsync();
+        var walkInPlaceId = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
+            .Where(s => s.ReceptionInvitationId == walkIn.GuestId).Select(s => s.Id).SingleAsync();
 
         using var voidWalkInReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/check-ins/{walkInPlaceId}/void")
         { Content = JsonContent.Create(new VoidCheckIn("Nhập nhầm khách vãng lai")) };
@@ -460,7 +462,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         var voidedWalkInParty = await db.Set<Party>().AsNoTracking().SingleAsync(p => p.Id == walkInPartyId);
         Assert.NotNull(voidedWalkInParty.ArchivedAt);
         Assert.Null(voidedWalkInParty.InvitationToken);
-        Assert.Equal(0, await db.Set<InvitationSlot>().IgnoreQueryFilters().CountAsync(s => s.InvitationId == walkIn.GuestId && s.ArchivedAt == null));
+        Assert.Equal(0, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(s => s.ReceptionInvitationId == walkIn.GuestId && s.ArchivedAt == null));
 
         // 7. Walk-in sealed cash envelope at reception counter (GuestId == null, Amount == null) succeeds + multi-reception Thank-You deduplicates Party & sums PAID gifts across Groom + Bride!
         using (var walkInGiftReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/gifts")

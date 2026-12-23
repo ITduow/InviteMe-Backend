@@ -34,9 +34,9 @@ public sealed partial class GuestPlanningStore
                 .Select(x => x.ReceptionId)
                 .SingleOrDefaultAsync(ct);
         }
-        var contacts = await db.Set<Party>().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Id != weddingGuestId
-                && (!currentReceptionId.HasValue || x.ReceptionId == currentReceptionId))
+        var contacts = await db.Set<Guest>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.PartyId != weddingGuestId
+                && (!currentReceptionId.HasValue || db.Set<Party>().Any(p => p.Id == x.PartyId && p.ArchivedAt == null && p.ReceptionId == currentReceptionId)))
             .Select(x => new { x.Phone, x.Email }).ToListAsync(ct);
         foreach (var contact in contacts.SelectMany(x => ContactKeys(x.Phone, x.Email)))
             if (keys.Contains(contact))
@@ -173,9 +173,11 @@ public sealed partial class GuestPlanningStore
             .Select(g =>
             {
                 var first = g.First();
-                var phone = first.SelectedFields!.Contains("phone") ? first.UpdateValues!.Phone : first.Party.Phone;
-                var email = first.SelectedFields!.Contains("email") ? first.UpdateValues!.Email : first.Party.Email;
-                return (PartyId: first.Party.Id, first.Row, Before: (first.Party.Phone, first.Party.Email), After: (phone, email));
+                var existingPhone = PartyContacts.UniquePhone(first.Party.Members);
+                var existingEmail = PartyContacts.UniqueEmail(first.Party.Members);
+                var phone = first.SelectedFields!.Contains("phone") ? first.UpdateValues!.Phone : existingPhone;
+                var email = first.SelectedFields!.Contains("email") ? first.UpdateValues!.Email : existingEmail;
+                return (PartyId: first.Party.Id, first.Row, Before: (existingPhone, existingEmail), After: (phone, email));
             })
             .ToArray();
         var reusedPartyContacts = reusedContactRows
@@ -232,7 +234,7 @@ public sealed partial class GuestPlanningStore
                 update.Plan.Before.PartyId, update.Plan.Before.Id);
         foreach (var reusedUpdate in reusedContactRows)
             Check(reusedUpdate.Row, ContactKeys(reusedUpdate.After.phone, reusedUpdate.After.email)
-                .Except(ContactKeys(reusedUpdate.Before.Phone, reusedUpdate.Before.Email)),
+                .Except(ContactKeys(reusedUpdate.Before.existingPhone, reusedUpdate.Before.existingEmail)),
                 reusedUpdate.PartyId);
     }
 
@@ -282,7 +284,7 @@ public sealed partial class GuestPlanningStore
     }
 
     // The old single-person update endpoint can only edit a solo invitation.
-    private async Task UpdateSoloMemberAsync(Party party, CancellationToken ct)
+    private async Task UpdateSoloMemberAsync(Party party, string? phone = null, string? email = null, bool setPhone = false, bool setEmail = false, CancellationToken ct = default)
     {
         var members = await db.Set<Guest>().Where(x => x.WeddingId == party.WeddingId && x.PartyId == party.Id && x.ArchivedAt == null).Take(2).ToListAsync(ct);
         if (members.Count != 1) throw Rule("MEMBER_ID_REQUIRED", "Hãy chọn thành viên cụ thể trong danh sách khách để sửa thông tin cá nhân.");
@@ -291,8 +293,8 @@ public sealed partial class GuestPlanningStore
         member.Group = party.Group;
         member.Side = party.Side;
         member.Note = party.Note;
-        member.Email = party.Email;
-        member.Phone = party.Phone;
+        if (setEmail) member.Email = email;
+        if (setPhone) member.Phone = phone;
         member.Honorific = party.Honorific;
         member.Version++;
     }
@@ -312,14 +314,14 @@ public sealed partial class GuestPlanningStore
                 {
                     case "recipientName": partyOnly.RecipientName = afterParty.RecipientName; break;
                     case "honorific": partyOnly.Honorific = Optional(afterParty.Honorific); break;
-                    case "phone": partyOnly.Phone = Optional(afterParty.Phone); break;
-                    case "email": partyOnly.Email = Optional(afterParty.Email); break;
+                    case "phone": break;
+                    case "email": break;
                     case "note": partyOnly.Note = Optional(afterParty.Note); break;
                     case "group": partyOnly.Group = afterParty.Group; break;
                     case "side": partyOnly.Side = afterParty.Side; break;
                 }
             if (plan.Fields.Any(f => f is "recipientName" or "honorific" or "phone" or "email"))
-                await UpdateSoloMemberAsync(partyOnly, ct);
+                await UpdateSoloMemberAsync(partyOnly, Optional(afterParty.Phone), Optional(afterParty.Email), plan.Fields.Contains("phone"), plan.Fields.Contains("email"), ct);
             partyOnly.Version++;
             partyOnly.UpdatedAt = DateTimeOffset.UtcNow;
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "parties", partyOnly.Id, "GUEST_IMPORT_UPDATED", actor,
@@ -343,40 +345,19 @@ public sealed partial class GuestPlanningStore
             {
                 case "recipientName": wg.RecipientName = after.RecipientName; break;
                 case "honorific": wg.Honorific = Optional(after.Honorific); break;
-                case "phone": wg.Phone = Optional(after.Phone); break;
-                case "email": wg.Email = Optional(after.Email); break;
+                case "phone": break;
+                case "email": break;
                 case "note": wg.Note = Optional(after.Note); break;
                 case "group": wg.Group = after.Group; break;
                 case "side": wg.Side = after.Side; break;
                 case "expectedPeople":
-                    var places = await db.Set<InvitationSlot>().Where(x => x.InvitationId == guest.Id).OrderBy(x => x.Position).ToListAsync(ct);
-                    if (after.ExpectedPeople < plan.Before.ExpectedPeople)
-                    {
-                        var assigned = await (from s in db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters()
-                            join p in db.Set<InvitationSlot>() on s.PlaceId equals p.Id where p.InvitationId == guest.Id select p.Id).ToArrayAsync(ct);
-                        var checkedIn = (await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-                            .Where(x => x.GuestId == guest.Id).Select(x => x.PlaceId).ToListAsync(ct)).ToHashSet();
-                        // RSVP can legitimately grow places above the invitation threshold. Never remove protected places.
-                        var removeCount = Math.Max(0, places.Count - after.ExpectedPeople);
-                        var removable = places.Where(x => x.ParticipantId is null && !assigned.Contains(x.Id) && !checkedIn.Contains(x.Id))
-                            .OrderByDescending(x => x.Position).Take(removeCount).ToArray();
-                        if (removable.Length != removeCount) throw Rule("PEOPLE_CONFLICT", "Không thể giảm suất đã gắn người, xếp chỗ hoặc check-in.");
-                        foreach (var slot in removable) slot.ArchivedAt = DateTimeOffset.UtcNow;
-                    }
-                    else
-                    {
-                        var next = places.Count == 0 ? 1 : places.Max(x => x.Position) + 1;
-                        for (var count = places.Count; count < after.ExpectedPeople; count++)
-                            {
-                                var added = new InvitationSlot { Id = Guid.NewGuid(), InvitationId = guest.Id, WeddingId = guest.WeddingId,
-                                    PartyId = guest.PartyId, Position = next++ };
-                                guest.Slots.Add(added); db.Add(added);
-                            }
-                    }
-                    guest.ExpectedPeople = after.ExpectedPeople; break;
+                    var named = await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == guest.Id && p.ArchivedAt == null, ct);
+                    if (after.ExpectedPeople < named) throw Rule("PEOPLE_CONFLICT", "Không thể giảm dưới số khách đã có tên.");
+                    guest.AdditionalGuestAllowance = after.ExpectedPeople - named;
+                    break;
             }
         if (plan.Fields.Any(f => f is "recipientName" or "honorific" or "phone" or "email"))
-            await UpdateSoloMemberAsync(wg, ct);
+            await UpdateSoloMemberAsync(wg, Optional(after.Phone), Optional(after.Email), plan.Fields.Contains("phone"), plan.Fields.Contains("email"), ct);
         if (plan.Fields.Any(f => f != "expectedPeople")) wg.Version++;
         guest.Version++;
         wg.UpdatedAt = DateTimeOffset.UtcNow;

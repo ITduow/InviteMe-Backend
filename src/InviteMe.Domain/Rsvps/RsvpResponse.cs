@@ -2,7 +2,7 @@ namespace InviteMe.Domain.Rsvps;
 
 /// <summary>
 /// Response metadata and summaries for one ReceptionInvitation. Current attendance lives on
-/// InvitationSlot so the guest list, seating and check-in read the same answer.
+/// Guest so the guest list, seating and check-in read the same answer.
 /// Status = the guest's answer: ATTENDING (Có), MAYBE (Phân vân), DECLINED (Không).
 /// ConfirmedPartySize = people coming ("đăng ký bao nhiêu tính bấy nhiêu": every person of an ATTENDING answer counts);
 /// MaybePartySize = people a MAYBE guest expects to bring (shown, never counted).
@@ -85,15 +85,6 @@ public sealed class RsvpResponseHistory
         ActorType = userId is not null ? "USER" : "WEDDING_GUEST", ChangedBy = userId, ActorGuestId = userId is null ? guestId : null,
         Reason = reason, ChangedAt = now
     };
-}
-
-/// <summary>Dietary note of the RSVP form, stored on the invitation's main person.</summary>
-public sealed class SlotDietaryNote
-{
-    public Guid ParticipantId { get; private set; }
-    public string Note { get; private set; } = "";
-    public static SlotDietaryNote Create(Guid participantId, string note) => new() { ParticipantId = participantId, Note = note };
-    public void Rewrite(string note) => Note = note;
 }
 
 /// <summary>

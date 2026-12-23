@@ -10,7 +10,7 @@ namespace InviteMe.Application.Features.Guests.Reception;
 
 public sealed record RecordArrival(Guid Id, string GuestName, int PeopleCount, string? Note = null, Guid? LinkedGuestId = null, IReadOnlyList<string>? MemberNames = null);
 public sealed record ChangeArrival(int ExpectedVersion, string Status, string? Reason, string? GuestName = null, int? PeopleCount = null);
-public sealed record AdmitArrival(int ExpectedVersion, Guid? ExistingGuestId = null, bool UseExistingPlaces = false);
+public sealed record AdmitArrival(int ExpectedVersion, Guid? ExistingGuestId = null, bool UseExistingPlaces = false, IReadOnlyList<string>? MemberNames = null);
 public sealed record ArrivalDto(Guid Id, string GuestName, int PeopleCount, DateTimeOffset ArrivedAt, string Status,
     Guid RecordedBy, string? Note, Guid? LinkedGuestId, int OfficialCheckedIn, int Version, Guid? DecidedBy, DateTimeOffset? DecidedAt, Guid? TableId = null, int[]? SeatNumbers = null, string[]? MemberNames = null);
 public sealed record ArrivalSummary(int RecordedPeople, int WaitingPeople, int NotAdmittedPeople, int ExceptionPeople,
@@ -52,7 +52,7 @@ public sealed class ReceptionArrivalHandler(IReceptionArrivalStore store, IWeddi
     }
     public async Task<ArrivalDto> RecordAsync(Guid weddingId, RecordArrival input, CancellationToken ct)
     {
-        await Authorize(weddingId, ct); Text(input.GuestName, 150, true); Text(input.Note, 2000);
+        await Authorize(weddingId, ct); Text(input.GuestName, 150); Text(input.Note, 2000);
         if (input.Id == Guid.Empty || input.PeopleCount is < 1 or > 50)
             throw new ApplicationProblemException(ProblemKind.BadRequest, "ARRIVAL_INVALID_INPUT", "Mỗi bản ghi cần từ 1 đến 50 người và mã thao tác hợp lệ.");
         if (input.MemberNames is { } names)
@@ -79,6 +79,13 @@ public sealed class ReceptionArrivalHandler(IReceptionArrivalStore store, IWeddi
     public async Task<ArrivalDto> AdmitAsync(Guid weddingId, Guid id, AdmitArrival input, CancellationToken ct)
     {
         await Authorize(weddingId, ct);
+        if (input.MemberNames is { } names)
+        {
+            if (names.Count is < 1 or > 50)
+                throw new ApplicationProblemException(ProblemKind.BadRequest, "ARRIVAL_INVALID_INPUT", "Nhập tên từng người đến quầy.");
+            foreach (var name in names) Text(name, 150, true);
+            input = input with { MemberNames = names.Select(PlanningText.Clean).ToArray() };
+        }
         var result = await store.AdmitAsync(weddingId, id, input, user.UserId!.Value, ct);
         await changes.PublishAsync(weddingId, new("GuestCheckedIn", result.LinkedGuestId!.Value), ct);
         await changes.PublishAsync(weddingId, new("PlanningWalkInAdded", result.LinkedGuestId.Value), ct);

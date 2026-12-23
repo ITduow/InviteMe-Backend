@@ -80,10 +80,10 @@ public sealed class PrintedInvitationCardApiTests
 
         // Mark handAttending as ATTENDING so combined status + delivery filtering can distinguish it from handPending
         var now = DateTimeOffset.UtcNow;
-        var primarySlot = await db.Set<InvitationSlot>()
+        var primarySlot = await db.Set<Guest>()
             .IgnoreQueryFilters()
-            .Where(s => s.InvitationId == handAttending.Id && s.ArchivedAt == null)
-            .OrderBy(s => s.Position)
+            .Where(s => s.ReceptionInvitationId == handAttending.Id && s.ArchivedAt == null)
+            .OrderBy(s => s.InvitationOrder)
             .FirstAsync();
         primarySlot.AttendanceStatus = RsvpResponse.Attending;
         var rsvp = RsvpResponse.Create(wedding.Id, handAttending.Id, now);
