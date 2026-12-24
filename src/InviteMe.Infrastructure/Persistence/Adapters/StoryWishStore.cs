@@ -45,6 +45,21 @@ public sealed class StoryWishStore(InviteMeDbContext db) : IStoryWishStore
                        interaction.StoryWishId == wish.Id && interaction.Kind == LikeKind && interaction.VisitorKeyHash == visitorKeyHash)))
             .Take(100).ToListAsync(ct);
 
+    public async Task<IReadOnlyList<StoryWishDto>> ListForWeddingAsync(Guid weddingId, CancellationToken ct) =>
+        await db.StoryWishes.AsNoTracking()
+            .Where(wish => wish.WeddingId == weddingId)
+            .OrderByDescending(wish => wish.CreatedAt)
+            .Select(wish => new StoryWishDto(
+                wish.Id,
+                wish.Name,
+                wish.Message,
+                wish.CreatedAt,
+                db.StoryWishInteractions.Count(interaction => interaction.StoryWishId == wish.Id && interaction.Kind == LikeKind),
+                db.StoryWishInteractions.Count(interaction => interaction.StoryWishId == wish.Id && interaction.Kind == CommentKind),
+                false))
+            .Take(200)
+            .ToListAsync(ct);
+
     public async Task<StoryWishDto> AddAsync(string slug, string name, string message, CancellationToken ct)
     {
         var weddingId = await db.Weddings.AsNoTracking().Where(x => x.Slug == slug).Select(x => x.Id).SingleAsync(ct);

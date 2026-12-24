@@ -17,6 +17,8 @@ public sealed record StoryWishLikeDto(Guid WishId, int LikeCount, bool Liked);
 public interface IStoryWishStore
 {
     Task<IReadOnlyList<StoryWishDto>> ListAsync(string slug, string? visitorKeyHash, CancellationToken ct);
+    Task<IReadOnlyList<StoryWishDto>> ListForWeddingAsync(Guid weddingId, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<StoryWishDto>>([]);
     Task<StoryWishDto> AddAsync(string slug, string name, string message, CancellationToken ct);
     Task<StoryWishCommentPageDto?> ListCommentsAsync(string slug, Guid wishId, int skip, int take, CancellationToken ct);
     Task<StoryWishCommentDto?> AddCommentAsync(string slug, Guid wishId, string name, string message, CancellationToken ct);
@@ -33,6 +35,19 @@ public sealed class StoryWishHandler(WeddingWebsiteHandler websites, IStoryWishS
         var website = await websites.PublicAsync(slug, ct);
         EnsureEnabled(website.Document);
         return await store.ListAsync(website.Slug, HashVisitorKey(visitorKey), ct);
+    }
+
+    public async Task<IReadOnlyList<StoryWishDto>> ListForWeddingAsync(Guid weddingId, CancellationToken ct)
+    {
+        var actor = current.UserId ?? throw new ApplicationProblemException(ProblemKind.Unauthenticated,
+            "AUTHENTICATION_REQUIRED", "Sign in to view wedding wishes.");
+        if (await access.FindAsync(weddingId, actor, ct) is not { } grant ||
+            (!grant.IsOwner(actor) &&
+             !grant.Allows(actor, InviteMe.Domain.Weddings.WeddingPermission.GIFT_VIEW) &&
+             !grant.Allows(actor, InviteMe.Domain.Weddings.WeddingPermission.WEDDING_VIEW)))
+            throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED",
+                "You do not have permission to view wedding wishes.");
+        return await store.ListForWeddingAsync(weddingId, ct);
     }
 
     public async Task<StoryWishDto> AddAsync(string slug, SubmitStoryWish input, CancellationToken ct)
