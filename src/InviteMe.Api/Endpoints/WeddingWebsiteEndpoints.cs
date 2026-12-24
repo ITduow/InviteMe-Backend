@@ -58,6 +58,8 @@ internal static class WeddingWebsiteEndpoints
             .WithName("GetWeddingWebsiteVersion");
         group.MapPost("/versions/{versionId:guid}/restore", (Guid weddingId, Guid versionId, WebsiteVersion input, WeddingWebsiteHandler handler, CancellationToken ct) => handler.RestoreVersionAsync(weddingId, versionId, input.ExpectedVersion, ct))
             .WithName("RestoreWeddingWebsiteVersion");
+        group.MapGet("/wishes", (Guid weddingId, StoryWishHandler handler, CancellationToken ct) =>
+            handler.ListForWeddingAsync(weddingId, ct)).WithName("ListWeddingStoryWishes");
         group.MapDelete("/wishes/{wishId:guid}", async (Guid weddingId, Guid wishId, StoryWishHandler handler, CancellationToken ct) =>
         {
             await handler.DeleteWishAsync(weddingId, wishId, ct);
