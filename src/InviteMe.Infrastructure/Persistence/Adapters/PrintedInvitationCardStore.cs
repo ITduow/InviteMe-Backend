@@ -304,6 +304,7 @@ public sealed class PrintedInvitationCardStore(
                     ? x.InvitationPublishedSnapshotJson
                     : null,
                 WebsiteJson = x.WebsitePublishedJson ?? x.WebsiteDraftJson,
+                x.SettingsJson,
                 x.RsvpDeadline
             })
             .SingleOrDefaultAsync(ct);
@@ -327,7 +328,7 @@ public sealed class PrintedInvitationCardStore(
             .SingleOrDefaultAsync(ct);
         var reception = await db.Set<WeddingReception>().AsNoTracking()
             .SingleOrDefaultAsync(r => r.WeddingId == weddingId && r.Id == receptionId, ct);
-        var (groom, bride, couple) = InvitationDynamicResolver.ExtractCoupleNames(weddingTitle, weddingSettings?.WebsiteJson);
+        var (groom, bride, couple) = InvitationDynamicResolver.ExtractCoupleNames(weddingTitle, weddingSettings?.WebsiteJson, settingsJson: weddingSettings?.SettingsJson);
         var baseContext = new InvitationBindingContext(
             IsIllustrativeSample: false,
             BrideName: bride,

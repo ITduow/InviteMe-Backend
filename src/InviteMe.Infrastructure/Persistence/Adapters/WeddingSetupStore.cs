@@ -9,9 +9,11 @@ using Npgsql;
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
 public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements,
-    IWeddingMediaStorage mediaStorage, IWeddingMediaCatalog mediaCatalog, IWeddingListReader listReader)
+    IWeddingMediaStorage mediaStorage, IWeddingMediaCatalog mediaCatalog, IWeddingListReader listReader,
+    TimeProvider? clock = null)
     : IWeddingSetupStore
 {
+    private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private static readonly JsonSerializerOptions AuditJson = new(JsonSerializerDefaults.Web);
 
     public async Task<WeddingWorkspaceResolutionDto> ResolveWorkspaceAsync(Guid userId, ResolveWorkspaceInput input, CancellationToken ct)
@@ -92,6 +94,12 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
     public async Task<WeddingSetupDto> CreateAsync(Guid ownerId, CreateWeddingInput input, string normalizedSlug, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        _ = await db.Users.FromSqlInterpolated($"SELECT * FROM inviteme.users WHERE id={ownerId} FOR UPDATE")
+            .SingleOrDefaultAsync(ct) ?? throw new ApplicationProblemException(ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Authentication is required.");
+        if (await db.Weddings.AnyAsync(x => x.OwnerUserId == ownerId && x.Status != "ARCHIVED", ct))
+            throw new ApplicationProblemException(ProblemKind.Conflict, "WEDDING_ALREADY_EXISTS",
+                "Tài khoản này đã có một không gian cưới đang hoạt động. Bạn chỉ có thể tạo mới sau khi xóa không gian cưới hiện tại.");
+
         await LockSlugsAsync([normalizedSlug], ct);
         if (await db.Weddings.AnyAsync(x => x.Slug.ToLower() == normalizedSlug, ct) || await SlugReleasedByAnotherWedding(normalizedSlug, null, ct))
             throw SlugConflict();
@@ -101,12 +109,14 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
         if (input.RsvpDeadline is { } deadline) settings.SetRsvpDeadline(deadline);
         if (input.EventDateTime is not null || input.VenueName is not null || input.VenueAddress is not null)
             settings.SetMainEvent(input.EventDateTime ?? settings.MainEventAt, input.VenueName ?? settings.VenueName, input.VenueAddress ?? settings.VenueAddress);
+        var initialProfile = (input.Profile ?? new WeddingProfileDto()) with { SetupCompletedAt = _clock.GetUtcNow() };
+        settings.SetSettingsJson(WeddingProfileJson.Write(settings.SettingsJson, initialProfile));
         db.Weddings.Add(wedding);
         db.WeddingSettings.Add(settings);
         // Every new wedding starts on the free plan; buying a plan replaces this row.
         var freePlanId = await db.Set<InviteMe.Domain.Billing.Plan>().Where(x => x.Code == InviteMe.Domain.Billing.Plan.Free)
             .Select(x => x.Id).SingleAsync(ct);
-        db.Add(InviteMe.Domain.Billing.Subscription.ForWedding(ownerId, freePlanId, wedding.Id, DateTimeOffset.UtcNow));
+        db.Add(InviteMe.Domain.Billing.Subscription.ForWedding(ownerId, freePlanId, wedding.Id, _clock.GetUtcNow()));
         db.AuditLogs.Add(AuditLog.ForWedding(wedding.Id, ownerId, "WEDDING_CREATED"));
 
         try { await db.SaveChangesAsync(ct); }
@@ -120,10 +130,19 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
         var wedding = await db.Weddings.AsNoTracking().SingleOrDefaultAsync(x => x.Id == weddingId, ct);
         if (wedding is null) return null;
         var settings = await db.WeddingSettings.AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+        var hasReception = await db.Set<WeddingReception>().AsNoTracking()
+            .AnyAsync(x => x.WeddingId == weddingId && x.Status != WeddingReceptionStatus.DELETING, ct);
+        var profile = WeddingProfileJson.Read(settings?.SettingsJson);
+        var setupCompleted = WeddingProfileJson.IsSetupCompleted(
+            wedding.Slug, profile, hasReception, !string.IsNullOrWhiteSpace(settings?.WebsiteDraftJson));
+        var canEditSlugInitially = WeddingSlug.IsGeneratedTemporary(wedding.Slug) &&
+            ReadSlugs(settings?.PreviousSlugsJson).Count == 0 &&
+            (settings?.WebsiteStatus ?? WebsitePublicationStatus.DRAFT) != WebsitePublicationStatus.PUBLISHED;
         return new(wedding.Id, wedding.Title, wedding.Slug, settings?.MainEventAt, settings?.VenueName,
             settings?.VenueAddress, wedding.MaxCapacity, settings?.RsvpDeadline, wedding.CoverImageUrl,
             settings?.Timezone ?? "Asia/Ho_Chi_Minh", wedding.Status,
-            wedding.Version, wedding.CreatedAt, wedding.UpdatedAt);
+            wedding.Version, wedding.CreatedAt, wedding.UpdatedAt,
+            setupCompleted, canEditSlugInitially, profile);
     }
 
     public async Task<WeddingSetupDto> UpdateAsync(Guid weddingId, UpdateWeddingInput input, string normalizedSlug, CancellationToken ct)
@@ -178,10 +197,126 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
         if (input.EventDateTime is not null || input.VenueName is not null || input.VenueAddress is not null)
             settings.SetMainEvent(input.EventDateTime ?? settings.MainEventAt, input.VenueName ?? settings.VenueName, input.VenueAddress ?? settings.VenueAddress);
         if (input.RsvpDeadline is { } deadline) settings.SetRsvpDeadline(deadline);
+        if (input.Profile is not null)
+        {
+            var existingProfile = WeddingProfileJson.Read(settings.SettingsJson);
+            var mergedProfile = input.Profile with
+            {
+                SetupCompletedAt = existingProfile?.SetupCompletedAt ?? (!WeddingSlug.IsGeneratedTemporary(normalizedSlug) ? _clock.GetUtcNow() : null)
+            };
+            settings.SetSettingsJson(WeddingProfileJson.Write(settings.SettingsJson, mergedProfile));
+        }
 
         var actorId = wedding.OwnerUserId;
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "weddings", weddingId, "WEDDING_UPDATED", actorId,
-            metadata: JsonSerializer.Serialize(new { fields = new[] { "name", "eventDateTime", "venueName", "venueAddress", "capacity", "rsvpDeadline", "coverImageUrl", "slug" }, slugChanged = oldSlug != normalizedSlug }, AuditJson)));
+            metadata: JsonSerializer.Serialize(new { fields = new[] { "name", "eventDateTime", "venueName", "venueAddress", "capacity", "rsvpDeadline", "coverImageUrl", "slug", "profile" }, slugChanged = oldSlug != normalizedSlug }, AuditJson)));
+        if (oldSlug != normalizedSlug)
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "weddings", weddingId, "WEDDING_SLUG_CHANGED", actorId,
+                metadata: JsonSerializer.Serialize(new { oldSlug, newSlug = normalizedSlug }, AuditJson)));
+
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateException ex) when (IsSlugConflict(ex)) { throw SlugConflict(); }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new ApplicationProblemException(ProblemKind.Conflict, "WEDDING_CONCURRENCY_CONFLICT", "Wedding changed. Reload it before saving.");
+        }
+        await tx.CommitAsync(ct);
+        return (await GetAsync(weddingId, ct))!;
+    }
+
+    public async Task<WeddingSetupDto> CompleteSetupAsync(Guid weddingId, CompleteWeddingSetupInput input, string normalizedSlug, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var wedding = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE")
+            .SingleOrDefaultAsync(ct) ?? throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding was not found.");
+        if (!wedding.CanEdit)
+            throw new ApplicationProblemException(ProblemKind.BusinessRule, "WEDDING_CLOSED", "Wedding setup cannot be changed in its current state.");
+        if (wedding.Version != input.ExpectedVersion)
+            throw new ApplicationProblemException(ProblemKind.Conflict, "WEDDING_CONCURRENCY_CONFLICT", "Wedding changed. Reload it before saving.");
+        var oldSlug = wedding.Slug;
+        var settings = await db.WeddingSettings.FromSqlInterpolated($"SELECT * FROM inviteme.wedding_settings WHERE wedding_id={weddingId} FOR UPDATE").SingleOrDefaultAsync(ct);
+        if (settings is null) { settings = WeddingSettings.Create(weddingId); db.WeddingSettings.Add(settings); }
+
+        var normalizedCover = input.CoverImageUrl is null ? NormalizeCover(wedding.CoverImageUrl) : NormalizeCover(input.CoverImageUrl);
+        if (mediaStorage.TryGetOwnedFileName(weddingId, normalizedCover, out var coverFileName) &&
+            !await mediaCatalog.ContainsAsync(weddingId, coverFileName, ct) &&
+            !string.Equals(NormalizeCover(wedding.CoverImageUrl), normalizedCover, StringComparison.Ordinal))
+        {
+            await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.MediaImages, 1, ct);
+        }
+        if (!await WeddingMediaPersistenceGuard.CoverMediaExistsAsync(weddingId, normalizedCover, mediaStorage, mediaCatalog, ct))
+            throw new ApplicationProblemException(ProblemKind.Conflict, "WEDDING_COVER_MEDIA_MISSING", "This cover image is no longer in the wedding media library. Choose another image.");
+
+        await LockSlugsAsync([wedding.Slug.ToLowerInvariant(), normalizedSlug], ct);
+        if (await db.Weddings.AnyAsync(x => x.Id != weddingId && x.Slug.ToLower() == normalizedSlug, ct)
+            || await SlugReleasedByAnotherWedding(normalizedSlug, weddingId, ct)) throw SlugConflict();
+
+        if (!string.Equals(oldSlug, normalizedSlug, StringComparison.OrdinalIgnoreCase))
+        {
+            var history = ReadSlugs(settings.PreviousSlugsJson);
+            var isFirstCompletionFromTemporary = WeddingSlug.IsGeneratedTemporary(oldSlug) &&
+                history.Count == 0 && settings.WebsiteStatus != WebsitePublicationStatus.PUBLISHED;
+            if (!isFirstCompletionFromTemporary)
+            {
+                await entitlements.RequireFeatureAsync(weddingId, InviteMe.Application.Features.Billing.PlanFeature.CustomSlug, ct);
+                history.RemoveAll(x => x.Slug == normalizedSlug);
+                if (!await SlugReleasedByAnotherWedding(oldSlug.ToLowerInvariant(), weddingId, ct))
+                    history.Add(new(oldSlug.ToLowerInvariant(), _clock.GetUtcNow()));
+                settings.SetPreviousSlugsJson(JsonSerializer.Serialize(history, AuditJson));
+            }
+        }
+
+        var now = _clock.GetUtcNow();
+        wedding.UpdateSetup(input.Name.Trim(), normalizedSlug, wedding.MaxCapacity, normalizedCover);
+        if (input.EventDateTime is not null)
+            settings.SetMainEvent(input.EventDateTime, settings.VenueName, settings.VenueAddress);
+
+        var existingProfile = WeddingProfileJson.Read(settings.SettingsJson);
+        var profile = new WeddingProfileDto(
+            input.GroomName,
+            input.BrideName,
+            input.WelcomeMessage,
+            input.GroomParents,
+            input.BrideParents,
+            input.ContactPhone,
+            existingProfile?.SetupCompletedAt ?? now);
+        settings.SetSettingsJson(WeddingProfileJson.Write(settings.SettingsJson, profile));
+
+        var actorId = wedding.OwnerUserId;
+        var createdReceptionCount = 0;
+        if (input.Receptions is { Count: > 0 } receptions)
+        {
+            await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.Receptions, receptions.Count, ct);
+            var limits = await entitlements.LimitsAsync(weddingId, ct);
+            var timezone = string.IsNullOrWhiteSpace(settings.Timezone) ? "Asia/Ho_Chi_Minh" : settings.Timezone;
+            foreach (var recInput in receptions)
+            {
+                if (recInput.MaxCapacity is { } cap && limits.GuestPlaces is { } maxPlaces && cap > maxPlaces)
+                    throw new ApplicationProblemException(ProblemKind.BusinessRule, "PLAN_LIMIT_REACHED",
+                        $"Sức chứa {cap} vượt giới hạn {maxPlaces} suất của gói hiện tại.");
+                var rec = WeddingReception.Create(weddingId, recInput.Name, now);
+                rec.Configure(
+                    recInput.StartsAt,
+                    endsAt: null,
+                    timezone: timezone,
+                    venueName: recInput.VenueName,
+                    venueAddress: recInput.VenueAddress,
+                    deadline: null,
+                    maxCapacity: recInput.MaxCapacity,
+                    now: now,
+                    defaultPartySlots: 1,
+                    allowExtraSlotRequests: true,
+                    name: recInput.Name,
+                    welcomeAt: recInput.WelcomeAt,
+                    updateWelcomeAt: recInput.WelcomeAt.HasValue);
+                db.Add(rec);
+                db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", rec.Id, "RECEPTION_CREATED", actorId));
+                createdReceptionCount++;
+            }
+        }
+
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "weddings", weddingId, "WEDDING_SETUP_COMPLETED", actorId,
+            metadata: JsonSerializer.Serialize(new { slug = normalizedSlug, createdReceptionCount }, AuditJson)));
         if (oldSlug != normalizedSlug)
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "weddings", weddingId, "WEDDING_SLUG_CHANGED", actorId,
                 metadata: JsonSerializer.Serialize(new { oldSlug, newSlug = normalizedSlug }, AuditJson)));

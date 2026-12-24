@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using FluentValidation;
 using InviteMe.Application.Common.Behaviors;
@@ -8,14 +10,47 @@ using InviteMe.Domain.Weddings;
 
 namespace InviteMe.Application.Features.Weddings.Setup;
 
+public sealed record WeddingProfileDto(
+    string? GroomName = null,
+    string? BrideName = null,
+    string? WelcomeMessage = null,
+    string? GroomParents = null,
+    string? BrideParents = null,
+    string? ContactPhone = null,
+    DateTimeOffset? SetupCompletedAt = null);
+
+public sealed record OnboardingReceptionInput(
+    string Name,
+    DateTimeOffset? StartsAt = null,
+    DateTimeOffset? WelcomeAt = null,
+    string? VenueName = null,
+    string? VenueAddress = null,
+    int? MaxCapacity = null);
+
+public sealed record CompleteWeddingSetupInput(
+    string Name,
+    string Slug,
+    string GroomName,
+    string BrideName,
+    DateTimeOffset? EventDateTime = null,
+    string? WelcomeMessage = null,
+    string? GroomParents = null,
+    string? BrideParents = null,
+    string? ContactPhone = null,
+    string? CoverImageUrl = null,
+    int ExpectedVersion = 1,
+    IReadOnlyList<OnboardingReceptionInput>? Receptions = null);
+
 public sealed record CreateWeddingInput(string? Name, string? Slug, DateTimeOffset? EventDateTime,
-    string? VenueName, string? VenueAddress, int? Capacity, DateTimeOffset? RsvpDeadline, string? CoverImageUrl = null);
+    string? VenueName, string? VenueAddress, int? Capacity, DateTimeOffset? RsvpDeadline, string? CoverImageUrl = null,
+    WeddingProfileDto? Profile = null);
 public sealed record UpdateWeddingInput(string? Name, string? Slug, DateTimeOffset? EventDateTime,
     string? VenueName, string? VenueAddress, int? Capacity, DateTimeOffset? RsvpDeadline,
-    int ExpectedVersion, string? CoverImageUrl = null);
+    int ExpectedVersion, string? CoverImageUrl = null, WeddingProfileDto? Profile = null);
 public sealed record WeddingSetupDto(Guid Id, string Name, string Slug, DateTimeOffset? EventDateTime,
     string? VenueName, string? VenueAddress, int? Capacity, DateTimeOffset? RsvpDeadline,
-    string? CoverImageUrl, string TimeZoneId, string Status, int Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt);
+    string? CoverImageUrl, string TimeZoneId, string Status, int Version, DateTimeOffset CreatedAt, DateTimeOffset UpdatedAt,
+    bool SetupCompleted = true, bool CanEditSlugInitially = false, WeddingProfileDto? Profile = null);
 public sealed record WeddingSlugAvailability(string Slug, bool Available);
 public sealed record WeddingCoverImageResult(string CoverImageUrl, int Version);
 public sealed record WeddingCoverUpdateResult(string? PreviousCoverImageUrl, int Version);
@@ -43,6 +78,8 @@ public interface IWeddingSetupStore
     Task<WeddingSetupDto> CreateAsync(Guid ownerId, CreateWeddingInput input, string normalizedSlug, CancellationToken ct);
     Task<WeddingSetupDto?> GetAsync(Guid weddingId, CancellationToken ct);
     Task<WeddingSetupDto> UpdateAsync(Guid weddingId, UpdateWeddingInput input, string normalizedSlug, CancellationToken ct);
+    Task<WeddingSetupDto> CompleteSetupAsync(Guid weddingId, CompleteWeddingSetupInput input, string normalizedSlug, CancellationToken ct) =>
+        throw new NotSupportedException();
     Task<bool> SlugAvailableAsync(string normalizedSlug, Guid? exceptWeddingId, CancellationToken ct);
     Task<WeddingCoverUpdateResult> SetCoverImageAsync(Guid weddingId, string imageUrl, int expectedVersion, Guid actorId, CancellationToken ct);
     Task<WeddingCoverUpdateResult> RemoveCoverImageAsync(Guid weddingId, int expectedVersion, Guid actorId, CancellationToken ct);
@@ -73,6 +110,74 @@ public static partial class WeddingSlug
 
     [GeneratedRegex("^khong-gian-cuoi-[0-9a-f]{12}$", RegexOptions.CultureInvariant)]
     private static partial Regex TemporarySlugPattern();
+}
+
+public static class WeddingProfileJson
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public static WeddingProfileDto? Read(string? settingsJson)
+    {
+        if (string.IsNullOrWhiteSpace(settingsJson)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(settingsJson);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object ||
+                !doc.RootElement.TryGetProperty("profile", out var profileEl) ||
+                profileEl.ValueKind != JsonValueKind.Object)
+                return null;
+            return Normalize(profileEl.Deserialize<WeddingProfileDto>(Json));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    public static string Write(string? existingSettingsJson, WeddingProfileDto profile)
+    {
+        JsonObject root;
+        if (!string.IsNullOrWhiteSpace(existingSettingsJson))
+        {
+            try { root = JsonNode.Parse(existingSettingsJson) as JsonObject ?? new JsonObject(); }
+            catch (JsonException) { root = new JsonObject(); }
+        }
+        else
+        {
+            root = new JsonObject();
+        }
+
+        var normalized = Normalize(profile) ?? new WeddingProfileDto();
+        root["profile"] = JsonSerializer.SerializeToNode(normalized, Json);
+        return root.ToJsonString(Json);
+    }
+
+    public static WeddingProfileDto? Normalize(WeddingProfileDto? profile)
+    {
+        if (profile is null) return null;
+        var normalized = new WeddingProfileDto(
+            Clean(profile.GroomName),
+            Clean(profile.BrideName),
+            Clean(profile.WelcomeMessage),
+            Clean(profile.GroomParents),
+            Clean(profile.BrideParents),
+            Clean(profile.ContactPhone),
+            profile.SetupCompletedAt?.ToUniversalTime());
+        return normalized.GroomName is null && normalized.BrideName is null &&
+               normalized.WelcomeMessage is null && normalized.GroomParents is null &&
+               normalized.BrideParents is null && normalized.ContactPhone is null &&
+               normalized.SetupCompletedAt is null
+            ? null
+            : normalized;
+    }
+
+    public static bool IsSetupCompleted(string? slug, WeddingProfileDto? profile, bool hasAnyReception, bool hasWebsiteDraft) =>
+        profile?.SetupCompletedAt is not null ||
+        !WeddingSlug.IsGeneratedTemporary(slug) ||
+        hasAnyReception ||
+        hasWebsiteDraft;
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }
 
 public sealed class CreateWeddingInputValidator : AbstractValidator<CreateWeddingInput>
@@ -129,6 +234,52 @@ public sealed class UpdateWeddingInputValidator : AbstractValidator<UpdateWeddin
                 CreateWeddingInputValidator.IsGeneratedRelativeCoverPath(value))
             .WithMessage("Cover image must be an absolute HTTPS URL or a generated wedding media path.");
         RuleFor(x => x.ExpectedVersion).GreaterThan(0);
+        When(x => x.Profile is not null, () =>
+        {
+            RuleFor(x => x.Profile!.GroomName).MaximumLength(120);
+            RuleFor(x => x.Profile!.BrideName).MaximumLength(120);
+            RuleFor(x => x.Profile!.WelcomeMessage).MaximumLength(1000);
+            RuleFor(x => x.Profile!.GroomParents).MaximumLength(200);
+            RuleFor(x => x.Profile!.BrideParents).MaximumLength(200);
+            RuleFor(x => x.Profile!.ContactPhone).MaximumLength(40);
+        });
+    }
+}
+
+public sealed class CompleteWeddingSetupInputValidator : AbstractValidator<CompleteWeddingSetupInput>
+{
+    public CompleteWeddingSetupInputValidator()
+    {
+        RuleFor(x => x.Name).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Wedding name is required.").MaximumLength(200);
+        RuleFor(x => x.Slug)
+            .Must(WeddingSlug.IsValid).WithMessage("Slug must be 3–80 lowercase ASCII letters, numbers or single hyphens, and cannot be reserved.")
+            .Must(slug => !WeddingSlug.IsGeneratedTemporary(slug)).WithMessage("Please choose a custom wedding URL.");
+        RuleFor(x => x.GroomName).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Groom name is required.").MaximumLength(120);
+        RuleFor(x => x.BrideName).Must(x => !string.IsNullOrWhiteSpace(x)).WithMessage("Bride name is required.").MaximumLength(120);
+        RuleFor(x => x.WelcomeMessage).MaximumLength(1000);
+        RuleFor(x => x.GroomParents).MaximumLength(200);
+        RuleFor(x => x.BrideParents).MaximumLength(200);
+        RuleFor(x => x.ContactPhone).MaximumLength(40);
+        RuleFor(x => x.CoverImageUrl)
+            .Must(value => CreateWeddingInputValidator.IsAllowedCoverUrl(value) ||
+                CreateWeddingInputValidator.IsGeneratedRelativeCoverPath(value))
+            .WithMessage("Cover image must be an absolute HTTPS URL or a generated wedding media path.");
+        RuleFor(x => x.ExpectedVersion).GreaterThan(0);
+        When(x => x.Receptions is not null, () =>
+        {
+            RuleFor(x => x.Receptions!.Count).LessThanOrEqualTo(3).WithMessage("You can create up to 3 starter receptions during onboarding.");
+            RuleForEach(x => x.Receptions!).ChildRules(rec =>
+            {
+                rec.RuleFor(r => r.Name).Must(n => !string.IsNullOrWhiteSpace(n)).WithMessage("Reception name is required.")
+                    .MaximumLength(LegacyReceptionLabel.MaxNameLength);
+                rec.RuleFor(r => r.VenueName).MaximumLength(200);
+                rec.RuleFor(r => r.VenueAddress).MaximumLength(2000);
+                rec.RuleFor(r => r.MaxCapacity).GreaterThan(0).When(r => r.MaxCapacity.HasValue);
+                rec.RuleFor(r => r.WelcomeAt)
+                    .Must((model, welcomeAt) => welcomeAt is null || model.StartsAt is null || welcomeAt <= model.StartsAt)
+                    .WithMessage("Welcome time must not be after the reception start time.");
+            });
+        });
     }
 }
 
@@ -141,8 +292,11 @@ public sealed class CheckWeddingSlugValidator : AbstractValidator<string>
 public sealed class WeddingSetupHandler(IWeddingSetupStore store, IWeddingMediaStorage mediaStorage, IWeddingPermissionService permissions,
     IWeddingAccessReader accessReader, ICurrentUser currentUser,
     RequestValidation<CreateWeddingInput> createValidation, RequestValidation<UpdateWeddingInput> updateValidation,
-    RequestValidation<string> slugValidation, InviteMe.Application.Features.Guests.Planning.IPlanningChangePublisher changes)
+    RequestValidation<string> slugValidation, InviteMe.Application.Features.Guests.Planning.IPlanningChangePublisher changes,
+    RequestValidation<CompleteWeddingSetupInput>? completeValidation = null)
 {
+    private readonly RequestValidation<CompleteWeddingSetupInput> _completeValidation =
+        completeValidation ?? new RequestValidation<CompleteWeddingSetupInput>([new CompleteWeddingSetupInputValidator()]);
     public async Task<WeddingWorkspaceResolutionDto> ResolveWorkspaceAsync(ResolveWorkspaceInput? input, CancellationToken ct)
     {
         var userId = RequireUser();
@@ -175,6 +329,22 @@ public sealed class WeddingSetupHandler(IWeddingSetupStore store, IWeddingMediaS
             throw new ApplicationProblemException(ProblemKind.BadRequest, "WEDDING_COVER_INVALID",
                 "A relative cover image path must belong to this wedding.");
         var result = await store.UpdateAsync(weddingId, input, WeddingSlug.Normalize(input.Slug), ct);
+        await changes.PublishAsync(weddingId, new("WeddingSetupChanged", weddingId, result.Version), ct);
+        return result;
+    }
+
+    public async Task<WeddingSetupDto> CompleteSetupAsync(Guid weddingId, CompleteWeddingSetupInput input, CancellationToken ct)
+    {
+        var ownerId = RequireUser();
+        var access = await accessReader.FindAsync(weddingId, ownerId, ct);
+        if (access is null || !access.IsOwner(ownerId))
+            throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Only the wedding owner can complete initial setup.");
+        await _completeValidation.ValidateAsync(input, ct);
+        if (CreateWeddingInputValidator.IsGeneratedRelativeCoverPath(input.CoverImageUrl) &&
+            !mediaStorage.TryGetOwnedFileName(weddingId, input.CoverImageUrl, out _))
+            throw new ApplicationProblemException(ProblemKind.BadRequest, "WEDDING_COVER_INVALID",
+                "A relative cover image path must belong to this wedding.");
+        var result = await store.CompleteSetupAsync(weddingId, input, WeddingSlug.Normalize(input.Slug), ct);
         await changes.PublishAsync(weddingId, new("WeddingSetupChanged", weddingId, result.Version), ct);
         return result;
     }

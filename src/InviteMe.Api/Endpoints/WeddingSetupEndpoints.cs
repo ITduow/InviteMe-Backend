@@ -44,6 +44,10 @@ internal static class WeddingSetupEndpoints
             Results.Ok(await handler.UpdateAsync(weddingId, input, ct)))
             .WithName("UpdateWedding").Produces<WeddingSetupDto>().ProducesValidationProblem()
             .ProducesProblem(401).ProducesProblem(403).ProducesProblem(404).ProducesProblem(409).ProducesProblem(422);
+        group.MapPost("/{weddingId:guid}/complete-setup", async (Guid weddingId, CompleteWeddingSetupInput input, WeddingSetupHandler handler, CancellationToken ct) =>
+            Results.Ok(await handler.CompleteSetupAsync(weddingId, input, ct)))
+            .WithName("CompleteWeddingSetup").Produces<WeddingSetupDto>().ProducesValidationProblem()
+            .ProducesProblem(401).ProducesProblem(403).ProducesProblem(404).ProducesProblem(409).ProducesProblem(422);
         group.MapGet("/check-slug", async ([FromQuery] string slug, [FromQuery] Guid? weddingId,
             WeddingSetupHandler handler, CancellationToken ct) => Results.Ok(await handler.CheckSlugAsync(slug, weddingId, ct)))
             .WithName("CheckWeddingSlugAvailability").RequireRateLimiting("wedding-slug-check")

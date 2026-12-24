@@ -445,6 +445,7 @@ public sealed partial class InvitationDesignStore(
                 wedding.Title,
                 settings.WebsitePublishedJson,
                 settings.WebsiteDraftJson,
+                settings.SettingsJson,
                 settings.RsvpDeadline,
                 settings.MainEventAt,
                 settings.VenueName,
@@ -483,7 +484,7 @@ public sealed partial class InvitationDesignStore(
                 var wgPresets = wgSnapshot.GetProperty("wording").Deserialize<WordingPreset[]>()!;
                 var wgWording = InvitationWording.Render(wgPresets, new(wgRow.Id, wgRow.RecipientName, wgRow.Honorific));
                 var (groom, bride, couple) = InvitationDynamicResolver.ExtractCoupleNames(
-                    wgRow.Title, wgRow.WebsitePublishedJson ?? wgRow.WebsiteDraftJson);
+                    wgRow.Title, wgRow.WebsitePublishedJson ?? wgRow.WebsiteDraftJson, settingsJson: wgRow.SettingsJson);
                 var ctx = new InvitationBindingContext(
                     IsIllustrativeSample: false,
                     BrideName: bride,
@@ -529,6 +530,7 @@ public sealed partial class InvitationDesignStore(
                 wedding.Title,
                 settings.WebsitePublishedJson,
                 settings.WebsiteDraftJson,
+                settings.SettingsJson,
                 settings.MainEventAt,
                 settings.VenueName,
                 settings.VenueAddress,
@@ -542,7 +544,7 @@ public sealed partial class InvitationDesignStore(
         var presets = snapshot.GetProperty("wording").Deserialize<WordingPreset[]>()!;
         var wording = InvitationWording.Render(presets, new(row.Id, row.RecipientName, row.Honorific));
         var (legacyGroom, legacyBride, legacyCouple) = InvitationDynamicResolver.ExtractCoupleNames(
-            row.Title, row.WebsitePublishedJson ?? row.WebsiteDraftJson);
+            row.Title, row.WebsitePublishedJson ?? row.WebsiteDraftJson, settingsJson: row.SettingsJson);
         var legacyCtx = new InvitationBindingContext(
             IsIllustrativeSample: false,
             BrideName: legacyBride,
