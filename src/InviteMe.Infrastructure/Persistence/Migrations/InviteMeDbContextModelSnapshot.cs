@@ -1718,6 +1718,14 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("ArchivedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("DeliveryPreference")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("UNASSIGNED")
+                        .HasColumnName("delivery_preference");
+
                     b.Property<string>("GiftTransferCode")
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
@@ -1734,9 +1742,25 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
 
+                    b.Property<DateTimeOffset?>("LinkSharedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("link_shared_at");
+
+                    b.Property<Guid?>("LinkSharedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("link_shared_by");
+
                     b.Property<Guid>("PartyId")
                         .HasColumnType("uuid")
                         .HasColumnName("WeddingGuestId");
+
+                    b.Property<DateTimeOffset?>("PrintedExportedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("printed_exported_at");
+
+                    b.Property<Guid?>("PrintedExportedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("printed_exported_by");
 
                     b.Property<Guid?>("ReceptionId")
                         .HasColumnType("uuid")
@@ -1766,10 +1790,14 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasFilter("\"InvitationToken\" IS NOT NULL");
 
+                    b.HasIndex("LinkSharedBy");
+
                     b.HasIndex("PartyId")
                         .IsUnique()
                         .HasDatabaseName("uq_reception_invitations_active_party")
                         .HasFilter("\"ArchivedAt\" IS NULL AND reception_id IS NOT NULL");
+
+                    b.HasIndex("PrintedExportedBy");
 
                     b.HasIndex("PartyId", "ReceptionId")
                         .IsUnique()
@@ -1781,7 +1809,10 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.HasIndex("WeddingId", "ThankYouIdentityId")
                         .HasDatabaseName("ix_reception_invitations_thank_you_identity");
 
-                    b.ToTable("reception_invitations", "inviteme");
+                    b.ToTable("reception_invitations", "inviteme", t =>
+                        {
+                            t.HasCheckConstraint("ck_reception_invitations_delivery_preference", "delivery_preference IN ('UNASSIGNED','ONLINE','PRINTED','BOTH')");
+                        });
                 });
 
             modelBuilder.Entity("InviteMe.Domain.Identity.Permission", b =>
@@ -5162,6 +5193,18 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasForeignKey("HandDeliveredBy")
                         .OnDelete(DeleteBehavior.SetNull)
                         .HasConstraintName("fk_reception_invitations_hand_delivered_by");
+
+                    b.HasOne("InviteMe.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("LinkSharedBy")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_reception_invitations_link_shared_by");
+
+                    b.HasOne("InviteMe.Infrastructure.Identity.ApplicationUser", null)
+                        .WithMany()
+                        .HasForeignKey("PrintedExportedBy")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_reception_invitations_printed_exported_by");
 
                     b.HasOne("InviteMe.Domain.Weddings.Wedding", null)
                         .WithMany()

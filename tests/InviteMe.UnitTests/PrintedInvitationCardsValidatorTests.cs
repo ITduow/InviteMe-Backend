@@ -54,12 +54,82 @@ public sealed class PrintedInvitationCardsValidatorTests
     [InlineData("NOT_DELIVERED")]
     [InlineData("HAND_DELIVERED")]
     [InlineData("NOT_SENT_ANY")]
+    [InlineData("NOT_EXPORTED")]
+    [InlineData("EXPORTED_NOT_DELIVERED")]
+    [InlineData("PREFER_PRINTED")]
+    [InlineData("PREFER_ONLINE")]
     public void ExportPrintedInvitationCardsAcceptsValidDeliveryFilters(string? filter)
     {
         var result = _exportValidator.Validate(new ExportPrintedInvitationCards(
             Group: GuestGroupKind.FRIENDS,
             DeliveryFilter: filter));
         Assert.True(result.IsValid);
+    }
+
+    [Fact]
+    public void DeliveryPreferenceValidatorAcceptsValidPreferencesAndRejectsInvalidOnes()
+    {
+        var validator = new SetInvitationDeliveryPreferenceValidator();
+        var validId = Guid.NewGuid();
+
+        foreach (var pref in new[] { "UNASSIGNED", "ONLINE", "PRINTED", "BOTH", "online", "printed" })
+        {
+            Assert.True(validator.Validate(new SetInvitationDeliveryPreference([validId], pref)).IsValid);
+        }
+
+        Assert.False(validator.Validate(new SetInvitationDeliveryPreference([], "ONLINE")).IsValid);
+        Assert.False(validator.Validate(new SetInvitationDeliveryPreference([Guid.Empty], "ONLINE")).IsValid);
+        Assert.False(validator.Validate(new SetInvitationDeliveryPreference([validId], "")).IsValid);
+        Assert.False(validator.Validate(new SetInvitationDeliveryPreference([validId], "PAPER_ONLY")).IsValid);
+    }
+
+    [Fact]
+    public void LinkSharedValidatorValidatesGuestIds()
+    {
+        var validator = new SetInvitationLinkSharedValidator();
+        Assert.True(validator.Validate(new SetInvitationLinkShared([Guid.NewGuid()], true)).IsValid);
+        Assert.True(validator.Validate(new SetInvitationLinkShared([Guid.NewGuid()], false)).IsValid);
+        Assert.False(validator.Validate(new SetInvitationLinkShared([], true)).IsValid);
+        Assert.False(validator.Validate(new SetInvitationLinkShared([Guid.Empty], true)).IsValid);
+        var overLimit = Enumerable.Range(0, 501).Select(_ => Guid.NewGuid()).ToArray();
+        Assert.False(validator.Validate(new SetInvitationLinkShared(overLimit, true)).IsValid);
+    }
+
+    [Fact]
+    public async Task HandlerDeliverySummaryAndPreferencesEnforcePermissionsAndScope()
+    {
+        var actorId = Guid.NewGuid();
+        var weddingId = Guid.NewGuid();
+        var receptionId = Guid.NewGuid();
+        var guestId = Guid.NewGuid();
+        var store = new RecordingPrintedCardStore();
+        var permissions = new StubPermissionService();
+
+        var handler = CreateHandler(store, permissions, actorId);
+
+        // Delivery summary requires GUEST_VIEW or INVITATION_SEND
+        var deniedSummary = await Assert.ThrowsAsync<ApplicationProblemException>(() =>
+            handler.GetDeliverySummaryAsync(weddingId, receptionId, CancellationToken.None));
+        Assert.Equal(ProblemKind.Forbidden, deniedSummary.Kind);
+
+        permissions.Grant(WeddingPermission.GUEST_VIEW, weddingWide: false, GuestGroupKind.FAMILY);
+        var summary = await handler.GetDeliverySummaryAsync(weddingId, receptionId, CancellationToken.None);
+        Assert.Equal(10, summary.TotalInvitations);
+        Assert.Equal([GuestGroupKind.FAMILY], store.LastGroupScope);
+
+        // Preference & LinkShared require INVITATION_SEND or GUEST_EDIT
+        var deniedPref = await Assert.ThrowsAsync<ApplicationProblemException>(() =>
+            handler.SetDeliveryPreferenceAsync(weddingId, receptionId, new SetInvitationDeliveryPreference([guestId], "PRINTED"), CancellationToken.None));
+        Assert.Equal(ProblemKind.Forbidden, deniedPref.Kind);
+
+        permissions.Grant(WeddingPermission.GUEST_EDIT, weddingWide: false, GuestGroupKind.FRIENDS);
+        var prefResult = await handler.SetDeliveryPreferenceAsync(weddingId, receptionId, new SetInvitationDeliveryPreference([guestId], "printed"), CancellationToken.None);
+        Assert.Equal("PRINTED", prefResult.Preference);
+        Assert.Equal([GuestGroupKind.FRIENDS], store.LastGroupScope);
+
+        var linkResult = await handler.SetLinkSharedAsync(weddingId, receptionId, new SetInvitationLinkShared([guestId], true), CancellationToken.None);
+        Assert.True(linkResult.Shared);
+        Assert.Equal(1, linkResult.UpdatedCount);
     }
 
     [Theory]
@@ -288,6 +358,40 @@ public sealed class PrintedInvitationCardsValidatorTests
         {
             LastGroupScope = groupScope;
             return Task.FromResult(new InvitationHandDeliveryResultDto(input.GuestIds.Count, input.Delivered, input.Delivered ? DateTimeOffset.UtcNow : null));
+        }
+
+        public Task<InvitationDeliverySummaryDto> GetDeliverySummaryAsync(
+            Guid weddingId,
+            Guid receptionId,
+            IReadOnlySet<GuestGroupKind>? groupScope,
+            CancellationToken ct)
+        {
+            LastGroupScope = groupScope;
+            return Task.FromResult(new InvitationDeliverySummaryDto(weddingId, receptionId, 10, 4, 1, 5, 3, 2, 1, 4, 2, 3, 1, 4));
+        }
+
+        public Task<InvitationDeliveryPreferenceResultDto> SetDeliveryPreferenceAsync(
+            Guid weddingId,
+            Guid receptionId,
+            SetInvitationDeliveryPreference input,
+            Guid actorId,
+            IReadOnlySet<GuestGroupKind>? groupScope,
+            CancellationToken ct)
+        {
+            LastGroupScope = groupScope;
+            return Task.FromResult(new InvitationDeliveryPreferenceResultDto(input.GuestIds.Count, InvitationDeliveryPreference.Normalize(input.Preference)));
+        }
+
+        public Task<InvitationLinkSharedResultDto> SetLinkSharedAsync(
+            Guid weddingId,
+            Guid receptionId,
+            SetInvitationLinkShared input,
+            Guid actorId,
+            IReadOnlySet<GuestGroupKind>? groupScope,
+            CancellationToken ct)
+        {
+            LastGroupScope = groupScope;
+            return Task.FromResult(new InvitationLinkSharedResultDto(input.GuestIds.Count, input.Shared, input.Shared ? DateTimeOffset.UtcNow : null));
         }
     }
 }

@@ -39,6 +39,15 @@ internal static class GuestAccessEndpoints
             .WithName("GetGuestInvitationSeats")
             .WithSummary("Tables of this invitation's places with their RSVP status (PENDING, USED, UNUSED). published=false and no seats until the couple publishes the seating plan; an UNUSED place shows no table. 404 until the invitation is published.")
             .Produces<GuestSeatsDto>().ProducesProblem(StatusCodes.Status404NotFound);
+        guest.MapGet("/seating-map", async (string token, GuestAccessHandler h, HttpContext http, CancellationToken ct) =>
+            {
+                http.Response.Headers.CacheControl = "no-store";
+                http.Response.Headers["Referrer-Policy"] = "no-referrer";
+                return await h.PublicSeatingMapAsync(token, ct);
+            })
+            .WithName("GetGuestInvitationSeatingMap")
+            .WithSummary("Read-only interactive seating floor map for the guest's published reception(s). Highlights only this invitation's table(s) and seats with zero PII from other tables.")
+            .Produces<GuestSeatingMapDto>().ProducesProblem(StatusCodes.Status404NotFound);
 
         var host = endpoints.MapGroup("/api/weddings/{weddingId:guid}/guest-planning").RequireAuthorization().WithTags("Guest Planning v2");
         MapSeatingPublicationRoutes(host, "");

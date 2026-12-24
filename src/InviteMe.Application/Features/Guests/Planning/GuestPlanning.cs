@@ -42,7 +42,8 @@ public sealed record PlanningGuestDto(Guid Id, int Version, string RecipientName
     int ExpectedPeople, string Side, GuestGroupKind Group, string? Phone, string? Note, string? Email = null,
     string? InvitationPath = null, DateTimeOffset? ArchivedAt = null, bool PossibleDuplicate = false, string? RsvpStatus = null,
     Guid? ReceptionId = null, Guid? ThankYouIdentityId = null, string? ThankYouSendStatus = null, Guid? PartyId = null,
-    bool InvitationSent = false, bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null);
+    bool InvitationSent = false, bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null,
+    string DeliveryPreference = "UNASSIGNED", DateTimeOffset? PrintedExportedAt = null, DateTimeOffset? LinkSharedAt = null);
 public sealed record PlanningGuestDetail(PlanningGuestDto Guest, IReadOnlyList<PlanningPlaceDto> Places);
 public sealed record LocalDuplicateCandidateDto(Guid PartyId, Guid? GuestId, string RecipientName, string? Phone,
     string? Email, GuestGroupKind Group, IReadOnlyList<string> MatchedFields, IReadOnlyList<string> ConflictingFields);
@@ -69,7 +70,8 @@ public sealed record ManualReceptionInvitation(Guid ReceptionId, IReadOnlyList<i
 public sealed record CreatePlanningGuestOutcome(PlanningGuestDto Guest, bool Replayed = false);
 public sealed record ArchivePlanningGuestResult(Guid Id, int Version, DateTimeOffset ArchivedAt);
 public sealed record RevokeGuestInvitationToken(int ExpectedVersion);
-public sealed record RevokeGuestInvitationTokenResultDto(Guid GuestId, int Version, string InvitationPath, DateTimeOffset RevokedAt);
+public sealed record RevokeGuestInvitationTokenResultDto(Guid GuestId, int Version, string InvitationPath, DateTimeOffset RevokedAt,
+    bool HadPrintedCard = false);
 public sealed record PlanningGroupList(bool IsWeddingWide, IReadOnlyList<GuestGroupKind> Items);
 public sealed record PlanningGuestQuery(int Page = 1, int PageSize = 20, string? Search = null, string? Side = null,
     GuestGroupKind? Group = null, bool ArchivedOnly = false);
@@ -95,7 +97,8 @@ public sealed record ManualGuestCapacityDto(int? WeddingRemaining, int? PlanRema
 public sealed record WeddingGuestReceptionStatusDto(Guid ReceptionId, string ReceptionType, Guid? ReceptionInvitationId,
     int ExpectedPeople, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, string? InvitationPath,
     bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0, int UnregisteredSlots = 0,
-    bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null, int AdditionalGuestAllowance = 0);
+    bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null, int AdditionalGuestAllowance = 0,
+    string DeliveryPreference = "UNASSIGNED", DateTimeOffset? PrintedExportedAt = null, DateTimeOffset? LinkSharedAt = null);
 public sealed record WeddingGuestMemberDto(string Key, string FullName, string Role, IReadOnlyDictionary<Guid, string> StatusByReception,
     string? Phone = null, string? Email = null, string? Honorific = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null);
 public sealed record WeddingGuestRowDto(Guid Id, int Version, string RecipientName, string? Honorific,

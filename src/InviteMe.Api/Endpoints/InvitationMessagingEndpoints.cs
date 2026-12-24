@@ -57,6 +57,9 @@ internal static class InvitationMessagingEndpoints
             })
             .WithName(prefix + "QueueInvitationMessages").Produces<InvitationSendBatchDto>(202).ProducesValidationProblem()
             .ProducesProblem(403).ProducesProblem(404).ProducesProblem(409).ProducesProblem(422);
+        group.MapGet("/batches", async (Guid weddingId, InvitationMessagingHandler handler, CancellationToken ct, int limit = 20) =>
+            Results.Ok(await handler.ListBatchesAsync(weddingId, limit, ct)))
+            .WithName(prefix + "ListInvitationSendBatches").Produces<IReadOnlyList<InvitationSendBatchSummaryDto>>().ProducesProblem(403);
         group.MapGet("/batches/{batchId:guid}", async (Guid weddingId, Guid batchId, InvitationMessagingHandler handler, CancellationToken ct) =>
             Results.Ok(await handler.BatchAsync(weddingId, batchId, ct)))
             .WithName(prefix + "GetInvitationSendBatch").Produces<InvitationSendBatchDto>().ProducesProblem(403).ProducesProblem(404);

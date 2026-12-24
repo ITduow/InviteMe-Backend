@@ -21,6 +21,13 @@ public sealed record GuestAccessTarget(Guid GuestId, Guid WeddingId, string Reci
 // Status is the RSVP place status (PENDING, USED, UNUSED), the same value the RSVP API shows for the place.
 public sealed record GuestSeatDto(int Position, string? PersonName, string Status, string? Table, int? SeatNumber);
 public sealed record GuestSeatsDto(string RecipientName, string? Honorific, bool Published, IReadOnlyList<GuestSeatDto> Seats);
+public sealed record GuestSeatMapAssignmentDto(int Position, string? PersonName, string Status, Guid? TableId, string? TableName, int? SeatNumber);
+public sealed record GuestSeatingMapTableDto(Guid Id, string Name, int Capacity, string? Side, int? Row, int? Column, string Shape, double? X, double? Y, bool IsMyTable, IReadOnlyList<int> MySeatNumbers);
+public sealed record GuestSeatingMapLayoutDto(bool SplitZones, int BrideTablesPerRow, int GroomTablesPerRow, InviteMe.Domain.Seating.CanvasPoint? Stage,
+    IReadOnlyDictionary<string, InviteMe.Domain.Seating.CanvasZone> Zones, IReadOnlyList<InviteMe.Domain.Seating.CanvasObject> Objects, string? ReceptionMode = null);
+public sealed record GuestReceptionSeatingMapDto(Guid? ReceptionId, string ReceptionName, string? VenueName, DateTimeOffset? StartsAt, string Timezone,
+    IReadOnlyList<GuestSeatMapAssignmentDto> Seats, IReadOnlyList<GuestSeatingMapTableDto> Tables, GuestSeatingMapLayoutDto Layout);
+public sealed record GuestSeatingMapDto(string RecipientName, string? Honorific, bool Published, IReadOnlyList<GuestReceptionSeatingMapDto> Receptions);
 // Reception view of a place: the place id to confirm check-in (Cohost04), when it was checked in and how
 // (CheckInKind INVITED, or WALK_IN for a place added at the counter).
 public sealed record ReceptionSeatDto(Guid PlaceId, int Position, Guid? ParticipantId, string? PersonName, string Status, string? Table,
@@ -46,6 +53,8 @@ public interface IGuestAccessStore
         var published = (await PublicationAsync(target.WeddingId, ct)).Published;
         return published ? (true, await SeatsAsync(target.GuestId, ct)) : (false, []);
     }
+    Task<GuestSeatingMapDto> PublicSeatingMapForTargetAsync(GuestAccessTarget target, CancellationToken ct) =>
+        Task.FromResult(new GuestSeatingMapDto(target.RecipientName, target.Honorific, false, []));
 }
 
 public sealed class PersonalQrQueryValidator : AbstractValidator<PersonalQrQuery>
@@ -88,6 +97,32 @@ public sealed partial class GuestAccessHandler(IGuestAccessStore store, IQrCodeR
         return new(guest.RecipientName, guest.Honorific, true, seats.Select(x => x.Status == RsvpPlaceStatus.Unused
             ? new GuestSeatDto(x.Position, x.PersonName, x.Status, null, null)
             : new GuestSeatDto(x.Position, x.PersonName, x.Status, x.Table, x.SeatNumber)).ToList());
+    }
+
+    // Read-only interactive seating floor map for the guest: zero PII from other tables, hides unopened reserve tables and UNUSED places.
+    public async Task<GuestSeatingMapDto> PublicSeatingMapAsync(string token, CancellationToken ct)
+    {
+        var guest = await Find(token, null, ct);
+        var map = await store.PublicSeatingMapForTargetAsync(guest, ct);
+        if (!map.Published || map.Receptions.Count == 0)
+            return new(guest.RecipientName, guest.Honorific, false, []);
+        var sanitized = map.Receptions.Select(rec =>
+        {
+            var seats = rec.Seats.Select(s => s.Status == RsvpPlaceStatus.Unused
+                ? s with { TableId = null, TableName = null, SeatNumber = null }
+                : s).ToArray();
+            var mySeatNumbersByTable = seats
+                .Where(s => s.TableId.HasValue)
+                .GroupBy(s => s.TableId!.Value)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<int>)g.Where(s => s.SeatNumber.HasValue).Select(s => s.SeatNumber!.Value).Distinct().Order().ToArray());
+            var tables = rec.Tables.Select(t =>
+            {
+                var isMine = mySeatNumbersByTable.TryGetValue(t.Id, out var mySeats);
+                return t with { IsMyTable = isMine, MySeatNumbers = isMine ? mySeats! : [] };
+            }).ToArray();
+            return rec with { Seats = seats, Tables = tables };
+        }).ToArray();
+        return new(guest.RecipientName, guest.Honorific, true, sanitized);
     }
 
     // Reception counter (Cohost05): staff see the table right after scanning, published or not. RSVP eligibility is

@@ -2,6 +2,28 @@ using System.ComponentModel.DataAnnotations.Schema;
 
 namespace InviteMe.Domain.Guests;
 
+public static class InvitationDeliveryPreference
+{
+    public const string Unassigned = "UNASSIGNED";
+    public const string Online = "ONLINE";
+    public const string Printed = "PRINTED";
+    public const string Both = "BOTH";
+
+    public static readonly IReadOnlySet<string> Allowed = new HashSet<string>(StringComparer.Ordinal)
+    {
+        Unassigned,
+        Online,
+        Printed,
+        Both
+    };
+
+    public static bool IsValid(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && Allowed.Contains(value.Trim().ToUpperInvariant());
+
+    public static string Normalize(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? Unassigned : value.Trim().ToUpperInvariant();
+}
+
 public sealed class ReceptionInvitation
 {
     public Guid Id { get; set; }
@@ -25,6 +47,11 @@ public sealed class ReceptionInvitation
     public string? InvitationToken { get; set; }
     public string? GiftTransferCode { get; set; }
     public Guid? ThankYouIdentityId { get; set; }
+    public string DeliveryPreference { get; set; } = InvitationDeliveryPreference.Unassigned;
+    public DateTimeOffset? PrintedExportedAt { get; set; }
+    public Guid? PrintedExportedBy { get; set; }
+    public DateTimeOffset? LinkSharedAt { get; set; }
+    public Guid? LinkSharedBy { get; set; }
     public DateTimeOffset? HandDeliveredAt { get; set; }
     public Guid? HandDeliveredBy { get; set; }
     public int Version { get; set; } = 1;
