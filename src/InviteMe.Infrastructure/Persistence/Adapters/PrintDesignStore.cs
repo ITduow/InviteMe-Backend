@@ -37,7 +37,7 @@ public sealed class PrintDesignStore(InviteMeDbContext db, IWeddingEntitlements 
     }
 
     public async Task<PrintDesignWorkspaceDto> GetAsync(Guid weddingId, Guid receptionId, bool includeGuests,
-        IReadOnlySet<GuestGroupKind>? groupScope, CancellationToken ct)
+        IReadOnlySet<GuestGroupKind>? groupScope, bool includeAccounts, CancellationToken ct)
     {
         var reception = await Reception(weddingId, receptionId, ct);
         var ownerId = await db.Weddings.AsNoTracking().Where(w => w.Id == weddingId).Select(w => w.OwnerUserId).SingleAsync(ct);
@@ -48,10 +48,11 @@ public sealed class PrintDesignStore(InviteMeDbContext db, IWeddingEntitlements 
             .Where(x => x.WeddingId == weddingId && x.ReceptionId == receptionId).OrderByDescending(x => x.UpdatedAt).ToListAsync(ct);
 
         var presets = published?.WordingPresets ?? InvitationWording.Defaults();
+        var groups = groupScope?.ToArray();
         List<PrintPreviewGuestDto> guests = [];
+        IReadOnlyList<Guid> reprints = [];
         if (includeGuests)
         {
-            var groups = groupScope?.ToArray();
             var invitations = await db.Set<ReceptionInvitation>().AsNoTracking().Include(x => x.Party)
                 .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Party!.ArchivedAt == null &&
                             EF.Property<Guid?>(x, "ReceptionId") == receptionId &&
@@ -62,16 +63,21 @@ public sealed class PrintDesignStore(InviteMeDbContext db, IWeddingEntitlements 
                 var wording = InvitationWording.Render(presets, new WordingRecipient(x.Id, x.Party!.RecipientName, x.Party.Honorific));
                 return new PrintPreviewGuestDto(x.Id, x.Party.RecipientName, x.Party.Honorific, wording.RecipientLabel, wording.Content);
             }).ToList();
+            reprints = await ReprintIds(weddingId, receptionId, rows.FirstOrDefault(r => r.IsActive), groups, ct);
         }
+
+        // Guests can already read the available accounts of a published invitation; anything else belongs to the owner.
+        var sample = qr.RenderSvg(InvitationUrl(new string('0', 64)));
+        PrintGiftOptionDto Option(GiftSource g) => !includeAccounts && (published is null || !g.Available)
+            ? new(g.Role, g.Mode, null, null, null, null, g.Available ? sample : null, g.Available, g.UnavailableReason)
+            : new(g.Role, g.Mode, g.BankName, g.AccountNumber, g.AccountName, g.ImageUrl,
+                g is { Available: true, BankBin: not null }
+                    ? qr.RenderSvg(VietQrPayload.Build(g.BankBin, g.AccountNumber!, g.Mode == "LINKED" ? "MG00000000" : null)) : null,
+                g.Available, g.UnavailableReason);
 
         return new(rows.Select(r => Dto(r, facts, gifts)).ToList(), published is not null, facts.CoupleNames, facts.InvitationTitle,
             facts.StartsAt, facts.Timezone, facts.VenueName, facts.VenueAddress,
-            qr.RenderSvg(InvitationUrl(new string('0', 64))),
-            gifts.Select(g => new PrintGiftOptionDto(g.Role, g.Mode, g.BankName, g.AccountNumber, g.AccountName, g.ImageUrl,
-                g is { Available: true, BankBin: not null }
-                    ? qr.RenderSvg(VietQrPayload.Build(g.BankBin, g.AccountNumber!, g.Mode == "LINKED" ? "MG00000000" : null)) : null,
-                g.Available, g.UnavailableReason)).ToList(),
-            guests, await ReprintIds(weddingId, receptionId, rows.FirstOrDefault(r => r.IsActive), ct));
+            sample, gifts.Select(Option).ToList(), guests, reprints);
     }
 
     public async Task<PrintDesignDto> SaveAsync(Guid weddingId, Guid receptionId, PrintCardDocument document, int expectedVersion, CancellationToken ct)
@@ -233,11 +239,13 @@ public sealed class PrintDesignStore(InviteMeDbContext db, IWeddingEntitlements 
         return string.IsNullOrWhiteSpace(own) ? null : JsonSerializer.Deserialize<JsonElement>(own);
     }
 
-    private async Task<IReadOnlyList<Guid>> ReprintIds(Guid weddingId, Guid receptionId, ReceptionPrintDesign? active, CancellationToken ct)
+    private async Task<IReadOnlyList<Guid>> ReprintIds(Guid weddingId, Guid receptionId, ReceptionPrintDesign? active,
+        GuestGroupKind[]? groups, CancellationToken ct)
     {
         var printed = await (from record in db.Set<PrintedCardRecord>().AsNoTracking()
                              join invitation in db.Set<ReceptionInvitation>().AsNoTracking() on record.ReceptionInvitationId equals invitation.Id
-                             where record.WeddingId == weddingId && record.ReceptionId == receptionId && invitation.ArchivedAt == null
+                             where record.WeddingId == weddingId && record.ReceptionId == receptionId && invitation.ArchivedAt == null &&
+                                   (groups == null || invitation.Party!.Members.All(p => p.ArchivedAt != null || groups.Contains(p.Group)))
                              select new { Record = record, invitation.InvitationToken, invitation.Party!.RecipientName, invitation.Party.Honorific }).ToListAsync(ct);
         return printed.Where(x => x.Record.RecipientName != x.RecipientName || x.Record.Honorific != x.Honorific ||
                 x.InvitationToken is null || PublicTokenPersistence.Digest(x.InvitationToken) != x.Record.TokenDigest ||

@@ -38,7 +38,7 @@ public sealed record PrintedGiftQrDto(string Role, string Mode, string? BankName
 
 public interface IPrintDesignStore
 {
-    Task<PrintDesignWorkspaceDto> GetAsync(Guid weddingId, Guid receptionId, bool includeGuests, IReadOnlySet<GuestGroupKind>? groupScope, CancellationToken ct);
+    Task<PrintDesignWorkspaceDto> GetAsync(Guid weddingId, Guid receptionId, bool includeGuests, IReadOnlySet<GuestGroupKind>? groupScope, bool includeAccounts, CancellationToken ct);
     Task<PrintDesignDto> SaveAsync(Guid weddingId, Guid receptionId, PrintCardDocument document, int expectedVersion, CancellationToken ct);
     Task<PrintDesignDto> FinalizeAsync(Guid weddingId, Guid receptionId, FinalizePrintDesign input, Guid actorId, CancellationToken ct);
     Task<PrintDesignDto> CopyAsync(Guid weddingId, Guid receptionId, CopyPrintDesign input, CancellationToken ct);
@@ -55,11 +55,13 @@ public sealed class PrintDesignHandler(IPrintDesignStore store, IWeddingPermissi
         _ = Actor;
         if (!await permissions.HasPermissionAsync(weddingId, WeddingPermission.WEDDING_EDIT, ct))
             await permissions.RequireAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
+        // Accounts guests cannot see yet are only for people who may open the gift book.
+        var accounts = await permissions.HasPermissionAsync(weddingId, WeddingPermission.GIFT_VIEW, ct);
         // Guest names are only for people who may see the guest list, within their guest groups.
         if (!await permissions.HasPermissionAsync(weddingId, WeddingPermission.GUEST_VIEW, ct))
-            return await store.GetAsync(weddingId, receptionId, false, null, ct);
+            return await store.GetAsync(weddingId, receptionId, false, null, accounts, ct);
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
-        return await store.GetAsync(weddingId, receptionId, scope.AllowsReception(receptionId), scope.IsWeddingWide ? null : scope.GroupIds, ct);
+        return await store.GetAsync(weddingId, receptionId, scope.AllowsReception(receptionId), scope.IsWeddingWide ? null : scope.GroupIds, accounts, ct);
     }
 
     public async Task<PrintDesignDto> SaveAsync(Guid weddingId, Guid receptionId, SavePrintDesign input, CancellationToken ct)

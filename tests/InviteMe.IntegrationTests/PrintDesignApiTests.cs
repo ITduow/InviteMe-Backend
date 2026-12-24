@@ -7,11 +7,15 @@ using InviteMe.Application.Features.Guests.Planning;
 using InviteMe.Application.Features.Invitations;
 using InviteMe.Application.Features.Invitations.PrintDesigns;
 using InviteMe.Application.Features.Invitations.PrintedCards;
+using InviteMe.Application.Features.Weddings.CoHosts;
 using InviteMe.Application.Features.Weddings.Receptions;
+using InviteMe.Application.Ports.Weddings;
 using InviteMe.Domain.Gifts;
 using InviteMe.Domain.Guests;
 using InviteMe.Domain.Invitations;
+using InviteMe.Domain.Weddings;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace InviteMe.IntegrationTests;
 
@@ -144,6 +148,65 @@ public sealed class PrintDesignApiTests
         Assert.Equal((1, false, 0), (copy.Version, copy.IsActive, copy.FinalizedVersion));
         Assert.Equal(2, await db.Set<ReceptionPrintDesign>().AsNoTracking().CountAsync());
         Assert.Equal(2, await db.Set<PrintedCardRecord>().AsNoTracking().CountAsync());
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task CoHostOnlySeesPublicAccountsAndReprintsOfTheirOwnGuestGroups() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var baseline = new DatabaseApiFactory(db.Database.GetConnectionString()!,
+            additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
+        await using var factory = Sprint8GiftsThankYouPlanLifecycleTests.CreateTestFactory(baseline);
+        using var owner = await CoHostPermissionTests.SignIn(factory, "print-scope-owner");
+        using var cohost = await CoHostPermissionTests.SignIn(factory, "print-scope-cohost");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "print-scope");
+        await Sprint8GiftsThankYouPlanLifecycleTests.EnablePremiumAsync(db, wedding);
+        var root = $"/api/weddings/{wedding.Id}";
+        var party = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà trai", new DateTimeOffset(2027, 6, 18, 11, 30, 0, TimeSpan.Zero),
+            VenueName: "White Palace", MaxCapacity: 60)));
+        var design = $"{root}/receptions/{party.Id}/print-design";
+        async Task<Guid> Guest(string name, GuestGroupKind group, string phone)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{root}/receptions/{party.Id}/guest-planning/guests")
+            { Content = JsonContent.Create(new CreatePlanningGuest(name, Group: group, Phone: phone)) };
+            request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+            return (await Read<PlanningGuestDto>(await owner.SendAsync(request))).Id;
+        }
+        var friend = await Guest("Bạn Thân", GuestGroupKind.FRIENDS, "0904000001");
+        var relative = await Guest("Họ Hàng", GuestGroupKind.RELATIVES, "0904000002");
+        var account = await Read<GiftBankAccountDto>(await owner.PostAsJsonAsync($"{root}/gifts/accounts", new SaveGiftAccount("970422", "0900112233", "Nguyễn Văn Minh", "Nhà trai")));
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.gift_bank_accounts SET bank_hub_account_xid = 'bh_scope' WHERE id = {account.Id}");
+
+        var member = await CoHostPermissionTests.AddCoHostAsync(owner, cohost, wedding.Id, "GUEST_VIEW");
+        async Task Grant(params CoHostGrant[] grants)
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<ICoHostStore>().UpdateScopesAsync(wedding.Id, member.UserId, grants, wedding.OwnerUserId, CancellationToken.None);
+        }
+        async Task<PrintDesignWorkspaceDto> See(HttpClient client) => await Read<PrintDesignWorkspaceDto>(await client.GetAsync(design));
+        var send = new CoHostGrant(WeddingPermission.INVITATION_SEND, true, [], party.Id);
+        await Grant(send, new CoHostGrant(WeddingPermission.GUEST_VIEW, false, [GuestGroupKind.FRIENDS], party.Id));
+
+        // Not published yet: only the owner may read the account; the co-host still gets a sample picture for the layout.
+        Assert.Equal("0900112233", Assert.Single((await See(owner)).GiftOptions).AccountNumber);
+        var hidden = Assert.Single((await See(cohost)).GiftOptions);
+        Assert.Equal((true, null, null), (hidden.Available, hidden.AccountNumber, hidden.AccountName));
+        var placeholder = (await See(cohost)).SampleQrSvg;
+        Assert.Equal(placeholder, hidden.SampleQrSvg);
+
+        var online = await Read<InvitationDesignDto>(await owner.PutAsJsonAsync(root + "/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Thiệp"))));
+        await Read<InvitationDesignDto>(await owner.PostAsJsonAsync(root + "/invitation-design/publish", new PublishInvitationDesign(online.Version, 0)));
+        // Published: every guest can read it, so the co-host can too.
+        Assert.Equal("0900112233", Assert.Single((await See(cohost)).GiftOptions).AccountNumber);
+
+        await Read<PrintDesignDto>(await owner.PutAsJsonAsync(design, new SavePrintDesign(Card(true), 0)));
+        await Read<PrintDesignDto>(await owner.PostAsJsonAsync(design + "/finalize", new FinalizePrintDesign("FLAT", "120x170", 1)));
+        await Read<PrintedInvitationCardBatchDto>(await owner.PostAsJsonAsync($"{root}/receptions/{party.Id}/invitations/print-cards", new ExportPrintedInvitationCards(UsePrintDesign: true)));
+        await db.Database.ExecuteSqlRawAsync("UPDATE inviteme.printed_card_records SET \"RecipientName\" = 'Tên cũ'");
+        Assert.Equal(new[] { friend, relative }.Order(), (await See(owner)).ReprintGuestIds.Order());
+        Assert.Equal([friend], (await See(cohost)).ReprintGuestIds);
+        await Grant(send);
+        Assert.Empty((await See(cohost)).ReprintGuestIds);
     });
 
     private static async Task<T> Read<T>(HttpResponseMessage response)
