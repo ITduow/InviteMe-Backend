@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using InviteMe.Application.Features.Weddings.Setup;
 using InviteMe.Domain.Weddings;
 
 namespace InviteMe.Application.Features.Invitations;
@@ -32,9 +33,10 @@ public static class InvitationDynamicResolver
 {
     public static InvitationBindingContext CreateIllustrativeSample(
         string? weddingTitle,
-        string? websiteDraftJson)
+        string? websiteDraftJson,
+        string? settingsJson = null)
     {
-        var (groom, bride, couple) = ExtractCoupleNames(weddingTitle, websiteDraftJson, fallbackIllustrative: true);
+        var (groom, bride, couple) = ExtractCoupleNames(weddingTitle, websiteDraftJson, fallbackIllustrative: true, settingsJson: settingsJson);
         return new InvitationBindingContext(
             IsIllustrativeSample: true,
             SampleNotice: "Dữ liệu minh họa mẫu (chưa gắn với buổi tiệc thật)",
@@ -64,7 +66,8 @@ public static class InvitationDynamicResolver
     public static (string? GroomName, string? BrideName, string? CoupleNames) ExtractCoupleNames(
         string? weddingTitle,
         string? websiteJson,
-        bool fallbackIllustrative = false)
+        bool fallbackIllustrative = false,
+        string? settingsJson = null)
     {
         string? groom = null;
         string? bride = null;
@@ -97,6 +100,13 @@ public static class InvitationDynamicResolver
             {
                 // Ignore malformed website draft JSON and fall back cleanly.
             }
+        }
+
+        if (string.IsNullOrWhiteSpace(groom) || string.IsNullOrWhiteSpace(bride))
+        {
+            var profile = WeddingProfileJson.Read(settingsJson);
+            groom ??= profile?.GroomName;
+            bride ??= profile?.BrideName;
         }
 
         var cleanTitle = Clean(weddingTitle);

@@ -42,6 +42,10 @@ public sealed class WeddingListReader(InviteMeDbContext db) : IWeddingListReader
                                .Select(reception => reception.StartsAt)
                                .FirstOrDefault(),
                        TimeZone = settings == null ? "Asia/Ho_Chi_Minh" : settings.Timezone,
+                       SettingsJson = settings == null ? null : settings.SettingsJson,
+                       HasWebsiteDraft = settings != null && settings.WebsiteDraftJson != null,
+                       HasReception = db.Set<WeddingReception>().AsNoTracking()
+                           .Any(reception => reception.WeddingId == wedding.Id && reception.Status != WeddingReceptionStatus.DELETING),
                        ActivePlanName = wedding.OwnerUserId != userId ? null :
                            (from subscription in db.Set<Subscription>().AsNoTracking()
                             join plan in db.Set<Plan>().AsNoTracking() on subscription.PlanId equals plan.Id
@@ -67,7 +71,8 @@ public sealed class WeddingListReader(InviteMeDbContext db) : IWeddingListReader
         var items = page.Select(x => new WeddingSummaryDto(x.Wedding.Id, x.Wedding.Title,
             ToLocalDate(x.EventStart, x.TimeZone), x.ParticipantCount, x.Wedding.MaxCapacity ?? 0,
             x.Wedding.Version, x.Wedding.CoverImageUrl, x.Wedding.Slug,
-            x.Wedding.OwnerUserId == userId, x.ActivePlanName)).ToArray();
+            x.Wedding.OwnerUserId == userId, x.ActivePlanName,
+            WeddingProfileJson.IsSetupCompleted(x.Wedding.Slug, WeddingProfileJson.Read(x.SettingsJson), x.HasReception, x.HasWebsiteDraft))).ToArray();
         return new PagedResult<WeddingSummaryDto>(items, query.Page, query.PageSize, total);
     }
 

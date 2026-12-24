@@ -270,6 +270,7 @@ public sealed partial class InvitationDesignStore
             {
                 w.Title,
                 WebsiteJson = s == null ? null : (s.WebsiteDraftJson ?? s.WebsitePublishedJson),
+                SettingsJson = s == null ? null : s.SettingsJson,
                 SharedStatus = s == null ? InvitationPublicationStatus.DRAFT : s.InvitationDesignStatus,
                 SharedDraftJson = s == null ? null : s.InvitationDraftDocumentJson,
                 SharedPublishedJson = s == null ? null : s.InvitationPublishedSnapshotJson
@@ -325,7 +326,8 @@ public sealed partial class InvitationDesignStore
             reception,
             presets,
             party,
-            invitationToken);
+            invitationToken,
+            weddingState.SettingsJson);
 
         JsonElement? sourceDoc = null;
         if (effectiveRecId.HasValue)
@@ -372,12 +374,13 @@ public sealed partial class InvitationDesignStore
         WeddingReception? reception,
         IReadOnlyList<WordingPreset>? wordingPresets,
         Party? party,
-        string? invitationToken)
+        string? invitationToken,
+        string? settingsJson = null)
     {
         if (reception is null)
-            return InvitationDynamicResolver.CreateIllustrativeSample(weddingTitle, websiteJson);
+            return InvitationDynamicResolver.CreateIllustrativeSample(weddingTitle, websiteJson, settingsJson);
 
-        var (groom, bride, couple) = InvitationDynamicResolver.ExtractCoupleNames(weddingTitle, websiteJson);
+        var (groom, bride, couple) = InvitationDynamicResolver.ExtractCoupleNames(weddingTitle, websiteJson, settingsJson: settingsJson);
         var presets = wordingPresets ?? InvitationWording.Defaults();
         var recipientName = party?.RecipientName ?? "Quý khách";
         var honorific = party?.Honorific;
@@ -527,6 +530,7 @@ public sealed partial class InvitationDesignStore
                 wg.Honorific,
                 wedding.Title,
                 WebsiteJson = settings == null ? null : (settings.WebsitePublishedJson ?? settings.WebsiteDraftJson),
+                SettingsJson = settings == null ? null : settings.SettingsJson,
                 Reception = reception,
                 DesignMode = invitation == null ? null : invitation.DesignMode,
                 CustomStatus = invitation == null ? (InvitationPublicationStatus?)null : invitation.Status,
@@ -555,7 +559,7 @@ public sealed partial class InvitationDesignStore
             new(row.Id, row.RecipientName, row.Honorific));
 
         var frontendBase = (linkOptions?.FrontendUrl ?? "http://localhost:3000").TrimEnd('/');
-        var (groom, bride, couple) = InvitationDynamicResolver.ExtractCoupleNames(row.Title, row.WebsiteJson);
+        var (groom, bride, couple) = InvitationDynamicResolver.ExtractCoupleNames(row.Title, row.WebsiteJson, settingsJson: row.SettingsJson);
         var bindingContext = new InvitationBindingContext(
             IsIllustrativeSample: false,
             SampleNotice: null,
