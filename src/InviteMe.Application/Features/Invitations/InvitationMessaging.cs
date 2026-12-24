@@ -40,6 +40,9 @@ public sealed record InvitationSendJobDto(Guid Id, Guid GuestId, string Channel,
 public sealed record InvitationSendBatchDto(Guid Id, string Status, int TotalCount, int SentCount, int FailedCount,
     int PendingCount, DateTimeOffset CreatedAt, IReadOnlyList<InvitationSendJobDto> Jobs,
     int AcceptedCount = 0, int DeliveredCount = 0, int UnknownCount = 0, int SimulatedCount = 0);
+public sealed record InvitationSendBatchSummaryDto(Guid Id, string Status, string Channels, int TotalCount, int SentCount,
+    int FailedCount, int PendingCount, DateTimeOffset CreatedAt,
+    int AcceptedCount = 0, int DeliveredCount = 0, int UnknownCount = 0, int SimulatedCount = 0);
 
 public sealed record InvitationRecipient(Guid Id, string RecipientName, string? Email, string? Phone, string? Token,
     string CoupleNames = "", GuestGroupKind? Group = null, IReadOnlyList<GuestGroupKind>? MemberGroups = null)
@@ -81,6 +84,8 @@ public interface IInvitationMessagingStore
     Task<InvitationSendBatchDto> BatchAsync(Guid weddingId, Guid batchId, CancellationToken ct);
     Task<InvitationSendBatchDto> BatchAsync(Guid weddingId, Guid batchId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope) => BatchAsync(weddingId, batchId, ct);
+    Task<IReadOnlyList<InvitationSendBatchSummaryDto>> ListBatchesAsync(Guid weddingId, int limit, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null) => Task.FromResult<IReadOnlyList<InvitationSendBatchSummaryDto>>([]);
     Task<int> RetryFailedAsync(Guid weddingId, Guid batchId, Guid actorId, CancellationToken ct);
     Task<int> RetryFailedAsync(Guid weddingId, Guid batchId, Guid actorId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope) => RetryFailedAsync(weddingId, batchId, actorId, ct);
@@ -974,6 +979,13 @@ public sealed class InvitationMessagingHandler(
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
         return await store.BatchAsync(weddingId, batchId, ct, scope.IsWeddingWide ? null : scope.GroupIds);
+    }
+
+    public async Task<IReadOnlyList<InvitationSendBatchSummaryDto>> ListBatchesAsync(Guid weddingId, int limit, CancellationToken ct)
+    {
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.INVITATION_SEND, ct);
+        var clamped = Math.Clamp(limit, 1, 50);
+        return await store.ListBatchesAsync(weddingId, clamped, ct, scope.IsWeddingWide ? null : scope.GroupIds);
     }
 
     public async Task<int> RetryFailedAsync(Guid weddingId, Guid batchId, CancellationToken ct)

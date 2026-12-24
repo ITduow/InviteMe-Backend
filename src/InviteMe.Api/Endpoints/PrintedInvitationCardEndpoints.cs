@@ -65,6 +65,48 @@ internal static class PrintedInvitationCardEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);
 
+        group.MapGet("/delivery-summary", async (
+                Guid weddingId,
+                Guid receptionId,
+                PrintedInvitationCardHandler handler,
+                CancellationToken ct) =>
+                Results.Ok(await handler.GetDeliverySummaryAsync(weddingId, receptionId, ct)))
+            .WithName("GetInvitationDeliverySummary")
+            .WithSummary("Get reception-scoped delivery summary across online (Email/SMS/Link) and printed QR card channels.")
+            .Produces<InvitationDeliverySummaryDto>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound);
+
+        group.MapPut("/delivery-preference", async (
+                Guid weddingId,
+                Guid receptionId,
+                SetInvitationDeliveryPreference input,
+                PrintedInvitationCardHandler handler,
+                CancellationToken ct) =>
+                Results.Ok(await handler.SetDeliveryPreferenceAsync(weddingId, receptionId, input, ct)))
+            .WithName("SetInvitationDeliveryPreference")
+            .WithSummary("Assign intended invitation delivery channel (ONLINE, PRINTED, BOTH, UNASSIGNED) to reception invitations.")
+            .Produces<InvitationDeliveryPreferenceResultDto>(StatusCodes.Status200OK)
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
+        group.MapPut("/link-shared", async (
+                Guid weddingId,
+                Guid receptionId,
+                SetInvitationLinkShared input,
+                PrintedInvitationCardHandler handler,
+                CancellationToken ct) =>
+                Results.Ok(await handler.SetLinkSharedAsync(weddingId, receptionId, input, ct)))
+            .WithName("SetInvitationLinkShared")
+            .WithSummary("Mark or unmark reception invitations as manually shared via personal link (e.g. Zalo/Messenger).")
+            .Produces<InvitationLinkSharedResultDto>(StatusCodes.Status200OK)
+            .ProducesValidationProblem()
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound)
+            .ProducesProblem(StatusCodes.Status409Conflict);
+
         return endpoints;
     }
 }

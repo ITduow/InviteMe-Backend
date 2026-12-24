@@ -149,7 +149,11 @@ public sealed class PrintedInvitationCardStore(
         {
             "NOT_DELIVERED" => candidates.Where(g => g.HandDeliveredAt == null).ToList(),
             "HAND_DELIVERED" => candidates.Where(g => g.HandDeliveredAt != null).ToList(),
-            "NOT_SENT_ANY" => candidates.Where(g => !IsOnlineSent(g) && g.HandDeliveredAt == null).ToList(),
+            "NOT_SENT_ANY" => candidates.Where(g => !IsOnlineSent(g) && g.LinkSharedAt == null && g.HandDeliveredAt == null).ToList(),
+            "NOT_EXPORTED" => candidates.Where(g => g.PrintedExportedAt == null).ToList(),
+            "EXPORTED_NOT_DELIVERED" => candidates.Where(g => g.PrintedExportedAt != null && g.HandDeliveredAt == null).ToList(),
+            "PREFER_PRINTED" => candidates.Where(g => g.DeliveryPreference is InvitationDeliveryPreference.Printed or InvitationDeliveryPreference.Both).ToList(),
+            "PREFER_ONLINE" => candidates.Where(g => g.DeliveryPreference is InvitationDeliveryPreference.Online or InvitationDeliveryPreference.Both).ToList(),
             null or "" or "ALL" => candidates,
             _ => throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_DELIVERY_FILTER", "Unsupported delivery filter.")
         };
@@ -195,6 +199,9 @@ public sealed class PrintedInvitationCardStore(
             throw new ApplicationProblemException(ProblemKind.Conflict, "INVITATION_TOKEN_RETIRED", "Could not allocate a fresh invitation token.");
         }
 
+        var rawExportNow = clock.GetUtcNow().ToUniversalTime();
+        var exportNow = new DateTimeOffset(rawExportNow.UtcTicks - rawExportNow.UtcTicks % 10, TimeSpan.Zero);
+
         var frontendBase = linkOptions.FrontendUrl.TrimEnd('/');
         var cards = new List<PrintedInvitationCardDto>(ordered.Count);
         foreach (var g in ordered)
@@ -204,6 +211,13 @@ public sealed class PrintedInvitationCardStore(
                 g.InvitationToken = await AllocateFreshTokenAsync();
             if (db.ReceptionContext?.Enabled != true && IsMissingOrRetired(party.InvitationToken))
                 party.InvitationToken = await AllocateFreshTokenAsync();
+
+            if (input.MarkAsExported)
+            {
+                g.PrintedExportedAt = exportNow;
+                g.PrintedExportedBy = actorId;
+                g.Version++;
+            }
 
             var invitationUrl = $"{frontendBase}{GuestAccessHandler.InvitationPath}{g.InvitationToken}";
             var qrSvg = qrCodeRenderer.RenderSvg(invitationUrl);
@@ -221,7 +235,10 @@ public sealed class PrintedInvitationCardStore(
                 InvitationUrl: invitationUrl,
                 QrSvg: qrSvg,
                 WordingContent: renderedWording.Content,
-                RecipientLabel: renderedWording.RecipientLabel));
+                RecipientLabel: renderedWording.RecipientLabel,
+                DeliveryPreference: g.DeliveryPreference,
+                PrintedExportedAt: g.PrintedExportedAt,
+                LinkSharedAt: g.LinkSharedAt));
         }
 
         db.AuditLogs.Add(AuditLog.ForEntity(
@@ -230,10 +247,13 @@ public sealed class PrintedInvitationCardStore(
             receptionId,
             "INVITATION_PRINT_CARDS_EXPORTED",
             actorId,
-            metadata: JsonSerializer.Serialize(new { count = cards.Count })));
+            metadata: JsonSerializer.Serialize(new { count = cards.Count, markAsExported = input.MarkAsExported })));
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+
+        if (input.MarkAsExported && cards.Count > 0 && publisher is not null)
+            await publisher.PublishAsync(weddingId, new("ReceptionDataChanged", receptionId), ct);
 
         return new PrintedInvitationCardBatchDto(
             WeddingId: wedding.Id,
@@ -416,5 +436,222 @@ public sealed class PrintedInvitationCardStore(
             ? (loaded.OrderBy(x => Array.IndexOf(ids, x.Id)).Select(x => x.HandDeliveredAt).FirstOrDefault() ?? now)
             : null;
         return new InvitationHandDeliveryResultDto(loaded.Count, input.Delivered, firstTimestamp);
+    }
+
+    public async Task<InvitationDeliverySummaryDto> GetDeliverySummaryAsync(
+        Guid weddingId,
+        Guid receptionId,
+        IReadOnlySet<GuestGroupKind>? groupScope,
+        CancellationToken ct)
+    {
+        using var enteredScope = db.ReceptionContext is { Enabled: true } rc && rc.ReceptionId != receptionId
+            ? rc.EnterReadScope(weddingId, receptionId)
+            : null;
+
+        if (!await db.Set<WeddingReception>().AsNoTracking()
+            .AnyAsync(r => r.WeddingId == weddingId && r.Id == receptionId && r.Status != WeddingReceptionStatus.DELETING, ct))
+            throw Missing("RECEPTION_NOT_FOUND");
+
+        var baseQuery = db.Set<ReceptionInvitation>().AsNoTracking()
+            .Include(x => x.Party).ThenInclude(p => p!.Members)
+            .Where(x => x.WeddingId == weddingId &&
+                        x.ArchivedAt == null &&
+                        x.Party!.ArchivedAt == null &&
+                        EF.Property<Guid?>(x, "ReceptionId") == receptionId);
+
+        List<ReceptionInvitation> items;
+        if (groupScope is not null)
+        {
+            if (groupScope.Count == 0) items = [];
+            else
+            {
+                var allowed = groupScope.ToArray();
+                items = await baseQuery.Where(x => x.Party!.Members.All(person => person.ArchivedAt != null || allowed.Contains(person.Group))).ToListAsync(ct);
+            }
+        }
+        else
+        {
+            items = await baseQuery.ToListAsync(ct);
+        }
+
+        var sentPgIds = new HashSet<Guid>();
+        var sentPartyIds = new HashSet<Guid>();
+        if (items.Count > 0)
+        {
+            var pgIds = items.Select(g => g.Id).ToArray();
+            var partyIds = items.Select(g => g.PartyId).Distinct().ToArray();
+            var sentJobs = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
+                .Where(j => j.WeddingId == weddingId &&
+                    ((j.ReceptionInvitationId != null && pgIds.Contains(j.ReceptionInvitationId.Value)) ||
+                     (j.PartyId != null && partyIds.Contains(j.PartyId.Value))) &&
+                    (j.SentAt != null || j.ProviderAcceptedAt != null || j.Status == "SENT" || j.Status == "DELIVERED"))
+                .Select(j => new { j.ReceptionInvitationId, j.PartyId })
+                .ToListAsync(ct);
+            sentPgIds = sentJobs.Where(j => j.ReceptionInvitationId.HasValue).Select(j => j.ReceptionInvitationId!.Value).ToHashSet();
+            sentPartyIds = sentJobs.Where(j => j.PartyId.HasValue).Select(j => j.PartyId!.Value).ToHashSet();
+        }
+
+        int onlineSent = 0, linkShared = 0, onlineTotal = 0, printedExported = 0, handDelivered = 0, bothDelivered = 0, notSentAny = 0;
+        int preferOnline = 0, preferPrinted = 0, preferBoth = 0, unassigned = 0;
+
+        foreach (var item in items)
+        {
+            var isOnlineJob = sentPgIds.Contains(item.Id) || sentPartyIds.Contains(item.PartyId);
+            var isLink = item.LinkSharedAt != null;
+            var isOnline = isOnlineJob || isLink;
+            var isExported = item.PrintedExportedAt != null;
+            var isHand = item.HandDeliveredAt != null;
+
+            if (isOnlineJob) onlineSent++;
+            if (isLink) linkShared++;
+            if (isOnline) onlineTotal++;
+            if (isExported) printedExported++;
+            if (isHand) handDelivered++;
+            if (isOnline && isHand) bothDelivered++;
+            if (!isOnline && !isHand) notSentAny++;
+
+            switch (item.DeliveryPreference)
+            {
+                case InvitationDeliveryPreference.Online: preferOnline++; break;
+                case InvitationDeliveryPreference.Printed: preferPrinted++; break;
+                case InvitationDeliveryPreference.Both: preferBoth++; break;
+                default: unassigned++; break;
+            }
+        }
+
+        return new InvitationDeliverySummaryDto(
+            weddingId, receptionId, items.Count,
+            onlineSent, linkShared, onlineTotal,
+            printedExported, handDelivered, bothDelivered, notSentAny,
+            preferOnline, preferPrinted, preferBoth, unassigned);
+    }
+
+    public async Task<InvitationDeliveryPreferenceResultDto> SetDeliveryPreferenceAsync(
+        Guid weddingId,
+        Guid receptionId,
+        SetInvitationDeliveryPreference input,
+        Guid actorId,
+        IReadOnlySet<GuestGroupKind>? groupScope,
+        CancellationToken ct)
+    {
+        using var enteredScope = db.ReceptionContext is { Enabled: true } rc && rc.ReceptionId != receptionId
+            ? rc.EnterReadScope(weddingId, receptionId)
+            : null;
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(db, weddingId, ct);
+        if (!await db.Set<WeddingReception>().AsNoTracking()
+            .AnyAsync(r => r.WeddingId == weddingId && r.Id == receptionId && r.Status == WeddingReceptionStatus.ACTIVE, ct))
+            throw Missing("RECEPTION_NOT_FOUND");
+
+        var ids = input.GuestIds.Distinct().ToArray();
+        var loaded = await db.Set<ReceptionInvitation>()
+            .Include(x => x.Party).ThenInclude(p => p!.Members)
+            .Where(x => x.WeddingId == weddingId &&
+                        x.ArchivedAt == null &&
+                        x.Party!.ArchivedAt == null &&
+                        EF.Property<Guid?>(x, "ReceptionId") == receptionId &&
+                        ids.Contains(x.Id))
+            .ToListAsync(ct);
+
+        if (loaded.Count != ids.Length)
+            throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this reception.");
+        if (groupScope is not null && loaded.Any(x => !x.Party!.Members.All(person => person.ArchivedAt != null || groupScope.Contains(person.Group))))
+            throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Wedding permission is required for this guest group.");
+
+        var normalized = InvitationDeliveryPreference.Normalize(input.Preference);
+        foreach (var inv in loaded)
+        {
+            inv.DeliveryPreference = normalized;
+            inv.Version++;
+        }
+
+        db.AuditLogs.Add(AuditLog.ForEntity(
+            weddingId,
+            "wedding_receptions",
+            receptionId,
+            "INVITATION_DELIVERY_PREFERENCE_UPDATED",
+            actorId,
+            metadata: JsonSerializer.Serialize(new { preference = normalized, count = loaded.Count })));
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        if (publisher is not null)
+            await publisher.PublishAsync(weddingId, new("ReceptionDataChanged", receptionId), ct);
+
+        return new InvitationDeliveryPreferenceResultDto(loaded.Count, normalized);
+    }
+
+    public async Task<InvitationLinkSharedResultDto> SetLinkSharedAsync(
+        Guid weddingId,
+        Guid receptionId,
+        SetInvitationLinkShared input,
+        Guid actorId,
+        IReadOnlySet<GuestGroupKind>? groupScope,
+        CancellationToken ct)
+    {
+        using var enteredScope = db.ReceptionContext is { Enabled: true } rc && rc.ReceptionId != receptionId
+            ? rc.EnterReadScope(weddingId, receptionId)
+            : null;
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(db, weddingId, ct);
+        if (!await db.Set<WeddingReception>().AsNoTracking()
+            .AnyAsync(r => r.WeddingId == weddingId && r.Id == receptionId && r.Status == WeddingReceptionStatus.ACTIVE, ct))
+            throw Missing("RECEPTION_NOT_FOUND");
+
+        var ids = input.GuestIds.Distinct().ToArray();
+        var loaded = await db.Set<ReceptionInvitation>()
+            .Include(x => x.Party).ThenInclude(p => p!.Members)
+            .Where(x => x.WeddingId == weddingId &&
+                        x.ArchivedAt == null &&
+                        x.Party!.ArchivedAt == null &&
+                        EF.Property<Guid?>(x, "ReceptionId") == receptionId &&
+                        ids.Contains(x.Id))
+            .ToListAsync(ct);
+
+        if (loaded.Count != ids.Length)
+            throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this reception.");
+        if (groupScope is not null && loaded.Any(x => !x.Party!.Members.All(person => person.ArchivedAt != null || groupScope.Contains(person.Group))))
+            throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Wedding permission is required for this guest group.");
+
+        var rawNow = clock.GetUtcNow().ToUniversalTime();
+        var now = new DateTimeOffset(rawNow.UtcTicks - rawNow.UtcTicks % 10, TimeSpan.Zero);
+
+        foreach (var inv in loaded)
+        {
+            if (input.Shared)
+            {
+                inv.LinkSharedAt ??= now;
+                inv.LinkSharedBy = actorId;
+                inv.Version++;
+            }
+            else
+            {
+                inv.LinkSharedAt = null;
+                inv.LinkSharedBy = null;
+                inv.Version++;
+            }
+        }
+
+        db.AuditLogs.Add(AuditLog.ForEntity(
+            weddingId,
+            "wedding_receptions",
+            receptionId,
+            "INVITATION_LINK_SHARED_UPDATED",
+            actorId,
+            metadata: JsonSerializer.Serialize(new { shared = input.Shared, count = loaded.Count })));
+
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+
+        if (publisher is not null)
+            await publisher.PublishAsync(weddingId, new("ReceptionDataChanged", receptionId), ct);
+
+        DateTimeOffset? firstTimestamp = input.Shared
+            ? (loaded.OrderBy(x => Array.IndexOf(ids, x.Id)).Select(x => x.LinkSharedAt).FirstOrDefault() ?? now)
+            : null;
+        return new InvitationLinkSharedResultDto(loaded.Count, input.Shared, firstTimestamp);
     }
 }

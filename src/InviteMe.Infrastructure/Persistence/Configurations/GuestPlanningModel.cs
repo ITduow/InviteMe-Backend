@@ -47,11 +47,27 @@ public sealed class GuestPlanningModel :
 
     public void Configure(EntityTypeBuilder<ReceptionInvitation> guests)
     {
-        guests.ToTable("reception_invitations");
+        guests.ToTable("reception_invitations", t =>
+            t.HasCheckConstraint("ck_reception_invitations_delivery_preference",
+                "delivery_preference IN ('UNASSIGNED','ONLINE','PRINTED','BOTH')"));
         guests.HasKey(x => x.Id);
         guests.Property(x => x.InvitationToken).HasMaxLength(64);
         guests.Property(x => x.GiftTransferCode).HasMaxLength(10);
         guests.Property(x => x.ThankYouIdentityId).HasColumnName("thank_you_identity_id");
+        guests.Property(x => x.DeliveryPreference).HasColumnName("delivery_preference").HasMaxLength(16).IsRequired()
+            .HasDefaultValue(InvitationDeliveryPreference.Unassigned);
+        guests.Property(x => x.PrintedExportedAt).HasColumnName("printed_exported_at");
+        guests.Property(x => x.PrintedExportedBy).HasColumnName("printed_exported_by");
+        guests.HasIndex(x => x.PrintedExportedBy);
+        guests.HasOne<InviteMe.Infrastructure.Identity.ApplicationUser>().WithMany()
+            .HasForeignKey(x => x.PrintedExportedBy).OnDelete(DeleteBehavior.SetNull)
+            .HasConstraintName("fk_reception_invitations_printed_exported_by");
+        guests.Property(x => x.LinkSharedAt).HasColumnName("link_shared_at");
+        guests.Property(x => x.LinkSharedBy).HasColumnName("link_shared_by");
+        guests.HasIndex(x => x.LinkSharedBy);
+        guests.HasOne<InviteMe.Infrastructure.Identity.ApplicationUser>().WithMany()
+            .HasForeignKey(x => x.LinkSharedBy).OnDelete(DeleteBehavior.SetNull)
+            .HasConstraintName("fk_reception_invitations_link_shared_by");
         guests.Property(x => x.HandDeliveredAt).HasColumnName("hand_delivered_at");
         guests.Property(x => x.HandDeliveredBy).HasColumnName("hand_delivered_by");
         guests.HasIndex(x => x.HandDeliveredBy);

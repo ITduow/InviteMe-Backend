@@ -866,7 +866,13 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 throw Rule("INVITATION_TOKEN_UNAVAILABLE", "Không thể sinh đường dẫn thiệp mới. Vui lòng thử lại.");
         }
 
+        var hadPrintedCard = guest.PrintedExportedAt != null || guest.HandDeliveredAt != null;
         guest.InvitationToken = newToken;
+        if (guest.PrintedExportedAt != null)
+        {
+            guest.PrintedExportedAt = null;
+            guest.PrintedExportedBy = null;
+        }
         guest.Version++;
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guestId, "GUEST_INVITATION_TOKEN_REVOKED", actorId,
             metadata: JsonSerializer.Serialize(new
@@ -875,11 +881,12 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 previousVersion = expectedVersion,
                 version = guest.Version,
                 previousTokenDigest = previousDigest,
-                newTokenDigest = newDigest
+                newTokenDigest = newDigest,
+                hadPrintedCard
             })));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return new(guest.Id, guest.Version, $"/invite/{newToken}", now);
+        return new(guest.Id, guest.Version, $"/invite/{newToken}", now, hadPrintedCard);
     }
 
     public async Task<PlanningGuestDto> UpdateAsync(Guid weddingId, Guid guestId, UpdatePlanningGuest input, Guid actorId,
@@ -1306,7 +1313,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             g.Party.Note,
             g.Party.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
             g.InvitationToken == null ? null : "/invite/" + g.InvitationToken, g.ArchivedAt, false, null, EF.Property<Guid?>(g, "ReceptionId"), null, null, g.PartyId,
-            false, g.HandDeliveredAt != null, g.HandDeliveredAt));
+            false, g.HandDeliveredAt != null, g.HandDeliveredAt, g.DeliveryPreference, g.PrintedExportedAt, g.LinkSharedAt));
 
     private async Task<IReadOnlyList<PlanningGuestDto>> PopulateInvitationSentAsync(Guid weddingId, List<PlanningGuestDto> items, CancellationToken ct)
     {
@@ -1567,6 +1574,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 ExpectedPeople = g.Members.Count(p => p.ArchivedAt == null),
                 g.InvitationToken, g.Version,
                 g.HandDeliveredAt,
+                g.DeliveryPreference,
+                g.PrintedExportedAt,
+                g.LinkSharedAt,
                 ReceptionId = EF.Property<Guid?>(g, "ReceptionId")
             })
             .ToListAsync(ct);
@@ -1611,7 +1621,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 return new WeddingGuestReceptionStatusDto(rec.Id, rec.Name, pg.Id, roster.Count + pg.AdditionalGuestAllowance, answer, yes, maybe,
                     pg.InvitationToken == null ? null : "/invite/" + pg.InvitationToken, sentPgIds.Contains(pg.Id) || sentPartyIds.Contains(w.Id), phase, rec.RsvpDeadline,
                     0, 0, pg.Version, locks.Contains(pg.Id), declined,
-                    0, pg.HandDeliveredAt != null, pg.HandDeliveredAt, pg.AdditionalGuestAllowance);
+                    0, pg.HandDeliveredAt != null, pg.HandDeliveredAt, pg.AdditionalGuestAllowance,
+                    pg.DeliveryPreference, pg.PrintedExportedAt, pg.LinkSharedAt);
             }).ToArray();
 
             // Build deduplicated member matrix across receptions, using real identities only
@@ -1700,9 +1711,14 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         {
             filtered = delivery.Trim() switch
             {
-                "DELIVERY_NONE" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && !r.InvitationSent && !r.HandDelivered)),
+                "DELIVERY_NONE" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && !r.InvitationSent && r.LinkSharedAt == null && !r.HandDelivered)),
                 "DELIVERY_HAND" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && r.HandDelivered)),
-                "DELIVERY_ONLINE" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && r.InvitationSent)),
+                "DELIVERY_EXPORTED" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && r.PrintedExportedAt != null)),
+                "DELIVERY_LINK_SHARED" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && r.LinkSharedAt != null)),
+                "DELIVERY_ONLINE" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && (r.InvitationSent || r.LinkSharedAt != null))),
+                "PREFER_ONLINE" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && r.DeliveryPreference is "ONLINE" or "BOTH")),
+                "PREFER_PRINTED" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && r.DeliveryPreference is "PRINTED" or "BOTH")),
+                "PREFER_BOTH" => filtered.Where(x => x.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && r.ReceptionInvitationId != null && r.DeliveryPreference == "BOTH")),
                 _ => throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_DELIVERY_FILTER", "Unsupported delivery filter."),
             };
         }

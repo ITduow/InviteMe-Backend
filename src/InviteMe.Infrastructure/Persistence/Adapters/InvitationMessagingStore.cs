@@ -547,6 +547,52 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             accepted, delivered, unknown, simulated);
     }
 
+    public async Task<IReadOnlyList<InvitationSendBatchSummaryDto>> ListBatchesAsync(Guid weddingId, int limit, CancellationToken ct,
+        IReadOnlySet<GuestGroupKind>? groupScope = null)
+    {
+        var batches = await db.InvitationSendBatches.AsNoTracking()
+            .Where(x => x.WeddingId == weddingId)
+            .OrderByDescending(x => x.CreatedAt)
+            .ThenByDescending(x => x.Id)
+            .Take(limit)
+            .Select(x => new { x.Id, x.Channels, x.CreatedAt })
+            .ToListAsync(ct);
+        if (batches.Count == 0) return [];
+        var batchIds = batches.Select(b => b.Id).ToArray();
+        var scopedIds = groupScope?.ToArray();
+        var jobsQuery = db.InvitationSendJobs.AsNoTracking().Where(x => batchIds.Contains(x.BatchId));
+        if (scopedIds is not null)
+        {
+            jobsQuery = jobsQuery.Where(x =>
+                (x.ReceptionInvitationId != null && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(g => g.Id == x.ReceptionInvitationId && g.Party!.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group))))
+                || (x.PartyId != null && db.Set<Party>().Any(p => p.Id == x.PartyId && p.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group)))));
+        }
+        var jobsByBatch = (await jobsQuery
+            .Select(x => new { x.BatchId, x.Status })
+            .ToListAsync(ct))
+            .ToLookup(x => x.BatchId);
+        var summaries = new List<InvitationSendBatchSummaryDto>(batches.Count);
+        foreach (var batch in batches)
+        {
+            var jobs = jobsByBatch[batch.Id].ToList();
+            if (scopedIds is not null && jobs.Count == 0) continue;
+            var sent = jobs.Count(x => x.Status is "SENT" or "DELIVERED");
+            var accepted = jobs.Count(x => x.Status == "ACCEPTED");
+            var delivered = jobs.Count(x => x.Status == "DELIVERED");
+            var simulated = jobs.Count(x => x.Status == "SIMULATED");
+            var unknown = jobs.Count(x => x.Status is "UNKNOWN" or "REVIEW_REQUIRED");
+            var failed = jobs.Count(x => x.Status == "FAILED");
+            var pending = jobs.Count(x => x.Status is "PENDING" or "SENDING");
+            var status = jobs.Count == 0 ? "SENT" : pending > 0 ? "PENDING" : unknown > 0 ? "NEEDS_REVIEW" :
+                failed == jobs.Count ? "FAILED" : failed > 0 ? "PARTIAL_FAILED" : accepted > 0 ? "ACCEPTED" :
+                simulated == jobs.Count ? "SIMULATED" : simulated > 0 ? "COMPLETED" :
+                delivered == jobs.Count ? "DELIVERED" : "SENT";
+            summaries.Add(new InvitationSendBatchSummaryDto(batch.Id, status, batch.Channels, jobs.Count, sent, failed,
+                pending, batch.CreatedAt, accepted, delivered, unknown, simulated));
+        }
+        return summaries;
+    }
+
     public Task<int> RetryFailedAsync(Guid weddingId, Guid batchId, Guid actorId, CancellationToken ct) =>
         RetryFailedAsync(weddingId, batchId, actorId, ct, null);
 
