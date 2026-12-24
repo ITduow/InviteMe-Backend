@@ -18,8 +18,8 @@ namespace InviteMe.IntegrationTests;
 [Trait("Category", "PostgreSQL")]
 public sealed class Sprint5ImportAndCopyTests
 {
-    private const string FixtureDir =
-        "C:/Users/Admin/.codex/artifacts/InviteMe/2026-12-19/a-plus-implementation/sprint5/fixtures";
+    private static readonly string FixtureDir =
+        Path.Combine(Path.GetTempPath(), "InviteMe-Sprint5-Fixtures", Guid.NewGuid().ToString("N"));
 
     [PostgreSqlFact]
     public Task S5_1_ReceptionScopedImport_Fixtures_IntraFileAndLocalDuplicates_SharedContacts_AndSlots() =>
@@ -84,7 +84,7 @@ public sealed class Sprint5ImportAndCopyTests
             Assert.Null(invalidSlotsPreview.PreviewToken);
             Assert.Contains(invalidSlotsPreview.Errors, e => e.RowNumber == 2 && e.Code == "EXPECTED_PEOPLE_BELOW_MEMBERS");
 
-            // 2. Clean import into RecA: empty ExpectedPeople defaults to Max(DefaultPartySlots=2, 1+companions) -> 2 + 3 = 5 places
+            // 2. Clean import into RecA: empty ExpectedPeople defaults to Max(DefaultPartySlots=2, 1+companions) -> 1 + 3 = 4 named places
             var cleanRows = new[]
             {
                 new PlanningRow(2, "Nguyễn Văn Minh", "Anh", null, "GROOM", GuestGroupKind.FRIENDS, "0901234567", "Khách sảnh chính", "minh@example.test"),
@@ -109,7 +109,7 @@ public sealed class Sprint5ImportAndCopyTests
                 new PlanningImport(cleanRows)));
             Assert.NotNull(cleanPreviewA.PreviewToken);
             Assert.Empty(cleanPreviewA.Errors);
-            Assert.Equal(5, cleanPreviewA.ProposedPlaces);
+            Assert.Equal(4, cleanPreviewA.ProposedPlaces);
             Assert.All(cleanPreviewA.Rows, r => Assert.NotEqual("NEED_DECISION", r.Status));
 
             var cleanResultA = await CommitImport(
@@ -119,7 +119,7 @@ public sealed class Sprint5ImportAndCopyTests
                     cleanRows,
                     cleanPreviewA.PreviewToken,
                     [new(2, "CREATE_SEPARATE"), new(3, "CREATE_SEPARATE")]));
-            Assert.Equal((2, 5, 0, 0), (cleanResultA.CreatedGuestCount, cleanResultA.CreatedPlaceCount, cleanResultA.UpdatedGuestCount, cleanResultA.SkippedCount));
+            Assert.Equal((2, 4, 0, 0), (cleanResultA.CreatedGuestCount, cleanResultA.CreatedPlaceCount, cleanResultA.UpdatedGuestCount, cleanResultA.SkippedCount));
 
             // 3. Re-importing same file into RecA flags NEED_DECISION, never updates, and blocks legacy UPDATE/ALLOCATE_EXISTING payloads
             var recheckA = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
@@ -172,8 +172,8 @@ public sealed class Sprint5ImportAndCopyTests
             // 5. Intra-file duplicate rows: Row 10 is candidate, Row 11 is NEED_DECISION (EXACT_DUPLICATE_IN_FILE), AND confirming CREATE_SEPARATE on both creates both!
             var dupInFileRows = new[]
             {
-                new PlanningRow(10, "Đặng Quốc Bảo", "Anh", 2, "GROOM", GuestGroupKind.COLLEAGUES, "0908889999", null, "bao@example.test"),
-                new PlanningRow(11, "Đặng Quốc Bảo", "Anh", 2, "GROOM", GuestGroupKind.COLLEAGUES, "+84 908 889 999", null, "BAO@EXAMPLE.TEST")
+                new PlanningRow(10, "Đặng Quốc Bảo", "Anh", 2, "GROOM", GuestGroupKind.COLLEAGUES, "0908889999", null, "bao@example.test").Named(),
+                new PlanningRow(11, "Đặng Quốc Bảo", "Anh", 2, "GROOM", GuestGroupKind.COLLEAGUES, "+84 908 889 999", null, "BAO@EXAMPLE.TEST").Named()
             };
             var dupFilePreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{importPathA}/check",
@@ -305,7 +305,7 @@ public sealed class Sprint5ImportAndCopyTests
             // Co-host importing out-of-scope group (RELATIVES) gets GROUP_OUT_OF_SCOPE; VIP duplicate is NOT leaked!
             var cohostMixed = new[]
             {
-                new PlanningRow(2, "Khách Bí Mật VIP", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS, Phone: "0999888777"),
+                new PlanningRow(2, "Khách Bí Mật VIP", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS, Phone: "0999888777").Named(),
                 new PlanningRow(3, "Họ Hàng Ngoài Quyền", ExpectedPeople: 1, Group: GuestGroupKind.RELATIVES)
             };
             var cohostPreview = await Read<PlanningImportPreview>(await cohost.PostAsJsonAsync(
@@ -344,7 +344,7 @@ public sealed class Sprint5ImportAndCopyTests
 
             // 4. Capacity race after preview -> PREVIEW_STALE (0 partial writes), and quota exact vs exceed
             // Currently RecA has 1 (VIP) + 2 (co-host) = 3 places used out of 5 capacity, wedding total = 3 out of 6 quota.
-            var raceRows = new[] { new PlanningRow(2, "Tranh Chỗ", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS) };
+            var raceRows = new[] { new PlanningRow(2, "Tranh Chỗ", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS).Named() };
             var stalePreview = await Read<PlanningImportPreview>(await cohost.PostAsJsonAsync(
                 $"{basePath}/receptions/{recA.Id}/guest-planning/imports/check",
                 new PlanningImport(raceRows)));
@@ -384,7 +384,7 @@ public sealed class Sprint5ImportAndCopyTests
             }
 
             // 6. Quota exact fit (currently 4/6 used -> import 2 places in RecB succeeds = 6/6; next 1 place fails with PLAN_LIMIT_REACHED)
-            var exactQuotaRows = new[] { new PlanningRow(2, "Vừa Đủ Quota", ExpectedPeople: 2) };
+            var exactQuotaRows = new[] { new PlanningRow(2, "Vừa Đủ Quota", ExpectedPeople: 2).Named() };
             var exactQuotaPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{basePath}/receptions/{recB.Id}/guest-planning/imports/check",
                 new PlanningImport(exactQuotaRows)));
@@ -468,7 +468,7 @@ public sealed class Sprint5ImportAndCopyTests
                     ExpectedPeople: 3,
                     Side: "BRIDE",
                     Group: GuestGroupKind.RELATIVES,
-                    Phone: "0905556666"))
+                    Phone: "0905556666").Named())
             })
             {
                 caReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
@@ -481,7 +481,7 @@ public sealed class Sprint5ImportAndCopyTests
             var tableA = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Bàn A1", Capacity = 10 };
             db.Add(tableA);
             db.Entry(tableA).Property("ReceptionId").CurrentValue = recA.Id;
-            db.Add(new SeatAssignment { TableId = tableA.Id, PlaceId = maSlot.Id, SeatNumber = 1 });
+            db.Add(new SeatAssignment { TableId = tableA.Id, PlaceId = maSlot.Id, PersonGuestId = maSlot.Id, SeatNumber = 1 });
             await db.SaveChangesAsync();
 
             using (var giftReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/gifts")
@@ -511,23 +511,21 @@ public sealed class Sprint5ImportAndCopyTests
             var copyPathB = $"{basePath}/receptions/{recB.Id}/guest-planning/copy";
 
             // 1. Preview copying MA + CA into RecB:
-            // Default (CopyMembers=false, KeepExpectedPeople=false) -> TargetExpectedPeople = RecB.DefaultPartySlots (2); MA is NEED_DECISION!
-            var defaultPreview = await Read<CopyGuestsPreviewDto>(await owner.PostAsJsonAsync(
+            // A party of several people cannot be copied without its members.
+            var withoutMembers = await owner.PostAsJsonAsync(
                 $"{copyPathB}/preview",
-                new CopyGuestsRequest(recA.Id, [ma.PartyId!.Value, ca.PartyId!.Value])));
-            var maPreviewDefault = defaultPreview.Rows.Single(r => r.SourcePartyId == ma.PartyId);
-            Assert.Equal("NEED_DECISION", maPreviewDefault.Status);
-            Assert.Equal(2, maPreviewDefault.TargetExpectedPeople);
-            Assert.Empty(maPreviewDefault.CopiedMembers);
-            Assert.Single(maPreviewDefault.TargetDuplicates);
+                new CopyGuestsRequest(recA.Id, [ma.PartyId!.Value, ca.PartyId!.Value]));
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, withoutMembers.StatusCode);
+            Assert.Contains("COPY_MEMBERS_REQUIRED", await withoutMembers.Content.ReadAsStringAsync());
 
             // With CopyMembers=true -> MA has 3 named people (leader + 2 companions), so TargetExpectedPeople auto-raises from 2 to 3!
             var membersPreview = await Read<CopyGuestsPreviewDto>(await owner.PostAsJsonAsync(
                 $"{copyPathB}/preview",
                 new CopyGuestsRequest(recA.Id, [ma.PartyId!.Value, ca.PartyId!.Value], CopyContacts: true, CopyMembers: true, KeepExpectedPeople: false)));
             var maPreviewMembers = membersPreview.Rows.Single(r => r.SourcePartyId == ma.PartyId);
+            Assert.Equal("WARNING", maPreviewMembers.Status); // same phone as MB; the group is named after all its members
             Assert.Equal(3, maPreviewMembers.TargetExpectedPeople);
-            Assert.Equal(["Bé An", "Chị Lan"], maPreviewMembers.CopiedMembers.OrderBy(x => x, StringComparer.Ordinal).ToArray());
+            Assert.Equal(["Bé An", "Chị Lan", "Nguyễn Văn Minh"], maPreviewMembers.CopiedMembers.OrderBy(x => x, StringComparer.Ordinal).ToArray());
 
             // 2. First commit: SKIP MA, CREATE_SEPARATE CA -> creates only CA
             using (var copySkipReq = new HttpRequestMessage(HttpMethod.Post, copyPathB)
@@ -535,12 +533,13 @@ public sealed class Sprint5ImportAndCopyTests
                 Content = JsonContent.Create(new CopyGuestsRequest(
                     recA.Id,
                     [ma.PartyId!.Value, ca.PartyId!.Value],
+                    CopyMembers: true,
                     Decisions: [new(ma.PartyId.Value, "SKIP"), new(ca.PartyId.Value, "CREATE_SEPARATE")]))
             })
             {
                 copySkipReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 var skipOutcome = await Read<CopyGuestsResultDto>(await owner.SendAsync(copySkipReq));
-                Assert.Equal((1, 2, 1), (skipOutcome.CreatedPartyCount, skipOutcome.CreatedPlaceCount, skipOutcome.SkippedCount));
+                Assert.Equal((1, 3, 1), (skipOutcome.CreatedPartyCount, skipOutcome.CreatedPlaceCount, skipOutcome.SkippedCount));
             }
 
             // 3. Second commit: Copy MA with CREATE_SEPARATE and CopyMembers=true -> independent PartyId, GuestIds, InvitationId, token, and zero operational state!
@@ -588,22 +587,23 @@ public sealed class Sprint5ImportAndCopyTests
             Assert.Equal(0, copiedGifts.GetArrayLength());
 
             // 4. Mutating source MA in RecA does NOT affect copied record in RecB
-            var maDetail = await Read<JsonElement>(await owner.GetAsync($"{basePath}/receptions/{recA.Id}/guest-planning/guests/{ma.Id}"));
+            var maPath = $"{basePath}/receptions/{recA.Id}/guest-planning/wedding-guests/{ma.PartyId}";
+            var maDetail = await Read<WeddingGuestRowDto>(await owner.GetAsync(maPath));
             Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(
-                $"{basePath}/receptions/{recA.Id}/guest-planning/guests/{ma.Id}",
-                new UpdatePlanningGuest(
-                    maDetail.GetProperty("version").GetInt32(),
+                maPath,
+                new UpdateParty(
+                    maDetail.Version,
                     "Nguyễn Văn Minh Đã Đổi Ở A",
                     "Chú",
                     "BRIDE",
                     GuestGroupKind.FRIENDS,
                     "0900001111",
-                    "Đổi ghi chú A",
                     "changed@example.test",
-                    ConfirmDuplicate: true))).StatusCode);
+                    "Đổi ghi chú A",
+                    maSlot.Id))).StatusCode);
 
             var copiedAfterSourceEdit = await db.Set<Party>().Include(p => p.Members).AsNoTracking().SingleAsync(p => p.Id == copiedInv.PartyId);
-            Assert.Equal("Nguyễn Văn Minh", copiedAfterSourceEdit.RecipientName);
+            Assert.Equal("Bé An & Chị Lan & Nguyễn Văn Minh", copiedAfterSourceEdit.RecipientName);
             Assert.Equal("0901234567", PartyContacts.FirstPhone(copiedAfterSourceEdit.Members));
 
             // 5. Security & lifecycle guards: copy to itself (422), copy from other wedding (404), copy to finalized reception (422), forbidden co-host (404/403)

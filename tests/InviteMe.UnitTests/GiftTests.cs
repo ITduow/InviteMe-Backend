@@ -89,7 +89,9 @@ public sealed class GiftTests
         Assert.Equal((Gift.Paid, Gift.Manual, (long?)null, false), (present.Status, present.Confirmation, present.AmountReceived, present.AmountMismatch));
         Assert.Throws<ArgumentOutOfRangeException>(() => Gift.ForItem(Guid.NewGuid(), null, "A", " ", 1, null, null, Guid.NewGuid(), Now, Now));
         Assert.Throws<ArgumentOutOfRangeException>(() => Gift.ForItem(Guid.NewGuid(), null, "A", "Ly", 0, null, null, Guid.NewGuid(), Now, Now));
-        Assert.Throws<InvalidOperationException>(() => present.Cancel(Guid.NewGuid()));
+        // A present written down by mistake can be taken back (money cannot, see below).
+        present.Cancel(Guid.NewGuid());
+        Assert.Equal((Gift.Cancelled, (string?)null, (DateTimeOffset?)null), (present.Status, present.Confirmation, present.PaidAt));
 
         var validator = new RecordGiftValidator();
         Assert.True(validator.Validate(new RecordGift(Gift.Item, GiverName: "A", ItemName: "Tranh")).IsValid);

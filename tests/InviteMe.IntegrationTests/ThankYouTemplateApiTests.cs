@@ -93,6 +93,7 @@ public sealed class ThankYouTemplateApiTests
             outsider.PostAsJsonAsync(f.Root + "/generate", new GenerateThankYouTemplate()),
             outsider.PutAsJsonAsync(path, new UpdateThankYouTemplate("{{GuestName}}", 1)),
             outsider.PostAsJsonAsync(path + "/approve", new ApproveThankYouTemplate(1)),
+            outsider.PostAsJsonAsync(path + "/copy", new CopyThankYouTemplate("{{GuestName}}")),
             outsider.PostAsJsonAsync(path + "/preview", new PreviewThankYouTemplate(otherGuest.Id)),
             outsider.DeleteAsync(path + "?expectedVersion=1")
         };
@@ -135,6 +136,49 @@ public sealed class ThankYouTemplateApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task AiLettersAdaptToEachGuestAndAnApprovedLetterCanBeRewordedWithoutAiQuota() => WithApi(async (db, f) =>
+    {
+        f.Ai.Text = ThankYouGenerationPolicy.Fallback("WARM").Replace("{{GuestPronoun}}", "bạn").Replace("{{CouplePronoun}}", "chúng mình");
+        var draft = await Generate(f);
+        Assert.False(draft.UsedFallback);
+        Assert.DoesNotContain("chúng mình", draft.Content, StringComparison.OrdinalIgnoreCase);
+
+        var guests = await PlanningTestData.Guests(db, f.WeddingId, "PENDING", "Nguyễn Văn Hùng", "Lan");
+        guests[0].Honorific = "Bác"; await db.SaveChangesAsync();
+        var path = f.Root + "/" + draft.Id;
+        async Task<ThankYouPreviewDto> Preview(Guid guestId, string? content = null) => await Read<ThankYouPreviewDto>(
+            await f.Owner.PostAsJsonAsync(path + "/preview", new PreviewThankYouTemplate(guestId, Content: content)));
+        var elder = await Preview(guests[0].Id);
+        Assert.Equal("Bác Nguyễn Văn Hùng", elder.GuestName);
+        Assert.Contains("chúng cháu", elder.RenderedContent); Assert.DoesNotContain("bạn", elder.RenderedContent);
+        Assert.Contains("chúng mình", (await Preview(guests[1].Id)).RenderedContent);
+        Assert.Equal("Bác Nguyễn Văn Hùng: bác ơi", (await Preview(guests[0].Id, "{{GuestName}}: {{GuestPronoun}} ơi")).RenderedContent);
+
+        // The couple's saved invitation wording decides how they refer to themselves.
+        var wording = InviteMe.Application.Features.Invitations.InvitationWording.Defaults()
+            .Select(p => p.SenderPronoun == "chúng cháu" ? p with { SenderPronoun = "hai con" } : p);
+        db.Add(new InviteMe.Domain.Invitations.InvitationWordingSettings { WeddingId = f.WeddingId, PresetsJson = JsonSerializer.Serialize(wording) });
+        await db.SaveChangesAsync();
+        Assert.Contains("hai con", (await Preview(guests[0].Id)).RenderedContent);
+
+        await Read<ThankYouTemplateDto>(await f.Owner.PostAsJsonAsync(path + "/approve", new ApproveThankYouTemplate(1)));
+        async Task<int> Used()
+        {
+            using var scope = f.Factory.Services.CreateScope();
+            return (await scope.ServiceProvider.GetRequiredService<InviteMe.Application.Features.Billing.IWeddingEntitlements>()
+                .GetAsync(f.WeddingId, default)).Usage.AiThankYouRuns;
+        }
+        var used = await Used();
+        Assert.Equal(HttpStatusCode.BadRequest, (await f.Owner.PostAsJsonAsync(path + "/copy", new CopyThankYouTemplate("không có tên"))).StatusCode);
+        var copy = await Read<ThankYouTemplateDto>(await f.Owner.PostAsJsonAsync(path + "/copy", new CopyThankYouTemplate("Gửi {{GuestName}}, {{CouplePronoun}} cảm ơn!")));
+        Assert.Equal("DRAFT", copy.Status); Assert.NotEqual(draft.Id, copy.Id);
+        Assert.Equal("APPROVED", (await f.Owner.GetFromJsonAsync<ThankYouTemplateDto>(path))!.Status);
+        // Reopening the page shows the reworded letter first, not the one it came from.
+        Assert.Equal(copy.Id, (await f.Owner.GetFromJsonAsync<PagedResult<ThankYouTemplateDto>>(f.Root))!.Items[0].Id);
+        Assert.Equal(used, await Used()); Assert.Equal(1, f.Ai.Calls);
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task GenerateRateLimitPreventsTheFourthProviderCall() => WithApi(async (_, f) =>
     {
         for (var i = 0; i < 3; i++) await Generate(f);
@@ -159,7 +203,7 @@ public sealed class ThankYouTemplateApiTests
                 Assert.True(operation.Value.GetProperty("security")[0].TryGetProperty("Bearer", out _));
             }
         }
-        Assert.Equal(new[] { "ApproveAiThankYouTemplate", "DeleteAiThankYouTemplate", "GenerateAiThankYouTemplate", "GenerateAiThankYouTemplateOptions", "GetAiThankYouTemplateById", "GetAiThankYouTemplates", "PreviewAiThankYouTemplate", "UpdateAiThankYouTemplate" }, names.Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { "ApproveAiThankYouTemplate", "CopyAiThankYouTemplate", "DeleteAiThankYouTemplate", "GenerateAiThankYouTemplate", "GenerateAiThankYouTemplateOptions", "GetAiThankYouTemplateById", "GetAiThankYouTemplates", "PreviewAiThankYouTemplate", "UpdateAiThankYouTemplate" }, names.Order(StringComparer.Ordinal));
     }
 
     private static string Root(Guid weddingId) => $"/api/weddings/{weddingId}/ai/thank-you-templates";

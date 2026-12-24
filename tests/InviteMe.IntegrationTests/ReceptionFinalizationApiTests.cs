@@ -67,7 +67,7 @@ public sealed class ReceptionFinalizationApiTests
         var import = new HttpRequestMessage(HttpMethod.Post, groomPlanningPath + "/imports")
         {
             Content = JsonContent.Create(new PlanningImport([
-                new(2, "Nguyễn Văn An", "Anh", 2, "GROOM", Group: GuestGroupKind.FAMILY, Phone: "0901111111")]))
+                new PlanningRow(2, "Nguyễn Văn An", "Anh", 2, "GROOM", Group: GuestGroupKind.FAMILY, Phone: "0901111111").Named()]))
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);

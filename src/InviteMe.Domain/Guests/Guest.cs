@@ -18,4 +18,6 @@ public sealed class Guest
     public string? Note { get; set; }
     public int Version { get; set; } = 1;
     public DateTimeOffset? ArchivedAt { get; set; }
+    /// <summary>The counter confirmed this person did not come: no seat and no capacity. The RSVP answer stays as it was.</summary>
+    public DateTimeOffset? SeatReleasedAt { get; set; }
 }

@@ -34,7 +34,7 @@ public sealed class APlusBaselineCharacterizationTests
             var reception = await CreateReceptionForBaselineAsync(owner, wedding.Id, "GROOM", "Tiệc ở quê", maxCapacity: 7);
             var recGuestPath = $"{basePath}/receptions/{reception.Id}/guest-planning";
 
-            var invited2 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Nguyễn Văn Minh", ExpectedPeople: 2, Phone: "0901111222"));
+            var invited2 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Nguyễn Văn Minh", ExpectedPeople: 2, Phone: "0901111222").Named());
             var invited1 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Phạm Hoàng Nam", ExpectedPeople: 1, Phone: "0903333444"));
 
             var tokens = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
@@ -58,17 +58,16 @@ public sealed class APlusBaselineCharacterizationTests
                     new SetReceptionRsvp(currentRec.Version, now.AddHours(-1), now.AddDays(5), false)),
                 HttpStatusCode.OK);
 
-            // 3. Step 1 (Roster): create 3 companions on invited2 (total 4 people with leader)
+            // 3. Step 1 (Roster): create 2 companions on invited2 (total 4 people with the 2 already named)
             var hubPath2 = $"/api/rsvp/{tokens[invited2.Id]}";
             var createdMembers2 = await ReadAsync<List<CreatedRsvpMemberDto>>(
                 await guestClient.PostAsJsonAsync(
                     hubPath2 + "/members/batch",
                     new CreateRsvpMembers([
-                        new(Guid.NewGuid(), "Trần Thị Lan"),
                         new(Guid.NewGuid(), "Nguyễn Bé An"),
                         new(Guid.NewGuid(), "Nguyễn Bé Bình")
                     ])));
-            Assert.Equal(3, createdMembers2.Count);
+            Assert.Equal(2, createdMembers2.Count);
 
             var hub2 = await ReadAsync<RsvpHubDto>(await guestClient.GetAsync(hubPath2 + "/hub"));
             Assert.Single(hub2.Receptions);
@@ -77,7 +76,8 @@ public sealed class APlusBaselineCharacterizationTests
             // 4. Step 2: Invited 2 -> Submit 4 ATTENDING while OPEN => 2 confirmed immediately, +2 queued as EXTRA_PEOPLE
             var submit4Attendees = new List<RsvpAttendee>
             {
-                new(null, "Attempted Rename Ignored", "ATTENDING", hub2.Receptions[0].Rsvp.Participants[0].GuestId)
+                new(null, "Attempted Rename Ignored", "ATTENDING", hub2.Receptions[0].Rsvp.Participants[0].GuestId),
+                new(null, null, "ATTENDING", hub2.Receptions[0].Rsvp.Participants[1].GuestId)
             };
             submit4Attendees.AddRange(createdMembers2.Select(m => new RsvpAttendee(null, null, "ATTENDING", m.Id)));
 

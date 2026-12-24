@@ -17,6 +17,8 @@ public sealed class SeatingArrangementApiTests
         var guests=await PlanningTestData.Guests(db,wedding.Id,"PENDING","A","B");
         guests[0].Side="BRIDE"; guests[1].Side="MUTUAL";
         guests[0].Group=GuestGroupKind.RELATIVES;guests[1].Group=GuestGroupKind.FRIENDS;
+        // The party copies side and group from its people whenever one of them changes.
+        foreach(var guest in guests)foreach(var member in guest.Members){member.Side=guest.Side;member.Group=guest.Group!.Value;}
         PlanningTestData.AddNamedMembers(db, guests[0], 3, "PENDING");
         PlanningTestData.AddNamedMembers(db, guests[1], 2, "PENDING");
         await db.SaveChangesAsync();
@@ -70,7 +72,7 @@ public sealed class SeatingArrangementApiTests
         async Task<ReceptionInvitation[]> AddGuests(string side, GuestGroupKind group, params string[] names)
         {
             var guests = await PlanningTestData.Guests(db, wedding.Id, "PENDING", names);
-            foreach (var guest in guests) { guest.Side = side; guest.Group = group; }
+            foreach (var guest in guests) { guest.Side = side; guest.Group = group; foreach (var member in guest.Members) { member.Side = side; member.Group = group; } }
             await db.SaveChangesAsync();
             return guests;
         }

@@ -32,7 +32,7 @@ public sealed record GuestSeatingMapDto(string RecipientName, string? Honorific,
 // (CheckInKind INVITED, or WALK_IN for a place added at the counter).
 public sealed record ReceptionSeatDto(Guid PlaceId, int Position, Guid? ParticipantId, string? PersonName, string Status, string? Table,
     int? SeatNumber, DateTimeOffset? CheckedInAt, string? CheckInKind = null, string? CheckInMethod = null,
-    string? OriginalRsvpStatus = null);
+    string? OriginalRsvpStatus = null, DateTimeOffset? SeatReleasedAt = null);
 public sealed record ReceptionPolicyDto(string RsvpCheckInPolicy, bool AllowWalkIns);
 public sealed record SeatLookupDto(Guid GuestId, string RecipientName, string? Honorific, bool Published,
     string RsvpCheckInPolicy, bool AllowWalkIns, IReadOnlyList<ReceptionSeatDto> Seats);

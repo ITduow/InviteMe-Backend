@@ -1,3 +1,5 @@
+using InviteMe.Domain.AI;
+using InviteMe.Application.Features.AI;
 using InviteMe.Application.Features.Guests.Planning;
 using System.Text.Json;
 using InviteMe.Application.Common.Errors;
@@ -615,7 +617,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             var oldScopedPolicy = policy.RsvpCheckInPolicy;
             var scopedNextPolicy = input.RsvpCheckInPolicy ?? policy.RsvpCheckInPolicy;
             var scopedNextWalkIns = input.AllowWalkIns ?? policy.AllowWalkIns;
-            if ((policy.RsvpCheckInPolicy != scopedNextPolicy || policy.AllowWalkIns != scopedNextWalkIns) &&
+            if ((policy.RsvpCheckInPolicy != scopedNextPolicy || policy.AllowWalkIns && !scopedNextWalkIns) &&
                 (policy.CheckInPolicyLocked || await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId && x.ExceptionReason != DemoMarkers.CheckIn, ct)))
                 throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
             policy.Update(input.PlusOneLimit, scopedNextPolicy, scopedNextWalkIns);
@@ -637,7 +639,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var oldWalkIns = settings.AllowWalkIns;
         var nextPolicy = input.RsvpCheckInPolicy ?? oldPolicy;
         var nextWalkIns = input.AllowWalkIns ?? oldWalkIns;
-        if ((oldPolicy != nextPolicy || oldWalkIns != nextWalkIns) &&
+        if ((oldPolicy != nextPolicy || oldWalkIns && !nextWalkIns) &&
             (await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId && x.ExceptionReason != DemoMarkers.CheckIn, ct) ||
              await db.AuditLogs.AnyAsync(x => x.WeddingId == weddingId &&
                  (((x.EntityType == "guest_check_ins" || x.EntityType == "planning_check_ins") && x.Action == "GUEST_CHECKED_IN") ||
@@ -692,6 +694,8 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             RsvpChangeRequest.ExtraPeopleReason => "Đã nhận thông tin người đi cùng bổ sung. Gia đình sẽ liên hệ để thống nhất việc đón tiếp.",
             _ => "Gia đình đã nhận thay đổi của bạn và sẽ liên hệ nếu cần điều chỉnh."
         } : null;
+        var voice = ThankYouVoices.For([], guest.Party!.RecipientName, guest.Party.Honorific);
+        string? Address(string? text) => text is null ? null : ThankYouPronouns.Address(text, voice);
         var status = rsvp?.Status ?? Pending;
         var members = await db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId == guest.Id && p.ArchivedAt == null)
             .OrderBy(p => p.InvitationOrder).ThenBy(p => p.Id).ToListAsync(ct);
@@ -700,16 +704,16 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var answered = rsvp is not null && status is Attending or Declined;
         return new(guest.Id, guest.Party!.RecipientName, rsvp?.Version ?? 0, rsvp?.Id, status,
             status == RsvpResponse.Maybe ? rsvp!.MaybePartySize : rsvp?.ConfirmedPartySize ?? 0, threshold, over,
-            rsvp is null ? null : status == Pending && rsvp.ResponsePayload is not null ? "Đã ghi nhận phản hồi. Bạn chưa chọn thành viên nào cho tiệc này." : RsvpMessages.ThankYou(status, deadline),
-            pending?.Reason == RsvpChangeRequest.ExtraPeopleReason
+            Address(rsvp is null ? null : status == Pending && rsvp.ResponsePayload is not null ? "Đã ghi nhận phản hồi. Bạn chưa chọn thành viên nào cho tiệc này." : RsvpMessages.ThankYou(status, deadline)),
+            Address(pending?.Reason == RsvpChangeRequest.ExtraPeopleReason
                 ? $"Đã xác nhận {rsvp?.ConfirmedPartySize ?? 0} người. Phản hồi bổ sung đang chờ chủ tiệc xử lý."
-                : pending is not null ? RsvpMessages.Locked : over ? RsvpMessages.OverLimit(threshold) : null, rsvp?.Note, members.FirstOrDefault()?.DietaryNote,
+                : pending is not null ? RsvpMessages.Locked : over ? RsvpMessages.OverLimit(threshold) : null), rsvp?.Note, members.FirstOrDefault()?.DietaryNote,
             members.Select(p => new RsvpPlaceDto(p.Id, p.InvitationOrder,
                 RsvpPlaceStatus.Of(answered && p.AttendanceStatus is not (Pending or RsvpResponse.Maybe),
                     p.AttendanceStatus == Attending, p.AttendanceStatus == Declined), p.Id)).ToList(),
             members.Select(p => new RsvpParticipantDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus, p.Id)).ToList(),
             locked, deadline, pendingRequest, rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId, response,
-            useRequest ? latest!.RequestedAt : rsvp?.UpdatedAt, receipt, rsvp?.MaybePartySize ?? 0, phase);
+            useRequest ? latest!.RequestedAt : rsvp?.UpdatedAt, Address(receipt), rsvp?.MaybePartySize ?? 0, phase);
     }
 
     // Public receipts describe what was received, never the couple's approval workflow.

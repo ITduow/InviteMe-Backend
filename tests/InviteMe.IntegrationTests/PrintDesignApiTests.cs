@@ -1,0 +1,161 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using InviteMe.Application.Features.Gifts;
+using InviteMe.Application.Features.Guests.Planning;
+using InviteMe.Application.Features.Invitations;
+using InviteMe.Application.Features.Invitations.PrintDesigns;
+using InviteMe.Application.Features.Invitations.PrintedCards;
+using InviteMe.Application.Features.Weddings.Receptions;
+using InviteMe.Domain.Gifts;
+using InviteMe.Domain.Guests;
+using InviteMe.Domain.Invitations;
+using Microsoft.EntityFrameworkCore;
+
+namespace InviteMe.IntegrationTests;
+
+public sealed class PrintDesignApiTests
+{
+    private static JsonObject Item(string id, string type, double x, double y, double w, double h) =>
+        new() { ["id"] = id, ["type"] = type, ["x"] = x, ["y"] = y, ["width"] = w, ["height"] = h };
+
+    private static JsonElement Card(bool gift, string nameColour = "#222222", string? image = null)
+    {
+        var name = Item("name", "guestName", 10, 10, 100, 15);
+        name["color"] = nameColour;
+        var personal = new JsonArray(name, Item("qr", "checkInQr", 10, 100, 30, 36));
+        if (gift) { var qr = Item("gift", "giftQr", 60, 100, 30, 43); qr["role"] = "GROOM"; personal.Add(qr); }
+        var shared = new JsonArray();
+        if (image is not null) { var picture = Item("pic", "image", 0, 0, 120, 100); picture["src"] = image; shared.Add(picture); }
+        return JsonSerializer.SerializeToElement(new JsonObject
+        {
+            ["version"] = 1, ["cardType"] = "FLAT", ["size"] = "120x170",
+            ["sides"] = new JsonObject
+            {
+                ["shared"] = new JsonObject { ["background"] = new JsonObject { ["color"] = "#ffffff" }, ["items"] = shared },
+                ["personal"] = new JsonObject { ["background"] = new JsonObject { ["color"] = "#ffffff" }, ["items"] = personal }
+            }
+        });
+    }
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task CoupleDesignsFinalisesAndPrintsCardsWithTheirGuestsOwnCodes() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.Database.MigrateAsync();
+        await using var baseline = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?>
+        {
+            ["MultiReception:Enabled"] = "true", ["SePay:WebhookApiKey"] = Sprint8GiftsThankYouPlanLifecycleTests.WebhookKey
+        });
+        await using var factory = Sprint8GiftsThankYouPlanLifecycleTests.CreateTestFactory(baseline);
+        using var owner = await CoHostPermissionTests.SignIn(factory, "print-design-owner");
+        using var stranger = await CoHostPermissionTests.SignIn(factory, "print-design-stranger");
+        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "print-design");
+        await Sprint8GiftsThankYouPlanLifecycleTests.EnablePremiumAsync(db, wedding);
+        var root = $"/api/weddings/{wedding.Id}";
+        var party = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 60)));
+        var other = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/receptions", new CreateReception("Tiệc nhà gái", MaxCapacity: 60)));
+        var design = $"{root}/receptions/{party.Id}/print-design";
+        var cards = $"{root}/receptions/{party.Id}/invitations/print-cards";
+        var ids = new List<Guid>();
+        // Same name twice: each card must still carry its own link and transfer code.
+        foreach (var (name, phone) in new[] { ("Nguyễn Văn An", "0901000001"), ("Nguyễn Văn An", "0901000002") })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{root}/receptions/{party.Id}/guest-planning/guests")
+            { Content = JsonContent.Create(new CreatePlanningGuest(name, "Bác", 2, "GROOM", GuestGroupKind.RELATIVES, phone, ConfirmDuplicate: true)) };
+            request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+            ids.Add((await Read<PlanningGuestDto>(await owner.SendAsync(request))).Id);
+        }
+        var account = await Read<GiftBankAccountDto>(await owner.PostAsJsonAsync($"{root}/gifts/accounts", new SaveGiftAccount("970422", "0900112233", "Nguyễn Văn Minh", "Nhà trai")));
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.gift_bank_accounts SET bank_hub_account_xid = 'bh_print' WHERE id = {account.Id}");
+
+        // Drafts: strict document, ownership of pictures, optimistic concurrency, no access for strangers.
+        Assert.NotEqual(HttpStatusCode.OK, (await stranger.GetAsync(design)).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsJsonAsync(design, new SavePrintDesign(JsonSerializer.SerializeToElement(new { version = 1 }), 0))).StatusCode);
+        Assert.Equal("INVITATION_MEDIA_NOT_OWNED", await Code(await owner.PutAsJsonAsync(design, new SavePrintDesign(Card(true, image: "https://example.test/a.png"), 0)), HttpStatusCode.BadRequest));
+        var saved = await Read<PrintDesignDto>(await owner.PutAsJsonAsync(design, new SavePrintDesign(Card(true), 0)));
+        Assert.Equal((1, false, true), (saved.Version, saved.IsActive, saved.HasUnfinalizedChanges));
+        Assert.Equal("PRINT_DESIGN_CONFLICT", await Code(await owner.PutAsJsonAsync(design, new SavePrintDesign(Card(true), 0)), HttpStatusCode.Conflict));
+
+        // Finalising needs a published invitation and the reception's time and venue.
+        var finalize = new FinalizePrintDesign("FLAT", "120x170", 1);
+        Assert.Equal("INVITATION_NOT_PUBLISHED", await Code(await owner.PostAsJsonAsync(design + "/finalize", finalize), HttpStatusCode.UnprocessableEntity));
+        var online = await Read<InvitationDesignDto>(await owner.PutAsJsonAsync(root + "/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Thiệp"))));
+        await Read<InvitationDesignDto>(await owner.PostAsJsonAsync(root + "/invitation-design/publish", new PublishInvitationDesign(online.Version, 0)));
+        Assert.Equal("RECEPTION_DETAILS_REQUIRED", await Code(await owner.PostAsJsonAsync(design + "/finalize", finalize), HttpStatusCode.UnprocessableEntity));
+        var startsAt = new DateTimeOffset(2027, 6, 18, 11, 30, 0, TimeSpan.Zero);
+        async Task<HttpResponseMessage> Configure(DateTimeOffset starts, bool? confirm = null)
+        {
+            var now = (await owner.GetFromJsonAsync<ReceptionDto>($"{root}/receptions/{party.Id}"))!;
+            return await owner.PutAsJsonAsync($"{root}/receptions/{party.Id}", new UpdateReception(now.Version, now.Name, starts, null, "Asia/Ho_Chi_Minh",
+                "White Palace", "194 Hoàng Văn Thụ", null, 60, ConfirmInvitationImpact: confirm));
+        }
+        await Read<ReceptionDto>(await Configure(startsAt, true));
+        Assert.Equal("PRINT_DESIGN_NOT_FINALIZED", await Code(await owner.PostAsJsonAsync(cards, new ExportPrintedInvitationCards(UsePrintDesign: true)), HttpStatusCode.UnprocessableEntity));
+        var final = await Read<PrintDesignDto>(await owner.PostAsJsonAsync(design + "/finalize", finalize));
+        Assert.Equal((true, 1, false, false), (final.IsActive, final.FinalizedVersion, final.HasUnfinalizedChanges, final.Outdated));
+
+        // Editing afterwards does not change what is printed.
+        await Read<PrintDesignDto>(await owner.PutAsJsonAsync(design, new SavePrintDesign(Card(true, "#ff0000"), final.Version)));
+        var batch = await Read<PrintedInvitationCardBatchDto>(await owner.PostAsJsonAsync(cards, new ExportPrintedInvitationCards(UsePrintDesign: true)));
+        Assert.Contains("#222222", batch.PrintDesign!.Document.GetRawText());
+        Assert.Equal(2, batch.Cards.Count);
+        Assert.Equal(2, batch.Cards.Select(c => c.InvitationUrl).Distinct().Count());
+        var codes = batch.Cards.Select(c => Assert.Single(c.GiftQrs!)).ToArray();
+        Assert.Equal(2, codes.Select(c => c.Code).Distinct().Count());
+        Assert.All(codes, c => { Assert.StartsWith("MG", c.Code); Assert.StartsWith("<svg", c.QrSvg); Assert.Equal("0900112233", c.AccountNumber); });
+
+        // Codes stay the same on a second print, and a transfer with a printed code is matched to that guest.
+        var again = await Read<PrintedInvitationCardBatchDto>(await owner.PostAsJsonAsync(cards, new ExportPrintedInvitationCards(UsePrintDesign: true, MarkAsExported: false)));
+        Assert.Equal(batch.Cards.Select(c => c.GiftQrs![0].Code), again.Cards.Select(c => c.GiftQrs![0].Code));
+        using var bank = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
+        Assert.Equal(HttpStatusCode.OK, (await Sprint8GiftsThankYouPlanLifecycleTests.PostSePayWebhookAsync(bank, 91001, codes[1].Code, 500_000, "0900112233")).StatusCode);
+        Assert.Equal(batch.Cards[1].GuestId, (await db.Set<Gift>().AsNoTracking().SingleAsync(g => g.WeddingId == wedding.Id)).GuestId);
+
+        // The old export keeps its behaviour.
+        var plain = await Read<PrintedInvitationCardBatchDto>(await owner.PostAsJsonAsync(cards, new ExportPrintedInvitationCards(MarkAsExported: false)));
+        Assert.Null(plain.PrintDesign);
+        Assert.Null(plain.Cards[0].GiftQrs);
+
+        // A renamed guest must be printed again.
+        Assert.Empty((await owner.GetFromJsonAsync<PrintDesignWorkspaceDto>(design))!.ReprintGuestIds);
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.printed_card_records SET \"RecipientName\" = 'Tên cũ' WHERE \"ReceptionInvitationId\" = {ids[0]}");
+        var workspace = (await owner.GetFromJsonAsync<PrintDesignWorkspaceDto>(design))!;
+        Assert.Equal([ids[0]], workspace.ReprintGuestIds);
+        Assert.Equal(2, workspace.Guests.Count);
+        Assert.True(Assert.Single(workspace.GiftOptions).Available);
+
+        // A new time asks first, then blocks the outdated print until it is finalised again.
+        Assert.Equal("RECEPTION_UPDATE_IMPACT_CONFIRMATION_REQUIRED", await Code(await Configure(startsAt.AddHours(2)), HttpStatusCode.Conflict));
+        await Read<ReceptionDto>(await Configure(startsAt.AddHours(2), true));
+        Assert.Equal("PRINT_DESIGN_OUTDATED", await Code(await owner.PostAsJsonAsync(cards, new ExportPrintedInvitationCards(UsePrintDesign: true)), HttpStatusCode.Conflict));
+        var current = Assert.Single((await owner.GetFromJsonAsync<PrintDesignWorkspaceDto>(design))!.Designs);
+        Assert.True(current.Outdated);
+        final = await Read<PrintDesignDto>(await owner.PostAsJsonAsync(design + "/finalize", finalize with { ExpectedVersion = current.Version }));
+        await Read<PrintedInvitationCardBatchDto>(await owner.PostAsJsonAsync(cards, new ExportPrintedInvitationCards(UsePrintDesign: true)));
+
+        // An unlinked account never reaches the printer.
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.gift_bank_accounts SET bank_hub_account_xid = NULL WHERE id = {account.Id}");
+        Assert.Equal("PRINT_DESIGN_OUTDATED", await Code(await owner.PostAsJsonAsync(cards, new ExportPrintedInvitationCards(UsePrintDesign: true)), HttpStatusCode.Conflict));
+        Assert.Equal("GIFT_QR_UNAVAILABLE", await Code(await owner.PostAsJsonAsync(design + "/finalize", finalize with { ExpectedVersion = final.Version }), HttpStatusCode.UnprocessableEntity));
+
+        // Copying gives the other reception its own draft.
+        var copy = await Read<PrintDesignDto>(await owner.PostAsJsonAsync($"{root}/receptions/{other.Id}/print-design/copy", new CopyPrintDesign(party.Id, "FLAT", "120x170", 0)));
+        Assert.Equal((1, false, 0), (copy.Version, copy.IsActive, copy.FinalizedVersion));
+        Assert.Equal(2, await db.Set<ReceptionPrintDesign>().AsNoTracking().CountAsync());
+        Assert.Equal(2, await db.Set<PrintedCardRecord>().AsNoTracking().CountAsync());
+    });
+
+    private static async Task<T> Read<T>(HttpResponseMessage response)
+    {
+        Assert.True(response.IsSuccessStatusCode, $"HTTP {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
+        return (await response.Content.ReadFromJsonAsync<T>())!;
+    }
+
+    private static async Task<string?> Code(HttpResponseMessage response, HttpStatusCode expected)
+    {
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == expected, $"HTTP {(int)response.StatusCode}: {body}");
+        return JsonDocument.Parse(body).RootElement.GetProperty("code").GetString();
+    }
+}

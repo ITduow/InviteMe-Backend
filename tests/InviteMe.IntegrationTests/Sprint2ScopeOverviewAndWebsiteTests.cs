@@ -34,7 +34,7 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
 
             // 1. Unscoped local guest write must be rejected (no default Wedding/Reception fallback).
             using (var unscopedReq = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/guest-planning/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest("Khách Thiếu Scope", ExpectedPeople: 2)) })
+            { Content = JsonContent.Create(new CreatePlanningGuest("Khách Thiếu Scope", ExpectedPeople: 2).Named()) })
             {
                 unscopedReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 var unscopedRes = await owner.SendAsync(unscopedReq);
@@ -57,9 +57,9 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
                 HttpStatusCode.Created);
 
             // Seed FRIENDS (4 places) and FAMILY (6 places) in A, and FRIENDS (5 places) in B.
-            await CreateScopedGuest(owner, weddingId, recA.Id, new CreatePlanningGuest("Minh Bạn Bè A", ExpectedPeople: 4, Group: GuestGroupKind.FRIENDS));
-            await CreateScopedGuest(owner, weddingId, recA.Id, new CreatePlanningGuest("Bác Họ Hàng A", ExpectedPeople: 6, Group: GuestGroupKind.FAMILY));
-            await CreateScopedGuest(owner, weddingId, recB.Id, new CreatePlanningGuest("Hùng Bạn Bè B", ExpectedPeople: 5, Group: GuestGroupKind.FRIENDS));
+            await CreateScopedGuest(owner, weddingId, recA.Id, new CreatePlanningGuest("Minh Bạn Bè A", ExpectedPeople: 4, Group: GuestGroupKind.FRIENDS).Named());
+            await CreateScopedGuest(owner, weddingId, recA.Id, new CreatePlanningGuest("Bác Họ Hàng A", ExpectedPeople: 6, Group: GuestGroupKind.FAMILY).Named());
+            await CreateScopedGuest(owner, weddingId, recB.Id, new CreatePlanningGuest("Hùng Bạn Bè B", ExpectedPeople: 5, Group: GuestGroupKind.FRIENDS).Named());
 
             // Invite Co-host scoped ONLY to Reception A and ONLY to group FRIENDS.
             using var cohost = await CoHostPermissionTests.SignIn(factory, "s2-cohost-a-friends");
@@ -131,17 +131,17 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
             {
                 var name = i == 0 ? "Nguyễn Văn Minh" : $"Khách Quê {i + 1}";
                 var created = await CreateScopedGuest(owner, weddingId, recA.Id,
-                    new CreatePlanningGuest(name, Phone: i == 0 ? "0901112233" : null, ExpectedPeople: 10));
+                    new CreatePlanningGuest(name, Phone: i == 0 ? "0901112233" : null, ExpectedPeople: 10).Named());
                 if (i == 0) firstInvAId = created.Id;
             }
             for (var i = 0; i < 30; i++)
             {
                 var name = i == 0 ? "Nguyễn Văn Minh" : $"Khách Bạn Bè {i + 1}";
                 await CreateScopedGuest(owner, weddingId, recB.Id,
-                    new CreatePlanningGuest(name, Phone: i == 0 ? "0901112233" : null, ExpectedPeople: 10));
+                    new CreatePlanningGuest(name, Phone: i == 0 ? "0901112233" : null, ExpectedPeople: 10).Named());
             }
 
-            // Simulate MA responding ATTENDING for 1 named slot while leaving 9 unnamed slots untouched!
+            // Simulate MA responding ATTENDING for 1 named slot while the 9 others have not answered!
             var maInv = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(x => x.Members).SingleAsync(x => x.Id == firstInvAId);
             var primarySlot = maInv.Members.OrderBy(s => s.InvitationOrder).First();
             primarySlot.AttendanceStatus = "ATTENDING";
@@ -165,8 +165,8 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
             var metricB = overview.Receptions.Single(r => r.ReceptionId == recB.Id);
             Assert.Equal(20, metricA.InvitedParties);
             Assert.Equal(200, metricA.InvitedPlaces);
-            Assert.Equal(20, metricA.NamedGuests); // 1 named leader per party, 9 empty slots not counted as named people
-            Assert.Equal(1, metricA.AttendingRegistrations); // Empty 9 slots on responded MA are NOT counted as responded people!
+            Assert.Equal(200, metricA.NamedGuests); // every person of the 20 parties has a name
+            Assert.Equal(1, metricA.AttendingRegistrations); // The 9 silent people on responded MA are NOT counted as responded people!
             Assert.Equal(19, metricA.UnrespondedParties);
             Assert.Equal(190, metricA.UnrespondedPlaces);
             Assert.Equal(30, metricB.InvitedParties);

@@ -110,7 +110,7 @@ public sealed record GiftDto(Guid Id, Guid? GuestId, string GiverName, string Me
     long? AmountExpected, long? AmountReceived, bool AmountMismatch, string? Message, bool MessagePublic, Guid? AccountId,
     DateTimeOffset CreatedAt, DateTimeOffset? ClaimedAt, DateTimeOffset? PaidAt, string? ItemName = null, int? ItemQuantity = null,
     long? ItemValue = null, bool HasProof = false, Guid? ParticipantId = null, bool DeclaredByGuest = false, string? Note = null,
-    Guid? ReceptionId = null, string? ReceptionName = null);
+    Guid? ReceptionId = null, string? ReceptionName = null, int? DeskNumber = null);
 
 /// <summary>
 /// Gift book totals. Received = PAID gifts. Waiting = QR gifts not paid yet (PENDING/CLAIMED, not expired);

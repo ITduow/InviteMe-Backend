@@ -43,7 +43,7 @@ internal static class ReceptionGuestPersistence
                 (groups == null || g.Party!.Members.All(p => p.ArchivedAt != null || groups.Contains(p.Group))));
             var attendingPeople = from person in db.Set<Guest>()
                                   join invitation in invitations on person.ReceptionInvitationId equals (Guid?)invitation.Id
-                                  where person.ArchivedAt == null && person.AttendanceStatus == Attending
+                                  where person.ArchivedAt == null && person.AttendanceStatus == Attending && person.SeatReleasedAt == null
                                   select person.Id;
             var extra = from checkIn in db.Set<GuestCheckIn>()
                         join invitation in invitations on checkIn.GuestId equals invitation.Id

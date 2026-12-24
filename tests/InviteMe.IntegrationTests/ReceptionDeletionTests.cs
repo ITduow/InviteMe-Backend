@@ -473,7 +473,7 @@ public sealed class ReceptionDeletionTests
     private static async Task<PlanningGuestDto> Guest(HttpClient owner, Guid w, Guid r, string name, int people = 1)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, Root(w, r) + "/guest-planning/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest(name, ExpectedPeople: people, Email: name.Replace(" ", "") + "@example.test")) };
+        { Content = JsonContent.Create(new CreatePlanningGuest(name, ExpectedPeople: people, Email: name.Replace(" ", "") + "@example.test").Named()) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString()); return await Read<PlanningGuestDto>(await owner.SendAsync(request));
     }
 
@@ -496,8 +496,10 @@ public sealed class ReceptionDeletionTests
         foreach (var tuple in new[] { (groom.Id, 20), (bride.Id, 14), (joint.Id, 10) })
             for (var i = 0; i < tuple.Item2; i++)
             {
-                var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, RecipientName = $"Synthetic {tuple.Id}-{i}", AdditionalGuestAllowance = 10,
+                var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, PartyId = Guid.NewGuid(), RecipientName = $"Synthetic {tuple.Id}-{i}",
                     InvitationToken = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Guid.NewGuid().ToByteArray())).ToLowerInvariant() };
+                guest.Members.AddRange(Enumerable.Range(1, 10).Select(order => new Guest { Id = Guid.NewGuid(), WeddingId = w, PartyId = guest.PartyId,
+                    ReceptionInvitationId = guest.Id, InvitationOrder = order, FullName = $"Synthetic {tuple.Id}-{i}-{order}" }));
                 db.Add(guest); db.Entry(guest).Property("ReceptionId").CurrentValue = tuple.Id;
             }
         var legacy = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, RecipientName = "Archived legacy retained", AdditionalGuestAllowance = 1, ArchivedAt = now, InvitationToken = new string('d', 64), Version = 7 }; db.Add(legacy);

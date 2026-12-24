@@ -93,15 +93,7 @@ internal static class AdminManagementEndpoints
                 [FromForm] AdminTemplateAssetForm form, IAdminStore store, IWeddingMediaStorage media, CancellationToken ct) =>
         {
             await store.GetTemplateAsync(templateId, ct);
-            if (form.File is null || form.File.Length is <= 0 or > UploadLimits.MaxImageBytes)
-                return Results.BadRequest(new { code = "TEMPLATE_ASSET_INVALID" });
-            await using var input = form.File.OpenReadStream();
-            using var buffer = new MemoryStream();
-            await input.CopyToAsync(buffer, ct);
-            buffer.Position = 0;
-            var detected = await WeddingCoverImage.DetectAsync(buffer, ct);
-            var stored = await media.SaveAsync(templateId, detected.Content, detected.Extension, ct);
-            return Results.Ok(new { src = $"/media/template-assets/{templateId:N}/{stored.Key}", name = form.File.FileName });
+            return await TemplateAssetUpload.SaveAsync(templateId, form.File, media, ct);
         }).DisableAntiforgery().RequireRateLimiting("wedding-cover-upload")
             .WithMetadata(new RequestSizeLimitAttribute(UploadLimits.MaxImageRequestBytes),
                 new RequestFormLimitsAttribute { MultipartBodyLengthLimit = UploadLimits.MaxImageRequestBytes })

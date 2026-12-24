@@ -209,6 +209,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
             {
                 x.Id,
                 x.Party!.RecipientName,
+                x.Party.Honorific,
                 Email = x.ArchivedAt != null || x.Party.ArchivedAt != null ? null :
                     x.Party.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
                 Token = x.ArchivedAt != null || x.Party.ArchivedAt != null ? null : (x.InvitationToken ?? x.Party.InvitationToken),
@@ -237,7 +238,7 @@ public sealed class RsvpReminderStore(InviteMeDbContext db,
             var s = settings.GetValueOrDefault(r.WeddingId);
             return new RsvpReminderJob(r.Id, r.WeddingId, r.GuestId, r.Kind, wedding.Title, wedding.CanEdit, s?.RsvpDeadline, s?.Timezone ?? DefaultTimezone,
                 !autoOff.Contains(r.WeddingId), g.RecipientName, g.Email, g.Token, Firm(answers.GetValueOrDefault(r.GuestId)), locked.Contains(r.GuestId) || g.ReceptionId is { } rid && windows.TryGetValue(rid, out var window) && window.RsvpPhase(DateTimeOffset.UtcNow) != "OPEN",
-                answers.GetValueOrDefault(r.GuestId) == RsvpResponse.Maybe);
+                answers.GetValueOrDefault(r.GuestId) == RsvpResponse.Maybe, g.Honorific);
         }).ToList();
     }
 

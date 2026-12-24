@@ -11,13 +11,13 @@ namespace InviteMe.Infrastructure.Persistence.Adapters;
 internal static class GuestCapacity
 {
     internal static async Task<Dictionary<Guid, int>> Allocations(InviteMeDbContext db, Guid weddingId,
-        CancellationToken ct, bool weddingWide = false, bool includeArchived = false)
+        CancellationToken ct, bool weddingWide = false, bool includeArchived = false, bool excludeReleased = false)
     {
         var guests = db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.WeddingId == weddingId);
         if (!weddingWide) guests = guests.Where(g => EF.Property<Guid?>(g, "ReceptionId") == db.CurrentReceptionId);
         if (!includeArchived) guests = guests.Where(g => g.ArchivedAt == null);
         var rows = await guests.Select(g => new { g.Id, Allocated = db.Set<Guest>()
-            .Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null) }).ToListAsync(ct);
+            .Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null && (!excludeReleased || p.SeatReleasedAt == null)) }).ToListAsync(ct);
         return rows.ToDictionary(g => g.Id, g => g.Allocated);
     }
 
@@ -26,10 +26,11 @@ internal static class GuestCapacity
             ? await db.Set<WeddingReception>().Where(r => r.WeddingId == weddingId && r.Id == receptionId).Select(r => r.MaxCapacity).SingleAsync(ct)
             : await db.Weddings.Where(w => w.Id == weddingId).Select(w => w.MaxCapacity).SingleAsync(ct);
 
+    // Room in the hall: people the counter settled as absent no longer take a place. The plan quota still counts them.
     internal static async Task<int?> Remaining(InviteMeDbContext db, Guid weddingId, CancellationToken ct)
     {
         var limit = await Limit(db, weddingId, ct);
-        return limit is null ? null : limit - (await Allocations(db, weddingId, ct)).Values.Sum();
+        return limit is null ? null : limit - (await Allocations(db, weddingId, ct, excludeReleased: true)).Values.Sum();
     }
 
     internal static async Task<Dictionary<Guid, int?>> RemainingByReceptionAsync(InviteMeDbContext db, Guid weddingId, CancellationToken ct)
@@ -44,7 +45,7 @@ internal static class GuestCapacity
             {
                 g.Id,
                 ReceptionId = EF.Property<Guid?>(g, "ReceptionId")!.Value,
-                Allocated = db.Set<Guest>().Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null)
+                Allocated = db.Set<Guest>().Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null && p.SeatReleasedAt == null)
             }).ToListAsync(ct);
         var usedByReception = guests.GroupBy(x => x.ReceptionId)
             .ToDictionary(grp => grp.Key, grp => grp.Sum(g => g.Allocated));

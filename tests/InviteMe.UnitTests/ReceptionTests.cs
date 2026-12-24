@@ -379,7 +379,7 @@ public sealed class ReceptionTests
         GuestGroupKind? group = null, IWeddingEntitlements? plans = null) =>
         new(store, store, new GrantedPermissions(granted ?? [WeddingPermission.CHECKIN_MANAGE], group), new TestUser(user), events ?? new(),
             new([new ReceptionSearchQueryValidator()]), new([new CheckInGuestsValidator()]), new([new AddWalkInValidator()]),
-            new([new VoidCheckInValidator()]), plans ?? new AllowAllEntitlements());
+            new([new VoidCheckInValidator()]), new([new ReleaseSeatsValidator()]), plans ?? new AllowAllEntitlements());
 
     private static async Task Problem(ProblemKind kind, string code, Func<Task> act)
     {

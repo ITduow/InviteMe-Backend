@@ -31,11 +31,11 @@ public sealed class ReceptionWalkInApiTests
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
-        { Content = JsonContent.Create(new PlanningImport([new(1, "Lê Văn Cường", "Anh", 2, "GROOM")])) };
+        { Content = JsonContent.Create(new PlanningImport([new PlanningRow(1, "Lê Văn Cường", "Anh", 2, "GROOM").Named()])) };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
         var cuong = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync();
-        var main = await db.Set<Guest>().AsNoTracking().SingleAsync(x => x.ReceptionInvitationId == cuong.Id);
+        var main = await db.Set<Guest>().AsNoTracking().Where(x => x.ReceptionInvitationId == cuong.Id).OrderBy(x => x.InvitationOrder).FirstAsync();
         using var anonymous = factory.CreateHttpsClient();
         Assert.Equal(HttpStatusCode.Created,
             (await anonymous.PostAsJsonAsync($"/api/rsvp/{cuong.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
@@ -53,18 +53,18 @@ public sealed class ReceptionWalkInApiTests
         var replay = await Read<WalkInResultDto>(await Send(owner, path, key, stranger));
         Assert.Equal(dung.GuestId, replay.GuestId);
         Assert.Equal(dung.Places.Select(x => x.PlaceId), replay.Places.Select(x => x.PlaceId));
-        Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync(x => x.Party!.RecipientName == "Phạm Thị Dung"));
+        Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync(x => x.Party!.RecipientName.Contains("Phạm Thị Dung")));
         await Problem(HttpStatusCode.Conflict, "IDEMPOTENCY_KEY_REUSED", await Send(owner, path, key, stranger with { People = 1, Names = null }));
 
         // Physical capacity is hard: an old-client override reason cannot bypass it.
         // Increase the venue capacity legitimately before adding the companion.
-        var extra = new AddWalkIn(cuong.Id, null, 1);
+        var extra = new AddWalkIn(cuong.Id, null, 1, Names: ["Bé Bi"]);
         await Problem(HttpStatusCode.UnprocessableEntity, "RECEPTION_CAPACITY_EXCEEDED", await Send(owner, path, Guid.NewGuid().ToString(), extra));
         await Problem(HttpStatusCode.UnprocessableEntity, "RECEPTION_CAPACITY_EXCEEDED", await Send(owner, path, Guid.NewGuid().ToString(), extra with { OverrideReason = "Con của anh Cường" }));
         await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 5));
         var added = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), extra));
         var cuongExtra = Assert.Single(added.Places);
-        Assert.Equal((false, false, 3, "Người đi cùng 3"), (added.NewGuest, added.OverCapacity, cuongExtra.Position, cuongExtra.PersonName));
+        Assert.Equal((false, false, 3, "Bé Bi"), (added.NewGuest, added.OverCapacity, cuongExtra.Position, cuongExtra.PersonName));
         Assert.Null((await db.Set<GuestCheckIn>().SingleAsync(x => x.PlaceId == cuongExtra.PlaceId)).ExceptionReason);
         var lookup = await Read<SeatLookupDto>(await owner.GetAsync(path + $"/seat-lookup?code={cuong.InvitationToken}"));
         Assert.Equal(new[] { null, null, CheckInKind.InvitedCompanion }, lookup.Seats.Select(x => x.CheckInKind));
@@ -131,9 +131,9 @@ public sealed class ReceptionWalkInApiTests
 
         // The archived invitation takes no extra people, like check-in by guest id, and its attending person no longer
         // uses the capacity (same rule as RSVP): two walk-ins fit in a capacity of 2 without a reason.
-        await Problem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(tam.Id, null, 1)));
+        await Problem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(tam.Id, null, 1, Names: ["Khách đi cùng"])));
         Assert.Equal(1, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(x => x.ReceptionInvitationId == tam.Id));
-        var walkIn = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(null, "Ngô Thị Hoa", 2)));
+        var walkIn = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(null, "Ngô Thị Hoa", 2, Names: ["Ngô Văn Hải"])));
         Assert.Equal((true, false, 2), (walkIn.NewGuest, walkIn.OverCapacity, walkIn.Places.Count));
     });
 
@@ -157,7 +157,7 @@ public sealed class ReceptionWalkInApiTests
         {
             Content = JsonContent.Create(new PlanningImport([
                 new(1, "Khách Một", ExpectedPeople: 1, Side: "GROOM"),
-                new(2, "Khách Hai", ExpectedPeople: 2, Side: "BRIDE"),
+                new PlanningRow(2, "Khách Hai", ExpectedPeople: 2, Side: "BRIDE").Named(),
                 new(3, "Khách Ba", ExpectedPeople: 1, Side: "BRIDE")
             ]))
         };
@@ -167,7 +167,7 @@ public sealed class ReceptionWalkInApiTests
         await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 2));
         var guests = await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
         var g1 = guests.Single(x => x.RecipientName == "Khách Một");
-        var g2 = guests.Single(x => x.RecipientName == "Khách Hai");
+        var g2 = guests.Single(x => x.RecipientName.StartsWith("Khách Hai"));
         var g3 = guests.Single(x => x.RecipientName == "Khách Ba");
         var g1Places = await db.Set<Guest>().AsNoTracking().Where(x => x.ReceptionInvitationId == g1.Id).OrderBy(x => x.InvitationOrder).Select(x => x.Id).ToListAsync();
         var g2Places = await db.Set<Guest>().AsNoTracking().Where(x => x.ReceptionInvitationId == g2.Id).OrderBy(x => x.InvitationOrder).Select(x => x.Id).ToListAsync();
@@ -215,7 +215,7 @@ public sealed class ReceptionWalkInApiTests
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{g2Places[1]}/void", new VoidCheckIn("Nhầm người 2")));
         // Voiding frees actual attendance, not reserved invitations. Allocate room before adding a new official companion.
         await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 5));
-        var comp = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(g2.Id, null, 1)));
+        var comp = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(g2.Id, null, 1, Names: ["Khách Đi Thêm"])));
         var compPlaceId = Assert.Single(comp.Places).PlaceId;
         // Explicitly voiding a counter-added companion archives its slot and blocks re-checking it in.
         var voidedComp = await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{compPlaceId}/void", new VoidCheckIn("Thêm nhầm")));
@@ -252,7 +252,7 @@ public sealed class ReceptionWalkInApiTests
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
 
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
-        { Content = JsonContent.Create(new PlanningImport([new(1, "Gia đình Lan", ExpectedPeople: 3, Side: "BRIDE")])) };
+        { Content = JsonContent.Create(new PlanningImport([new PlanningRow(1, "Gia đình Lan", ExpectedPeople: 3, Side: "BRIDE").Named()])) };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
         var guest = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id);
@@ -277,13 +277,13 @@ public sealed class ReceptionWalkInApiTests
         // Once moved off Table 1, deleting the now-empty Table 1 succeeds.
         await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(path + "/seating-plan", new ChangePlanningSeating(plan.Version, "DELETE_TABLE", t1)));
 
-        // RSVP: DECLINED, MAYBE, or reducing below 2 checked-in places is blocked (with distinct host vs guest messages);
+        // RSVP: DECLINED, MAYBE, or reducing below 2 checked-in places is blocked for the host and the guest;
         // reducing 3 -> 2 (un-checked-in place 3) succeeds.
         var hostDeclineResp = await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvps/{guest.Id}", new SubmitRsvp(rsvp.Version, "DECLINED", Source: "PHONE"));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, hostDeclineResp.StatusCode);
         var hostDeclineBody = await hostDeclineResp.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("RSVP_ALREADY_CHECKED_IN", hostDeclineBody.GetProperty("code").GetString());
-        Assert.Contains("quầy lễ tân", hostDeclineBody.GetProperty("detail").GetString());
+        Assert.Contains("đã check-in", hostDeclineBody.GetProperty("detail").GetString());
 
         Assert.True((await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvps/locks", new LockRsvps(false, [guest.Id]))).IsSuccessStatusCode);
         using var anonymous = factory.CreateHttpsClient();
@@ -291,8 +291,7 @@ public sealed class ReceptionWalkInApiTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity, guestDeclineResp.StatusCode);
         var guestDeclineBody = await guestDeclineResp.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("RSVP_ALREADY_CHECKED_IN", guestDeclineBody.GetProperty("code").GetString());
-        Assert.Contains("cô dâu chú rể", guestDeclineBody.GetProperty("detail").GetString());
-        Assert.DoesNotContain("Hãy hủy check-in", guestDeclineBody.GetProperty("detail").GetString());
+        Assert.Contains("đã check-in", guestDeclineBody.GetProperty("detail").GetString());
 
         Assert.True((await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvps/locks", new LockRsvps(true, [guest.Id]))).IsSuccessStatusCode);
         await Problem(HttpStatusCode.UnprocessableEntity, "RSVP_ALREADY_CHECKED_IN",

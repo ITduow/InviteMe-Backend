@@ -3,6 +3,7 @@ using System.Net;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.RegularExpressions;
+using InviteMe.Domain.AI;
 
 namespace InviteMe.Application.Features.Invitations.Messaging;
 
@@ -42,10 +43,13 @@ public static class InvitationEmailRenderer
         string publicApiUrl,
         string rsvpLink,
         string qrLink,
-        string? receptionName = null)
+        string? receptionName = null,
+        ThankYouVoice? voice = null)
     {
         var cleanCopy = InvitationMessageTemplate.CleanLegacyCopy(content);
         if (string.IsNullOrWhiteSpace(cleanCopy)) cleanCopy = InvitationMessageTemplate.Default();
+        voice ??= ThankYouVoice.Plain(guestName);
+        cleanCopy = ThankYouPronouns.Address(cleanCopy, voice);
         var imageUrl = ResolvePublicImageUrl(weddingId, storedCoverImageUrl, publicApiUrl);
         var safeRsvp = SafeWebUrl(rsvpLink);
         var safeQr = SafeWebUrl(qrLink);
@@ -58,7 +62,7 @@ public static class InvitationEmailRenderer
         if (!string.IsNullOrWhiteSpace(venueName)) details.Add(("Địa điểm", CleanDisplayText(venueName!)));
         if (!string.IsNullOrWhiteSpace(venueAddress)) details.Add(("Địa chỉ", CleanDisplayText(venueAddress!)));
 
-        var html = BuildHtml(safeCoupleNames, safeGuestName, cleanCopy, details, imageUrl, safeRsvp, safeQr);
+        var html = BuildHtml(safeCoupleNames, safeGuestName, cleanCopy, details, imageUrl, safeRsvp, safeQr, voice.GuestPronoun);
         var plainText = BuildPlainText(safeCoupleNames, safeGuestName, cleanCopy, details, safeRsvp, safeQr);
         return new(html, plainText, imageUrl);
     }
@@ -96,7 +100,7 @@ public static class InvitationEmailRenderer
     public static bool IsValidRsvpLink(string? value) => SafeWebUrl(value) is not null;
 
     private static string BuildHtml(string coupleNames, string guestName, string content,
-        IReadOnlyList<(string Label, string Value)> details, string? imageUrl, string? rsvp, string? qr)
+        IReadOnlyList<(string Label, string Value)> details, string? imageUrl, string? rsvp, string? qr, string guestPronoun)
     {
         var html = new StringBuilder("<!doctype html><html lang=\"vi\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Thiệp mời</title></head>")
             .Append("<body style=\"margin:0;padding:0;background:#fff8fa;color:#402832;font-family:Arial,Helvetica,sans-serif;\">")
@@ -134,7 +138,7 @@ public static class InvitationEmailRenderer
         else
             html.Append("<tr><td style=\"height:22px;\"></td></tr>");
 
-        html.Append("<tr><td align=\"center\" style=\"padding:15px 24px;background:#fff4f7;color:#8b6974;font-size:12px;line-height:1.6;\">Rất mong được gặp bạn trong ngày vui.</td></tr>")
+        html.Append("<tr><td align=\"center\" style=\"padding:15px 24px;background:#fff4f7;color:#8b6974;font-size:12px;line-height:1.6;\">Rất mong được gặp ").Append(Text(guestPronoun)).Append(" trong ngày vui.</td></tr>")
             .Append("</table></td></tr></table></body></html>");
         return html.ToString();
     }

@@ -452,15 +452,16 @@ public sealed class PlanApiTests
         Assert.Equal("REVOKED", (await db.CoHostInvitations.AsNoTracking().SingleAsync(x => x.Id == first.Id)).Status);
 
         // Concurrent invites for 2 distinct emails when 1 slot remains allow only 1.
-        var wRace = await CreateFreeWedding(owner, "cohost-race");
+        using var raceOwner = await SignIn(factory, "cohost-race"); // one wedding per account
+        var wRace = await CreateFreeWedding(raceOwner, "cohost-race");
         await UseBasicPlan(db, wRace);
         var racePath = $"/api/weddings/{wRace}/co-host-invitations";
-        Assert.Equal(HttpStatusCode.Accepted, (await owner.PostAsJsonAsync(racePath, new CreateCoHostInvitationInput("slot1@example.test", [new("GUEST_VIEW", [], true)]))).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await raceOwner.PostAsJsonAsync(racePath, new CreateCoHostInvitationInput("slot1@example.test", [new("GUEST_VIEW", [], true)]))).StatusCode);
         var race = await Task.WhenAll(
-            owner.PostAsJsonAsync(racePath, new CreateCoHostInvitationInput("race-a@example.test", [new("GUEST_VIEW", [], true)])),
-            owner.PostAsJsonAsync(racePath, new CreateCoHostInvitationInput("race-b@example.test", [new("GUEST_VIEW", [], true)])));
+            raceOwner.PostAsJsonAsync(racePath, new CreateCoHostInvitationInput("race-a@example.test", [new("GUEST_VIEW", [], true)])),
+            raceOwner.PostAsJsonAsync(racePath, new CreateCoHostInvitationInput("race-b@example.test", [new("GUEST_VIEW", [], true)])));
         Assert.Equal(new[] { HttpStatusCode.Accepted, HttpStatusCode.Forbidden }, race.Select(x => x.StatusCode).OrderBy(x => x).ToArray());
-        Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wRace}/plan"))!.Usage.CoHosts);
+        Assert.Equal(2, (await raceOwner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wRace}/plan"))!.Usage.CoHosts);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -485,7 +486,8 @@ public sealed class PlanApiTests
 
         // Guest RSVPs ATTENDING with 3 people (queues EXTRA_PEOPLE request at 202 Accepted; ExpectedPeople stays 1).
         using var anonymous = factory.CreateHttpsClient();
-        Assert.Equal(HttpStatusCode.Accepted, (await anonymous.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 3))).StatusCode);
+        Assert.Equal(HttpStatusCode.Accepted, (await anonymous.PostAsJsonAsync($"/api/rsvp/{token}",
+            await anonymous.AnswerFor($"/api/rsvp/{token}", 0, "ATTENDING", 3))).StatusCode);
         Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
 
         async Task<HttpResponseMessage> PostWalkIn(AddWalkIn input)
@@ -496,7 +498,7 @@ public sealed class PlanApiTests
         }
 
         // Adding 1 companion charges only 1 (NOT 3 from earlier RSVP growth): Usage goes 1 -> 2.
-        var companion = await Read<WalkInResultDto>(await PostWalkIn(new AddWalkIn(invited.Id, null, 1)), HttpStatusCode.OK);
+        var companion = await Read<WalkInResultDto>(await PostWalkIn(new AddWalkIn(invited.Id, null, 1, Names: ["Khách đi cùng"])), HttpStatusCode.OK);
         Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
 
         // Voiding that companion returns the slot: Usage goes 2 -> 1.
@@ -504,7 +506,7 @@ public sealed class PlanApiTests
         Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
 
         // Adding a 2-person walk-in uses slots 2 and 3 (3/3 full); another walk-in is blocked.
-        var walkIn = await Read<WalkInResultDto>(await PostWalkIn(new AddWalkIn(null, "Khách Vãng Lai", 2)), HttpStatusCode.OK);
+        var walkIn = await Read<WalkInResultDto>(await PostWalkIn(new AddWalkIn(null, "Khách Vãng Lai", 2, Names: ["Bạn khách vãng lai"])), HttpStatusCode.OK);
         Assert.Equal(3, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
         await AssertLimit(await PostWalkIn(new AddWalkIn(null, "Khách Quá Hạn Mức", 1)), "guestPlaces", 3, 3, 1, Plan.Premium);
 
@@ -526,7 +528,6 @@ public sealed class PlanApiTests
         // Manual reminders need an available channel: the test host's e-mail always succeeds (DatabaseApiFactory.Messaging).
         await using var factory = ReceptionFactory(db);
         using var owner = await SignIn(factory, "lock-race");
-        var ownerId = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!.Id;
 
         // 1. SeatingTables race across two receptions on FREE (5 tables limit; raise FREE receptions=2 for this test).
         await SetReceptionLimit(db, Plan.Free, 2);
@@ -570,19 +571,21 @@ public sealed class PlanApiTests
         var basicPlan = await db.Set<Plan>().SingleAsync(x => x.Code == Plan.Basic);
         basicPlan.Update(basicPlan.Name, basicPlan.Price, (PlanLimits.Parse(basicPlan.LimitsJson) with { ReminderRounds = 1 }).ToJson(), basicPlan.Status);
         await db.SaveChangesAsync();
-        var wRem = await CreateFreeWedding(owner, "reminder-race");
+        using var remOwner = await SignIn(factory, "reminder-race"); // one wedding per account
+        var remOwnerId = (await remOwner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!.Id;
+        var wRem = await CreateFreeWedding(remOwner, "reminder-race");
         await UseBasicPlan(db, wRem);
         // This portion exercises legacy wedding-wide reminder quota, independently of the reception seating race.
         await using var reminderFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         using var reminderOwner = reminderFactory.CreateHttpsClient();
-        reminderOwner.DefaultRequestHeaders.Authorization = owner.DefaultRequestHeaders.Authorization;
-        var g1 = await AddEmailedGuest(db, reminderOwner, wRem, ownerId, "An", "an-race@example.test");
-        var g2 = await AddEmailedGuest(db, reminderOwner, wRem, ownerId, "Bình", "binh-race@example.test");
+        reminderOwner.DefaultRequestHeaders.Authorization = remOwner.DefaultRequestHeaders.Authorization;
+        var g1 = await AddEmailedGuest(db, reminderOwner, wRem, remOwnerId, "An", "an-race@example.test");
+        var g2 = await AddEmailedGuest(db, reminderOwner, wRem, remOwnerId, "Bình", "binh-race@example.test");
         var remRace = await Task.WhenAll(
             reminderOwner.PostAsJsonAsync($"/api/weddings/{wRem}/rsvps/reminders/send", new SendRsvpReminders([g1])),
             reminderOwner.PostAsJsonAsync($"/api/weddings/{wRem}/rsvps/reminders/send", new SendRsvpReminders([g2])));
         Assert.Equal(new[] { HttpStatusCode.Accepted, HttpStatusCode.Forbidden }, remRace.Select(x => x.StatusCode).OrderBy(x => x).ToArray());
-        Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wRem}/plan"))!.Usage.ReminderRounds);
+        Assert.Equal(1, (await remOwner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wRem}/plan"))!.Usage.ReminderRounds);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -620,29 +623,30 @@ public sealed class PlanApiTests
         Assert.Equal(mainAt.AddDays(17).ToUnixTimeSeconds(), afterLaterReception.PublicLinkUntil!.Value.ToUnixTimeSeconds());
 
         // Part B: No-date FREE wedding stays null in DRAFT, anchors to first publish once published, and does NOT reset on republish.
-        var w2 = (await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings",
+        using var noDateOwner = await SignIn(factory, "link-no-date-owner"); // one wedding per account
+        var w2 = (await Read<WeddingSetupDto>(await noDateOwner.PostAsJsonAsync("/api/weddings",
             new CreateWeddingInput("No Date Free", "no-date-free", null, null, null, null, null)), HttpStatusCode.Created)).Id;
-        Assert.Null((await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!.PublicLinkUntil);
+        Assert.Null((await noDateOwner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!.PublicLinkUntil);
 
-        var draft = await Read<WebsiteDto>(await owner.PutAsJsonAsync($"/api/weddings/{w2}/website",
+        var draft = await Read<WebsiteDto>(await noDateOwner.PutAsJsonAsync($"/api/weddings/{w2}/website",
             new SaveWebsite(0, PublicationLifecycleTests.WebsiteDesign("No date story"))), HttpStatusCode.OK);
-        var firstPub = await Read<WebsiteDto>(await owner.PostAsJsonAsync($"/api/weddings/{w2}/website/publish",
+        var firstPub = await Read<WebsiteDto>(await noDateOwner.PostAsJsonAsync($"/api/weddings/{w2}/website/publish",
             new { expectedVersion = draft.Version }), HttpStatusCode.OK);
         var firstAudit = await db.AuditLogs.AsNoTracking()
             .Where(x => x.WeddingId == w2 && x.EntityType == "wedding_website" && x.Action == "WEBSITE_PUBLISHED")
             .OrderBy(x => x.CreatedAt)
             .FirstAsync();
-        var planAfterFirstPublish = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!;
+        var planAfterFirstPublish = (await noDateOwner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!;
         Assert.Equal(firstAudit.CreatedAt.AddDays(7).ToUnixTimeSeconds(), planAfterFirstPublish.PublicLinkUntil!.Value.ToUnixTimeSeconds());
 
         var backdated = new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE inviteme.audit_logs SET created_at = {backdated} WHERE id = {firstAudit.Id}");
-        var unpublished = await Read<WebsiteDto>(await owner.PostAsJsonAsync($"/api/weddings/{w2}/website/unpublish",
+        var unpublished = await Read<WebsiteDto>(await noDateOwner.PostAsJsonAsync($"/api/weddings/{w2}/website/unpublish",
             new { expectedVersion = firstPub.Version }), HttpStatusCode.OK);
-        await Read<WebsiteDto>(await owner.PostAsJsonAsync($"/api/weddings/{w2}/website/publish",
+        await Read<WebsiteDto>(await noDateOwner.PostAsJsonAsync($"/api/weddings/{w2}/website/publish",
             new { expectedVersion = unpublished.Version }), HttpStatusCode.OK);
-        var planAfterRepublish = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!;
+        var planAfterRepublish = (await noDateOwner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!;
         Assert.Equal(backdated.AddDays(7), planAfterRepublish.PublicLinkUntil);
 
         clock.Now = backdated.AddDays(7);
@@ -654,12 +658,12 @@ public sealed class PlanApiTests
             JsonDocument.Parse(await expired.Content.ReadAsStringAsync()).RootElement.GetProperty("code").GetString());
 
         // Adding a future reception later lifts the fallback and re-opens the public website.
-        var w2Groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w2}/receptions",
+        var w2Groom = await Read<ReceptionDto>(await noDateOwner.PostAsJsonAsync($"/api/weddings/{w2}/receptions",
             new CreateReception("Tiệc nhà trai")), HttpStatusCode.Created);
         var w2ReceptionDate = backdated.AddDays(40);
-        await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{w2}/receptions/{w2Groom.Id}",
+        await Read<ReceptionDto>(await noDateOwner.PutAsJsonAsync($"/api/weddings/{w2}/receptions/{w2Groom.Id}",
             new UpdateReception(w2Groom.Version, w2Groom.Name, w2ReceptionDate, null, "UTC", "Future Hall", null, null, null)), HttpStatusCode.OK);
-        Assert.Equal(w2ReceptionDate.AddDays(7), (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!.PublicLinkUntil);
+        Assert.Equal(w2ReceptionDate.AddDays(7), (await noDateOwner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!.PublicLinkUntil);
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync("/api/public/weddings/no-date-free")).StatusCode);
     });
 
@@ -739,7 +743,7 @@ public sealed class PlanApiTests
     private static async Task<HttpResponseMessage> Import(HttpClient owner, Guid weddingId, int people)
     {
         var rows = Enumerable.Range(0, (people + 9) / 10)
-            .Select(i => new PlanningRow(i + 2, $"Khách {Guid.NewGuid():N}"[..14], ExpectedPeople: Math.Min(10, people - i * 10))).ToList();
+            .Select(i => new PlanningRow(i + 2, $"Khách {Guid.NewGuid():N}"[..14], ExpectedPeople: Math.Min(10, people - i * 10)).Named()).ToList();
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/guest-planning/imports") { Content = JsonContent.Create(new PlanningImport(rows)) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return await owner.SendCheckedImportAsync(request);
@@ -748,7 +752,7 @@ public sealed class PlanApiTests
     private static async Task<HttpResponseMessage> AddGuest(HttpClient owner, Guid weddingId, int people)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/guest-planning/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest("Gia đình " + Guid.NewGuid().ToString("N")[..6], ExpectedPeople: people)) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("Gia đình " + Guid.NewGuid().ToString("N")[..6], ExpectedPeople: people).Named()) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return await owner.SendAsync(request);
     }

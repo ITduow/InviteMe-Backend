@@ -50,7 +50,9 @@ public sealed class ReceptionExpansionTests
         Assert.Equal(7, await Scalar<int>(db, $"SELECT \"Version\" FROM inviteme.planning_seating_plans WHERE \"WeddingId\"='{wedding}'"));
         // Both historical writers must also survive the complete upgrade to the final schema.
         await db.Database.MigrateAsync();
-        Assert.Equal(5, await db.Set<Guest>().CountAsync(x => x.WeddingId == wedding));
+        // Each old invitation keeps its one known person; without a reception its unnamed places are not carried over.
+        Assert.Equal(2, await db.Set<Guest>().CountAsync(x => x.WeddingId == wedding));
+        Assert.Equal(0, await db.Set<ReceptionInvitation>().Where(x => x.WeddingId == wedding).SumAsync(x => x.AdditionalGuestAllowance));
         Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding));
         Assert.Equal("Legacy guest", (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest)).Party!.RecipientName);
         Assert.Equal(token, (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest)).InvitationToken);

@@ -85,6 +85,9 @@ public sealed class Gift
         return this;
     }
     public void RetireReception() => ReceptionId = null;
+    /// <summary>Number the desk writes on the envelope or present. Given once per reception, kept after a cancellation, never reused.</summary>
+    public int? DeskNumber { get; private set; }
+    public void NumberAtDesk(int number) => DeskNumber ??= number;
     public void RetireRecipient(string name)
     {
         SourceGuestId ??= GuestId; SourceParticipantId ??= ParticipantId;
@@ -257,8 +260,11 @@ public sealed class Gift
 
     public void Cancel(Guid actor)
     {
-        if (Status == Paid) throw new InvalidOperationException("A received gift cannot be cancelled.");
-        Status = Cancelled; RecordedBy = actor;
+        // A present carries no money, so a wrong entry can be taken back; received money cannot.
+        if (Status == Paid && Method != Item) throw new InvalidOperationException("A received gift cannot be cancelled.");
+        // One the guest declared goes back to waiting: it may still be handed over.
+        Status = Status == Paid && DeclaredByGuest ? Pending : Cancelled;
+        Confirmation = null; PaidAt = null; RecordedBy = actor;
     }
 
     public bool AmountMismatch => Status == Paid && AmountExpected is { } expected && AmountReceived != expected;

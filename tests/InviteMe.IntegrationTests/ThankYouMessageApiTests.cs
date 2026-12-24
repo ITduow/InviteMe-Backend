@@ -242,6 +242,40 @@ public sealed class ThankYouMessageApiTests
         Assert.False(string.IsNullOrWhiteSpace(smsGenerated.Content));
     });
 
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task EmailSmsAndPublicLetterUseTheGuestsHonorific() => WithApi(async (db, f) =>
+    {
+        var party = await db.Set<ReceptionInvitation>().Where(x => x.Id == f.GuestId).Select(x => x.Party!).SingleAsync();
+        party.Honorific = "Bác"; await db.SaveChangesAsync();
+        var templateRoot = $"/api/weddings/{f.WeddingId}/ai/thank-you-templates";
+        var template = Assert.Single(await Read<IReadOnlyList<ThankYouTemplateDto>>(await f.Owner.PostAsJsonAsync(
+            templateRoot + "/generate-options", new GenerateThankYouTemplateOptions([f.GuestId]))));
+        await Read<ThankYouTemplateDto>(await f.Owner.PostAsJsonAsync($"{templateRoot}/{template.Id}/approve", new ApproveThankYouTemplate(template.Version)));
+        var sendRoot = $"/api/weddings/{f.WeddingId}/ai/thank-you-messages";
+        var sms = await Read<IReadOnlyList<ThankYouSmsPreviewItem>>(await f.Owner.PostAsJsonAsync(sendRoot + "/sms/preview",
+            new ThankYouSmsPreviewRequest([f.GuestId, f.OtherGuestId], null)));
+        Assert.StartsWith("Bác Personalized Guest thân mến, Cảm ơn bác đã dành tình cảm cho chúng cháu!", sms.Single(x => x.GuestId == f.GuestId).Content);
+        Assert.StartsWith("Second Guest thân mến, Cảm ơn bạn đã dành tình cảm cho chúng mình!", sms.Single(x => x.GuestId == f.OtherGuestId).Content);
+
+        using var send = new HttpRequestMessage(HttpMethod.Post, sendRoot + "/send")
+        { Content = JsonContent.Create(new QueueThankYouTemplateMessages(template.Id, [f.GuestId], ["EMAIL"], ConfirmReceptionsEnded: true)) };
+        send.Headers.Add("Idempotency-Key", "voice");
+        await Read<ThankYouBatchQueued>(await f.Owner.SendAsync(send));
+        await using (var scope = f.Factory.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IThankYouMessageStore>();
+            var lease = Guid.NewGuid();
+            var job = Assert.Single(await store.ClaimDueAsync(lease, 10, "http://localhost:3000", default));
+            Assert.Contains("Bác Personalized Guest", job.Content);
+            Assert.Contains("chúng cháu", job.Content);
+            Assert.DoesNotContain("bạn", job.Content); Assert.DoesNotContain("{{", job.Content);
+            await store.MarkSentAsync(job.JobId, lease, "test", default);
+            var letter = await store.PublicLetterAsync(f.Token, default);
+            Assert.Equal("Bác Personalized Guest", letter!.GuestName);
+            Assert.Contains("chúng cháu", letter.Content);
+        }
+    });
+
     private static Task WithApi(Func<InviteMeDbContext, Fixture, Task> test) => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();

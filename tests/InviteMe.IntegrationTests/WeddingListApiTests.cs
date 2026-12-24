@@ -48,10 +48,20 @@ public sealed class WeddingListApiTests(ApiFactory apiFactory) : IClassFixture<A
             using var revoked = await SignIn(factory, "list-revoked");
             using var unrelated = await SignIn(factory, "list-unrelated");
 
-            var aprilTwelve = await Create(owner, "wedding-april-twelve", "2027-04-11T18:30:00Z"); // HCMC local date is April 12.
-            var aprilTen = await Create(owner, "wedding-april-ten", "2027-04-10T10:00:00+07:00",
+            // The API gives an account one wedding; older accounts can still own several, so each one is handed over to the owner.
+            var ownerId = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!.Id;
+            async Task<WeddingSetupDto> CreateOwned(string slug, string eventDateTime, string? cover = null)
+            {
+                using var creator = await SignIn(factory, slug + "-creator");
+                var created = cover is null ? await Create(creator, slug, eventDateTime) : await Create(creator, slug, eventDateTime, cover);
+                await db.Weddings.Where(x => x.Id == created.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.OwnerUserId, ownerId));
+                return created;
+            }
+
+            var aprilTwelve = await CreateOwned("wedding-april-twelve", "2027-04-11T18:30:00Z"); // HCMC local date is April 12.
+            var aprilTen = await CreateOwned("wedding-april-ten", "2027-04-10T10:00:00+07:00",
                 "https://cdn.example.test/weddings/april-ten-cover.webp");
-            var aprilThirteen = await Create(owner, "wedding-april-thirteen", "2027-04-13T10:00:00+07:00");
+            var aprilThirteen = await CreateOwned("wedding-april-thirteen", "2027-04-13T10:00:00+07:00");
             var aprilTenSettings = await db.WeddingSettings.SingleAsync(x => x.WeddingId == aprilTen.Id);
             aprilTenSettings.SetMainEvent(null, null, null);
             var receptionStart = new DateTimeOffset(2027, 4, 10, 10, 0, 0, TimeSpan.FromHours(7));

@@ -23,7 +23,7 @@ public sealed class PlanningSeatingApiTests
         await CoHostPermissionTests.AddCoHostAsync(a, viewer, wedding.Id, "SEATING_VIEW");
 
         var root = $"/api/weddings/{wedding.Id}/guest-planning";
-        using var import = new HttpRequestMessage(HttpMethod.Post, root + "/imports") { Content = JsonContent.Create(new PlanningImport([new(2, "Bác An", ExpectedPeople: 4), new(3, "Hoa", ExpectedPeople: 2)])) };
+        using var import = new HttpRequestMessage(HttpMethod.Post, root + "/imports") { Content = JsonContent.Create(new PlanningImport([new PlanningRow(2, "Bác An", ExpectedPeople: 4).Named(), new PlanningRow(3, "Hoa", ExpectedPeople: 2).Named()])) };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await a.SendCheckedImportAsync(import)).StatusCode);
         var url = root + "/seating-plan";
@@ -38,10 +38,10 @@ public sealed class PlanningSeatingApiTests
         plan = await Change(new(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 4));
         plan = await Change(new(plan.Version, "CREATE_TABLE", Name: "Bàn 2", Capacity: 2));
         var table1 = plan.Tables.Single(t => t.Name == "Bàn 1").Id; var table2 = plan.Tables.Single(t => t.Name == "Bàn 2").Id;
-        var guest = plan.Guests.Single(g => g.RecipientName == "Bác An").Id;
+        var guest = plan.Guests.Single(g => g.RecipientName.StartsWith("Bác An")).Id;
         var group = plan.Places.Where(p => p.GuestId == guest).Select(p => p.Id).ToArray();
         plan = await Change(new(plan.Version, "MOVE_PLACES", table1, PlaceIds: group));
-        Assert.Equal(4, plan.Assignments.Count); Assert.Equal(3, plan.Places.Count(p => p.GuestId == guest && p.Person is null));
+        Assert.Equal(4, plan.Assignments.Count); Assert.All(plan.Places, p => Assert.NotNull(p.Person));
         Assert.Equal(4, (await b.GetFromJsonAsync<PlanningSeatingDto>(url))!.Assignments.Count);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await b.PatchAsJsonAsync(url, new ChangePlanningSeating(plan.Version, "MOVE_PLACES", table2, PlaceIds: group))).StatusCode);
         Assert.Equal(plan.Version, (await a.GetFromJsonAsync<PlanningSeatingDto>(url))!.Version);
@@ -135,7 +135,7 @@ public sealed class PlanningSeatingApiTests
         var root = $"/api/weddings/{wedding.Id}/guest-planning";
         using var import = new HttpRequestMessage(HttpMethod.Post, root + "/imports")
         {
-            Content = JsonContent.Create(new PlanningImport([new(2, "Party", ExpectedPeople: 2), new(3, "Other", ExpectedPeople: 1)]))
+            Content = JsonContent.Create(new PlanningImport([new PlanningRow(2, "Party", ExpectedPeople: 2).Named(), new(3, "Other", ExpectedPeople: 1)]))
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
@@ -149,7 +149,7 @@ public sealed class PlanningSeatingApiTests
         }
         await Change(new(plan.Version, "CREATE_TABLE", Name: "Table", Capacity: 10));
         var table = Assert.Single(plan.Tables).Id;
-        var guest = plan.Guests.Single(g => g.RecipientName == "Party").Id;
+        var guest = plan.Guests.Single(g => g.RecipientName.StartsWith("Party")).Id;
         var party = plan.Places.Where(p => p.GuestId == guest).OrderBy(p => p.Position).Select(p => p.Id).ToArray();
         var other = plan.Places.Single(p => p.GuestId != guest).Id;
         await Change(new(plan.Version, "MOVE_PLACES", table, PlaceIds: [other], SeatNumber: 5));

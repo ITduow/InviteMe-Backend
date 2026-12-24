@@ -271,7 +271,11 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             db.RemoveRange(old);
             await db.SaveChangesAsync(ct);
             if (table is not null)
+            {
                 db.AddRange(places.Select((place, i) => new SeatAssignment { PlaceId = place, PersonGuestId = place, TableId = table.Id, SeatNumber = free[i] }));
+                await db.Set<Guest>().Where(p => places.Contains(p.Id) && p.SeatReleasedAt != null)
+                    .ExecuteUpdateAsync(p => p.SetProperty(x => x.SeatReleasedAt, (DateTimeOffset?)null), ct);
+            }
         }
         plan.Version++;
         await db.SaveChangesAsync(ct);

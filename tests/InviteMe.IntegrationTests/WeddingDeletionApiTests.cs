@@ -149,11 +149,11 @@ public sealed class WeddingDeletionApiTests
         var root = $"/api/weddings/{wedding.Id}";
         using var import = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/imports")
         {
-            Content = JsonContent.Create(new PlanningImport([new(2, "An", ExpectedPeople: 2, Phone: "0901234567"), new(3, "Bình")]))
+            Content = JsonContent.Create(new PlanningImport([new PlanningRow(2, "An", ExpectedPeople: 2, Phone: "0901234567").Named(), new(3, "Bình")]))
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         await Ok(await owner.SendCheckedImportAsync(import));
-        var an = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id && x.Party!.RecipientName == "An");
+        var an = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id && x.Party!.RecipientName.StartsWith("An"));
         await Ok(await guest.PostAsJsonAsync($"/api/rsvp/{an.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 2, "Không ăn cay")));
         var plan = (await (await Ok(await owner.PatchAsJsonAsync(root + "/guest-planning/seating-plan",
             new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 10)))).Content.ReadFromJsonAsync<PlanningSeatingDto>())!;

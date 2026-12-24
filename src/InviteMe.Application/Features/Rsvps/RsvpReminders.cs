@@ -4,11 +4,13 @@ using FluentValidation;
 using InviteMe.Application.Common.Behaviors;
 using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Common.Models;
+using InviteMe.Application.Features.AI;
 using InviteMe.Application.Features.Guests.Planning;
 using InviteMe.Application.Features.Invitations.Messaging;
 using InviteMe.Application.Ports.Authentication;
 using InviteMe.Application.Ports.Authorization;
 using InviteMe.Application.Ports.Rsvps;
+using InviteMe.Domain.AI;
 using InviteMe.Domain.Rsvps;
 using InviteMe.Domain.Weddings;
 
@@ -27,7 +29,7 @@ public sealed record RsvpReminderEnqueue(Guid GuestId, string Kind, string Recip
 /// <summary>A leased reminder plus the current state of its guest and wedding, re-checked right before sending.</summary>
 public sealed record RsvpReminderJob(Guid Id, Guid WeddingId, Guid GuestId, string Kind, string WeddingTitle, bool CanEdit,
     DateTimeOffset? RsvpDeadline, string Timezone, bool AutoEnabled, string RecipientName, string? Email, string? Token,
-    bool Responded, bool Locked, bool Maybe = false);
+    bool Responded, bool Locked, bool Maybe = false, string? Honorific = null);
 
 // ---------- API contracts ----------
 
@@ -171,18 +173,21 @@ public static class RsvpReminderRules
     private static bool Active(RsvpReminderMark r) => r.Status is not (RsvpReminder.Failed or RsvpReminder.Cancelled);
 
     public static (string Subject, string Content) Message(string recipientName, string weddingTitle, DateTimeOffset? deadline, TimeZoneInfo zone,
-        bool maybe = false)
+        bool maybe = false, string? honorific = null)
     {
+        var voice = ThankYouVoices.For([], recipientName, honorific);
+        var you = voice.GuestPronoun;
+        var You = ThankYouPronouns.Capitalize(you);
         var until = deadline is { } d
             ? $" trước {TimeZoneInfo.ConvertTime(d, zone).ToString("HH:mm 'ngày' dd/MM/yyyy", CultureInfo.InvariantCulture)}"
             : "";
         if (maybe)
             return ($"Nhắc xác nhận tham dự: {weddingTitle}",
-                $"Chào {recipientName},\n\nBạn đang trả lời \"Phân vân\" cho đám cưới \"{weddingTitle}\". " +
-                $"Khi đã sắp xếp được, bạn vui lòng bấm nút bên dưới để chọn Có hoặc Không{until} để cô dâu chú rể chuẩn bị chu đáo nhé.\n\nCảm ơn bạn!");
+                $"Chào {voice.Name},\n\n{You} đang trả lời \"Phân vân\" cho đám cưới \"{weddingTitle}\". " +
+                $"Khi đã sắp xếp được, {you} vui lòng bấm nút bên dưới để chọn Có hoặc Không{until} để cô dâu chú rể chuẩn bị chu đáo nhé.\n\nCảm ơn {you}!");
         return ($"Nhắc xác nhận tham dự: {weddingTitle}",
-            $"Chào {recipientName},\n\nBạn chưa xác nhận tham dự đám cưới \"{weddingTitle}\". " +
-            $"Bạn vui lòng bấm nút bên dưới để trả lời{until} để cô dâu chú rể chuẩn bị chu đáo nhé.\n\nCảm ơn bạn!");
+            $"Chào {voice.Name},\n\n{You} chưa xác nhận tham dự đám cưới \"{weddingTitle}\". " +
+            $"{You} vui lòng bấm nút bên dưới để trả lời{until} để cô dâu chú rể chuẩn bị chu đáo nhé.\n\nCảm ơn {you}!");
     }
 }
 
@@ -405,7 +410,7 @@ public sealed class RsvpReminderProcessor(IRsvpReminderStore store, IInvitationC
                 if (!RsvpReminderRules.InSendingHours(now, zone))
                 { await store.PostponeAsync(job.Id, lease, RsvpReminderRules.NextSendingTime(now, zone), ct); postponed++; continue; }
 
-                var (subject, content) = RsvpReminderRules.Message(job.RecipientName, job.WeddingTitle, job.RsvpDeadline, zone, job.Maybe);
+                var (subject, content) = RsvpReminderRules.Message(job.RecipientName, job.WeddingTitle, job.RsvpDeadline, zone, job.Maybe, job.Honorific);
                 var rsvpLink = links.FrontendUrl.TrimEnd('/') + "/invite/" + job.Token;
                 var qrLink = links.PublicApiUrl.TrimEnd('/') + "/api/guest-invitations/" + job.Token + "/qr?format=png";
                 try

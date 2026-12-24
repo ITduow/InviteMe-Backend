@@ -107,7 +107,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             var maDetail = await owner.GetFromJsonAsync<PlanningGuestDto>(
                 $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/guests/{ma.Id}");
             Assert.Equal("0901234567", maDetail!.Phone);
-            Assert.Equal(2, maDetail.ExpectedPeople);
+            Assert.Equal(1, maDetail.ExpectedPeople); // the second place has no name yet
 
             var tokenA = ma.InvitationPath!.Split('/').Last();
             var hubA = await publicGuest.GetFromJsonAsync<RsvpHubDto>($"/api/rsvp/{tokenA}/hub");
@@ -163,7 +163,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
         });
 
     [PostgreSqlFact]
-    public Task S4_2_ThreePlacesTwoNamedPeopleQuota_VersionConflict_AndParallelLastSlotRace() =>
+    public Task S4_2_ThreeNamedPeopleQuota_VersionConflict_AndParallelLastSlotRace() =>
         WithAPlusApi(async (db, factory) =>
         {
             using var owner = await CoHostPermissionTests.SignIn(factory, "s4-2-owner");
@@ -175,7 +175,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             Assert.Equal(HttpStatusCode.Created, recARes.StatusCode);
             var recA = (await recARes.Content.ReadFromJsonAsync<ReceptionDto>())!;
 
-            // 1. Create 3 places with 2 named people (2 equal members + 1 empty slot) -> consumes ONLY 3 places!
+            // 1. Three named people -> consumes ONLY 3 places!
             var create3Res = await CreateGuestRawAsync(owner, wedding.Id, recA.Id,
                 new CreatePlanningGuest(
                     "Phạm Quốc Bảo",
@@ -183,7 +183,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
                     ExpectedPeople: 3,
                     Group: GuestGroupKind.FRIENDS,
                     Phone: "0905111222",
-                    Companions: ["Nguyễn Thu Hà"]));
+                    Companions: ["Nguyễn Thu Hà", "Phạm Gia Huy"]));
             Assert.Equal(HttpStatusCode.Created, create3Res.StatusCode);
             var created3 = (await create3Res.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
             Assert.Equal(3, created3.ExpectedPeople);
@@ -195,9 +195,9 @@ public sealed class Sprint4GuestManagementAndCoHostTests
 
             var partyRow = await owner.GetFromJsonAsync<WeddingGuestRowDto>(
                 $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/wedding-guests/{created3.PartyId}");
-            Assert.Equal(2, partyRow!.Members.Count);
+            Assert.Equal(3, partyRow!.Members.Count);
             Assert.Equal(3, partyRow.TotalSlots);
-            Assert.Equal(1, partyRow.Receptions.Single(r => r.ReceptionId == recA.Id).UnnamedSlots);
+            Assert.Equal(0, partyRow.Receptions.Single(r => r.ReceptionId == recA.Id).UnnamedSlots);
 
             // 2. Concurrent edit of same version from two tabs -> second tab gets 409 GUEST_VERSION_CONFLICT
             var partyPath = $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/wedding-guests/{created3.PartyId}";
@@ -207,8 +207,8 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             Assert.Equal(HttpStatusCode.OK, tab1Res.StatusCode);
             var saved = (await tab1Res.Content.ReadFromJsonAsync<WeddingGuestRowDto>())!;
             Assert.Equal("Tab 1 lưu trước", saved.Members.Single(m => m.Key == edited.Key).Note);
-            Assert.Null(saved.Members.Single(m => m.Key != edited.Key).Note);
-            Assert.Equal(GuestGroupKind.FRIENDS, saved.Members.Single(m => m.Key != edited.Key).Group);
+            Assert.All(saved.Members.Where(m => m.Key != edited.Key), m => Assert.Null(m.Note));
+            Assert.All(saved.Members.Where(m => m.Key != edited.Key), m => Assert.Equal(GuestGroupKind.FRIENDS, m.Group));
             var tab2Res = await owner.PutAsJsonAsync(partyPath, edit with { Note = "Tab 2 lưu trễ" });
             Assert.Equal(HttpStatusCode.Conflict, tab2Res.StatusCode);
             Assert.Contains("GUEST_VERSION_CONFLICT", await tab2Res.Content.ReadAsStringAsync());
@@ -249,22 +249,22 @@ public sealed class Sprint4GuestManagementAndCoHostTests
                 new CreateReception("Tiệc W2", MaxCapacity: 50))).Content.ReadFromJsonAsync<ReceptionDto>();
 
             var recA = await (await owner.PostAsJsonAsync($"/api/weddings/{w1.Id}/receptions",
-                new CreateReception("Tiệc A", MaxCapacity: 6, DefaultPartySlots: 1))).Content.ReadFromJsonAsync<ReceptionDto>();
+                new CreateReception("Tiệc A", MaxCapacity: 7, DefaultPartySlots: 1))).Content.ReadFromJsonAsync<ReceptionDto>();
             var recB = await (await owner.PostAsJsonAsync($"/api/weddings/{w1.Id}/receptions",
                 new CreateReception("Tiệc B", MaxCapacity: 50, DefaultPartySlots: 1))).Content.ReadFromJsonAsync<ReceptionDto>();
 
             // Seed secret RELATIVES guest in RecA, FRIENDS guest in RecA, and FRIENDS guest in RecB
             var secretRelatives = await (await CreateGuestRawAsync(owner, w1.Id, recA!.Id,
                 new CreatePlanningGuest("Bác Họ Bí Mật", ExpectedPeople: 2, Group: GuestGroupKind.RELATIVES,
-                    Phone: "0912345678", Email: "secret@example.test"))).Content.ReadFromJsonAsync<PlanningGuestDto>();
+                    Phone: "0912345678", Email: "secret@example.test").Named())).Content.ReadFromJsonAsync<PlanningGuestDto>();
 
             var allowedFriend = await (await CreateGuestRawAsync(owner, w1.Id, recA.Id,
                 new CreatePlanningGuest("Bạn Thân Minh", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS,
-                    Phone: "0987654321", Email: "friend@example.test"))).Content.ReadFromJsonAsync<PlanningGuestDto>();
+                    Phone: "0987654321", Email: "friend@example.test").Named())).Content.ReadFromJsonAsync<PlanningGuestDto>();
 
             var recBFriend = await (await CreateGuestRawAsync(owner, w1.Id, recB!.Id,
                 new CreatePlanningGuest("Bạn Tiệc B", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS,
-                    Phone: "0987000111"))).Content.ReadFromJsonAsync<PlanningGuestDto>();
+                    Phone: "0987000111").Named())).Content.ReadFromJsonAsync<PlanningGuestDto>();
 
             // Invite CoHostA with ONLY RecA x FRIENDS (GUEST_VIEW + GUEST_EDIT, NO INVITATION_SEND)
             var cohostAccount = (await cohostA.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
@@ -337,20 +337,20 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             // CoHostA creating a FRIENDS guest with the exact same name & phone as secretRelatives MUST NOT trigger 409 or reveal secretRelatives!
             var zeroLeakCreateRes = await CreateGuestRawAsync(cohostA, w1.Id, recA.Id,
                 new CreatePlanningGuest("Bác Họ Bí Mật", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS,
-                    Phone: "0912345678", Email: "secret@example.test", ConfirmDuplicate: false));
+                    Phone: "0912345678", Email: "secret@example.test", ConfirmDuplicate: false).Named());
             Assert.Equal(HttpStatusCode.Created, zeroLeakCreateRes.StatusCode);
             var zeroLeakCreated = (await zeroLeakCreateRes.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
             Assert.False(zeroLeakCreated.PossibleDuplicate);
 
             // 5. Archive + Restore when out of capacity -> 422 RECEPTION_CAPACITY_EXCEEDED, then restore succeeds after freeing capacity!
-            // Currently RecA (MaxCapacity = 6) has: secretRelatives(2) + allowedFriend(2) + zeroLeakCreated(2) = 6!
+            // Currently RecA (MaxCapacity = 7) has: secretRelatives(2) + allowedFriend(3) + zeroLeakCreated(2) = 7!
             var archiveFriendRes = await cohostA.DeleteAsync($"{recAPath}/guests/{zeroLeakCreated.Id}?expectedVersion={zeroLeakCreated.Version}");
             Assert.Equal(HttpStatusCode.OK, archiveFriendRes.StatusCode);
             var archivedFriend = (await archiveFriendRes.Content.ReadFromJsonAsync<ArchivePlanningGuestResult>())!;
 
-            // Owner fills the 2 freed slots so RecA is at 6/6 capacity
+            // Owner fills the 2 freed slots so RecA is at 7/7 capacity
             var filler = await (await CreateGuestRawAsync(owner, w1.Id, recA.Id,
-                new CreatePlanningGuest("Khách Lấp Đầy Chỗ", ExpectedPeople: 2, Group: GuestGroupKind.COLLEAGUES))).Content.ReadFromJsonAsync<PlanningGuestDto>();
+                new CreatePlanningGuest("Khách Lấp Đầy Chỗ", ExpectedPeople: 2, Group: GuestGroupKind.COLLEAGUES).Named())).Content.ReadFromJsonAsync<PlanningGuestDto>();
 
             var restoreFullRes = await cohostA.PostAsync(
                 $"{recAPath}/guests/{zeroLeakCreated.Id}/restore?expectedVersion={archivedFriend.Version}", null);
@@ -365,6 +365,9 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             Assert.Equal(HttpStatusCode.OK, restoreOkRes.StatusCode);
 
             // A link grants access to the entire roster. A partially authorized co-host cannot open it.
+            // A new named member needs a place, so make room for one more person.
+            await db.Set<InviteMe.Domain.Weddings.WeddingReception>().IgnoreQueryFilters().Where(r => r.Id == recA.Id)
+                .ExecuteUpdateAsync(set => set.SetProperty(r => r.MaxCapacity, 8));
             var mixedPath = $"{recAPath}/wedding-guests/{allowedFriend.PartyId}";
             var createMixed = await owner.PostAsJsonAsync(mixedPath + "/members",
                 new CreatePartyMember(Guid.NewGuid(), "Private relative", Group: GuestGroupKind.RELATIVES));

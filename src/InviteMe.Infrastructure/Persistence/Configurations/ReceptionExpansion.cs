@@ -69,6 +69,33 @@ internal static class ReceptionExpansion
         invitation.HasOne<WeddingReception>().WithMany().HasForeignKey(x => new { x.WeddingId, x.ReceptionId })
             .HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
 
+        var print = model.Entity<ReceptionPrintDesign>();
+        print.ToTable("reception_print_designs", t =>
+        {
+            t.HasCheckConstraint("ck_reception_print_design_type", "\"CardType\" IN ('FLAT','BIFOLD','TRIFOLD')");
+            t.HasCheckConstraint("ck_reception_print_design_finalized", "(\"FinalizedJson\" IS NULL) = (\"FinalizedAt\" IS NULL) AND (NOT \"IsActive\" OR \"FinalizedJson\" IS NOT NULL)");
+        });
+        print.HasKey(x => x.Id);
+        print.Property(x => x.CardType).IsRequired().HasMaxLength(16);
+        print.Property(x => x.Size).IsRequired().HasMaxLength(16);
+        print.Property(x => x.DraftJson).IsRequired().HasColumnType("jsonb");
+        print.Property(x => x.FinalizedJson).HasColumnType("jsonb");
+        print.Property(x => x.FinalizedFactsJson).HasColumnType("jsonb");
+        print.Property(x => x.Version).IsConcurrencyToken();
+        print.HasIndex(x => new { x.ReceptionId, x.CardType, x.Size }).IsUnique().HasDatabaseName("uq_reception_print_designs_format");
+        print.HasIndex(x => x.ReceptionId).IsUnique().HasFilter("\"IsActive\"").HasDatabaseName("uq_reception_print_designs_active");
+        print.HasOne<WeddingReception>().WithMany().HasForeignKey(x => new { x.WeddingId, x.ReceptionId })
+            .HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+
+        var printed = model.Entity<PrintedCardRecord>();
+        printed.ToTable("printed_card_records");
+        printed.HasKey(x => x.ReceptionInvitationId);
+        printed.Property(x => x.RecipientName).IsRequired().HasMaxLength(150);
+        printed.Property(x => x.Honorific).HasMaxLength(100);
+        printed.Property(x => x.TokenDigest).IsRequired().HasMaxLength(64);
+        printed.HasIndex(x => new { x.WeddingId, x.ReceptionId });
+        printed.HasOne<ReceptionInvitation>().WithOne().HasForeignKey<PrintedCardRecord>(x => x.ReceptionInvitationId).OnDelete(DeleteBehavior.Cascade);
+
         // Nullable shadow fields leave legacy entities, keys, public contracts and writers unchanged.
         // Legacy NULL ownership and keys remain; the approved workflow skips old-data migration.
         Scope<ReceptionInvitation>(model); Scope<IdempotencyReceipt>(model); Scope<GuestImportTask>(model);

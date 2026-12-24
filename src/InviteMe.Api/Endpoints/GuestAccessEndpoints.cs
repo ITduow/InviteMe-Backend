@@ -120,6 +120,12 @@ internal static class GuestAccessEndpoints
             .WithSummary("Undo a check-in made by mistake (reason required, audited). A walk-in person stops attending and frees the capacity.")
             .Produces<VoidCheckInResultDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound);
+        group.MapPost("/guests/{guestId:guid}/release-seats", (Guid weddingId, Guid guestId, ReleaseSeats input, ReceptionHandler h, CancellationToken ct) =>
+                h.ReleaseSeatsAsync(weddingId, guestId, input, ct))
+            .WithName(namePrefix + "ReleaseAbsentGuestSeats")
+            .WithSummary("Settle the real head count: people who did not come lose their seat and capacity. The RSVP answer stays; checking them in later takes it back.")
+            .Produces<ReleaseSeatsResultDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
         group.MapGet("/check-ins/summary", (Guid weddingId, ReceptionHandler h, CancellationToken ct) => h.SummaryAsync(weddingId, ct))
             .WithName(namePrefix + "GetCheckInSummary")
             .WithSummary("Actual attendance, RSVP snapshot, check-in method, unassigned seats and totals by side. Refetch on GuestCheckedIn.")

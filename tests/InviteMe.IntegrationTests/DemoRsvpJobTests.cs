@@ -612,7 +612,7 @@ public sealed class DemoRsvpJobTests
                 .Where(s => s.ReceptionInvitationId == created[2].Id && s.ArchivedAt == null)
                 .OrderBy(s => s.InvitationOrder)
                 .ToListAsync();
-            Assert.Equal("PENDING", Assert.Single(resetSlots).AttendanceStatus);
+            Assert.Equal(["PENDING", "PENDING"], resetSlots.Select(s => s.AttendanceStatus));
 
             Assert.Equal(HttpStatusCode.Accepted, (await owner.PostAsJsonAsync(demoPath, new StartDemoRsvp(0.0))).StatusCode);
             var done3 = await Wait<DemoRsvpProgress>(owner, demoPath, p => p.Status, p => p.ErrorCode);
@@ -812,7 +812,7 @@ public sealed class DemoRsvpJobTests
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/receptions/{receptionId}/guest-planning/guests")
         {
-            Content = JsonContent.Create(input)
+            Content = JsonContent.Create(input.Named())
         };
         req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return await Read<PlanningGuestDto>(await owner.SendAsync(req), HttpStatusCode.Created);

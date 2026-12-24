@@ -275,7 +275,7 @@ public sealed class AdminManagementApiTests
             Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/api/admin/access-control")).StatusCode);
         });
 
-    private static async Task<HttpClient> RegisterAndPromote(DatabaseApiFactory factory, InviteMeDbContext db, string name)
+    internal static async Task<HttpClient> RegisterAndPromote(DatabaseApiFactory factory, InviteMeDbContext db, string name)
     {
         var email = $"{name}-{Guid.NewGuid():N}@example.test";
         var registration = factory.CreateHttpsClient();

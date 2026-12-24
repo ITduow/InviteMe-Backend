@@ -42,9 +42,10 @@ public sealed class GuestPlanningApiTests
         var guest = (await created.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
         Assert.Equal("mai@example.test", guest.Email);
         Assert.Equal(GuestGroupKind.FAMILY, guest.Group);
-        Assert.Equal(3, guest.ExpectedPeople);
+        Assert.Equal(1, guest.ExpectedPeople);
         Assert.NotNull(guest.InvitationPath);
-        Assert.Equal(3, await db.Set<Guest>().CountAsync(x => x.ReceptionInvitationId == guest.Id));
+        // One known person; the two places without a name are only an allowance.
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().Where(x => x.Id == guest.Id).Select(x => x.AdditionalGuestAllowance).SingleAsync());
         Assert.Single(await db.Set<Guest>().Where(x => x.ReceptionInvitationId == guest.Id).ToListAsync());
 
         var replay = await Create(input);
@@ -68,7 +69,7 @@ public sealed class GuestPlanningApiTests
             Name: "Bàn kiểm thử", Capacity: 4));
         Assert.Equal(HttpStatusCode.OK, table.StatusCode);
         plan = await owner.GetFromJsonAsync<PlanningSeatingDto>(planPath);
-        Assert.Equal(3, plan!.Places.Count(x => x.GuestId == guest.Id));
+        Assert.Equal(1, plan!.Places.Count(x => x.GuestId == guest.Id));
         Assert.Single(plan.Tables);
         var move = await owner.PatchAsJsonAsync(planPath, new ChangePlanningSeating(plan.Version, "MOVE_PLACES",
             TableId: plan.Tables[0].Id, PlaceIds: [plan.Places.First(x => x.GuestId == guest.Id).Id]));
@@ -248,7 +249,7 @@ public sealed class GuestPlanningApiTests
         var response = await Import(body, key);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var result = (await response.Content.ReadFromJsonAsync<PlanningImportResult>())!;
-        Assert.Equal(2, result.CreatedGuestCount); Assert.Equal(6, result.CreatedPlaceCount);
+        Assert.Equal(2, result.CreatedGuestCount); Assert.Equal(2, result.CreatedPlaceCount);
         var tokens = await db.Set<ReceptionInvitation>().AsNoTracking()
             .OrderBy(x => x.Id).Select(x => x.InvitationToken).ToArrayAsync();
         Assert.Equal(2, tokens.Length);
@@ -262,16 +263,16 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync());
         Assert.Equal(2, await db.Set<Guest>().CountAsync());
         Assert.All(await db.Set<Guest>().ToListAsync(), person => Assert.Equal("PENDING", person.AttendanceStatus));
-        Assert.Equal(6, await db.Set<Guest>().CountAsync());
+        // Outside a reception an import keeps the named people only.
+        Assert.Equal(0, await db.Set<ReceptionInvitation>().SumAsync(x => x.AdditionalGuestAllowance));
         Assert.Equal(HttpStatusCode.Conflict, (await Import(new([good]), key)).StatusCode);
         var detail = await owner.GetFromJsonAsync<JsonElement>(path + "/guests/" + result.Items[0].GuestId);
         var places = detail.GetProperty("places").EnumerateArray().ToArray();
         Assert.Equal("0900123456", detail.GetProperty("phone").GetString());
         Assert.Equal("an@example.com", detail.GetProperty("email").GetString());
         Assert.False(detail.TryGetProperty("invitationToken", out _));
-        Assert.Equal(4, places.Length);
+        Assert.Single(places);
         Assert.Equal("PENDING", places[0].GetProperty("person").GetProperty("attendanceStatus").GetString());
-        Assert.All(places.Skip(1), p => Assert.Equal(JsonValueKind.Null, p.GetProperty("person").ValueKind));
         var page = await owner.GetFromJsonAsync<PlanningGuestPage>(path + "/guests?search=Nguyễn&side=BRIDE");
         Assert.Equal(1, page!.TotalItems);
         Assert.Equal("an@example.com", page.Items[0].Email);

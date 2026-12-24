@@ -30,6 +30,15 @@ public sealed class ThankYouTemplate
             IncludesGiftAmount = includesGiftAmount, CreatedAt = now, UpdatedAt = now };
     }
 
+    // A new draft with revised words. It keeps the source's CreatedAt: plan usage groups templates by it,
+    // so rewording a letter is not counted as another AI run.
+    public ThankYouTemplate Copy(Guid actor, string content, DateTimeOffset now)
+    {
+        var copy = Create(WeddingId, actor, content, Tone, Model, null, null, UsedFallback, CreatedAt, IncludesGiftAmount);
+        copy.UpdatedAt = now;
+        return copy;
+    }
+
     public bool IsDraft => Status == "DRAFT";
     public void Edit(string content, DateTimeOffset now, bool includesGiftAmount = false)
     {
@@ -55,17 +64,17 @@ public static class ThankYouContent
     {
         if (string.IsNullOrWhiteSpace(text) || text.Length > MaxLength || Count(text, Placeholder) < 1 ||
             (includeGiftAmount ? Count(text, GiftPlaceholder) != 1 : Count(text, GiftPlaceholder) != 0)) return false;
-        var rest = text.Replace(Placeholder, "", StringComparison.Ordinal).Replace(GiftPlaceholder, "", StringComparison.Ordinal);
+        var rest = ThankYouPronouns.Strip(text).Replace(Placeholder, "", StringComparison.Ordinal).Replace(GiftPlaceholder, "", StringComparison.Ordinal);
         return !rest.Any(c => c is '{' or '}' or '<' or '>' || (char.IsControl(c) && c is not ('\r' or '\n' or '\t')));
     }
-    public static string Render(string template, string guestName, long? paidGiftAmount = null)
+    public static string Render(string template, ThankYouVoice voice, long? paidGiftAmount = null)
     {
-        if (!IsGuestName(guestName)) throw new ArgumentException("Guest name is not valid plain text.", nameof(guestName));
+        if (!IsGuestName(voice.Name)) throw new ArgumentException("Guest name is not valid plain text.", nameof(voice));
         var giftThanks = paidGiftAmount is > 0
-            ? $"Chúng mình rất trân trọng món quà {paidGiftAmount.Value.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"))}đ bạn dành tặng."
+            ? $"{ThankYouPronouns.Capitalize(voice.CouplePronoun)} rất trân trọng món quà {paidGiftAmount.Value.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"))}đ {voice.GuestPronoun} dành tặng."
             : "";
-        return string.Join("\n", template.Replace(Placeholder, guestName.Trim(), StringComparison.Ordinal)
-            .Replace(GiftPlaceholder, giftThanks, StringComparison.Ordinal)
+        return string.Join("\n", ThankYouPronouns.Fill(template, voice,
+                new Dictionary<string, string> { [Placeholder] = voice.Name.Trim(), [GiftPlaceholder] = giftThanks })
             .Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')
             .Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0));
     }
@@ -75,6 +84,7 @@ public static class ThankYouContent
         while ((offset = text.IndexOf(token, offset, StringComparison.Ordinal)) >= 0) { count++; offset += token.Length; }
         return count;
     }
-    public static bool IsGuestName(string? name) => !string.IsNullOrWhiteSpace(name) && name.Length <= 150 &&
+    public static bool IsGuestName(string? name) => !string.IsNullOrWhiteSpace(name) && name.Length <= 201 && // 150 for the name, 50 for the honorific
+       
         !name.Any(c => c is '{' or '}' or '<' or '>' || char.IsControl(c));
 }
