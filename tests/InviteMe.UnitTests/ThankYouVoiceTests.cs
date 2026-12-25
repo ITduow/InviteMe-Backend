@@ -77,4 +77,27 @@ public class ThankYouVoiceTests
             Assert.DoesNotContain("chúng mình", elder, StringComparison.OrdinalIgnoreCase);
         }
     }
+
+    [Theory]
+    [InlineData("Chị", "Hoa", "Chị Hoa", "chị", "chúng em")]
+    [InlineData(null, "Chị Hoa", "Chị Hoa", "chị", "chúng em")]
+    [InlineData("", "Anh Minh", "Anh Minh", "anh", "chúng em")]
+    [InlineData(null, "Bác Hùng", "Bác Hùng", "bác", "chúng cháu")]
+    [InlineData(null, "Cô chú Bảy", "Cô chú Bảy", "cô chú", "chúng cháu")]
+    [InlineData("Em", "Huy", "Em Huy", "em", "anh chị")]
+    [InlineData(null, "Em Huy", "Em Huy", "em", "anh chị")]
+    public void VoiceInfersHonorificFromNameAndHandlesSisterBrotherYounger(string? honorific, string name, string expectedName, string guest, string couple) =>
+        Assert.Equal(new ThankYouVoice(expectedName, guest, couple), ThankYouVoices.For(InvitationWording.Defaults(), name, honorific));
+
+    [Fact]
+    public void RenderAdaptsFixedChúngMìnhAndBạnForChịInBothEmailAndSms()
+    {
+        var voice = ThankYouVoices.For(InvitationWording.Defaults(), "Hoa", "Chị");
+        const string template = "Gửi {{GuestName}} thân thương,\nChúng mình xin gửi lời cảm ơn chân thành đến bạn. Chúc bạn luôn hạnh phúc!";
+        var rendered = ThankYouContent.Render(template, voice);
+        Assert.Equal("Gửi Chị Hoa thân thương,\nChúng em xin gửi lời cảm ơn chân thành đến chị. Chúc chị luôn hạnh phúc!", rendered);
+
+        var sms = ThankYouSmsText.Render("Chúng mình cảm ơn bạn rất nhiều!", voice, "Minh và Lan");
+        Assert.Equal("Chị Hoa thân mến, Chúng em cảm ơn chị rất nhiều!\n— Minh và Lan", sms);
+    }
 }

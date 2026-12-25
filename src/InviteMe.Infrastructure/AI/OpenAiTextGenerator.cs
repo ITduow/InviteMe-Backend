@@ -13,7 +13,7 @@ namespace InviteMe.Infrastructure.AI;
 public sealed class OpenAiOptions
 {
     public string ApiKey { get; set; } = "";
-    public string Model { get; set; } = "gpt-5-nano";
+    public string Model { get; set; } = "gpt-5.4-nano";
 }
 
 // Raw Responses REST integration; no provider SDK types cross the application boundary.
@@ -65,7 +65,8 @@ public sealed class OpenAiTextGenerator(HttpClient client, IOptions<OpenAiOption
             : input.Purpose == "WEDDING_INVITATION"
             ? JsonSerializer.Serialize(new { language = input.Language, preferences = input.AdditionalInstructions, weddingFacts = input.Context })
             : JsonSerializer.Serialize(new { tone = input.Tone, language = input.Language, preferences = input.AdditionalInstructions, guestContext = input.Context });
-        object textOptions = input.Purpose == "WEDDING_INVITATION_SMS"
+        var isGpt5Family = config.Model.StartsWith("gpt-5", StringComparison.OrdinalIgnoreCase);
+        object? textOptions = input.Purpose == "WEDDING_INVITATION_SMS"
             ? new
             {
                 format = new
@@ -85,13 +86,45 @@ public sealed class OpenAiTextGenerator(HttpClient client, IOptions<OpenAiOption
                     }
                 }
             }
-            : new { verbosity = "low" };
-        var payload = new
+            : input.Purpose == "WEDDING_INVITATION"
+            ? new
+            {
+                format = new
+                {
+                    type = "json_schema",
+                    name = "wedding_invitation_email",
+                    strict = true,
+                    schema = new
+                    {
+                        type = "object",
+                        additionalProperties = false,
+                        properties = new
+                        {
+                            emailContent = new { type = "string" }
+                        },
+                        required = new[] { "emailContent" }
+                    }
+                }
+            }
+            : isGpt5Family
+            ? new { verbosity = "low" }
+            : null;
+        var payload = new Dictionary<string, object?>
         {
-            model = config.Model, instructions,
-            input = serializedInput,
-            max_output_tokens = 2048, reasoning = new { effort = "minimal" }, text = textOptions, store = false
+            ["model"] = config.Model,
+            ["instructions"] = instructions,
+            ["input"] = serializedInput,
+            ["max_output_tokens"] = 2048,
+            ["store"] = false
         };
+        if (isGpt5Family)
+        {
+            payload["reasoning"] = new { effort = "none" };
+        }
+        if (textOptions is not null)
+        {
+            payload["text"] = textOptions;
+        }
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(45));
         // At most three transport attempts, only for timeouts/network errors, 429 and 5xx.

@@ -27,6 +27,9 @@ internal static class ThankYouMessageEndpoints
             .WithName("QueueSharedThankYouTemplateMessages").WithSummary("Send one approved shared template to selected recipients; the queue creates one status-tracked job per guest and channel.")
             .Produces<ThankYouBatchQueued>(202).Produces<ThankYouBatchQueued>(200)
             .ProducesValidationProblem().ProducesProblem(403).ProducesProblem(409).ProducesProblem(503);
+        host.MapGet("/batches", (Guid weddingId, ThankYouMessageHandler handler, CancellationToken ct, int limit = 20) =>
+                handler.ListBatchesAsync(weddingId, limit, ct))
+            .WithName("ListThankYouMessageBatches").Produces<IReadOnlyList<ThankYouSendBatchSummaryDto>>().ProducesProblem(403);
         host.MapGet("/batches/{batchId:guid}", (Guid weddingId, Guid batchId, ThankYouMessageHandler handler, CancellationToken ct) =>
                 handler.BatchAsync(weddingId, batchId, ct))
             .WithName("GetThankYouMessageBatch").Produces<ThankYouSendBatchDto>().ProducesProblem(404);

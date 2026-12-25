@@ -31,8 +31,17 @@ public static class ThankYouPronouns
     public static string FromFixedWords(string text) => GuestWords.Replace(CoupleWords.Replace(text, Couple), Guest);
 
     // Speaks to this guest in a text written with the neutral "bạn" / "chúng mình"; a friend reads it as it was written.
-    public static string Address(string text, ThankYouVoice voice) => voice.GuestPronoun == ThankYouVoice.FriendGuest
-        ? text : Fill(FromFixedWords(text), voice, new Dictionary<string, string>());
+    public static string Address(string text, ThankYouVoice voice) =>
+        FillForVoice(text, voice, new Dictionary<string, string>());
+
+    // Adapts both explicit pronoun tokens and any fixed neutral pronouns ("bạn", "chúng mình", ...) for non-friend voices.
+    public static string FillForVoice(string text, ThankYouVoice voice, IReadOnlyDictionary<string, string> others)
+    {
+        var source = voice.GuestPronoun == ThankYouVoice.FriendGuest && voice.CouplePronoun == ThankYouVoice.FriendCouple
+            ? text
+            : FromFixedWords(text);
+        return Fill(source, voice, others);
+    }
 
     public static string Capitalize(string value) => value.Length == 0 ? value : char.ToUpper(value[0], Vietnamese) + value[1..];
     private static readonly System.Globalization.CultureInfo Vietnamese = System.Globalization.CultureInfo.GetCultureInfo("vi-VN");
