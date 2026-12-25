@@ -23,7 +23,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
     private static readonly JsonSerializerOptions AuditJson = new(JsonSerializerDefaults.Web);
     private const string Attending = "ATTENDING";
 
-    private static string NormalizeGuestName(string? value)
+    internal static string NormalizeGuestName(string? value)
     {
         var normalized = (value ?? "").Trim().ToLowerInvariant().Replace('đ', 'd').Replace('.', ' ').Replace(',', ' ')
             .Normalize(NormalizationForm.FormD);
@@ -74,6 +74,12 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
     public Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor,
         CancellationToken ct) => CheckInAsync(weddingId, guestId, placeIds, actor, null, ct);
 
+    public async Task<int> OverCapacityAsync(Guid weddingId, CancellationToken ct)
+    {
+        var hall = await ReceptionGuestPersistence.HallUsageAsync(db, weddingId, ct);
+        return hall.Max is { } max ? Math.Max(0, hall.Entered - max) : 0;
+    }
+
     public async Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor,
         string? capacityOverrideReason, CancellationToken ct)
     {
@@ -94,12 +100,13 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                     Attending = p.AttendanceStatus == Attending,
                     Declined = p.AttendanceStatus == "DECLINED",
                     Undecided = p.AttendanceStatus == "PENDING" || p.AttendanceStatus == "MAYBE",
+                    Released = p.SeatReleasedAt != null,
                     AlreadyRealCheckedIn = db.Set<GuestCheckIn>().Any(c => c.PersonGuestId == p.Id && c.ExceptionReason != DemoMarkers.CheckIn),
                     HasDemoCheckIn = db.Set<GuestCheckIn>().Any(c => c.PersonGuestId == p.Id && c.ExceptionReason == DemoMarkers.CheckIn)
                 }).ToListAsync(ct);
         if (currentPlaces.Count != placeIds.Count || requestedIds.Length != placeIds.Count)
             throw Rule("PLACE_NOT_IN_INVITATION", "Some places do not belong to this invitation.");
-        var toCheckIn = new List<(Guid Id, Guid? ParticipantId, Guid? PersonGuestId, string Status, bool HasDemoCheckIn)>();
+        var toCheckIn = new List<(Guid Id, Guid? ParticipantId, Guid? PersonGuestId, string Status, bool HasDemoCheckIn, bool Released)>();
         foreach (var place in currentPlaces)
         {
             if (place.AlreadyRealCheckedIn) continue;
@@ -111,59 +118,38 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                         : "Chỗ mời này chưa xác nhận tham dự nên chưa thể check-in chính thức.");
             if (status == RsvpPlaceStatus.Pending && policy == WeddingRsvpSettings.CheckInRequired)
                 throw Rule("RSVP_CONFIRMATION_REQUIRED", "This wedding requires an RSVP response before check-in.");
-            toCheckIn.Add((place.Id, place.ParticipantId, place.GuestId, status, place.HasDemoCheckIn));
+            toCheckIn.Add((place.Id, place.ParticipantId, place.GuestId, status, place.HasDemoCheckIn, place.Released));
         }
-        // Unanswered / MAYBE places arriving under OPTIONAL were not yet counted in ATTENDING capacity:
-        // - Hard-block when physically arrived people already fill MaxCapacity.
-        // - Soft-block (require capacityOverrideReason) when committed RSVPs fill MaxCapacity but physical seats remain.
-        if (toCheckIn.Count > 0 && await db.ReceptionHasStartedAsync(weddingId, ct))
-        {
-            var maxEntered = await ReceptionGuestPersistence.CapacityAsync(db, weddingId, ct);
-            var alreadyEntered = await ReceptionGuestPersistence.ArrivedCountAsync(db, weddingId, ct);
-            var arrivals = await db.Set<ReceptionArrivalRecord>().Where(a => a.WeddingId == weddingId && a.DeletedAt == null && (a.Status == ReceptionArrivalRecord.WalkInAdmitted || a.Status == ReceptionArrivalRecord.ExceptionEntry)).SumAsync(a => a.PeopleCount, ct);
-            if (maxEntered is { } limit && alreadyEntered + arrivals + toCheckIn.Count(x => !x.HasDemoCheckIn) > limit)
-                throw Rule("CAPACITY_EXCEEDED", "Tiệc đã đủ người theo sức chứa.");
-        }
-        var pendingNew = toCheckIn.Count(x => x.Status == RsvpPlaceStatus.Pending && !x.HasDemoCheckIn);
+        // Confirmed guests always get in: their place was kept, and if someone else was given it the counter only sees how
+        // many people are over. Unanswered / MAYBE people use the places that are left, together with walk-ins:
+        // - Hard-block when the people inside already fill the hall.
+        // - Soft-block (require capacityOverrideReason) when only places kept for confirmed guests remain.
+        // A demo check-in being replaced is already counted inside.
+        var entering = toCheckIn.Where(x => !x.HasDemoCheckIn).ToArray();
+        var pendingNew = entering.Count(x => x.Status == RsvpPlaceStatus.Pending);
         string? usedCapacityOverride = null;
-        if (pendingNew > 0)
+        var overCapacityBy = 0;
+        if (entering.Length > 0 && await ReceptionGuestPersistence.HallUsageAsync(db, weddingId, ct) is { Max: { } max } hall)
         {
-            var capacity = await ReceptionGuestPersistence.CapacityAsync(db, weddingId, ct);
-            if (capacity is { } max)
+            overCapacityBy = Math.Max(0, hall.Entered + entering.Length - max);
+            // Confirmed people who were marked absent gave their place back, so they need one again.
+            var needed = pendingNew + entering.Count(x => x.Status != RsvpPlaceStatus.Pending && x.Released);
+            if (pendingNew > 0 && (overCapacityBy > 0 || hall.Kept + needed > max))
             {
-                var arrived = await ReceptionGuestPersistence.ArrivedCountAsync(db, weddingId, ct);
-                var committed = await ReceptionGuestPersistence.CommittedCountAsync(db, weddingId, ct);
-                if (arrived + pendingNew > max)
-                    throw new ApplicationProblemException(ProblemKind.BusinessRule, "CAPACITY_EXCEEDED",
-                        $"Venue capacity is full ({arrived}/{max} arrived). Cannot check in {pendingNew} more unconfirmed guest(s).")
+                var canOverride = overCapacityBy == 0;
+                usedCapacityOverride = string.IsNullOrWhiteSpace(capacityOverrideReason) ? null : PlanningText.Clean(capacityOverrideReason);
+                if (!canOverride || usedCapacityOverride is null)
+                    throw new ApplicationProblemException(ProblemKind.BusinessRule, canOverride ? "CAPACITY_COMMITTED_EXCEEDED" : "CAPACITY_EXCEEDED",
+                        canOverride
+                            ? $"Committed RSVPs have reached venue capacity ({hall.Kept}/{max}), though {max - hall.Entered} physical seat(s) are currently unoccupied. Provide a capacity override reason to proceed."
+                            : "Tiệc đã đủ người theo sức chứa.")
                     {
                         Extensions = new Dictionary<string, object?>
                         {
-                            ["maxCapacity"] = max,
-                            ["arrived"] = arrived,
-                            ["committed"] = committed,
-                            ["requested"] = pendingNew,
-                            ["canOverride"] = false
+                            ["maxCapacity"] = max, ["arrived"] = hall.Entered, ["committed"] = hall.Kept,
+                            ["requested"] = canOverride ? needed : entering.Length, ["canOverride"] = canOverride
                         }
                     };
-                if (committed + pendingNew > max)
-                {
-                    var cleaned = string.IsNullOrWhiteSpace(capacityOverrideReason) ? null : PlanningText.Clean(capacityOverrideReason);
-                    if (cleaned is null)
-                        throw new ApplicationProblemException(ProblemKind.BusinessRule, "CAPACITY_COMMITTED_EXCEEDED",
-                            $"Committed RSVPs have reached venue capacity ({committed}/{max}), though {max - arrived} physical seat(s) are currently unoccupied. Provide a capacity override reason to proceed.")
-                        {
-                            Extensions = new Dictionary<string, object?>
-                            {
-                                ["maxCapacity"] = max,
-                                ["arrived"] = arrived,
-                                ["committed"] = committed,
-                                ["requested"] = pendingNew,
-                                ["canOverride"] = true
-                            }
-                        };
-                    usedCapacityOverride = cleaned;
-                }
             }
         }
         var now = clock.GetUtcNow();
@@ -199,7 +185,8 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 {
                     guestId, placeId = place.Id, participantId = place.ParticipantId, placeStatus = place.Status,
                     checkInMethod = method, originalRsvpStatus = rawRsvpStatus,
-                    capacityOverrideReason = place.Status == RsvpPlaceStatus.Pending ? usedCapacityOverride : null
+                    capacityOverrideReason = place.Status == RsvpPlaceStatus.Pending ? usedCapacityOverride : null,
+                    overCapacityBy
                 }, AuditJson)));
         }
         if (inserted.Count > 0)
@@ -430,16 +417,20 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
 
             // Prevent a walk-in from creating a second profile for an invited recipient or named participant.
             // The wedding row is locked above, so concurrent walk-in requests for the same name are checked serially.
+            // Someone who declined and still comes is a walk-in, so that person (not the whole invitation) is skipped.
             var candidateName = NormalizeGuestName(input.RecipientName);
-            var existingNames = await db.Set<ReceptionInvitation>().AsNoTracking()
+            var invited = await db.Set<ReceptionInvitation>().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
-                .Select(x => x.Party!.RecipientName)
-                .Concat(from participant in db.Set<Guest>().AsNoTracking()
-                        join invitedGuest in db.Set<ReceptionInvitation>().AsNoTracking() on participant.ReceptionInvitationId equals (Guid?)invitedGuest.Id
-                        where invitedGuest.WeddingId == weddingId && invitedGuest.ArchivedAt == null && participant.ArchivedAt == null
-                        select participant.FullName)
-                .ToListAsync(ct);
-            if (existingNames.Any(name => NormalizeGuestName(name) == candidateName))
+                .Select(x => new { x.Id, x.Party!.RecipientName }).ToListAsync(ct);
+            var people = (await (from participant in db.Set<Guest>().AsNoTracking()
+                                 join invitedGuest in db.Set<ReceptionInvitation>().AsNoTracking() on participant.ReceptionInvitationId equals (Guid?)invitedGuest.Id
+                                 where invitedGuest.WeddingId == weddingId && invitedGuest.ArchivedAt == null && participant.ArchivedAt == null
+                                 select new { invitedGuest.Id, participant.FullName, Declined = participant.AttendanceStatus == "DECLINED" })
+                .ToListAsync(ct)).Where(p => NormalizeGuestName(p.FullName) == candidateName).ToArray();
+            var declinedIn = people.Where(p => p.Declined).Select(p => p.Id).ToHashSet();
+            var sameName = people.Any(p => !p.Declined) ||
+                invited.Any(x => !declinedIn.Contains(x.Id) && NormalizeGuestName(x.RecipientName) == candidateName);
+            if (sameName && !input.ConfirmDifferentPerson)
                 throw Rule("WALK_IN_DUPLICATE_GUEST", "A guest with this name already exists. Search for their invitation instead of creating a walk-in.");
         }
         else
@@ -454,27 +445,22 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             if (pending) checkInMethod = CheckInMethod.CounterVerified;
         }
 
+        // The arrivals ledger has already decided whether the hall has room for this group; the rules below are for
+        // people added before the reception starts, who still use invited places and the plan.
         var capacity = await ReceptionGuestPersistence.CapacityAsync(db, weddingId, ct);
         var occupied = (int)await ReceptionGuestPersistence.CommittedCountAsync(db, weddingId, ct);
-        if (receivingArrival && capacity is { } receivingCapacity)
-        {
-            var checkedIn = await ReceptionGuestPersistence.ArrivedCountAsync(db, weddingId, ct);
-            var temporaryCount = await db.Set<ReceptionArrivalRecord>()
-                .Where(a => a.WeddingId == weddingId && a.DeletedAt == null &&
-                    (a.Status == ReceptionArrivalRecord.WalkInAdmitted || a.Status == ReceptionArrivalRecord.ExceptionEntry))
-                .SumAsync(a => a.PeopleCount, ct);
-            if (checkedIn + temporaryCount + input.People > receivingCapacity)
-                throw Rule("CAPACITY_EXCEEDED", "Tiệc không còn đủ sức chứa để check-in nhóm này.");
-        }
-        var overCapacity = capacity is { } max && occupied + input.People > max;
+        var overCapacity = !receivingArrival && capacity is { } max && occupied + input.People > max;
         if (overCapacity)
             throw Rule("CAPACITY_EXCEEDED", $"Wedding capacity has {Math.Max(0, capacity!.Value - occupied)} places remaining.");
 
         var position = guest is null ? 0 : await db.Set<Guest>().Where(p => p.ReceptionInvitationId == guest.Id).MaxAsync(p => (int?)p.InvitationOrder, ct) ?? 0;
         var previousExpected = guest?.ExpectedPeople ?? 0;
         if (previousExpected + input.People > 500) throw Rule("PARTY_SIZE_LIMIT", "Too many people on one invitation.");
-        await GuestCapacity.Require(db, weddingId, input.People, ct);
-        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, input.People, ct);
+        if (!receivingArrival)
+        {
+            await GuestCapacity.Require(db, weddingId, input.People, ct);
+            await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, input.People, ct);
+        }
         var batch = new IdempotencyReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
         if (guest is null)
@@ -515,7 +501,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guest.Id, newGuest ? "GUEST_WALK_IN" : "INVITED_COMPANIONS_ADDED", actor, null, JsonSerializer.Serialize(new
         {
             guestId = guest.Id, newGuest, people = input.People, placeIds, capacity, occupiedBefore = occupied, overCapacity,
-            checkInMethod, originalRsvpStatus
+            checkInMethod, originalRsvpStatus, confirmedDifferentPerson = input.ConfirmDifferentPerson
         }, AuditJson)));
         var outcome = new WalkInOutcome(guest.Id, guest.Party!.RecipientName, guest.Party.Honorific, placeIds, newGuest, overCapacity);
         batch.ResultJson = JsonSerializer.Serialize(outcome);

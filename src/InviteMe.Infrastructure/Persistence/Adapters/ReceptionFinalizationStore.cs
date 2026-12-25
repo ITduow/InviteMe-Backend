@@ -126,6 +126,13 @@ public sealed partial class ReceptionManagementStore
                     Role = db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.PersonGuestId == p.Id && c.GuestId == p.ReceptionInvitationId && c.Kind == CheckInKind.WalkIn) ? "WALK_IN" : "MEMBER", p.AttendanceStatus })
                 .ToListAsync(ct);
 
+        // Walk-ins, and people the counter added to an invitation while receiving, were never invited: the report shows
+        // them as people who came, not as invited or unanswered places.
+        var addedAtCounter = await GuestCapacity.AddedWhileReceiving(db, weddingId).ToHashSetAsync(ct);
+        var walkInOnly = slots.GroupBy(s => s.InvitationId).Where(g => g.All(s => s.Role == "WALK_IN")).Select(g => g.Key).ToHashSet();
+        slots = slots.Where(s => s.Role != "WALK_IN" && !addedAtCounter.Contains(s.Id)).ToList();
+        invitations = invitations.Where(i => !walkInOnly.Contains(i.Id)).ToList();
+
         var rsvps = invitationIds.Length == 0
             ? []
             : await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
@@ -189,9 +196,8 @@ public sealed partial class ReceptionManagementStore
 
         // --- Metrics computation ---
         var slotCountByInvitation = slots.GroupBy(s => s.InvitationId).ToDictionary(g => g.Key, g => g.Count());
-        var invitedSlotsList = slots.Where(s => s.Role != "WALK_IN").ToArray();
-        var invitedPlaces = invitedSlotsList.Length;
-        var namedInvitedPlaces = invitedSlotsList.Count(s => s.ParticipantId != null);
+        var invitedPlaces = slots.Count;
+        var namedInvitedPlaces = slots.Count(s => s.ParticipantId != null);
         var unnamedInvitedPlaces = invitedPlaces - namedInvitedPlaces;
 
         var attendingPlaces = 0;
@@ -273,12 +279,13 @@ public sealed partial class ReceptionManagementStore
         var methodNormal = checkedInTotal - methodCounterVerified;
         var unassignedSlotCheckIns = checkIns.Count(c => c.ParticipantId is null);
 
-        var confirmedAndCheckedIn = checkIns.Count(c => c.Kind != CheckInKind.WalkIn && c.OriginalRsvpStatus == "ATTENDING");
+        var invitedCheckIns = checkIns.Where(c => c.Kind != CheckInKind.WalkIn && !addedAtCounter.Contains(c.PersonGuestId ?? c.PlaceId)).ToArray();
+        var confirmedAndCheckedIn = invitedCheckIns.Count(c => c.OriginalRsvpStatus == "ATTENDING");
         var confirmedWithoutCheckIn = Math.Max(0, attendingPlaces - confirmedAndCheckedIn);
         double? confirmedCheckInRate = attendingPlaces > 0 ? Math.Round((double)confirmedAndCheckedIn / attendingPlaces, 4) : null;
-        var unplannedFromMaybe = checkIns.Count(c => c.Kind != CheckInKind.WalkIn && c.OriginalRsvpStatus == "MAYBE");
-        var unplannedFromNotResponded = checkIns.Count(c => c.Kind != CheckInKind.WalkIn && (c.OriginalRsvpStatus == "NOT_RESPONDED" || c.OriginalRsvpStatus is null));
-        var unplannedFromDeclined = checkIns.Count(c => c.Kind != CheckInKind.WalkIn && c.OriginalRsvpStatus == "DECLINED");
+        var unplannedFromMaybe = invitedCheckIns.Count(c => c.OriginalRsvpStatus == "MAYBE");
+        var unplannedFromNotResponded = invitedCheckIns.Count(c => c.OriginalRsvpStatus is "NOT_RESPONDED" or null);
+        var unplannedFromDeclined = invitedCheckIns.Count(c => c.OriginalRsvpStatus == "DECLINED");
 
         var convertedOfficialArrivalsExcluded = arrivals.Count(a => a.Status == ReceptionArrivalRecord.Official);
         var exceptionEntries = arrivals.Where(a => a.Status == ReceptionArrivalRecord.ExceptionEntry).ToArray();
@@ -319,7 +326,7 @@ public sealed partial class ReceptionManagementStore
             t.IsReserve, t.ReserveOpenedAt.HasValue, arrivalSeatsByTable.GetValueOrDefault(t.Id))).ToArray();
 
         // Guest group breakdown
-        var checkedInByInvitation = checkIns.Where(c => c.Kind != CheckInKind.WalkIn)
+        var checkedInByInvitation = invitedCheckIns
             .GroupBy(c => c.GuestId).ToDictionary(g => g.Key, g => g.Count());
         var groupBuckets = new Dictionary<GuestGroupKind, (int Invited, int Confirmed, int Maybe, int Declined, int NotResponded, int CheckedIn)>();
         foreach (var inv in invitations)

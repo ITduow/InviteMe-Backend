@@ -47,10 +47,6 @@ public sealed record RsvpNotificationData(Guid GuestId, string GuestName, string
 public sealed record GiftNotificationData(Guid GiftId, string? GiverName, string Method, long? Amount, string? ItemName = null,
     Guid? ReceptionId = null, string? ReceptionName = null, Guid? TransactionId = null);
 
-/// <summary>Check-in desk arrival notification data when an arrival record is placed in WAITING for review.</summary>
-public sealed record ArrivalNotificationData(Guid ArrivalId, string GuestName, int PeopleCount,
-    Guid? ReceptionId = null, string? ReceptionName = null);
-
 public sealed record NotificationUnreadCounts(int Count, int ActionRequired, int Updates);
 
 public sealed record NotificationDto(Guid Id, Guid WeddingId, string WeddingTitle, string Type, JsonElement Data,

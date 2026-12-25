@@ -73,6 +73,8 @@ public sealed class ReceptionCounterScopeTests
         Assert.All(arrived.Places, p => Assert.Equal(CheckInMethod.CounterVerified, p.CheckInMethod));
         Assert.Equal(2, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.GuestId == invited.Id && EF.Property<Guid?>(c, "ReceptionId") == groom.Id));
         await Read<VoidCheckInResultDto>(await Post(groom.Id, $"check-ins/{places[0]}/void", new VoidCheckIn("Wrong scan")));
+        // The rule is only locked once the reception is receiving guests.
+        await Read<ReceptionDto>(await owner.PostAsJsonAsync(Root(groom.Id) + "/start-reception", new StartReception(groom.Version)));
         var locked = await owner.PutAsJsonAsync(Root(groom.Id) + "/rsvp-settings", new SaveRsvpSettings(1, 0, "REQUIRED", true));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, locked.StatusCode);
         var all = await owner.GetFromJsonAsync<PlanningGuestPage>($"/api/weddings/{wedding.Id}/ai/thank-you-messages/recipients");

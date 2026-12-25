@@ -16,10 +16,22 @@ internal static class GuestCapacity
         var guests = db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.WeddingId == weddingId);
         if (!weddingWide) guests = guests.Where(g => EF.Property<Guid?>(g, "ReceptionId") == db.CurrentReceptionId);
         if (!includeArchived) guests = guests.Where(g => g.ArchivedAt == null);
+        var addedAtCounter = AddedWhileReceiving(db, weddingId);
         var rows = await guests.Select(g => new { g.Id, Allocated = db.Set<Guest>()
-            .Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null && (!excludeReleased || p.SeatReleasedAt == null)) }).ToListAsync(ct);
+            .Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null && (!excludeReleased || p.SeatReleasedAt == null)
+                && !addedAtCounter.Contains(p.Id)) }).ToListAsync(ct);
         return rows.ToDictionary(g => g.Id, g => g.Allocated);
     }
+
+    // People the counter added after the reception started use the hall, not the invited places or the plan.
+    // Anyone added earlier still counts, otherwise the walk-in form would be a way around the plan.
+    internal static IQueryable<Guid> AddedWhileReceiving(InviteMeDbContext db, Guid weddingId) =>
+        from checkIn in db.Set<GuestCheckIn>().IgnoreQueryFilters()
+        join reception in db.Set<WeddingReception>() on EF.Property<Guid?>(checkIn, "ReceptionId") equals (Guid?)reception.Id
+        where checkIn.WeddingId == weddingId && checkIn.PersonGuestId != null &&
+            (checkIn.Kind == CheckInKind.WalkIn || checkIn.Kind == CheckInKind.InvitedCompanion) &&
+            checkIn.CheckedInAt >= reception.ReceptionStartedAt
+        select checkIn.PersonGuestId!.Value;
 
     internal static async Task<int?> Limit(InviteMeDbContext db, Guid weddingId, CancellationToken ct) =>
         db.CurrentReceptionId is { } receptionId
@@ -39,13 +51,15 @@ internal static class GuestCapacity
             .Where(r => r.WeddingId == weddingId && r.Status == WeddingReceptionStatus.ACTIVE)
             .Select(r => new { r.Id, r.MaxCapacity })
             .ToListAsync(ct);
+        var addedAtCounter = AddedWhileReceiving(db, weddingId);
         var guests = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") != null)
             .Select(g => new
             {
                 g.Id,
                 ReceptionId = EF.Property<Guid?>(g, "ReceptionId")!.Value,
-                Allocated = db.Set<Guest>().Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null && p.SeatReleasedAt == null)
+                Allocated = db.Set<Guest>().Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null && p.SeatReleasedAt == null
+                    && !addedAtCounter.Contains(p.Id))
             }).ToListAsync(ct);
         var usedByReception = guests.GroupBy(x => x.ReceptionId)
             .ToDictionary(grp => grp.Key, grp => grp.Sum(g => g.Allocated));

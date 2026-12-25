@@ -5,6 +5,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
+internal sealed record HallUsage(int? Max, int Entered, int Kept);
+
 internal static class ReceptionGuestPersistence
 {
     private const string Attending = "ATTENDING";
@@ -50,6 +52,18 @@ internal static class ReceptionGuestPersistence
                         where checkIn.PersonGuestId == null || !attendingPeople.Contains(checkIn.PersonGuestId.Value)
                         select checkIn.Id;
             return await attendingPeople.LongCountAsync(ct) + await extra.LongCountAsync(ct);
+    }
+
+    // Entered: people inside now, including groups let in by the older two-step desk and exception entries.
+    // Kept: those people plus confirmed guests still expected. Max is null when the reception has no capacity.
+    public static async Task<HallUsage> HallUsageAsync(InviteMeDbContext db, Guid weddingId, CancellationToken ct)
+    {
+        var letIn = await db.Set<ReceptionArrivalRecord>()
+            .Where(a => a.WeddingId == weddingId && a.DeletedAt == null &&
+                (a.Status == ReceptionArrivalRecord.WalkInAdmitted || a.Status == ReceptionArrivalRecord.ExceptionEntry))
+            .SumAsync(a => a.PeopleCount, ct);
+        return new(await CapacityAsync(db, weddingId, ct), await ArrivedCountAsync(db, weddingId, ct) + letIn,
+            (int)await CommittedCountAsync(db, weddingId, ct) + letIn);
     }
 
     // Physical arrivals currently checked in for active guests of the current wedding / reception scope.

@@ -74,7 +74,8 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
         var arrivals = await Owned<InviteMe.Domain.CheckIn.ReceptionArrivalRecord>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var hash = Hash(JsonSerializer.Serialize(new { reception, arrivals, guests, tables, rsvps, jobs, thanks, gifts, invitation, places, checkIns, reminders, policy, requests, seating, receipts, tasks, participants, assignments,
             plan.Usage.GuestPlaces, plan.Usage.SeatingTables }));
-        var invited = guests.Where(g => g.ArchivedAt is null).Sum(g => g.ExpectedPeople);
+        var allocations = await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true);
+        var invited = guests.Sum(g => allocations.GetValueOrDefault(g.Id));
         return new(receptionId, reception.Name, reception.Version, hash, guests.Count, invited, tables.Count,
             plan.Usage.GuestPlaces, plan.Usage.GuestPlaces - invited, plan.Usage.SeatingTables, plan.Usage.SeatingTables - tables.Count,
             jobs.Count, thanks.Count, gifts.Count, options.Enabled && options.CompatibilityValidated && db.ReceptionContext is { Enabled: true });
