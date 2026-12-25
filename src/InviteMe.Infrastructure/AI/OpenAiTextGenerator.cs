@@ -6,24 +6,37 @@ using System.Text.RegularExpressions;
 using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Invitations.Messaging;
 using InviteMe.Application.Ports.AI;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace InviteMe.Infrastructure.AI;
 
 public sealed class OpenAiOptions
 {
+    public const string DefaultModel = "gpt-5.4-nano";
     public string ApiKey { get; set; } = "";
-    public string Model { get; set; } = "gpt-5.4-nano";
+    public string Model { get; set; } = DefaultModel;
 }
 
 // Raw Responses REST integration; no provider SDK types cross the application boundary.
-public sealed class OpenAiTextGenerator(HttpClient client, IOptions<OpenAiOptions> options) : IAiTextGenerator
+public sealed class OpenAiTextGenerator(HttpClient client, IOptions<OpenAiOptions> options, ILogger<OpenAiTextGenerator>? logger = null) : IAiTextGenerator
 {
+    public static string ResolveModel(string? configuredModel)
+    {
+        var trimmed = configuredModel?.Trim() ?? "";
+        if (trimmed.Length == 0) return OpenAiOptions.DefaultModel;
+        if (trimmed.Equals("gpt-5-nano", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.StartsWith("gpt-5-nano-", StringComparison.OrdinalIgnoreCase))
+            return OpenAiOptions.DefaultModel;
+        return trimmed;
+    }
+
     public async Task<AiTextResult> GenerateAsync(AiTextRequest input, CancellationToken ct)
     {
         var config = options.Value;
+        var model = ResolveModel(config.Model);
         if (string.IsNullOrWhiteSpace(config.ApiKey) || config.ApiKey.Any(char.IsWhiteSpace) ||
-            !Regex.IsMatch(config.Model, "^[a-zA-Z0-9._-]{1,100}$"))
+            !Regex.IsMatch(model, "^[a-zA-Z0-9._-]{1,100}$"))
             throw Failure(ProblemKind.Unavailable, "AI_NOT_CONFIGURED", "AI generation is not configured.");
         const string smsLengthGuidance = "Write a short practical SMS, not an email. Use at most 90 UTF-16 units of your own prose, excluding template markers. Use one invitation sentence and the RSVP marker only. No second greeting, closing, signature, wishes, or repeated invitation. Keep all supplied fields once. Aim for three SMS parts after personalization; do not expand the prose to fill the allowed capacity.";
         const string pronounRules = "Vietnamese letters address people by age, so never write a fixed form of address: use the literal placeholder {{GuestPronoun}} wherever the recipient is addressed after the greeting, and {{CouplePronoun}} wherever the couple refer to themselves, including at the start of a sentence. Never write \"bạn\", \"anh chị\", \"chúng mình\", \"chúng tôi\" or similar. ";
@@ -65,7 +78,7 @@ public sealed class OpenAiTextGenerator(HttpClient client, IOptions<OpenAiOption
             : input.Purpose == "WEDDING_INVITATION"
             ? JsonSerializer.Serialize(new { language = input.Language, preferences = input.AdditionalInstructions, weddingFacts = input.Context })
             : JsonSerializer.Serialize(new { tone = input.Tone, language = input.Language, preferences = input.AdditionalInstructions, guestContext = input.Context });
-        var isGpt5Family = config.Model.StartsWith("gpt-5", StringComparison.OrdinalIgnoreCase);
+        var isGpt5Family = model.StartsWith("gpt-5", StringComparison.OrdinalIgnoreCase);
         object? textOptions = input.Purpose == "WEDDING_INVITATION_SMS"
             ? new
             {
@@ -111,7 +124,7 @@ public sealed class OpenAiTextGenerator(HttpClient client, IOptions<OpenAiOption
             : null;
         var payload = new Dictionary<string, object?>
         {
-            ["model"] = config.Model,
+            ["model"] = model,
             ["instructions"] = instructions,
             ["input"] = serializedInput,
             ["max_output_tokens"] = 2048,
@@ -143,9 +156,13 @@ public sealed class OpenAiTextGenerator(HttpClient client, IOptions<OpenAiOption
                     throw Failure(ProblemKind.Unavailable, "AI_PROVIDER_UNAVAILABLE", "AI provider is temporarily unavailable. Try again later.");
                 }
                 if (!response.IsSuccessStatusCode)
+                {
+                    var errorBody = await response.Content.ReadAsStringAsync(deadline.Token);
+                    LogProviderRejection(response.StatusCode, model, input.Purpose, errorBody);
                     throw Failure(ProblemKind.BadGateway, "AI_PROVIDER_REJECTED", "AI provider rejected generation. Check the server configuration.");
+                }
                 var raw = await response.Content.ReadAsStringAsync(deadline.Token);
-                return Parse(raw, config.Model);
+                return Parse(raw, model);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
@@ -208,6 +225,27 @@ public sealed class OpenAiTextGenerator(HttpClient client, IOptions<OpenAiOption
             availableFields,
             includeRsvpButton = true
         });
+    }
+
+    private void LogProviderRejection(HttpStatusCode statusCode, string model, string purpose, string rawBody)
+    {
+        if (logger is null) return;
+        string? errorCode = null;
+        string? errorParam = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(rawBody);
+            if (doc.RootElement.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.Object)
+            {
+                if (err.TryGetProperty("code", out var codeProp) && codeProp.ValueKind == JsonValueKind.String)
+                    errorCode = codeProp.GetString();
+                if (err.TryGetProperty("param", out var paramProp) && paramProp.ValueKind == JsonValueKind.String)
+                    errorParam = paramProp.GetString();
+            }
+        }
+        catch (JsonException) { }
+        logger.LogWarning("OpenAI rejected request (Status={StatusCode}, Model={Model}, Purpose={Purpose}, Code={ErrorCode}, Param={ErrorParam}).",
+            (int)statusCode, model, purpose, errorCode ?? "unknown", errorParam ?? "none");
     }
 
     private static ApplicationProblemException Failure(ProblemKind kind, string code, string message) => new(kind, code, message);

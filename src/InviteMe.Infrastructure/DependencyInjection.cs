@@ -144,7 +144,7 @@ public static class DependencyInjection
         services.AddOptions<InviteMe.Infrastructure.AI.OpenAiOptions>().Configure(options =>
         {
             options.ApiKey = configuration["OPENAI_API_KEY"] ?? "";
-            options.Model = configuration["OPENAI_MODEL"] ?? "gpt-5.4-nano";
+            options.Model = InviteMe.Infrastructure.AI.OpenAiTextGenerator.ResolveModel(configuration["OPENAI_MODEL"]);
         });
         services.AddHttpClient<InviteMe.Application.Ports.AI.IAiTextGenerator, InviteMe.Infrastructure.AI.OpenAiTextGenerator>(client =>
         {
