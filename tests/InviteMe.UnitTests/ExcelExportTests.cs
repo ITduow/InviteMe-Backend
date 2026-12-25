@@ -58,6 +58,29 @@ public sealed class ExcelExportTests
         Assert.Equal(0d, emptyWb.Worksheet("Tổng hợp").Cell(5, 2).GetDouble());
     }
 
+    [Theory]
+    [InlineData(Gift.Cash, Gift.Claimed, null, "Chưa mở phong bì")]
+    // The amount is already written down, so only the couple's confirmation is missing.
+    [InlineData(Gift.Cash, Gift.Claimed, 500_000L, "Chờ xác nhận")]
+    [InlineData(Gift.Item, Gift.Pending, null, "Chưa nhận quà")]
+    [InlineData(Gift.Qr, Gift.Claimed, 500_000L, "Khách báo đã chuyển")]
+    [InlineData(Gift.Transfer, Gift.Claimed, 500_000L, "Khách báo đã chuyển")]
+    [InlineData(Gift.Qr, Gift.Pending, 500_000L, "Chờ nhận")]
+    [InlineData(Gift.Cash, Gift.Paid, null, "Đã nhận")]
+    [InlineData(Gift.Item, Gift.Cancelled, null, "Đã huỷ")]
+    public void GiftExcelExportNeverDescribesAnEnvelopeOrPresentAsABankTransfer(
+        string method, string status, long? amountExpected, string expected)
+    {
+        var now = new DateTimeOffset(2026, 12, 25, 10, 0, 0, TimeSpan.Zero);
+        var gift = new GiftDto(Guid.NewGuid(), null, "Lê Văn Bình", method, status, null,
+            null, amountExpected, null, false, null, false, null, now, null, null);
+
+        using var wb = new XLWorkbook(new MemoryStream(
+            GiftExcelExport.Build([gift], [gift], [], 0, 0, "Asia/Ho_Chi_Minh", isFiltered: false)));
+
+        Assert.Equal(expected, wb.Worksheet("Sổ quà chi tiết").Cell(5, 4).GetString());
+    }
+
     [Fact]
     public void CheckInExcelExportSeparatesOfficialCheckInsAndNonOfficialArrivals()
     {
