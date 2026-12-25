@@ -145,6 +145,8 @@ public sealed class WeddingDeletionStore(InviteMeDbContext db, TimeProvider cloc
         await db.Set<SeatingPlan>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<ReceptionRsvpPolicy>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<ReceptionInvitationDesign>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
+        await db.Set<PrintedCardRecord>().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
+        await db.Set<ReceptionPrintDesign>().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<Guest>().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);
         await db.Set<Party>().Where(x => x.WeddingId == weddingId).ExecuteDeleteAsync(ct);

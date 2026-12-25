@@ -99,7 +99,7 @@ public sealed class RsvpReminderApiTests
         var guests = await Import(db, owner, w, ("An", "an@example.test"), ("Bình", "binh@example.test"));
         await InvitationEmailed(db, w, ownerId, guests["An"], guests["Bình"]);
         using var guestClient = Client(factory);
-        await Read<RsvpDto>(await guestClient.PostAsJsonAsync("/api/rsvp/" + await Token(db, guests["An"]), new SubmitRsvp(0, "MAYBE", 2)));
+        await Read<RsvpDto>(await guestClient.PostAsJsonAsync("/api/rsvp/" + await Token(db, guests["An"]), new SubmitRsvp(0, "MAYBE", 1)));
         await Read<RsvpDto>(await guestClient.PostAsJsonAsync("/api/rsvp/" + await Token(db, guests["Bình"]), new SubmitRsvp(0, "ATTENDING", 1)));
         var path = $"/api/weddings/{w}/rsvps/reminders";
 

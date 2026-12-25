@@ -56,6 +56,9 @@ public sealed class RsvpResponse
 
     public void SetNote(string? note, DateTimeOffset now) { Note = string.IsNullOrWhiteSpace(note) ? null : note.Trim(); UpdatedAt = now; }
 
+    /// <summary>The same answer sent again after a change was rejected: nothing changes, but the rejection is settled.</summary>
+    public void Reaffirm(DateTimeOffset now) => UpdatedAt = now;
+
     /// <summary>Every saved change advances the version the client must send back as expectedVersion.</summary>
     public void Advance() => Version++;
 }

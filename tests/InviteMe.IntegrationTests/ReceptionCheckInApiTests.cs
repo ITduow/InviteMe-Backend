@@ -32,19 +32,19 @@ public sealed class ReceptionCheckInApiTests
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
         {
             Content = JsonContent.Create(new PlanningImport([
-                new(2, "Nguyễn Văn Đức", "Bác", 3, "BRIDE", Phone: "0901 234 567"),
+                new PlanningRow(2, "Nguyễn Văn Đức", "Bác", 3, "BRIDE", Phone: "0901 234 567").Named(),
                 new(3, "Trần Thị Bình", "Chị", 1, "GROOM")]))
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
-        var guests = await db.Set<ReceptionInvitation>().AsNoTracking().ToListAsync();
-        var duc = guests.Single(x => x.RecipientName == "Nguyễn Văn Đức");
+        var guests = await db.Set<ReceptionInvitation>().Include(x => x.Party).AsNoTracking().ToListAsync();
+        var duc = guests.Single(x => x.RecipientName != "Trần Thị Bình");
         var binh = guests.Single(x => x.RecipientName == "Trần Thị Bình");
         using var anonymous = factory.CreateHttpsClient();
 
         // Đức answers for himself only: places 2-3 become UNUSED. Bình never answers (PENDING). Đức sits at "Bàn 1".
         Assert.Equal(HttpStatusCode.Created,
-            (await anonymous.PostAsJsonAsync($"/api/rsvp/{duc.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
+            (await anonymous.PostAsJsonAsync($"/api/rsvp/{duc.InvitationToken}", await anonymous.AnswerFor($"/api/rsvp/{duc.InvitationToken}", 0, "ATTENDING", 1))).StatusCode);
         var plan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(path + "/seating-plan",
             new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 10)));
         var ducPlaces = plan.Places.Where(x => x.GuestId == duc.Id).OrderBy(x => x.Position).Select(x => x.Id).ToList();
@@ -82,7 +82,7 @@ public sealed class ReceptionCheckInApiTests
         Assert.False(await db.Set<GuestCheckIn>().AnyAsync(x => x.PlaceId == ducPlaces[1]));
         // A host must update the RSVP first; no check-in reason can substitute for attendance.
         await Read<RsvpDto>(await anonymous.PutAsJsonAsync($"/api/rsvp/{duc.InvitationToken}",
-            new SubmitRsvp(1, "ATTENDING", 3)));
+            await anonymous.AnswerFor($"/api/rsvp/{duc.InvitationToken}", 1, "ATTENDING", 3)));
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins",
             new CheckInGuests(link, null, [ducPlaces[1]])));
 

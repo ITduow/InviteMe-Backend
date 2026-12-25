@@ -218,7 +218,9 @@ public sealed class ReceptionManagementHandler(IReceptionManagementStore store, 
         await permissions.RequireAsync(weddingId, WeddingPermission.WEDDING_VIEW, ct);
         var grant = await access.FindAsync(weddingId, current.UserId!.Value, ct);
         if (grant is null || !grant.AllowsReception(receptionId)) throw Missing();
-        return await store.GetSummaryAsync(weddingId, receptionId, ct) ?? throw Missing();
+        var summary = await store.GetSummaryAsync(weddingId, receptionId, ct) ?? throw Missing();
+        // Desk staff open this page too: gift figures are only for people who may see the gift book.
+        return await permissions.HasPermissionAsync(weddingId, WeddingPermission.GIFT_VIEW, ct) ? summary : summary with { GiftSummary = null };
     }
     public async Task<WeddingOperationalOverviewDto> GetOverviewMetricsAsync(Guid weddingId, CancellationToken ct)
     {

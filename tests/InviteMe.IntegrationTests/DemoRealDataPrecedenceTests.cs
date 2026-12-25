@@ -302,7 +302,7 @@ public sealed class DemoRealDataPrecedenceTests
             var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "demo-precedence-participant-sync");
             await PlanApiTests.UseBasicPlan(db, wedding.Id);
 
-            // Venue MaxCapacity == 3: Guest A gets 2 slots (leader + unassigned companion), Guest B gets 1 unanswered slot.
+            // Venue MaxCapacity == 3: Guest A gets 2 slots (leader + companion), Guest B gets 1 unanswered slot.
             var reception = await Read<ReceptionDto>(
                 await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",
                     new CreateReception("Tiệc chung", MaxCapacity: 3)),
@@ -331,7 +331,7 @@ public sealed class DemoRealDataPrecedenceTests
             Assert.Equal(guestA.Id, companionSlot.ReceptionInvitationId);
 
             // 1. Run real Demo Check-in under OPTIONAL policy while Guest A is NOT_RESPONDED:
-            //    companionSlot gets a [DEMO_CHECKIN_V1] row with ParticipantId == null.
+            //    companionSlot gets a [DEMO_CHECKIN_V1] row.
             Assert.Equal(HttpStatusCode.Accepted,
                 (await owner.PostAsJsonAsync(root + "/demo-check-in", new StartDemoCheckIn(0.0, 1.0))).StatusCode);
             var demoDone = await WaitForDemoCheckInAsync(owner, root + "/demo-check-in");
@@ -340,7 +340,7 @@ public sealed class DemoRealDataPrecedenceTests
             var demoCompanionRow = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
                 .SingleAsync(x => x.PlaceId == companionSlot.Id);
             Assert.Equal(DemoMarkers.CheckIn, demoCompanionRow.ExceptionReason);
-            Assert.Null(demoCompanionRow.ParticipantId);
+            Assert.Equal(companionSlot.Id, demoCompanionRow.ParticipantId);
 
             // 2. Add unanswered Guest B (1 slot -> total allocated 3/3) before locking RSVP.
             var guestB = await CreateGuest(owner, wedding.Id, reception.Id,
@@ -360,22 +360,16 @@ public sealed class DemoRealDataPrecedenceTests
                     .Where(g => g.Id == guestA.Id)
                     .Select(g => g.PartyId)
                     .SingleAsync();
-            var existingMemberId = await db.Set<Guest>().IgnoreQueryFilters().Where(m => m.PartyId == partyAId && m.ArchivedAt == null).Select(m => m.Id).SingleAsync();
-            var companionMember = await Read<PartyMemberDto>(
-                await owner.PostAsJsonAsync(
-                    $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyAId}/members",
-                    new CreatePartyMember(Guid.NewGuid(), "Nguyễn Thu Trang")),
-                HttpStatusCode.OK);
 
             await Read<WeddingGuestRowDto>(
                 await owner.PutAsJsonAsync(
                     $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyAId}/member-reception",
-                    new ToggleMemberReception(existingMemberId.ToString(), reception.Id, Invited: true, AttendanceStatus: RsvpResponse.Attending)),
+                    new ToggleMemberReception(leaderSlot.Id.ToString(), reception.Id, Invited: true, AttendanceStatus: RsvpResponse.Attending)),
                 HttpStatusCode.OK);
             await Read<WeddingGuestRowDto>(
                 await owner.PutAsJsonAsync(
                     $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyAId}/member-reception",
-                    new ToggleMemberReception(companionMember.Id.ToString(), reception.Id, Invited: true, AttendanceStatus: RsvpResponse.Attending)),
+                    new ToggleMemberReception(companionSlot.Id.ToString(), reception.Id, Invited: true, AttendanceStatus: RsvpResponse.Attending)),
                 HttpStatusCode.OK);
 
             var assignedCompanionSlot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
@@ -386,9 +380,9 @@ public sealed class DemoRealDataPrecedenceTests
             var preUpgradeCompanionCheckIn = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
                 .SingleAsync(x => x.PlaceId == companionSlot.Id);
             Assert.Equal(DemoMarkers.CheckIn, preUpgradeCompanionCheckIn.ExceptionReason);
-            Assert.Null(preUpgradeCompanionCheckIn.ParticipantId);
+            Assert.Equal(companionSlot.Id, preUpgradeCompanionCheckIn.ParticipantId);
 
-            // 4. Real desk check-in on Guest A upgrades both demo rows in place AND syncs companionSlot's ParticipantId.
+            // 4. Real desk check-in on Guest A upgrades both demo rows in place and keeps the companion's identity.
             var upgradedA = await Read<CheckInResultDto>(
                 await owner.PostAsJsonAsync(root + "/guest-planning/check-ins",
                     new CheckInGuests(null, guestA.Id, [leaderSlot.Id, companionSlot.Id])),
@@ -447,6 +441,7 @@ public sealed class DemoRealDataPrecedenceTests
             WeddingId = weddingId,
             GuestId = guestId,
             PlaceId = placeId,
+            PersonGuestId = placeId,
             ParticipantId = participantId,
             CheckedInAt = DateTimeOffset.UtcNow,
             CheckedInBy = actorId,
@@ -465,7 +460,7 @@ public sealed class DemoRealDataPrecedenceTests
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/receptions/{receptionId}/guest-planning/guests")
         {
-            Content = JsonContent.Create(input)
+            Content = JsonContent.Create(input.Named())
         };
         req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return await Read<PlanningGuestDto>(await owner.SendAsync(req), HttpStatusCode.Created);

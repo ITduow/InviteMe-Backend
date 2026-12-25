@@ -339,10 +339,10 @@ public sealed class PrintedInvitationCardApiTests
 
         var tokenlessGuest = await CreateGuest(
             groom.Id,
-            new("An Nguyễn", "Anh", 3, "GROOM", GuestGroupKind.FRIENDS, "0902000001", Email: "an@example.test"));
+            new("An Nguyễn", "Anh", 1, "GROOM", GuestGroupKind.FRIENDS, "0902000001", Email: "an@example.test"));
         var onlineGuest = await CreateGuest(
             groom.Id,
-            new("Bình Trần", "Chị", 2, "GROOM", GuestGroupKind.RELATIVES, "0902000002", Email: "binh@example.test"));
+            new CreatePlanningGuest("Bình Trần", "Chị", 2, "GROOM", GuestGroupKind.RELATIVES, "0902000002", Email: "binh@example.test").Named());
         var handGuest = await CreateGuest(
             groom.Id,
             new("Châu Lê", null, 1, "GROOM", GuestGroupKind.COLLEAGUES, "0902000003", Email: "chau@example.test"));
@@ -443,7 +443,7 @@ public sealed class PrintedInvitationCardApiTests
         Assert.Equal("Anh", mintedCard.Honorific);
         Assert.Equal("An Nguyễn", mintedCard.RecipientName);
         Assert.Equal(GuestGroupKind.FRIENDS, mintedCard.Group);
-        Assert.Equal(3, mintedCard.ExpectedPeople);
+        Assert.Equal(1, mintedCard.ExpectedPeople);
         Assert.False(mintedCard.OnlineSent);
         Assert.Null(mintedCard.HandDeliveredAt);
         Assert.Contains("/invite/", mintedCard.InvitationUrl, StringComparison.Ordinal);
@@ -452,6 +452,7 @@ public sealed class PrintedInvitationCardApiTests
 
         var onlineCard = exported.Cards.Single(c => c.GuestId == onlineGuest.Id);
         Assert.True(onlineCard.OnlineSent);
+        Assert.Equal(2, onlineCard.ExpectedPeople);
         Assert.Null(onlineCard.HandDeliveredAt);
 
         var handCard = exported.Cards.Single(c => c.GuestId == handGuest.Id);

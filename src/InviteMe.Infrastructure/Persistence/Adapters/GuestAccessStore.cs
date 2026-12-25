@@ -243,7 +243,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                                    equals new { GuestId = c.PersonGuestId, InvitationId = (Guid?)c.GuestId } into checkIns
                                from checkIn in checkIns.DefaultIfEmpty()
                                orderby person.ReceptionInvitationId, person.InvitationOrder
-                               select new { person.Id, person.ReceptionInvitationId, person.InvitationOrder, person.FullName, person.AttendanceStatus,
+                               select new { person.Id, person.ReceptionInvitationId, person.InvitationOrder, person.FullName, person.AttendanceStatus, person.SeatReleasedAt,
                                    TableName = table == null ? null : table.Name, SeatNumber = assignment == null ? (int?)null : assignment.SeatNumber,
                                    CheckedInAt = checkIn == null ? (DateTimeOffset?)null : checkIn.CheckedInAt,
                                    Kind = checkIn == null ? null : checkIn.Kind, Method = checkIn == null ? null : checkIn.CheckInMethod,
@@ -257,7 +257,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                 var table = p.TableName is not null && receptionLabelByInvitation?.TryGetValue(p.ReceptionInvitationId.Value, out var label) == true
                     ? $"{label} · {p.TableName}" : p.TableName;
                 return new ReceptionSeatDto(p.Id, p.InvitationOrder, p.Id, p.FullName, status, table, p.SeatNumber,
-                    p.CheckedInAt, p.Kind, p.Method, p.Kind == CheckInKind.WalkIn ? null : p.Original ?? rsvp?.Status ?? "NOT_RESPONDED");
+                    p.CheckedInAt, p.Kind, p.Method, p.Kind == CheckInKind.WalkIn ? null : p.Original ?? rsvp?.Status ?? "NOT_RESPONDED", p.SeatReleasedAt);
             }).ToList();
     }
 

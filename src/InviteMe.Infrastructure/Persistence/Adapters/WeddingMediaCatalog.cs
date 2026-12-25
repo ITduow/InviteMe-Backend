@@ -95,7 +95,10 @@ public sealed class WeddingMediaCatalog(InviteMeDbContext db,
         };
         var receptionDocuments = await db.Set<InviteMe.Domain.Invitations.ReceptionInvitationDesign>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId).Select(x => new { x.DraftDocumentJson, x.PublishedSnapshotJson }).ToListAsync(ct);
-        if (referencedDocuments.Any(value => ReferencesMedia(value, item.StorageKey)) ||
+        var printDocuments = await db.Set<InviteMe.Domain.Invitations.ReceptionPrintDesign>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId).Select(x => new { x.DraftJson, x.FinalizedJson }).ToListAsync(ct);
+        if (printDocuments.Any(x => ReferencesMedia(x.DraftJson, item.StorageKey) || ReferencesMedia(x.FinalizedJson, item.StorageKey)) ||
+            referencedDocuments.Any(value => ReferencesMedia(value, item.StorageKey)) ||
             receptionDocuments.Any(x => ReferencesMedia(x.DraftDocumentJson, item.StorageKey) || ReferencesMedia(x.PublishedSnapshotJson, item.StorageKey)))
         {
             await tx.CommitAsync(ct);

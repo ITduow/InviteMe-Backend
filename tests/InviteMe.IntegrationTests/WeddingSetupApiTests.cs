@@ -29,14 +29,15 @@ public sealed class WeddingSetupApiTests(ApiFactory apiFactory) : IClassFixture<
         Assert.Null(fresh.Capacity);
         Assert.Null(fresh.RsvpDeadline);
 
-        var legacyResponse = await Create(owner, Input("legacy-preserved"));
+        using var legacyOwner = await SignIn(factory, "legacy-owner"); // one wedding per account
+        var legacyResponse = await Create(legacyOwner, Input("legacy-preserved"));
         var legacy = (await legacyResponse.Content.ReadFromJsonAsync<WeddingSetupDto>())!;
         var settings = await db.WeddingSettings.SingleAsync(x => x.WeddingId == legacy.Id);
         settings.SaveWebsiteDraft("""{"title":"Preserved Story","sections":[]}""");
         settings.PublishWebsite();
         await db.SaveChangesAsync();
         var before = await db.WeddingSettings.AsNoTracking().SingleAsync(x => x.WeddingId == legacy.Id);
-        var update = await owner.PutAsJsonAsync($"/api/weddings/{legacy.Id}", new {
+        var update = await legacyOwner.PutAsJsonAsync($"/api/weddings/{legacy.Id}", new {
             Name = "Updated workspace", legacy.Slug, legacy.CoverImageUrl, ExpectedVersion = legacy.Version
         });
         Assert.Equal(HttpStatusCode.OK, update.StatusCode);
@@ -115,9 +116,12 @@ public sealed class WeddingSetupApiTests(ApiFactory apiFactory) : IClassFixture<
         var available = await owner.GetFromJsonAsync<WeddingSlugAvailability>($"/api/weddings/check-slug?slug=MINH-LAN-SETUP&weddingId={first.Id}");
         Assert.Equal(("minh-lan-setup", true), (available!.Slug, available.Available));
 
-        var second = await Create(owner, Input("another-wedding"));
+        using var secondOwner = await SignIn(factory, "second-owner"); // one wedding per account
+        var second = await Create(secondOwner, Input("another-wedding"));
         Assert.Equal(HttpStatusCode.Created, second.StatusCode);
-        await ExpectProblem(HttpStatusCode.Conflict, "WEDDING_SLUG_ALREADY_EXISTS", await Create(owner, Input(" MINH-LAN-SETUP ")));
+        using var thirdOwner = await SignIn(factory, "third-owner");
+        await ExpectProblem(HttpStatusCode.Conflict, "WEDDING_SLUG_ALREADY_EXISTS", await Create(thirdOwner, Input(" MINH-LAN-SETUP ")));
+        await ExpectProblem(HttpStatusCode.Conflict, "WEDDING_ALREADY_EXISTS", await Create(owner, Input("one-more-wedding")));
 
         var unchangedSlugUpdate = UpdateInput("MINH-LAN-SETUP", first.Version) with { Name = "Minh & Lan updated", Capacity = 250 };
         var updateResponse = await owner.PutAsJsonAsync($"/api/weddings/{first.Id}", unchangedSlugUpdate);
@@ -135,7 +139,7 @@ public sealed class WeddingSetupApiTests(ApiFactory apiFactory) : IClassFixture<
         using var outsider = await SignIn(factory, "outsider");
         var forbidden = await outsider.PutAsJsonAsync($"/api/weddings/{secondId}", UpdateInput("outsider-update", 1));
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
-        Assert.Equal("another-wedding", (await owner.GetFromJsonAsync<WeddingSetupDto>($"/api/weddings/{secondId}"))!.Slug);
+        Assert.Equal("another-wedding", (await secondOwner.GetFromJsonAsync<WeddingSetupDto>($"/api/weddings/{secondId}"))!.Slug);
 
         using var viewer = await SignIn(factory, "setup-viewer");
         await PlanApiTests.UseBasicPlan(db, first.Id); // co-hosts need a paid plan
@@ -151,9 +155,10 @@ public sealed class WeddingSetupApiTests(ApiFactory apiFactory) : IClassFixture<
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ConcurrentCreatesWithTheSameSlugOnlyPersistOneWedding() => WithApi(async (db, _, owner, _) =>
+    public Task ConcurrentCreatesWithTheSameSlugOnlyPersistOneWedding() => WithApi(async (db, factory, owner, _) =>
     {
-        var responses = await Task.WhenAll(Create(owner, Input("race-wedding")), Create(owner, Input("RACE-WEDDING")));
+        using var other = await SignIn(factory, "race-other-owner"); // an account can only have one wedding
+        var responses = await Task.WhenAll(Create(owner, Input("race-wedding")), Create(other, Input("RACE-WEDDING")));
         Assert.Single(responses, x => x.StatusCode == HttpStatusCode.Created);
         await ExpectProblem(HttpStatusCode.Conflict, "WEDDING_SLUG_ALREADY_EXISTS", responses.Single(x => x.StatusCode == HttpStatusCode.Conflict));
         Assert.Equal(1, await db.Weddings.CountAsync(x => x.Slug == "race-wedding"));

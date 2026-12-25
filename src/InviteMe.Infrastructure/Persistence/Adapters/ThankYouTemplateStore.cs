@@ -27,7 +27,7 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
             .Where(x => x.Id == weddingGuestId && x.WeddingId == weddingId && x.ArchivedAt == null);
         if (receptionId.HasValue) query = query.Where(x => EF.Property<Guid?>(x, "ReceptionId") == receptionId);
         var guest = await query
-            .Select(x => new { x.PartyId, x.ThankYouIdentityId, x.Party!.RecipientName }).SingleOrDefaultAsync(ct);
+            .Select(x => new { x.PartyId, x.ThankYouIdentityId }).SingleOrDefaultAsync(ct);
         if (guest is null) return null;
         var siblingIds = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && (x.PartyId == guest.PartyId || (guest.ThankYouIdentityId.HasValue && x.ThankYouIdentityId == guest.ThankYouIdentityId)))
@@ -36,7 +36,8 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
         var paid = await db.Set<Gift>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.GuestId != null && siblingIds.Contains(x.GuestId.Value) && x.Status == Gift.Paid)
             .SumAsync(x => (long?)(x.AmountReceived ?? 0), ct);
-        return new ThankYouGuestPreview(guest.RecipientName, paid is > 0 ? paid : null);
+        var voices = await ThankYouVoicePersistence.LoadAsync(db, weddingId, [weddingGuestId], ct);
+        return new ThankYouGuestPreview(voices[weddingGuestId], paid is > 0 ? paid : null);
     }
 
     public async Task<ThankYouAudienceSummary?> AudienceAsync(Guid weddingId, IReadOnlyList<Guid> guestIds, Guid? receptionId, CancellationToken ct)
@@ -102,12 +103,19 @@ public sealed class ThankYouTemplateStore(InviteMeDbContext db, TimeProvider clo
             metadata: JsonSerializer.Serialize(new { kind = "TEMPLATE_OPTIONS", templateIds = templates.Select(t => t.Id).ToArray() })));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return templates;
     }
+    public async Task<ThankYouTemplate> CopyAsync(Guid weddingId, Guid id, Guid actor, string content, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct); await LockWedding(weddingId, actor, ct);
+        var copy = (await GetAsync(weddingId, id, ct)).Copy(actor, content, clock.GetUtcNow());
+        db.Add(copy); Audit(copy, actor, "THANK_YOU_TEMPLATE_COPIED");
+        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); return copy;
+    }
     public async Task<PagedResult<ThankYouTemplate>> ListAsync(Guid weddingId, PageRequest page, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var query = db.Set<ThankYouTemplate>().AsNoTracking().Where(x => x.WeddingId == weddingId);
         var count = await query.CountAsync(ct);
-        var items = await query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id)
+        var items = await query.OrderByDescending(x => x.CreatedAt).ThenByDescending(x => x.UpdatedAt).ThenByDescending(x => x.Id)
             .Skip((page.Page - 1) * page.PageSize).Take(page.PageSize).ToListAsync(ct);
         await tx.CommitAsync(ct); return new(items, page.Page, page.PageSize, count);
     }

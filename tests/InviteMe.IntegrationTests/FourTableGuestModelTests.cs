@@ -28,7 +28,7 @@ public sealed class FourTableGuestModelTests
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 3 }));
         var unscopedPath = $"/api/weddings/{wedding.Id}/guest-planning/imports";
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PostAsJsonAsync(unscopedPath + "/check",
-            new PlanningImport([new(2, "An", ExpectedPeople: 4)]))).StatusCode);
+            new PlanningImport([new PlanningRow(2, "An", ExpectedPeople: 4).Named()]))).StatusCode);
 
         string ScopedImportPath(Guid recId) => $"/api/weddings/{wedding.Id}/receptions/{recId}/guest-planning/imports";
         async Task<HttpResponseMessage> Commit(Guid recId, PlanningImport input, Guid key)
@@ -38,17 +38,17 @@ public sealed class FourTableGuestModelTests
             return await owner.SendAsync(request);
         }
 
-        var first = new PlanningImport([new(2, "An", ExpectedPeople: 4)], Decisions: [new(2, "CREATE_SEPARATE")]);
+        var first = new PlanningImport([new PlanningRow(2, "An", ExpectedPeople: 4).Named()], Decisions: [new(2, "CREATE_SEPARATE")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(ScopedImportPath(groom.Id) + "/check", first));
         var firstImported = await Read<PlanningImportResult>(await Commit(groom.Id, first with { PreviewToken = preview.PreviewToken }, Guid.NewGuid()));
         var groomInvId = Assert.Single(firstImported.Items).GuestId;
 
         // Under A+ Sprint 5, ALLOCATE_EXISTING is retired in favor of independent per-reception parties.
-        var retiredAllocate = new PlanningImport([new(2, "An", ExpectedPeople: 2)], Decisions: [new(2, "ALLOCATE_EXISTING", groomInvId)]);
+        var retiredAllocate = new PlanningImport([new PlanningRow(2, "An", ExpectedPeople: 2).Named()], Decisions: [new(2, "ALLOCATE_EXISTING", groomInvId)]);
         var retiredPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(ScopedImportPath(bride.Id) + "/check", retiredAllocate));
         Assert.Contains(retiredPreview.Errors, e => e.Code == "IMPORT_ACTION_NOT_SUPPORTED");
 
-        var second = new PlanningImport([new(2, "An", ExpectedPeople: 2)], Decisions: [new(2, "CREATE_SEPARATE")]);
+        var second = new PlanningImport([new PlanningRow(2, "An", ExpectedPeople: 2).Named()], Decisions: [new(2, "CREATE_SEPARATE")]);
         preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(ScopedImportPath(bride.Id) + "/check", second));
         var key = Guid.NewGuid();
         second = second with { PreviewToken = preview.PreviewToken };
@@ -56,22 +56,20 @@ public sealed class FourTableGuestModelTests
         var retry = await Read<PlanningImportResult>(await Commit(bride.Id, second, key));
         Assert.Equal(result.ImportId, retry.ImportId);
         Assert.Equal(2, await db.Set<Party>().CountAsync(p => p.WeddingId == wedding.Id));
-        Assert.Equal(2, await db.Set<Guest>().CountAsync(p => p.WeddingId == wedding.Id));
         Assert.Equal(2, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(p => p.WeddingId == wedding.Id));
         Assert.Equal(6, await db.Set<Guest>().CountAsync(p => p.WeddingId == wedding.Id));
 
         // Atomic capacity enforcement on bride (maxCapacity = 3, already 2 allocated): adding 2 more rolls back cleanly.
-        var mixed = new PlanningImport([new(2, "An", ExpectedPeople: 3), new(3, "Binh", ExpectedPeople: 2)],
+        var mixed = new PlanningImport([new PlanningRow(2, "An", ExpectedPeople: 3).Named(), new PlanningRow(3, "Binh", ExpectedPeople: 2).Named()],
             Decisions: [new(2, "SKIP"), new(3, "CREATE_SEPARATE")]);
         preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(ScopedImportPath(bride.Id) + "/check", mixed));
         var rejected = await Commit(bride.Id, mixed with { PreviewToken = preview.PreviewToken }, Guid.NewGuid());
         Assert.Equal(HttpStatusCode.UnprocessableEntity, rejected.StatusCode);
         Assert.Contains("RECEPTION_CAPACITY_EXCEEDED", await rejected.Content.ReadAsStringAsync());
-        Assert.Equal(2, await db.Set<Guest>().CountAsync(p => p.WeddingId == wedding.Id));
         Assert.Equal(6, await db.Set<Guest>().CountAsync(p => p.WeddingId == wedding.Id));
 
         // A companion can hold the sole active slot on a reception without the leader occupying a slot.
-        var ceremony = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Ceremony", maxCapacity = 1 }));
+        var ceremony = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Ceremony", maxCapacity = 2 }));
         using var ceremonyCreate = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{ceremony.Id}/guest-planning/guests")
         {
             Content = JsonContent.Create(new CreatePlanningGuest("Ceremony Leader", ExpectedPeople: 1))
@@ -94,39 +92,36 @@ public sealed class FourTableGuestModelTests
     });
 
     [PostgreSqlFact]
-    public Task AnonymousConfirmedSeatsCanBeIdentifiedAfterArrivalButNotReplaced() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task SeatedPersonWhoHasArrivedCannotBeReplacedByAnotherName() => CoHostPermissionTests.WithApi(async (db, factory) =>
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "anonymous-slots-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "anonymous-slots");
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/guest-planning/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 4)) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 4).Named()) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         var invitation = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(g => g.Id == created.Id);
-        var slots = invitation.Members.OrderBy(s => s.InvitationOrder).ToArray();
+        var slots = await db.Set<Guest>().AsNoTracking().Where(s => s.ReceptionInvitationId == invitation.Id).OrderBy(s => s.InvitationOrder).ToArrayAsync();
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Anonymous seats", Capacity = 4 };
         db.Add(table);
-        for (var i = 0; i < slots.Length; i++) db.Add(new SeatAssignment { TableId = table.Id, PlaceId = slots[i].Id, SeatNumber = i + 1 });
+        for (var i = 0; i < slots.Length; i++) db.Add(new SeatAssignment { TableId = table.Id, PlaceId = slots[i].Id, PersonGuestId = slots[i].Id, SeatNumber = i + 1 });
         await db.SaveChangesAsync();
         using var guest = factory.CreateHttpsClient();
         var path = $"/api/rsvp/{invitation.InvitationToken}";
         var confirmed = await Read<RsvpDto>(await guest.PostAsJsonAsync(path, new SubmitRsvp(0, "ATTENDING", 4)));
         Assert.Equal(4, confirmed.PartySize);
-        Assert.Equal(1, await db.Set<Guest>().CountAsync(g => g.PartyId == invitation.PartyId));
-        Assert.Equal(3, invitation.AdditionalGuestAllowance);
+        Assert.Equal(4, slots.Length);
+        Assert.Equal(0, invitation.AdditionalGuestAllowance);
         db.Add(new GuestCheckIn { Id = Guid.NewGuid(), WeddingId = wedding.Id, GuestId = invitation.Id,
-            PlaceId = slots[1].Id, ParticipantId = slots[1].Id, CheckedInAt = DateTimeOffset.UtcNow,
+            PlaceId = slots[1].Id, PersonGuestId = slots[1].Id, ParticipantId = slots[1].Id, CheckedInAt = DateTimeOffset.UtcNow,
             CheckedInBy = wedding.OwnerUserId, Kind = "INVITED" });
         await db.SaveChangesAsync();
         var mai = await Read<RsvpMemberDto>(await guest.PostAsJsonAsync(path + "/members", new CreateRsvpMember(Guid.NewGuid(), "Mai")));
         var people = confirmed.Participants.Select(p => new RsvpAttendee(p.Id, null, "ATTENDING",
             p.Id == slots[1].Id ? mai.Id : p.GuestId)).ToArray();
-        var identified = await Read<RsvpDto>(await guest.PutAsJsonAsync(path, new SubmitRsvp(confirmed.Version, "ATTENDING", 4, Attendees: people)));
-        Assert.Equal(mai.Id, identified.Participants.Single(p => p.Id == slots[1].Id).GuestId);
-        var nhi = await Read<RsvpMemberDto>(await guest.PostAsJsonAsync(path + "/members", new CreateRsvpMember(Guid.NewGuid(), "Nhi")));
-        people = people.Select(p => p.ParticipantId == slots[1].Id ? p with { GuestId = nhi.Id } : p).ToArray();
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await guest.PutAsJsonAsync(path,
-            new SubmitRsvp(identified.Version, "ATTENDING", 4, Attendees: people))).StatusCode);
+            new SubmitRsvp(confirmed.Version, "ATTENDING", 4, Attendees: people))).StatusCode);
+        Assert.Equal("ATTENDING", (await db.Set<Guest>().AsNoTracking().SingleAsync(s => s.Id == slots[1].Id)).AttendanceStatus);
         Assert.Equal(4, await db.Set<SeatAssignment>().CountAsync(a => a.TableId == table.Id));
     });
 
@@ -164,7 +159,7 @@ public sealed class FourTableGuestModelTests
     });
 
     [PostgreSqlFact]
-    public Task SharedIdentityAnonymousSlotsMixedRepliesAndPartyTokenIsolation() => SchemaV2MigrationTests.InDatabase(async db =>
+    public Task SeparatePartiesMixedRepliesAndTokenIsolation() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration:
@@ -179,7 +174,7 @@ public sealed class FourTableGuestModelTests
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == created.Id);
-        Assert.Equal(3, invitation.ExpectedPeople);
+        Assert.Equal((1, 2), (invitation.ExpectedPeople, invitation.AdditionalGuestAllowance));
         Assert.Equal(1, await db.Set<Guest>().CountAsync(g => g.PartyId == invitation.PartyId));
         using var brideRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{bride.Id}/guest-planning/guests")
         { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 3)) };
@@ -232,42 +227,41 @@ public sealed class FourTableGuestModelTests
         Assert.Equal(4, await db.Set<Guest>().CountAsync(g => g.PartyId == party.Id));
         var nhiIds = await db.Set<Guest>().Where(g => g.WeddingId == wedding.Id && g.FullName == "Nhi").Select(g => g.Id).ToArrayAsync();
         Assert.Equal(2, await db.Set<Guest>().CountAsync(s => nhiIds.Contains(s.Id)));
-        Assert.Equal(6, await db.Set<Guest>().CountAsync(s => s.PartyId == party.Id || s.PartyId == brideParty.Id));
-        // Replacing an occupant keeps the stable slot/seat, but records a changed identity even at equal headcount.
+        Assert.Equal(7, await db.Set<Guest>().CountAsync(s => s.PartyId == party.Id || s.PartyId == brideParty.Id));
+        // Another person cannot take over a seat: the seat stays with the person who declined, the newcomer waits for the hosts.
         var occupied = await db.Set<Guest>().AsNoTracking().SingleAsync(s => s.Id == linh.Id);
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Family table", Capacity = 10 };
         db.Add(table); db.Entry(table).Property("ReceptionId").CurrentValue = groom.Id;
-        db.Add(new SeatAssignment { PlaceId = occupied.Id, TableId = table.Id, SeatNumber = 1 });
+        db.Add(new SeatAssignment { PlaceId = occupied.Id, PersonGuestId = occupied.Id, TableId = table.Id, SeatNumber = 1 });
         await db.SaveChangesAsync();
         var refreshedHub = await Read<RsvpHubDto>(await guest.GetAsync(groomTokenPath + "/hub"));
         var groomReply = refreshedHub.Receptions.Single(r => r.ReceptionId == groom.Id).Rsvp;
-        var replaced = await Read<RsvpDto>(await guest.PutAsJsonAsync(groomTokenPath + $"/receptions/{groomReply.GuestId}",
+        Guid An() => groomReply.Participants.Single(p => p.FullName == "An").Id;
+        var swap = await guest.PutAsJsonAsync(groomTokenPath + $"/receptions/{groomReply.GuestId}",
             new SubmitRsvp(groomReply.Version, "ATTENDING", 2, Attendees:
-            [new(groomReply.Participants.Single(p => p.GuestId == groomHub.KnownCompanions.Single(m=>m.FullName=="An").GuestId).Id, "An", "DECLINED", groomHub.KnownCompanions.Single(m=>m.FullName=="An").GuestId),
-             new(groomReply.Participants.Single(p => p.GuestId == nhi.Id).Id, "Nhi", "ATTENDING", nhi.Id),
-             new(occupied.Id, "Mai", "ATTENDING", mai.Id)])));
-        Assert.Equal(occupied.Id, replaced.Participants.Single(p => p.GuestId == mai.Id).Id);
-        Assert.Equal(table.Id, (await db.Set<SeatAssignment>().AsNoTracking().SingleAsync(a => a.PlaceId == occupied.Id)).TableId);
-        Assert.DoesNotContain(replaced.Participants, p => p.GuestId == linh.Id);
-        Assert.True(await db.Set<Guest>().AnyAsync(g => g.Id == linh.Id));
+            [new(An(), null, "DECLINED"), new(nhi.Id, null, "ATTENDING"), new(occupied.Id, null, "DECLINED"), new(null, null, "ATTENDING", mai.Id)]));
+        Assert.Equal(HttpStatusCode.Accepted, swap.StatusCode);
+        var waiting = (await swap.Content.ReadFromJsonAsync<RsvpDto>())!;
+        var replaced = await Read<RsvpDto>(await owner.PostAsync(
+            $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/rsvps/requests/{waiting.PendingRequest!.Id}/approve", null));
+        Assert.Equal("ATTENDING", replaced.Participants.Single(p => p.Id == mai.Id).AttendanceStatus);
+        Assert.Equal("DECLINED", replaced.Participants.Single(p => p.Id == linh.Id).AttendanceStatus);
+        Assert.Equal(linh.Id, (await db.Set<SeatAssignment>().AsNoTracking().SingleAsync(a => a.TableId == table.Id)).PersonGuestId);
         var history = await db.Set<RsvpResponseHistory>().Select(h => h.NewSnapshot).ToListAsync();
         Assert.Contains(history, snapshot => snapshot != null && snapshot.Contains(mai.Id.ToString()));
-        Assert.Equal(6, await db.Set<Guest>().CountAsync(s => s.PartyId == party.Id || s.PartyId == brideParty.Id));
-        // Two people may have the same name; adding a known member does not allocate more seats.
+        Assert.Equal(7, await db.Set<Guest>().CountAsync(s => s.PartyId == party.Id || s.PartyId == brideParty.Id));
+        // Two people may have the same name; each is a separate guest.
         var extra = await Read<PartyMemberDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{party.Id}/members",
             new CreatePartyMember(Guid.NewGuid(), "Nhi")));
         Assert.NotEqual(nhi.Id, extra.Id);
         Assert.Equal(2, await db.Set<Guest>().CountAsync(g => g.PartyId == party.Id && g.FullName == "Nhi"));
-        Assert.Equal(6, await db.Set<Guest>().CountAsync(s => s.PartyId == party.Id || s.PartyId == brideParty.Id));
+        Assert.Equal(8, await db.Set<Guest>().CountAsync(s => s.PartyId == party.Id || s.PartyId == brideParty.Id));
         Assert.Equal(HttpStatusCode.NotFound, (await guest.PostAsJsonAsync(groomTokenPath + $"/receptions/{Guid.NewGuid()}",
             new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
         // Database constraints protect the model even when an application guard is bypassed.
         var invalidScope = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE inviteme.invitation_slots SET \"ReceptionId\"={Guid.NewGuid()} WHERE \"Id\"={occupied.Id}"));
+            $"UPDATE inviteme.guests SET \"ReceptionInvitationId\"={Guid.NewGuid()} WHERE \"Id\"={occupied.Id}"));
         Assert.Equal("23503", invalidScope.SqlState);
-        var duplicatePerson = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE inviteme.invitation_slots SET \"PersonGuestId\"={nhi.Id} WHERE \"Id\"={occupied.Id}"));
-        Assert.Equal("23505", duplicatePerson.SqlState);
     });
 
     private static async Task<T> Read<T>(HttpResponseMessage response)

@@ -20,7 +20,8 @@ public sealed record ExportPrintedInvitationCards(
     IReadOnlyList<Guid>? GuestIds = null,
     GuestGroupKind? Group = null,
     string? DeliveryFilter = null,
-    bool MarkAsExported = true);
+    bool MarkAsExported = true,
+    bool UsePrintDesign = false);
 
 /// <summary>Read-only effective published Studio invitation design and wording presets for live printed-card preview.</summary>
 public sealed record PrintedInvitationDesignPreviewDto(
@@ -45,7 +46,8 @@ public sealed record PrintedInvitationCardDto(
     string RecipientLabel = "",
     string DeliveryPreference = "UNASSIGNED",
     DateTimeOffset? PrintedExportedAt = null,
-    DateTimeOffset? LinkSharedAt = null);
+    DateTimeOffset? LinkSharedAt = null,
+    IReadOnlyList<PrintDesigns.PrintedGiftQrDto>? GiftQrs = null);
 
 /// <summary>Reception metadata and exported printed QR cards.</summary>
 public sealed record PrintedInvitationCardBatchDto(
@@ -63,7 +65,8 @@ public sealed record PrintedInvitationCardBatchDto(
     string? ReceptionName = null,
     string? InvitationTitle = null,
     DateTimeOffset? WelcomeAt = null,
-    string? MapUrl = null);
+    string? MapUrl = null,
+    PrintDesigns.PrintDesignExportDto? PrintDesign = null);
 
 /// <summary>Payload to mark or unmark physical hand-delivery on one or more reception invitations.</summary>
 public sealed record SetInvitationHandDelivery(

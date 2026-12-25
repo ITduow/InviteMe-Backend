@@ -147,7 +147,7 @@ internal static partial class InvitationDocumentValidator
 
     // Only explicitly allowed frontend template assets are shared. Everything else
     // must pass wedding ownership checks; absolute URLs are never exempted.
-    private static bool IsSharedAsset(string source) =>
+    internal static bool IsSharedAsset(string source) =>
         source.StartsWith("/images/", StringComparison.Ordinal) && AssetPattern().IsMatch(source) ||
         TemplateAssetPattern().IsMatch(source);
 

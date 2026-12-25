@@ -24,7 +24,7 @@ public sealed class CapacityAllocationTests
         reception = await ReceptionRsvpFixture.Open(owner, wedding.Id, reception.Id);
         using var anon = factory.CreateHttpsClient();
         var token = guest.InvitationPath!.Split('/').Last();
-        var saved = await Read<RsvpDto>(await anon.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 5)), HttpStatusCode.Accepted);
+        var saved = await Read<RsvpDto>(await anon.PostAsJsonAsync($"/api/rsvp/{token}", await anon.AnswerFor($"/api/rsvp/{token}", 0, "ATTENDING", 5)), HttpStatusCode.Accepted);
         Assert.Equal(2, saved.PartySize);
         Assert.Equal(2, saved.Participants.Count(p => p.AttendanceStatus == "ATTENDING"));
         Assert.Equal("EXTRA_PEOPLE", saved.PendingRequest!.Reason);
@@ -67,7 +67,7 @@ public sealed class CapacityAllocationTests
         using var anon = factory.CreateHttpsClient();
         var token = guest.InvitationPath!.Split('/').Last();
         var saved = await Read<RsvpDto>(await anon.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 2)), HttpStatusCode.Created);
-        var extra = await Read<RsvpDto>(await anon.PutAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(saved.Version, "ATTENDING", 5)), HttpStatusCode.Accepted);
+        var extra = await Read<RsvpDto>(await anon.PutAsJsonAsync($"/api/rsvp/{token}", await anon.AnswerFor($"/api/rsvp/{token}", saved.Version, "ATTENDING", 5)), HttpStatusCode.Accepted);
         Assert.Equal(2, extra.PartySize);
         var denied = await owner.PostAsync(root + $"/rsvps/requests/{extra.PendingRequest!.Id}/approve", null);
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
@@ -98,7 +98,7 @@ public sealed class CapacityAllocationTests
         var unsupportedPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", unsupportedUpdate), HttpStatusCode.OK);
         Assert.Contains(unsupportedPreview.Errors, e => e.Code == "IMPORT_ACTION_NOT_SUPPORTED");
 
-        var import = new PlanningImport([new(2, "Created", ExpectedPeople: 1), new(3, "Skipped", ExpectedPeople: 10)],
+        var import = new PlanningImport([new(2, "Created", ExpectedPeople: 1), new PlanningRow(3, "Skipped", ExpectedPeople: 10).Named()],
             Decisions: [new(2, "CREATE_SEPARATE"), new(3, "SKIP")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", import), HttpStatusCode.OK);
         Assert.Equal(1, preview.CapacityRemaining);
@@ -113,7 +113,7 @@ public sealed class CapacityAllocationTests
 
     private static async Task<PlanningGuestDto> Create(HttpClient client, string root, string name, int people)
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/guests") { Content = JsonContent.Create(new CreatePlanningGuest(name, ExpectedPeople: people)) };
+        var request = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/guests") { Content = JsonContent.Create(new CreatePlanningGuest(name, ExpectedPeople: people).Named()) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return await Read<PlanningGuestDto>(await client.SendAsync(request), HttpStatusCode.Created);
     }

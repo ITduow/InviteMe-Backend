@@ -202,7 +202,13 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                     capacityOverrideReason = place.Status == RsvpPlaceStatus.Pending ? usedCapacityOverride : null
                 }, AuditJson)));
         }
-        if (inserted.Count > 0) await ReceptionPolicyPersistence.Lock(db, weddingId, ct);
+        if (inserted.Count > 0)
+        {
+            await ReceptionPolicyPersistence.Lock(db, weddingId, ct);
+            // A released person came after all: they count again and need a seat again.
+            await db.Set<Guest>().Where(p => inserted.Contains(p.Id) && p.SeatReleasedAt != null)
+                .ExecuteUpdateAsync(p => p.SetProperty(x => x.SeatReleasedAt, (DateTimeOffset?)null), ct);
+        }
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
         return inserted;
@@ -516,6 +522,44 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         await db.SaveChangesAsync(ct);
         if (tx is not null) await tx.CommitAsync(ct);
         return outcome;
+    }
+
+    // Same lock order as check-in, so a person cannot be checked in and released at the same time.
+    public async Task<bool> ReleaseSeatsAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(db, weddingId, ct);
+        if (!await db.ReceptionHasStartedAsync(weddingId, ct))
+            throw Rule("RECEPTION_NOT_RECEIVING", "Hãy bắt đầu đón khách trước khi thực hiện thao tác.");
+        if (!await db.Set<ReceptionInvitation>().AnyAsync(g => g.Id == guestId && g.WeddingId == weddingId && g.ArchivedAt == null, ct))
+            throw Missing("GUEST_NOT_FOUND");
+        var people = await db.Set<Guest>().Where(p => p.WeddingId == weddingId && p.ReceptionInvitationId == guestId &&
+            p.ArchivedAt == null && placeIds.Contains(p.Id)).ToListAsync(ct);
+        if (people.Count != placeIds.Count) throw Rule("PLACE_NOT_IN_INVITATION", "Some places do not belong to this invitation.");
+        if (await db.Set<GuestCheckIn>().AnyAsync(c => c.PersonGuestId != null && placeIds.Contains(c.PersonGuestId.Value), ct))
+            throw Rule("PLACE_ALREADY_CHECKED_IN", "Có người trong nhóm vừa được check-in. Tải lại rồi chọn lại.");
+        var absent = people.Where(p => p.SeatReleasedAt is null).ToList();
+        if (absent.Count == 0) return false;
+        var now = clock.GetUtcNow();
+        var ids = absent.Select(p => p.Id).ToArray();
+        var seats = await db.Set<SeatAssignment>().Where(a => ids.Contains(a.PlaceId)).ToListAsync(ct);
+        foreach (var person in absent)
+        {
+            person.SeatReleasedAt = now;
+            person.Version++;
+            var seat = seats.SingleOrDefault(a => a.PlaceId == person.Id);
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guests", person.Id, "GUEST_SEAT_RELEASED", actor, null,
+                JsonSerializer.Serialize(new { guestId, placeId = person.Id, tableId = seat?.TableId, seat?.SeatNumber }, AuditJson)));
+        }
+        if (seats.Count > 0)
+        {
+            db.RemoveRange(seats);
+            var plan = await db.Set<SeatingPlan>().SingleOrDefaultAsync(p => p.WeddingId == weddingId, ct);
+            if (plan is not null) plan.Version++;
+        }
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return true;
     }
 
     // A walk-in person who did not really come stops attending, so they no longer use the wedding capacity;

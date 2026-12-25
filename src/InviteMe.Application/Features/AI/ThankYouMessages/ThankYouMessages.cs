@@ -25,17 +25,18 @@ public sealed record GenerateThankYouSmsRequest(IReadOnlyList<Guid>? GuestIds, G
 
 public static class ThankYouSmsText
 {
-    public const string Default = "Cảm ơn bạn đã dành tình cảm cho chúng mình!";
+    public const string Default = "Cảm ơn {{GuestPronoun}} đã dành tình cảm cho {{CouplePronoun}}!";
     public static string Validate(string? content)
     {
         var text = content is null ? Default : content.Trim();
-        if (string.IsNullOrWhiteSpace(text) || text.Length > 500 || text.Any(c => char.IsControl(c) && c is not '\n' and not '\r') ||
-            text.Contains("http", StringComparison.OrdinalIgnoreCase) || text.Contains("www.", StringComparison.OrdinalIgnoreCase) || text.IndexOfAny(['{', '}', '<', '>']) >= 0)
+        var plain = ThankYouPronouns.Strip(text);
+        if (string.IsNullOrWhiteSpace(text) || plain.Length > 500 || text.Any(c => char.IsControl(c) && c is not '\n' and not '\r') ||
+            text.Contains("http", StringComparison.OrdinalIgnoreCase) || text.Contains("www.", StringComparison.OrdinalIgnoreCase) || plain.IndexOfAny(['{', '}', '<', '>']) >= 0)
             throw new ValidationException([new("SmsContent", "Enter a short plain-text thank-you without links or placeholders.")]);
         return text;
     }
-    public static string Render(string text, string name, string weddingTitle) =>
-        $"{name} thân mến, {text}\n— {(string.IsNullOrWhiteSpace(weddingTitle) ? "Đám cưới" : weddingTitle.Trim())}";
+    public static string Render(string text, ThankYouVoice voice, string weddingTitle) =>
+        $"{voice.Name} thân mến, {ThankYouPronouns.Fill(text, voice, new Dictionary<string, string>())}\n— {(string.IsNullOrWhiteSpace(weddingTitle) ? "Đám cưới" : weddingTitle.Trim())}";
 }
 public sealed record ThankYouGuestContext(Guid Id, string Name, string? Email, string? Phone, string? Group, string Side,
     string Attendance, int PartySize, string? PublicWish, long? PaidGiftAmount);
@@ -192,6 +193,7 @@ public sealed class ThankYouMessageHandler(IThankYouMessageStore store, IWedding
         var generated = await ai.GenerateAsync(new("WARM", "vi", null, "THANK_YOU_SMS", limit.ToString(global::System.Globalization.CultureInfo.InvariantCulture)), ct);
         var text = ThankYouSmsText.Validate(generated.Text);
         if (text.Length > limit) throw new ApplicationProblemException(ProblemKind.BadGateway, "AI_SMS_COPY_INVALID", "AI suggestion is too long; please try again.");
+        text = ThankYouPronouns.FromFixedWords(text);
         if (input.GuestIds is { Count: > 0 } &&
             (await PreviewSmsAsync(weddingId, new(input.GuestIds, text, input.ReceptionId), ct)).Any(x => x.Segments > 3))
             throw new ApplicationProblemException(ProblemKind.BadGateway, "AI_SMS_COPY_INVALID", "AI suggestion exceeds the SMS limit for a selected guest.");

@@ -374,18 +374,20 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         var weddingTitle = await db.Weddings.Where(x => x.Id == weddingId).Select(x => x.Title).SingleAsync(ct);
         var batch = ThankYouSendBatch.Create(weddingId, idempotencyHash, requestHash, clock.GetUtcNow());
         db.ThankYouSendBatches.Add(batch);
+        var voices = await ThankYouVoicePersistence.LoadAsync(db, weddingId, rows.Select(x => x.Guest.Id).ToArray(), ct);
         foreach (var row in rows)
         {
+            var voice = voices[row.Guest.Id];
             var effectiveToken = row.Guest.InvitationToken ?? row.Guest.Party!.InvitationToken;
-            var rendered = ThankYouMessageContent.Render(row.Message.Content, row.Guest.Party!.RecipientName, row.Message.GiftAmount);
+            var rendered = ThankYouMessageContent.Render(row.Message.Content, voice, row.Message.GiftAmount);
             var link = $"{frontendUrl.TrimEnd('/')}/thank-you/{effectiveToken}";
             foreach (var channel in channels)
             {
-                var content = channel == "EMAIL" ? rendered : $"Xin cảm ơn {Short(row.Guest.Party.RecipientName, 32)} vì lời chúc và tình cảm của bạn! Xem thư: {link}";
+                var content = channel == "EMAIL" ? rendered : $"Xin cảm ơn {Short(voice.Name, 32)} vì lời chúc và tình cảm của {voice.GuestPronoun}! Xem thư: {link}";
                 if (channel == "SMS" && SmsSegmentCounter.CountSegments(content) > 3)
                     throw new ApplicationProblemException(ProblemKind.BusinessRule, "THANK_YOU_SMS_TOO_LONG", "The thank-you SMS and personal link exceed three SMS segments.");
                 var job = ThankYouSendJob.Create(batch.Id, weddingId, row.Message.Id, row.Guest.Id, channel,
-                    channel == "EMAIL" ? PartyContacts.FirstEmail(row.Guest.Party.Members)! : NormalizeSmsPhone(PartyContacts.FirstPhone(row.Guest.Party.Members)), content, clock.GetUtcNow());
+                    channel == "EMAIL" ? PartyContacts.FirstEmail(row.Guest.Party!.Members)! : NormalizeSmsPhone(PartyContacts.FirstPhone(row.Guest.Party!.Members)), content, clock.GetUtcNow());
                 job.SnapshotRecipient(row.Guest.Id, row.Guest.Party.RecipientName); db.ThankYouSendJobs.Add(job);
             }
         }
@@ -457,16 +459,18 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         var batch = ThankYouSendBatch.Create(weddingId, idempotencyHash, requestHash, clock.GetUtcNow());
         db.ThankYouSendBatches.Add(batch);
         var weddingTitle = await db.Weddings.Where(x => x.Id == weddingId).Select(x => x.Title).SingleAsync(ct);
+        var voices = await ThankYouVoicePersistence.LoadAsync(db, weddingId, guests.Select(x => x.Id).ToArray(), ct);
         foreach (var guest in guests)
         {
+            var voice = voices[guest.Id];
             var paidAmount = siblingInvitations
                 .Where(s => s.PartyId == guest.PartyId || (guest.ThankYouIdentityId.HasValue && s.ThankYouIdentityId == guest.ThankYouIdentityId))
                 .Sum(s => paidByInvitation.GetValueOrDefault(s.Id));
-            var letter = ThankYouContent.Render(template.Content, guest.RecipientName,
+            var letter = ThankYouContent.Render(template.Content, voice,
                 template.IncludesGiftAmount && paidAmount > 0 ? paidAmount : null);
             foreach (var channel in channels)
             {
-                var content = channel == "EMAIL" ? letter : ThankYouSmsText.Render(ThankYouSmsText.Validate(smsContent), guest.RecipientName, weddingTitle);
+                var content = channel == "EMAIL" ? letter : ThankYouSmsText.Render(ThankYouSmsText.Validate(smsContent), voice, weddingTitle);
                 if (channel == "SMS" && SmsSegmentCounter.CountSegments(content) > 3)
                     throw new ApplicationProblemException(ProblemKind.BusinessRule, "THANK_YOU_SMS_TOO_LONG", "The thank-you SMS exceeds three SMS segments.");
                 var job = ThankYouSendJob.CreateForTemplate(batch.Id, weddingId, template.Id, guest.Id,
@@ -487,15 +491,17 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         var text = ThankYouSmsText.Validate(smsContent);
         await EnsureReceptionScopeAsync(weddingId, receptionId, guestIds, ct);
         var guests = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && guestIds.Contains(x.Id))
-            .Select(x => new { x.Id, x.Party!.RecipientName,
-                Phone = x.Party.Members.Where(m => m.ArchivedAt == null && m.Phone != null && m.Phone != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Phone).FirstOrDefault() }).ToListAsync(ct);
+            .Select(x => new { x.Id,
+                Phone = x.Party!.Members.Where(m => m.ArchivedAt == null && m.Phone != null && m.Phone != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Phone).FirstOrDefault() }).ToListAsync(ct);
         if (guests.Count != guestIds.Count) throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more guests are unavailable.");
         var weddingTitle = await db.Weddings.Where(x => x.Id == weddingId).Select(x => x.Title).SingleAsync(ct);
+        var voices = await ThankYouVoicePersistence.LoadAsync(db, weddingId, guestIds, ct);
         return guests.Select(guest =>
         {
-            var content = ThankYouSmsText.Render(text, guest.RecipientName, weddingTitle);
+            var voice = voices[guest.Id];
+            var content = ThankYouSmsText.Render(text, voice, weddingTitle);
             var length = SmsSegmentCounter.Measure(content);
-            return new ThankYouSmsPreviewItem(guest.Id, guest.RecipientName, content, length.Encoding, length.Units, length.Segments, !string.IsNullOrWhiteSpace(guest.Phone));
+            return new ThankYouSmsPreviewItem(guest.Id, voice.Name, content, length.Encoding, length.Units, length.Segments, !string.IsNullOrWhiteSpace(guest.Phone));
         }).ToArray();
     }
 
@@ -548,10 +554,14 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
                                   wedding.Status != "ARCHIVED" && owner.Status == "ACTIVE" &&
                                   template.Status == "APPROVED" && (job.Status == ThankYouSendJob.Sent || job.Status == "DELIVERED") && job.LetterSnapshot != null
                             orderby job.SentAt descending, job.Channel
-                            select new ThankYouPublicLetterDto(target.Party!.RecipientName, wedding.Title, job.LetterSnapshot!, job.SentAt!.Value))
+                            select new { target.WeddingId, GuestId = target.Id, wedding.Title, Letter = job.LetterSnapshot!, SentAt = job.SentAt!.Value })
             .FirstOrDefaultAsync(ct);
-        if (shared is not null) return shared;
-        return await (from target in ReceptionGuestPersistence.ActiveOrFinalized(db).AsNoTracking()
+        if (shared is not null)
+        {
+            var name = (await ThankYouVoicePersistence.LoadAsync(db, shared.WeddingId, [shared.GuestId], ct))[shared.GuestId].Name;
+            return new(name, shared.Title, shared.Letter, shared.SentAt);
+        }
+        var personal = await (from target in ReceptionGuestPersistence.ActiveOrFinalized(db).AsNoTracking()
                       join wedding in db.Weddings.AsNoTracking() on target.WeddingId equals wedding.Id
                       join owner in db.Users.AsNoTracking() on wedding.OwnerUserId equals owner.Id
                       join sibling in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking() on target.PartyId equals sibling.PartyId
@@ -562,9 +572,11 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
                             wedding.Status != "ARCHIVED" && owner.Status == "ACTIVE" &&
                             message.Status == "APPROVED" && (job.Status == ThankYouSendJob.Sent || job.Status == "DELIVERED")
                       orderby job.SentAt descending, job.Channel
-                      select new ThankYouPublicLetterDto(target.Party!.RecipientName, wedding.Title,
-                          ThankYouMessageContent.Render(message.Content, target.Party!.RecipientName, message.GiftAmount), job.SentAt!.Value))
+                      select new { target.WeddingId, GuestId = target.Id, wedding.Title, message.Content, message.GiftAmount, SentAt = job.SentAt!.Value })
             .FirstOrDefaultAsync(ct);
+        if (personal is null) return null;
+        var voice = (await ThankYouVoicePersistence.LoadAsync(db, personal.WeddingId, [personal.GuestId], ct))[personal.GuestId];
+        return new(voice.Name, personal.Title, ThankYouMessageContent.Render(personal.Content, voice, personal.GiftAmount), personal.SentAt);
     }
 
     public async Task<IReadOnlyList<ThankYouDeliveryMessage>> ClaimDueAsync(Guid leaseId, int limit, string frontendUrl, CancellationToken ct,

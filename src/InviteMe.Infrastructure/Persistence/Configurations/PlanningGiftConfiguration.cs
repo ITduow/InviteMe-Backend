@@ -55,7 +55,7 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
             t.HasCheckConstraint("ck_planning_gifts_paid",
                 "(status = 'PAID') = (paid_at IS NOT NULL AND (method = 'ITEM' OR amount_received IS NOT NULL))");
             t.HasCheckConstraint("ck_planning_gifts_item",
-                "(method = 'ITEM') = (item_name IS NOT NULL) AND (method <> 'ITEM' OR ((status = 'PAID' OR declared_by_guest) " +
+                "(method = 'ITEM') = (item_name IS NOT NULL) AND (method <> 'ITEM' OR ((status IN ('PAID','CANCELLED') OR declared_by_guest) " +
                 "AND amount_expected IS NULL AND amount_received IS NULL AND item_quantity BETWEEN 1 AND 1000 AND (item_value IS NULL OR item_value >= 0)))");
             // Only presents are declared on the invitation, without a value.
             t.HasCheckConstraint("ck_planning_gifts_declared", "NOT declared_by_guest OR (method = 'ITEM' AND item_value IS NULL)");
@@ -64,6 +64,7 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
         b.Property(x => x.Id).HasColumnName("id");
         b.Property(x => x.WeddingId).HasColumnName("wedding_id");
         b.Property(x => x.ReceptionId).HasColumnName("reception_id");
+        b.Property(x => x.DeskNumber).HasColumnName("desk_number");
         b.Property(x => x.GuestId).HasColumnName("guest_id");
         b.Property(x => x.SourceGuestId).HasColumnName("source_guest_id");
         b.Property(x => x.SourceParticipantId).HasColumnName("source_participant_id");

@@ -48,7 +48,7 @@ public sealed class ThankYouTemplateTests
     {
         const string template = "{{GuestName}}, cảm ơn {{GuestName}}!";
         var renderer = new ThankYouTemplateRenderer();
-        Assert.Equal($"{name}, cảm ơn {name}!", renderer.Render(template, name));
+        Assert.Equal($"{name}, cảm ơn {name}!", renderer.Render(template, ThankYouVoice.Plain(name)));
     }
 
     [Theory]
@@ -58,7 +58,7 @@ public sealed class ThankYouTemplateTests
     [InlineData("<script>bad</script>")]
     [InlineData("Tên\nkhác")]
     public void RenderingRejectsInvalidGuestNames(string name) =>
-        Assert.Throws<ApplicationProblemException>(() => new ThankYouTemplateRenderer().Render("Cảm ơn {{GuestName}}", name));
+        Assert.Throws<ApplicationProblemException>(() => new ThankYouTemplateRenderer().Render("Cảm ơn {{GuestName}}", ThankYouVoice.Plain(name)));
 
     [Theory]
     [InlineData("Cảm ơn bạn")]
@@ -69,7 +69,7 @@ public sealed class ThankYouTemplateTests
     {
         Assert.False(ThankYouContent.IsValid(content));
         Assert.False((await new UpdateThankYouTemplateValidator().ValidateAsync(new UpdateThankYouTemplate(content, 1))).IsValid);
-        Assert.Throws<ApplicationProblemException>(() => new ThankYouTemplateRenderer().Render(content, "Minh"));
+        Assert.Throws<ApplicationProblemException>(() => new ThankYouTemplateRenderer().Render(content, ThankYouVoice.Plain("Minh")));
     }
 
     [Theory]
@@ -99,8 +99,8 @@ public sealed class ThankYouTemplateTests
         Assert.True(ThankYouContent.IsValid(template, includeGiftAmount: true));
         var renderer = new ThankYouTemplateRenderer();
         Assert.Equal("Gửi Lan,\nChúng mình rất trân trọng món quà 750.000đ bạn dành tặng.\nCảm ơn bạn.",
-            renderer.Render(template, "Lan", 750_000));
-        Assert.Equal("Gửi Lan,\nCảm ơn bạn.", renderer.Render(template, "Lan"));
+            renderer.Render(template, ThankYouVoice.Plain("Lan"), 750_000));
+        Assert.Equal("Gửi Lan,\nCảm ơn bạn.", renderer.Render(template, ThankYouVoice.Plain("Lan")));
         Assert.False(ThankYouContent.IsValid("{{GuestName}} {{GiftThanks}}"));
     }
 

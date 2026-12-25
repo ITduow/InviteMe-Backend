@@ -32,6 +32,8 @@ public static class DependencyInjection
         services.AddScoped<InviteMe.Application.Features.Invitations.Messaging.TextbeeWebhookHandler>();
         services.AddScoped<InviteMe.Application.Features.Invitations.InvitationDesignHandler>();
         services.AddScoped<InviteMe.Application.Features.Invitations.PrintedCards.PrintedInvitationCardHandler>();
+        services.AddScoped<InviteMe.Application.Features.Invitations.PrintDesigns.PrintDesignHandler>();
+        services.AddScoped<InviteMe.Application.Features.Invitations.PrintDesigns.PrintTemplateHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Website.WeddingWebsiteHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Website.WeddingEventHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Website.StoryWishHandler>();

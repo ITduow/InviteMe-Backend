@@ -72,6 +72,8 @@ public sealed record CheckInPlaceStats(string Side, string Status, bool CheckedI
 public sealed record WalkInOutcome(Guid GuestId, string RecipientName, string? Honorific, IReadOnlyList<Guid> PlaceIds, bool NewGuest,
     bool OverCapacity, bool Replayed = false);
 public sealed record VoidedCheckIn(Guid GuestId, DateTimeOffset VoidedAt);
+public sealed record ReleaseSeats(IReadOnlyList<Guid> PlaceIds);
+public sealed record ReleaseSeatsResultDto(Guid GuestId, IReadOnlyList<ReceptionSeatDto> Seats);
 
 public interface IReceptionStore
 {
@@ -95,6 +97,9 @@ public interface IReceptionStore
         AddWalkInAsync(weddingId, key, input, actor, ct);
     // Removes the check-in (a walk-in person stops attending); null when the place is not checked in.
     Task<VoidedCheckIn?> VoidAsync(Guid weddingId, Guid placeId, Guid actor, string reason, CancellationToken ct);
+    // Frees the table seat and the capacity of people who did not come; returns false when all were released before.
+    Task<bool> ReleaseSeatsAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor, CancellationToken ct) =>
+        throw new NotSupportedException();
 }
 
 public sealed class ReceptionSearchQueryValidator : AbstractValidator<ReceptionSearchQuery>
@@ -126,6 +131,12 @@ public sealed class VoidCheckInValidator : AbstractValidator<VoidCheckIn>
         .WithMessage("Reason is 1 to 500 characters.");
 }
 
+public sealed class ReleaseSeatsValidator : AbstractValidator<ReleaseSeats>
+{
+    public ReleaseSeatsValidator() => RuleFor(x => x.PlaceIds).NotNull()
+        .Must(x => x is { Count: >= 1 and <= 50 } && x.Distinct().Count() == x.Count).WithMessage("Choose 1 to 50 different places.");
+}
+
 public sealed class CheckInGuestsValidator : AbstractValidator<CheckInGuests>
 {
     public CheckInGuestsValidator()
@@ -143,7 +154,7 @@ public sealed class CheckInGuestsValidator : AbstractValidator<CheckInGuests>
 
 public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccessStore access, IWeddingPermissionService permissions,
     ICurrentUser user, IPlanningChangePublisher changes, RequestValidation<ReceptionSearchQuery> searchValidation,
-    RequestValidation<CheckInGuests> checkInValidation, RequestValidation<AddWalkIn> walkInValidation, RequestValidation<VoidCheckIn> voidValidation,
+    RequestValidation<CheckInGuests> checkInValidation, RequestValidation<AddWalkIn> walkInValidation, RequestValidation<VoidCheckIn> voidValidation, RequestValidation<ReleaseSeats> releaseValidation,
     InviteMe.Application.Features.Billing.IWeddingEntitlements plans)
 {
     private const int SearchLimit = 20;
@@ -153,12 +164,8 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
         await permissions.RequireAsync(weddingId, WeddingPermission.CHECKIN_MANAGE, ct);
         await plans.RequireFeatureAsync(weddingId, InviteMe.Application.Features.Billing.PlanFeature.Checkin, ct);
         await searchValidation.ValidateAsync(query, ct);
-        var text = Fold(query.Q);
-        var digits = NonDigits().Replace(query.Q, "");
         var candidates = (await store.CandidatesAsync(weddingId, ct))
-            .Where(x => Fold(x.RecipientName).Contains(text, StringComparison.Ordinal)
-                        || x.PeopleNames.Any(n => Fold(n).Contains(text, StringComparison.Ordinal))
-                        || (digits.Length >= 4 && x.Phone is not null && NonDigits().Replace(x.Phone, "").Contains(digits, StringComparison.Ordinal)))
+            .Where(x => ReceptionSearch.Matches(query.Q, x.Phone, [x.RecipientName, .. x.PeopleNames]))
             .OrderBy(x => x.RecipientName, StringComparer.Create(CultureInfo.GetCultureInfo("vi-VN"), true))
             .Take(SearchLimit)
             .ToList();
@@ -225,6 +232,16 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
         return new(voided.GuestId, placeId, voided.VoidedAt, await access.SeatsAsync(voided.GuestId, ct));
     }
 
+    public async Task<ReleaseSeatsResultDto> ReleaseSeatsAsync(Guid weddingId, Guid guestId, ReleaseSeats input, CancellationToken ct)
+    {
+        await permissions.RequireAsync(weddingId, WeddingPermission.CHECKIN_MANAGE, ct);
+        await plans.RequireFeatureAsync(weddingId, InviteMe.Application.Features.Billing.PlanFeature.Checkin, ct);
+        await releaseValidation.ValidateAsync(input, ct);
+        if (await store.ReleaseSeatsAsync(weddingId, guestId, input.PlaceIds, Actor(), ct))
+            await changes.PublishAsync(weddingId, new("PlanningSeatingChanged", weddingId), ct);
+        return new(guestId, await access.SeatsAsync(guestId, ct));
+    }
+
     // Reception and the couple's dashboard (RSVP_VIEW) both read the actual attendance.
     public async Task<CheckInSummaryDto> SummaryAsync(Guid weddingId, CancellationToken ct)
     {
@@ -275,6 +292,18 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
         var target = await access.FindAsync(token, weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_UNAVAILABLE", "Thiệp chưa được lưu hoặc liên kết không còn khả dụng.");
         return new(target.GuestId, target.RecipientName, target.Honorific);
+    }
+}
+
+/// <summary>How every reception desk (check-in, gifts) finds a guest: by name without accents, or by at least 4 digits of the phone.</summary>
+public static partial class ReceptionSearch
+{
+    public static bool Matches(string query, string? phone, params string[] names)
+    {
+        var text = Fold(query);
+        var digits = NonDigits().Replace(query, "");
+        return text.Length > 0 && names.Any(n => Fold(n).Contains(text, StringComparison.Ordinal))
+               || digits.Length >= 4 && phone is not null && NonDigits().Replace(phone, "").Contains(digits, StringComparison.Ordinal);
     }
 
     // "Nguyễn Văn Đức" and "nguyen van duc" match: lower case, no accents, đ -> d, single spaces.

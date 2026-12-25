@@ -257,22 +257,22 @@ public static class ThankYouMessageContent
     {
         if (string.IsNullOrWhiteSpace(text) || text.Length > MaxLength || Count(text, GuestName) != 1 ||
             (includeGiftAmount ? Count(text, GiftAmount) != 1 : Count(text, GiftAmount) != 0)) return false;
-        var rest = text.Replace(GuestName, "", StringComparison.Ordinal)
+        var rest = ThankYouPronouns.Strip(text).Replace(GuestName, "", StringComparison.Ordinal)
             .Replace(GiftAmount, "", StringComparison.Ordinal);
         return !rest.Contains("{{", StringComparison.Ordinal) && !rest.Contains("}}", StringComparison.Ordinal) &&
             !rest.Any(c => c is '<' or '>' || (char.IsControl(c) && c is not ('\r' or '\n' or '\t')));
     }
 
-    public static string Render(string text, string guestName, long? amount)
+    public static string Render(string text, ThankYouVoice voice, long? amount)
     {
-        if (string.IsNullOrWhiteSpace(guestName)) throw new ArgumentException("Guest name is required.", nameof(guestName));
-        var rendered = text.Replace(GuestName, guestName.Trim(), StringComparison.Ordinal);
-        if (rendered.Contains(GiftAmount, StringComparison.Ordinal))
+        if (string.IsNullOrWhiteSpace(voice.Name)) throw new ArgumentException("Guest name is required.", nameof(voice));
+        var values = new Dictionary<string, string> { [GuestName] = voice.Name.Trim() };
+        if (text.Contains(GiftAmount, StringComparison.Ordinal))
         {
             if (amount is null) throw new ArgumentException("Gift amount opt-in is required.", nameof(amount));
-            rendered = rendered.Replace(GiftAmount, string.Concat(amount.Value.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("vi-VN")), "đ"), StringComparison.Ordinal);
+            values[GiftAmount] = string.Concat(amount.Value.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("vi-VN")), "đ");
         }
-        return rendered;
+        return ThankYouPronouns.Fill(text, voice, values);
     }
 
     private static int Count(string value, string token)

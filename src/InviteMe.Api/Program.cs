@@ -126,6 +126,8 @@ app.MapInvitationMessaging();
 app.MapTextbeeWebhook();
 app.MapInvitationDesign();
 app.MapPrintedInvitationCards();
+app.MapPrintDesigns();
+app.MapPrintTemplates();
 app.MapMusicTracks();
 app.MapWeddingWebsite();
 app.MapPlans();

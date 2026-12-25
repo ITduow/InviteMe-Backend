@@ -33,6 +33,13 @@ internal static class ThankYouTemplateEndpoints
         group.MapPut("/{templateId:guid}", (Guid weddingId, Guid templateId, UpdateThankYouTemplate input, ThankYouTemplateHandler handler, CancellationToken ct) =>
             handler.UpdateAsync(weddingId, templateId, input, ct)).WithName("UpdateAiThankYouTemplate")
             .Produces<ThankYouTemplateDto>().ProducesProblem(409);
+        group.MapPost("/{templateId:guid}/copy", async (Guid weddingId, Guid templateId, CopyThankYouTemplate input, ThankYouTemplateHandler handler, CancellationToken ct) =>
+        {
+            var result = await handler.CopyAsync(weddingId, templateId, input, ct);
+            return Results.Created($"/api/weddings/{weddingId}/ai/thank-you-templates/{result.Id}", result);
+        }).WithName("CopyAiThankYouTemplate")
+            .WithSummary("Owner starts a new draft from an existing letter with revised wording; zero AI calls and no AI quota.")
+            .Produces<ThankYouTemplateDto>(201).ProducesValidationProblem().ProducesProblem(404);
         group.MapPost("/{templateId:guid}/approve", (Guid weddingId, Guid templateId, ApproveThankYouTemplate input, ThankYouTemplateHandler handler, CancellationToken ct) =>
             handler.ApproveAsync(weddingId, templateId, input, ct)).WithName("ApproveAiThankYouTemplate")
             .Produces<ThankYouTemplateDto>().ProducesProblem(409);

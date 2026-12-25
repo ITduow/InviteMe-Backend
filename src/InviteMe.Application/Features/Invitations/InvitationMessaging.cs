@@ -8,6 +8,7 @@ using InviteMe.Application.Common.Models;
 using InviteMe.Application.Ports.AI;
 using InviteMe.Application.Ports.Authentication;
 using InviteMe.Application.Ports.Authorization;
+using InviteMe.Domain.AI;
 using InviteMe.Domain.Guests;
 using InviteMe.Domain.Weddings;
 using Regex = global::System.Text.RegularExpressions.Regex;
@@ -47,6 +48,8 @@ public sealed record InvitationSendBatchSummaryDto(Guid Id, string Status, strin
 public sealed record InvitationRecipient(Guid Id, string RecipientName, string? Email, string? Phone, string? Token,
     string CoupleNames = "", GuestGroupKind? Group = null, IReadOnlyList<GuestGroupKind>? MemberGroups = null)
 {
+    /// <summary>How the invitation speaks to this recipient (honorific and what the couple call themselves).</summary>
+    public ThankYouVoice Voice { get; init; } = ThankYouVoice.Plain(RecipientName);
     public bool VisibleTo(IReadOnlySet<GuestGroupKind> groups) =>
         MemberGroups is { Count: > 0 } ? MemberGroups.All(groups.Contains) : Group.HasValue && groups.Contains(Group.Value);
 }
@@ -189,6 +192,14 @@ public static class InvitationMessageTemplate
     // Starter copy shown before the Couple generates or writes a channel-specific SMS.
     // Legacy drafts containing only "Thân mời" are still recognized by the renderer below.
     public static string DefaultSms() => "Rất mong được đón bạn trong ngày vui.";
+
+    // The couple write one text with "bạn" / "chúng mình"; each guest gets it in their own form of address.
+    public static string AddressSms(string? copy, ThankYouVoice voice)
+    {
+        var body = EffectiveSmsCopy(copy);
+        var addressed = ThankYouPronouns.Address(body, voice);
+        return IsSafeSmsCopy(addressed) ? addressed : body;
+    }
 
     public static bool IsSmsLengthSupported(string renderedContent) =>
         SmsSegmentCounter.CountSegments(renderedContent) <= MaxSmsSegments;
@@ -873,9 +884,9 @@ public sealed class InvitationMessagingHandler(
                 if (!templateMode && available < 0) issueCode = "SMS_RECIPIENT_DETAILS_TOO_LONG";
                 else
                 {
-                    var effective = InvitationMessageTemplate.EffectiveSmsCopy(draft.SmsContent);
+                    var effective = InvitationMessageTemplate.AddressSms(draft.SmsContent, recipient.Voice);
                     shortened = templateMode ? false : effective.Length > available;
-                    var rendered = InvitationMessageTemplate.RenderSms(draft.SmsContent, recipient.RecipientName,
+                    var rendered = InvitationMessageTemplate.RenderSms(effective, recipient.RecipientName,
                         weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
                         weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
                         weddingContext.VenueAddress);
@@ -927,11 +938,12 @@ public sealed class InvitationMessagingHandler(
         var weddingContext = await store.WeddingContextAsync(weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding setup is unavailable.");
         var (rsvp, qr) = Links(guest.Token);
-        var subject = InvitationMessageTemplate.PersonalizeSubject(draft.Subject, guest.RecipientName, weddingContext.CoupleNames);
+        var subject = InvitationMessageTemplate.PersonalizeSubject(ThankYouPronouns.Address(draft.Subject, guest.Voice), guest.RecipientName, weddingContext.CoupleNames);
         var email = InvitationEmailRenderer.Render(weddingId, weddingContext.CoupleNames, guest.RecipientName, draft.Content,
             weddingContext.EventDateTime, weddingContext.VenueName, weddingContext.VenueAddress, weddingContext.TimeZoneId,
-            weddingContext.CoverImageUrl, links.PublicApiUrl, rsvp, qr, weddingContext.ReceptionName);
-        var renderedSms = InvitationMessageTemplate.RenderSms(draft.SmsContent, guest.RecipientName,
+            weddingContext.CoverImageUrl, links.PublicApiUrl, rsvp, qr, weddingContext.ReceptionName, guest.Voice);
+        var effectiveSmsCopy = InvitationMessageTemplate.AddressSms(draft.SmsContent, guest.Voice);
+        var renderedSms = InvitationMessageTemplate.RenderSms(effectiveSmsCopy, guest.RecipientName,
             weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
             weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
             weddingContext.VenueAddress);
@@ -942,7 +954,6 @@ public sealed class InvitationMessagingHandler(
                 weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId, rsvp,
                 weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
                 weddingContext.VenueAddress);
-        var effectiveSmsCopy = InvitationMessageTemplate.EffectiveSmsCopy(draft.SmsContent);
         var smsCopyWasShortened = templateMode
             ? smsLength.Segments > InvitationMessageTemplate.MaxSmsSegments
             : availableSmsCopy >= 0 && effectiveSmsCopy.Length > availableSmsCopy;
@@ -950,7 +961,7 @@ public sealed class InvitationMessagingHandler(
             weddingContext.CoupleNames, weddingContext.EventDateTime, weddingContext.TimeZoneId,
             weddingContext.WeddingTitle, weddingContext.ReceptionName, weddingContext.VenueName,
             weddingContext.VenueAddress);
-        return new(guest.Id, guest.RecipientName, subject, InvitationMessageTemplate.CleanLegacyCopy(draft.Content),
+        return new(guest.Id, guest.RecipientName, subject, ThankYouPronouns.Address(InvitationMessageTemplate.CleanLegacyCopy(draft.Content), guest.Voice),
             renderedSms, rsvp, qr, email.Html, email.PlainText, email.ImageUrl,
             smsLength.Encoding, smsLength.Units, smsLength.Segments, smsCopyWasShortened, smsTemplateValues);
     }
@@ -1016,10 +1027,10 @@ public sealed class InvitationMessagingHandler(
         var (rsvp, qr) = Links(guest.Token);
         var weddingContext = await store.WeddingContextAsync(weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "WEDDING_NOT_FOUND", "Wedding setup is unavailable.");
-        var subject = InvitationMessageTemplate.PersonalizeSubject(draft.Subject, guest.RecipientName, weddingContext.CoupleNames);
+        var subject = InvitationMessageTemplate.PersonalizeSubject(ThankYouPronouns.Address(draft.Subject, guest.Voice), guest.RecipientName, weddingContext.CoupleNames);
         var email = InvitationEmailRenderer.Render(weddingId, weddingContext.CoupleNames, guest.RecipientName, draft.Content,
             weddingContext.EventDateTime, weddingContext.VenueName, weddingContext.VenueAddress, weddingContext.TimeZoneId,
-            weddingContext.CoverImageUrl, links.PublicApiUrl, rsvp, qr, weddingContext.ReceptionName);
+            weddingContext.CoverImageUrl, links.PublicApiUrl, rsvp, qr, weddingContext.ReceptionName, guest.Voice);
         var message = new InvitationOutboundMessage(Guid.NewGuid(), weddingId, "EMAIL", account.Email,
             subject, email.PlainText, rsvp, qr, EmailHtmlContent: email.Html, EmailPlainTextContent: email.PlainText);
         await channels.SendAsync(message, ct);

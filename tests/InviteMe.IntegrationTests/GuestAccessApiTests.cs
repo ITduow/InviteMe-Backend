@@ -25,10 +25,10 @@ public sealed class GuestAccessApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "guest-access");
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
-        { Content = JsonContent.Create(new PlanningImport([new(2, "Nguyễn Văn An", "Bác", 4, "BRIDE", InviteMe.Domain.Guests.GuestGroupKind.RELATIVES)])) };
+        { Content = JsonContent.Create(new PlanningImport([new PlanningRow(2, "Nguyễn Văn An", "Bác", 4, "BRIDE", InviteMe.Domain.Guests.GuestGroupKind.RELATIVES).Named()])) };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
-        var guest = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync();
+        var guest = await db.Set<ReceptionInvitation>().Include(x => x.Party).AsNoTracking().SingleAsync();
         var token = guest.InvitationToken!;
         using var anonymous = factory.CreateHttpsClient();
 
@@ -56,7 +56,7 @@ public sealed class GuestAccessApiTests
 
         // Guest07: nothing is shown before the plan is published.
         var hidden = (await anonymous.GetFromJsonAsync<GuestSeatsDto>($"/api/guest-invitations/{token}/seats"))!;
-        Assert.Equal(("Nguyễn Văn An", "Bác", false, 0), (hidden.RecipientName, hidden.Honorific, hidden.Published, hidden.Seats.Count));
+        Assert.Equal((guest.Party!.RecipientName, (string?)null, false, 0), (hidden.RecipientName, hidden.Honorific, hidden.Published, hidden.Seats.Count));
 
         // Seat the representative and the second place on "Bàn 1".
         var plan = await Change(owner, path, new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 10));
@@ -70,14 +70,14 @@ public sealed class GuestAccessApiTests
         Assert.True(seats.Published);
         Assert.Equal(new[] { 1, 2, 3, 4 }, seats.Seats.Select(x => x.Position));
         Assert.Equal(("Nguyễn Văn An", "Bàn 1"), (seats.Seats[0].PersonName, seats.Seats[0].Table));
-        Assert.Equal(((string?)null, "Bàn 1"), (seats.Seats[1].PersonName, seats.Seats[1].Table));
+        Assert.Equal(("Nguyễn Văn An – người 2", "Bàn 1"), (seats.Seats[1].PersonName, seats.Seats[1].Table));
         Assert.All(seats.Seats.Skip(2), x => Assert.Null(x.Table));
         Assert.All(seats.Seats, x => Assert.Equal(RsvpPlaceStatus.Pending, x.Status));
 
         // The party answers for the representative only: places 2-4 become UNUSED. RSVP keeps the seat of place 2 for
         // the hosts to clear, but the guest page no longer shows its table.
         Assert.Equal(HttpStatusCode.Created,
-            (await anonymous.PostAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
+            (await anonymous.PostAsJsonAsync($"/api/rsvp/{token}", await anonymous.AnswerFor($"/api/rsvp/{token}", 0, "ATTENDING", 1))).StatusCode);
         var answered = (await anonymous.GetFromJsonAsync<GuestSeatsDto>($"/api/guest-invitations/{token}/seats"))!;
         Assert.Equal(new[] { RsvpPlaceStatus.Used, RsvpPlaceStatus.Unused, RsvpPlaceStatus.Unused, RsvpPlaceStatus.Unused },
             answered.Seats.Select(x => x.Status));

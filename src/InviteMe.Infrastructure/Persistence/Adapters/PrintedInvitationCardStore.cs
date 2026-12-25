@@ -3,6 +3,7 @@ using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Guests.Access;
 using InviteMe.Application.Features.Guests.Planning;
 using InviteMe.Application.Features.Invitations;
+using InviteMe.Application.Features.Invitations.PrintDesigns;
 using InviteMe.Application.Features.Invitations.PrintedCards;
 using InviteMe.Application.Ports.Invitations;
 using InviteMe.Domain.Audit;
@@ -10,6 +11,7 @@ using InviteMe.Domain.Guests;
 using InviteMe.Domain.Invitations;
 using InviteMe.Domain.Weddings;
 using InviteMe.Infrastructure.Authentication;
+using InviteMe.Infrastructure.Persistence.Adapters.Gifts;
 using Microsoft.EntityFrameworkCore;
 using static InviteMe.Infrastructure.Persistence.Adapters.PlanningPersistence;
 
@@ -20,6 +22,8 @@ public sealed class PrintedInvitationCardStore(
     IQrCodeRenderer qrCodeRenderer,
     GuestLinkOptions linkOptions,
     TimeProvider clock,
+    InviteMe.Application.Features.Billing.IWeddingEntitlements plans,
+    InviteMe.Application.Ports.Gifts.IBankDirectory bankDirectory,
     IPlanningChangePublisher? publisher = null) : IPrintedInvitationCardStore
 {
     public async Task<PrintedInvitationDesignPreviewDto> GetDesignPreviewAsync(
@@ -43,7 +47,7 @@ public sealed class PrintedInvitationCardStore(
         if (wedding.Status is not ("DRAFT" or "PUBLISHED"))
             return new PrintedInvitationDesignPreviewDto(weddingId, receptionId, false, null, []);
 
-        var resolved = await ResolvePublishedSnapshotAsync(weddingId, receptionId, wedding.OwnerUserId, ct);
+        var resolved = await ResolvePublishedSnapshotAsync(db, weddingId, receptionId, wedding.OwnerUserId, ct);
         if (resolved is null)
             return new PrintedInvitationDesignPreviewDto(weddingId, receptionId, false, null, []);
 
@@ -82,11 +86,18 @@ public sealed class PrintedInvitationCardStore(
 
         // Match GuestAccessStore / InvitationDesignStore.FindReceptionPublicAsync publication predicate
         // so every exported /invite/{token} QR link is guaranteed to resolve 200 OK on scan.
-        var resolvedSnapshot = await ResolvePublishedSnapshotAsync(weddingId, receptionId, wedding.OwnerUserId, ct)
+        var resolvedSnapshot = await ResolvePublishedSnapshotAsync(db, weddingId, receptionId, wedding.OwnerUserId, ct)
             ?? throw new ApplicationProblemException(
                 ProblemKind.BusinessRule,
                 "INVITATION_NOT_PUBLISHED",
                 "Publish the invitation before exporting printed QR cards.");
+
+        // Checked before any token or gift code is created, so a refused export changes nothing.
+        var print = input.UsePrintDesign
+            ? await PrintDesignStore.RequirePrintableAsync(db, plans, bankDirectory, reception, resolvedSnapshot.Document, ct)
+            : default((ReceptionPrintDesign Row, PrintCardDocument Document, PrintDesignStore.PrintFacts Facts, IReadOnlyList<PrintDesignStore.GiftSource> Gifts)?);
+        var printGifts = print is { } p
+            ? p.Document.GiftRoles.Select(role => p.Gifts.First(gift => gift.Role == role)).ToArray() : [];
 
         var baseQuery = db.Set<ReceptionInvitation>()
             .Include(x => x.Party).ThenInclude(p => p!.Members)
@@ -202,6 +213,20 @@ public sealed class PrintedInvitationCardStore(
         var rawExportNow = clock.GetUtcNow().ToUniversalTime();
         var exportNow = new DateTimeOffset(rawExportNow.UtcTicks - rawExportNow.UtcTicks % 10, TimeSpan.Zero);
 
+        if (printGifts.Any(gift => gift.Mode == "LINKED"))
+            await GiftTransferCodes.EnsureAsync(db, ordered, ct);
+        var orderedIds = ordered.Select(g => g.Id).ToArray();
+        var printedRecords = print is not null && input.MarkAsExported
+            ? await db.Set<PrintedCardRecord>().Where(x => orderedIds.Contains(x.ReceptionInvitationId)).ToDictionaryAsync(x => x.ReceptionInvitationId, ct)
+            : [];
+
+        PrintedGiftQrDto GiftQr(PrintDesignStore.GiftSource gift, ReceptionInvitation g)
+        {
+            var code = gift.Mode == "LINKED" ? g.GiftTransferCode : null;
+            return new(gift.Role, gift.Mode, gift.BankName, gift.AccountNumber, gift.AccountName, gift.ImageUrl,
+                gift.BankBin is null ? null : qrCodeRenderer.RenderSvg(VietQrPayload.Build(gift.BankBin, gift.AccountNumber!, code)), code);
+        }
+
         var frontendBase = linkOptions.FrontendUrl.TrimEnd('/');
         var cards = new List<PrintedInvitationCardDto>(ordered.Count);
         foreach (var g in ordered)
@@ -217,6 +242,15 @@ public sealed class PrintedInvitationCardStore(
                 g.PrintedExportedAt = exportNow;
                 g.PrintedExportedBy = actorId;
                 g.Version++;
+            }
+
+            if (print is { } printable && input.MarkAsExported)
+            {
+                if (!printedRecords.TryGetValue(g.Id, out var record))
+                    db.Add(record = new PrintedCardRecord { ReceptionInvitationId = g.Id, WeddingId = weddingId, ReceptionId = receptionId });
+                (record.DesignId, record.DesignVersion) = (printable.Row.Id, printable.Row.FinalizedVersion);
+                (record.RecipientName, record.Honorific) = (party.RecipientName, party.Honorific);
+                (record.TokenDigest, record.ExportedAt) = (PublicTokenPersistence.Digest(g.InvitationToken!), exportNow);
             }
 
             var invitationUrl = $"{frontendBase}{GuestAccessHandler.InvitationPath}{g.InvitationToken}";
@@ -238,7 +272,8 @@ public sealed class PrintedInvitationCardStore(
                 RecipientLabel: renderedWording.RecipientLabel,
                 DeliveryPreference: g.DeliveryPreference,
                 PrintedExportedAt: g.PrintedExportedAt,
-                LinkSharedAt: g.LinkSharedAt));
+                LinkSharedAt: g.LinkSharedAt,
+                GiftQrs: print is null ? null : printGifts.Select(gift => GiftQr(gift, g)).ToArray()));
         }
 
         db.AuditLogs.Add(AuditLog.ForEntity(
@@ -270,10 +305,14 @@ public sealed class PrintedInvitationCardStore(
             ReceptionName: reception.Name,
             InvitationTitle: reception.EffectiveInvitationTitle,
             WelcomeAt: reception.WelcomeAt,
-            MapUrl: reception.MapUrl);
+            MapUrl: reception.MapUrl,
+            PrintDesign: print is { } used
+                ? new(used.Row.Id, used.Row.FinalizedVersion, JsonSerializer.Deserialize<JsonElement>(used.Row.FinalizedJson!), used.Facts.CoupleNames)
+                : null);
     }
 
-    private async Task<(JsonElement Document, IReadOnlyList<WordingPreset> WordingPresets)?> ResolvePublishedSnapshotAsync(
+    internal static async Task<(JsonElement Document, IReadOnlyList<WordingPreset> WordingPresets)?> ResolvePublishedSnapshotAsync(
+        InviteMeDbContext db,
         Guid weddingId,
         Guid receptionId,
         Guid ownerUserId,

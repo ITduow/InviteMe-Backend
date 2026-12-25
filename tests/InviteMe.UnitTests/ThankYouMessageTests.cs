@@ -18,9 +18,9 @@ public sealed class ThankYouMessageTests
     [Fact]
     public void Render_uses_paid_gift_amount_only_when_template_contains_opt_in_token()
     {
-        Assert.Equal("Cảm ơn Lan!", ThankYouMessageContent.Render("Cảm ơn {{GuestName}}!", "Lan", null));
-        Assert.Equal("Cảm ơn Lan vì 1.000.000đ!", ThankYouMessageContent.Render("Cảm ơn {{GuestName}} vì {{GiftAmount}}!", "Lan", 1_000_000));
-        Assert.Throws<ArgumentException>(() => ThankYouMessageContent.Render("Cảm ơn {{GuestName}} vì {{GiftAmount}}!", "Lan", null));
+        Assert.Equal("Cảm ơn Lan!", ThankYouMessageContent.Render("Cảm ơn {{GuestName}}!", ThankYouVoice.Plain("Lan"), null));
+        Assert.Equal("Cảm ơn Lan vì 1.000.000đ!", ThankYouMessageContent.Render("Cảm ơn {{GuestName}} vì {{GiftAmount}}!", ThankYouVoice.Plain("Lan"), 1_000_000));
+        Assert.Throws<ArgumentException>(() => ThankYouMessageContent.Render("Cảm ơn {{GuestName}} vì {{GiftAmount}}!", ThankYouVoice.Plain("Lan"), null));
     }
 
     [Fact]

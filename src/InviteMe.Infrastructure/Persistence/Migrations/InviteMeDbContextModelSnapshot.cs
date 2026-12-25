@@ -1065,6 +1065,10 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("declared_by_guest");
 
+                    b.Property<int?>("DeskNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("desk_number");
+
                     b.Property<DateTimeOffset>("ExpiresAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("expires_at");
@@ -1184,7 +1188,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_planning_gifts_declared", "NOT declared_by_guest OR (method = 'ITEM' AND item_value IS NULL)");
 
-                            t.HasCheckConstraint("ck_planning_gifts_item", "(method = 'ITEM') = (item_name IS NOT NULL) AND (method <> 'ITEM' OR ((status = 'PAID' OR declared_by_guest) AND amount_expected IS NULL AND amount_received IS NULL AND item_quantity BETWEEN 1 AND 1000 AND (item_value IS NULL OR item_value >= 0)))");
+                            t.HasCheckConstraint("ck_planning_gifts_item", "(method = 'ITEM') = (item_name IS NOT NULL) AND (method <> 'ITEM' OR ((status IN ('PAID','CANCELLED') OR declared_by_guest) AND amount_expected IS NULL AND amount_received IS NULL AND item_quantity BETWEEN 1 AND 1000 AND (item_value IS NULL OR item_value >= 0)))");
 
                             t.HasCheckConstraint("ck_planning_gifts_method", "method IN ('QR','CASH','TRANSFER','ITEM')");
 
@@ -1509,6 +1513,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.Property<Guid?>("ReceptionInvitationId")
                         .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("SeatReleasedAt")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("Side")
                         .IsRequired()
@@ -2435,6 +2442,105 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("InviteMe.Domain.Invitations.PrintCardTemplate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("DraftJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<bool>("HasUnpublishedChanges")
+                        .HasColumnType("boolean");
+
+                    b.Property<bool>("IsVisible")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<DateTimeOffset?>("PublishedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("PublishedJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("PublishedName")
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<int>("PublishedVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Slug")
+                        .IsUnique()
+                        .HasDatabaseName("uq_print_card_templates_slug");
+
+                    b.ToTable("print_card_templates", "inviteme", t =>
+                        {
+                            t.HasCheckConstraint("ck_print_card_template_published", "(\"PublishedJson\" IS NULL) = (\"PublishedAt\" IS NULL) AND (NOT \"IsVisible\" OR \"PublishedJson\" IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("InviteMe.Domain.Invitations.PrintedCardRecord", b =>
+                {
+                    b.Property<Guid>("ReceptionInvitationId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("DesignId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("DesignVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset>("ExportedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Honorific")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<Guid>("ReceptionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("RecipientName")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("character varying(150)");
+
+                    b.Property<string>("TokenDigest")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("WeddingId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("ReceptionInvitationId");
+
+                    b.HasIndex("WeddingId", "ReceptionId");
+
+                    b.ToTable("printed_card_records", "inviteme");
+                });
+
             modelBuilder.Entity("InviteMe.Domain.Invitations.ReceptionInvitationDesign", b =>
                 {
                     b.Property<Guid>("ReceptionId")
@@ -2493,6 +2599,76 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_reception_invitation_design_mode", "\"DesignMode\" IN ('SHARED','CUSTOM')");
 
                             t.HasCheckConstraint("ck_reception_invitation_publication", "(\"Status\" = 'DRAFT' AND \"PublishedSnapshotJson\" IS NULL) OR (\"Status\" = 'PUBLISHED' AND \"PublishedSnapshotJson\" IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("InviteMe.Domain.Invitations.ReceptionPrintDesign", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CardType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("DraftJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<DateTimeOffset?>("FinalizedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("FinalizedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("FinalizedFactsJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<string>("FinalizedJson")
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("FinalizedVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("ReceptionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Size")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("WeddingId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReceptionId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_reception_print_designs_active")
+                        .HasFilter("\"IsActive\"");
+
+                    b.HasIndex("ReceptionId", "CardType", "Size")
+                        .IsUnique()
+                        .HasDatabaseName("uq_reception_print_designs_format");
+
+                    b.ToTable("reception_print_designs", "inviteme", t =>
+                        {
+                            t.HasCheckConstraint("ck_reception_print_design_finalized", "(\"FinalizedJson\" IS NULL) = (\"FinalizedAt\" IS NULL) AND (NOT \"IsActive\" OR \"FinalizedJson\" IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_reception_print_design_type", "\"CardType\" IN ('FLAT','BIFOLD','TRIFOLD')");
                         });
                 });
 
@@ -5343,7 +5519,26 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("InviteMe.Domain.Invitations.PrintedCardRecord", b =>
+                {
+                    b.HasOne("InviteMe.Domain.Guests.ReceptionInvitation", null)
+                        .WithOne()
+                        .HasForeignKey("InviteMe.Domain.Invitations.PrintedCardRecord", "ReceptionInvitationId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("InviteMe.Domain.Invitations.ReceptionInvitationDesign", b =>
+                {
+                    b.HasOne("InviteMe.Domain.Weddings.WeddingReception", null)
+                        .WithMany()
+                        .HasForeignKey("WeddingId", "ReceptionId")
+                        .HasPrincipalKey("WeddingId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("InviteMe.Domain.Invitations.ReceptionPrintDesign", b =>
                 {
                     b.HasOne("InviteMe.Domain.Weddings.WeddingReception", null)
                         .WithMany()

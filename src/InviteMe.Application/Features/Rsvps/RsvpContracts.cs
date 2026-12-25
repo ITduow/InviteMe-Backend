@@ -63,13 +63,15 @@ public sealed record RsvpRequestDto(Guid Id, Guid GuestId, string RecipientName,
 /// RsvpId/SubmittedAt distinguish an unsubmitted invitation from an explicitly submitted empty selection.
 /// PartySize = people coming (ATTENDING) or who may come (MAYBE); 0 otherwise. MaxPeople = the invitation's threshold
 /// (allocated invited places). Additional requested people appear in PendingRequest, not in PartySize.
+/// ChangeRejected = the guest's last change was not accepted and no newer answer was saved; ReceiptNotice tells them.
 /// ThankYouMessage = the text the form shows after a saved answer; Message = extra information (over the threshold / locked).
 /// </summary>
 public sealed record RsvpDto(Guid GuestId, string RecipientName, int Version, Guid? RsvpId, string Status, int PartySize, int MaxPeople,
     bool OverLimit, string? ThankYouMessage, string? Message, string? Note, string? DietaryNote, IReadOnlyList<RsvpPlaceDto> Places,
     IReadOnlyList<RsvpParticipantDto> Participants, bool Locked, DateTimeOffset? RsvpDeadline, RsvpRequestDto? PendingRequest,
     DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, Guid? ReceptionId = null,
-    SubmitRsvp? Response = null, DateTimeOffset? ResponseReceivedAt = null, string? ReceiptNotice = null, int MaybePartySize = 0, string Phase = "OPEN");
+    SubmitRsvp? Response = null, DateTimeOffset? ResponseReceivedAt = null, string? ReceiptNotice = null, int MaybePartySize = 0, string Phase = "OPEN",
+    bool ChangeRejected = false);
 
 /// <summary>
 /// Store result: the wedding is needed for the realtime notification but never shown to the guest.
@@ -82,6 +84,15 @@ public sealed record RsvpWriteResult(Guid WeddingId, RsvpDto Rsvp, bool SeatsNee
 public static class RsvpMessages
 {
     public const string Locked = "RSVP đã khóa. Yêu cầu thay đổi của bạn đã được gửi tới cô dâu chú rể.";
+
+    /// <summary>The couple did not accept the guest's change: say so politely, and that the saved answer (if any) still counts.</summary>
+    public static string ChangeNotAccepted(string reason, bool hasSavedAnswer) =>
+        (reason == RsvpChangeRequest.ExtraPeopleReason
+            ? "Rất tiếc, gia đình chưa sắp xếp được chỗ cho người đi cùng bổ sung."
+            : hasSavedAnswer ? "Gia đình chưa thể áp dụng thay đổi bạn gửi."
+            : "Gia đình chưa thể nhận phản hồi bạn gửi.") +
+        (hasSavedAnswer ? " Câu trả lời đã lưu trước đó của bạn vẫn được giữ nguyên." : "") +
+        " Bạn vui lòng liên hệ gia đình nếu cần trao đổi thêm.";
 
     /// <summary>Over the threshold: the answer is saved, the couple is told and may contact the guest.</summary>
     public static string OverLimit(int maxPeople) =>

@@ -172,6 +172,8 @@ public sealed partial class ReceptionDeletionStore
         await Owned<SeatingPlan>(w, r).ExecuteDeleteAsync(ct);
         await db.Set<ReceptionRsvpPolicy>().Where(p => p.WeddingId == w && p.ReceptionId == r).ExecuteDeleteAsync(ct);
         await db.Set<ReceptionInvitationDesign>().Where(i => i.WeddingId == w && i.ReceptionId == r).ExecuteDeleteAsync(ct);
+        await db.Set<PrintedCardRecord>().Where(i => i.WeddingId == w && i.ReceptionId == r).ExecuteDeleteAsync(ct);
+        await db.Set<ReceptionPrintDesign>().Where(i => i.WeddingId == w && i.ReceptionId == r).ExecuteDeleteAsync(ct);
         db.AuditLogs.Add(AuditLog.ForEntity(w, "wedding_receptions", r, "RECEPTION_PURGED", op.RequestedBy,
             metadata: System.Text.Json.JsonSerializer.Serialize(new { operationId = op.Id, retainedFinancialRecords = realGifts.Count, retainedThankYouJobs = thanks.Count })));
         await db.Set<WeddingReception>().Where(x => x.WeddingId == w && x.Id == r).ExecuteDeleteAsync(ct);

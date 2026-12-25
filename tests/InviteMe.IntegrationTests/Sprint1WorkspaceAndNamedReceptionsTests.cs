@@ -154,7 +154,7 @@ public sealed class Sprint1WorkspaceAndNamedReceptionsTests
             Assert.False(recC.ReadyForPublish);
 
             using (var draftGuestReq = new HttpRequestMessage(HttpMethod.Post, $"{recPath}/{recC.Id}/guest-planning/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest("Khách Nháp", ExpectedPeople: 2)) })
+            { Content = JsonContent.Create(new CreatePlanningGuest("Khách Nháp", ExpectedPeople: 2).Named()) })
             {
                 draftGuestReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 var draftGuestRes = await owner.SendAsync(draftGuestReq);
@@ -172,7 +172,7 @@ public sealed class Sprint1WorkspaceAndNamedReceptionsTests
             // Add guest to A and rename B -> A's token, ID, and configuration stay 100% untouched.
             PlanningGuestDto guestA;
             using (var reqA = new HttpRequestMessage(HttpMethod.Post, $"{recPath}/{recA.Id}/guest-planning/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn Minh", ExpectedPeople: 4)) })
+            { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn Minh", ExpectedPeople: 4).Named()) })
             {
                 reqA.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 guestA = await Read<PlanningGuestDto>(await owner.SendAsync(reqA), HttpStatusCode.Created);

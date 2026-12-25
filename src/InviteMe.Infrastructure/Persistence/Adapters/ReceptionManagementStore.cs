@@ -86,11 +86,12 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         if (row.Version != input.ExpectedVersion)
             throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_CONCURRENCY_CONFLICT", "Reception changed. Reload before saving.");
         var widgets = await GetWidgetUpdatesAsync(weddingId, row, input, ct);
-        if (widgets.Changes.Count > 0 && input.ConfirmInvitationImpact != true)
+        var printChanges = await PrintChangesAsync(weddingId, row, input, ct);
+        if (widgets.Changes.Count + printChanges.Count > 0 && input.ConfirmInvitationImpact != true)
             throw new ApplicationProblemException(
                 ProblemKind.Conflict,
                 "RECEPTION_UPDATE_IMPACT_CONFIRMATION_REQUIRED",
-                "Xác nhận cập nhật widget Lịch hoặc Bản đồ trên thiệp trước khi lưu.");
+                "Xác nhận ảnh hưởng tới thiệp online và thiệp giấy trước khi lưu.");
 
         await RequireCapacityWithinPlan(weddingId, input.MaxCapacity, ct);
         ValidateDeadline(row, input.RsvpDeadline, input.StartsAt);
@@ -143,8 +144,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             {
                 var policy = await db.Set<InviteMe.Domain.Rsvps.ReceptionRsvpPolicy>().SingleOrDefaultAsync(p => p.WeddingId == weddingId && p.ReceptionId == receptionId, ct);
                 if (policy is null) { policy = new() { WeddingId = weddingId, ReceptionId = receptionId }; db.Add(policy); }
-                if (!policy.AllowWalkIns && policy.CheckInPolicyLocked)
-                    throw PlanningPersistence.Rule("CHECKIN_POLICY_LOCKED", "Chính sách tiếp nhận đã khóa. Có thể bắt đầu đón khách với chính sách hiện tại.");
+                // Opening walk-ins takes nothing away from people already checked in, so an early check-in does not block it.
                 if (!policy.AllowWalkIns) policy.Update(policy.PlusOneLimit, policy.RsvpCheckInPolicy, true);
             }
             reception.StartReception(now);
@@ -428,11 +428,26 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             sharedSnapshot is not null || design?.PublishedSnapshotJson is not null, changes);
     }
 
+    private async Task<IReadOnlyList<ReceptionFieldChangeDto>> PrintChangesAsync(Guid weddingId, WeddingReception current,
+        UpdateReception input, CancellationToken ct)
+    {
+        static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+        var timezone = string.IsNullOrWhiteSpace(input.Timezone) ? current.Timezone : input.Timezone;
+        if (current.StartsAt == input.StartsAt && current.Timezone == timezone && Clean(current.VenueName) == Clean(input.VenueName) &&
+            Clean(current.VenueAddress) == Clean(input.VenueAddress)) return [];
+        if (!await db.Set<ReceptionPrintDesign>().AsNoTracking().AnyAsync(x => x.WeddingId == weddingId && x.ReceptionId == current.Id && x.IsActive, ct))
+            return [];
+        var printed = await db.Set<PrintedCardRecord>().AsNoTracking().CountAsync(x => x.WeddingId == weddingId && x.ReceptionId == current.Id, ct);
+        return [new("PRINT_DESIGN", "Thiệp giấy đã chốt", printed > 0 ? $"Đã xuất {printed} thiệp để in" : "Chưa xuất thiệp nào",
+            "Phải chốt lại bản in; thiệp đã in vẫn ghi thông tin cũ")];
+    }
+
     private async Task<ReceptionUpdateImpactDto> ComputeUpdateImpactAsync(
         Guid weddingId, WeddingReception current, UpdateReception input, CancellationToken ct)
     {
         var widgets = await GetWidgetUpdatesAsync(weddingId, current, input, ct);
-        if (widgets.Changes.Count == 0)
+        var printChanges = await PrintChangesAsync(weddingId, current, input, ct);
+        if (widgets.Changes.Count + printChanges.Count == 0)
             return new(false, [], widgets.IsPublished, 0, 0, 0, 0, "", "", "");
 
         var activeInvs = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
@@ -466,7 +481,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
 
         return new ReceptionUpdateImpactDto(
             RequiresConfirmation: true,
-            Changes: widgets.Changes,
+            Changes: widgets.Changes.Concat(printChanges).ToArray(),
             InvitationDesignPublished: widgets.IsPublished,
             ActiveElectronicInvitationsCount: activeElectronicCount,
             SentOnlineMessagesCount: sentOnlineCount,

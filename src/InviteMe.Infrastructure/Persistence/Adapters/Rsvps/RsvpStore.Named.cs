@@ -126,6 +126,9 @@ public sealed partial class RsvpStore
                 actor, invitation.Id, reason, now));
             db.AuditLogs.Add(Audit(wedding.Id, response.Id, reason, actor, invitation.Id, input, approved));
         }
+        else if (await db.Set<RsvpChangeRequest>().AnyAsync(x => x.GuestId == invitation.Id && x.Status == RsvpChangeRequest.Rejected &&
+            x.ResolvedAt > response!.UpdatedAt, ct))
+            response!.Reaffirm(now);
         var originalIds = original.Keys.ToArray();
         var seatedIds = await db.Set<SeatAssignment>().Where(a => a.PersonGuestId.HasValue && originalIds.Contains(a.PersonGuestId.Value))
             .Select(a => a.PersonGuestId!.Value).ToListAsync(ct);
