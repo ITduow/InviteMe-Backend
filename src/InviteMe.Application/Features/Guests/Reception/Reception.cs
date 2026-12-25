@@ -37,7 +37,8 @@ public static class CheckInOutcome
 /// </summary>
 public sealed record CheckInPlaceResult(Guid PlaceId, int Position, string? PersonName, string Status, string? Table, int? SeatNumber,
     string Result, DateTimeOffset CheckedInAt, string Kind, string? CheckInMethod, string? OriginalRsvpStatus);
-public sealed record CheckInResultDto(Guid GuestId, string RecipientName, string? Honorific, IReadOnlyList<CheckInPlaceResult> Places);
+public sealed record CheckInResultDto(Guid GuestId, string RecipientName, string? Honorific, IReadOnlyList<CheckInPlaceResult> Places,
+    int OverCapacityBy = 0);
 
 /// <summary>
 /// Adds companion places to an existing invitation when GuestId is set, or creates a genuinely uninvited walk-in when it is null.
@@ -45,7 +46,7 @@ public sealed record CheckInResultDto(Guid GuestId, string RecipientName, string
 /// overridden; the retained OverrideReason field is accepted for older clients but does not bypass the capacity limit.
 /// </summary>
 public sealed record AddWalkIn(Guid? GuestId, string? RecipientName, int People, string? Honorific = null, string? Side = null,
-    IReadOnlyList<string>? Names = null, string? OverrideReason = null);
+    IReadOnlyList<string>? Names = null, string? OverrideReason = null, bool ConfirmDifferentPerson = false);
 public sealed record WalkInResultDto(Guid GuestId, string RecipientName, string? Honorific, bool NewGuest, bool OverCapacity,
     IReadOnlyList<CheckInPlaceResult> Places);
 
@@ -85,6 +86,8 @@ public interface IReceptionStore
     Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor, CancellationToken ct);
     Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor, string? capacityOverrideReason, CancellationToken ct) =>
         CheckInAsync(weddingId, guestId, placeIds, actor, ct);
+    // How many people inside exceed the capacity of the hall; 0 when they fit or no capacity is set.
+    Task<int> OverCapacityAsync(Guid weddingId, CancellationToken ct) => Task.FromResult(0);
     Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsAsync(Guid weddingId, CancellationToken ct);
     Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) => PlaceStatsAsync(weddingId, ct);
     Task<ArrivalOnlyCheckInStats> ArrivalOnlyStatsAsync(Guid weddingId, CancellationToken ct) => Task.FromResult(new ArrivalOnlyCheckInStats(0, 0));
@@ -195,7 +198,8 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
         return new(guest.GuestId, guest.RecipientName, guest.Honorific, input.PlaceIds.Select(id => after[id]).Select(x => new CheckInPlaceResult(
             x.PlaceId, x.Position, x.PersonName, x.Status, x.Table, x.SeatNumber,
             inserted.Contains(x.PlaceId) ? CheckInOutcome.CheckedIn : CheckInOutcome.AlreadyCheckedIn, x.CheckedInAt!.Value,
-            x.CheckInKind!, x.CheckInMethod, x.OriginalRsvpStatus)).ToList());
+            x.CheckInKind!, x.CheckInMethod, x.OriginalRsvpStatus)).ToList(),
+            inserted.Count > 0 ? await store.OverCapacityAsync(weddingId, ct) : 0);
     }
 
     // A new, uninvited guest needs WALK_IN_MANAGE. Adding a companion to an existing invitation uses CHECKIN_MANAGE.

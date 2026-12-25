@@ -52,7 +52,7 @@ public sealed record WeddingOperationalOverviewDto(
     int TotalUnrespondedParties,
     int TotalUnrespondedPlaces,
     int TotalCheckedInRegistrations);
-public sealed record StartReception(int ExpectedVersion, bool EnableWalkIns = false);
+public sealed record StartReception(int ExpectedVersion, bool EnableWalkIns = false, string? RsvpCheckInPolicy = null);
 public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked, bool? AllowExtraSlotRequests = null);
 public sealed record CreateReception(string Name, DateTimeOffset? StartsAt = null,
     DateTimeOffset? EndsAt = null, string Timezone = "Asia/Ho_Chi_Minh", string? VenueName = null,
@@ -188,6 +188,8 @@ public sealed class ReceptionManagementHandler(IReceptionManagementStore store, 
     public async Task<ReceptionDto> StartAsync(Guid weddingId, Guid receptionId, StartReception input, CancellationToken ct)
     {
         var actor = await RequireOwner(weddingId, ct);
+        if (input.RsvpCheckInPolicy is not (null or InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired or InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInOptional))
+            throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_CHECKIN_POLICY", "Quy tắc cho khách chưa trả lời không hợp lệ.");
         var result = await store.StartAsync(weddingId, receptionId, input, actor, ct);
         await changes.PublishAsync(weddingId, new("ReceptionStarted", receptionId, result.Version), ct);
         return result;

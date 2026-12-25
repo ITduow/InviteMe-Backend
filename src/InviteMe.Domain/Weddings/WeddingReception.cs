@@ -62,6 +62,7 @@ public sealed class WeddingReception
         // PostgreSQL timestamps preserve microseconds; keep API round trips stable at that precision.
         if (opensAt is { } opening) opensAt = new DateTimeOffset(opening.UtcTicks - opening.UtcTicks % 10, TimeSpan.Zero);
         if (EndsAt <= now) throw new InvalidOperationException("Tiệc đã kết thúc.");
+        if (ReceptionStartedAt is not null && !locked) throw new InvalidOperationException("Tiệc đang đón khách nên không thể mở lại RSVP.");
         if (RsvpOpensAt <= now && opensAt != RsvpOpensAt) throw new InvalidOperationException("RSVP đã từng mở. Hãy dùng khóa RSVP để ngừng nhận phản hồi.");
         if (opensAt.HasValue && deadline.HasValue && opensAt >= deadline) throw new ArgumentException("Giờ mở phải trước hạn phản hồi.");
         if (deadline.HasValue && StartsAt.HasValue && deadline > StartsAt) throw new ArgumentException("Hạn phản hồi phải trước hoặc bằng giờ bắt đầu tiệc.");

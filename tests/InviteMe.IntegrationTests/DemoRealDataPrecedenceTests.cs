@@ -107,6 +107,9 @@ public sealed class DemoRealDataPrecedenceTests
             HttpStatusCode.OK);
         Assert.Equal(CheckInOutcome.AlreadyCheckedIn, Assert.Single(repeatCheckIn.Places).Result);
 
+        // The rule is only locked once the reception is receiving guests.
+        var current = (await owner.GetFromJsonAsync<ReceptionDto[]>($"/api/weddings/{wedding.Id}/receptions"))!.Single(r => r.Id == groom.Id);
+        await Read<ReceptionDto>(await owner.PostAsJsonAsync(groomRoot + "/start-reception", new StartReception(current.Version)), HttpStatusCode.OK);
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "CHECKIN_POLICY_LOCKED",
             await owner.PutAsJsonAsync(groomRoot + "/rsvp-settings",
                 new SaveRsvpSettings(updatedSettings.Version, updatedSettings.PlusOneLimit, WeddingRsvpSettings.CheckInOptional, updatedSettings.AllowWalkIns)));

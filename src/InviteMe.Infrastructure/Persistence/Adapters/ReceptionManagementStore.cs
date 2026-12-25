@@ -140,12 +140,22 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         if (reception.ReceptionStartedAt is null)
         {
             PlanningPersistence.Version(reception.Version, input.ExpectedVersion);
-            if (input.EnableWalkIns)
+            if (input.EnableWalkIns || input.RsvpCheckInPolicy is not null)
             {
                 var policy = await db.Set<InviteMe.Domain.Rsvps.ReceptionRsvpPolicy>().SingleOrDefaultAsync(p => p.WeddingId == weddingId && p.ReceptionId == receptionId, ct);
                 if (policy is null) { policy = new() { WeddingId = weddingId, ReceptionId = receptionId }; db.Add(policy); }
-                // Opening walk-ins takes nothing away from people already checked in, so an early check-in does not block it.
-                if (!policy.AllowWalkIns) policy.Update(policy.PlusOneLimit, policy.RsvpCheckInPolicy, true);
+                // The owner decides both rules here for the whole reception, so an early check-in does not block them.
+                var nextPolicy = input.RsvpCheckInPolicy ?? policy.RsvpCheckInPolicy;
+                if (policy.RsvpCheckInPolicy != nextPolicy || input.EnableWalkIns && !policy.AllowWalkIns)
+                {
+                    if (policy.RsvpCheckInPolicy != nextPolicy && nextPolicy == InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired)
+                        await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters()
+                            .Where(x => x.WeddingId == weddingId && EF.Property<Guid?>(x, "ReceptionId") == receptionId &&
+                                x.ExceptionReason == InviteMe.Domain.Common.DemoMarkers.CheckIn && x.OriginalRsvpStatus != InviteMe.Domain.Rsvps.RsvpResponse.Attending)
+                            .ExecuteDeleteAsync(ct);
+                    policy.Update(policy.PlusOneLimit, nextPolicy, policy.AllowWalkIns || input.EnableWalkIns);
+                    db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_rsvp_policies", receptionId, "RSVP_POLICY_CHANGED", actorId));
+                }
             }
             reception.StartReception(now);
             var reserveTables = await db.Set<InviteMe.Domain.Seating.SeatingTable>().IgnoreQueryFilters()
@@ -258,8 +268,13 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             ? []
             : await db.Set<Guest>().AsNoTracking()
                 .Where(p => p.ReceptionInvitationId.HasValue && invIds.Contains(p.ReceptionInvitationId.Value) && p.ArchivedAt == null)
-                .Select(p => new { InvitationId = p.ReceptionInvitationId!.Value, p.AttendanceStatus })
+                .Select(p => new { p.Id, InvitationId = p.ReceptionInvitationId!.Value, p.AttendanceStatus })
                 .ToListAsync(ct);
+        // People the counter added while receiving are shown as checked in, not as invited.
+        var addedAtCounter = await GuestCapacity.AddedWhileReceiving(db, weddingId).ToHashSetAsync(ct);
+        var walkInOnly = slots.GroupBy(s => s.InvitationId).Where(g => g.All(s => addedAtCounter.Contains(s.Id))).Select(g => g.Key).ToHashSet();
+        slots = slots.Where(s => !addedAtCounter.Contains(s.Id)).ToList();
+        invitations = invitations.Where(i => !walkInOnly.Contains(i.Id)).ToList();
         var respondedInvIds = invIds.Length == 0
             ? new HashSet<Guid>()
             : (await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()

@@ -387,6 +387,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
 
         if (additions > 0)
         {
+            await db.RequirePreparationAsync(wedding.Id, ct, db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue);
             var extraAllowed = await db.Set<WeddingReception>().Where(r => r.Id == db.CurrentReceptionId && r.WeddingId == wedding.Id)
                 .Select(r => (bool?)r.AllowExtraSlotRequests).SingleOrDefaultAsync(ct) ?? true;
             var queue = actor is null && (additions > guest.AdditionalGuestAllowance || requestedPeople > GuestPlanningLimits.MaxPartyPlacesPerReception);
@@ -410,7 +411,6 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                 var queued = await Queue(wedding, guest, input, RsvpChangeRequest.ExtraPeopleReason, now, ct);
                 return queued with { SeatsNeedAttention = saved.SeatsNeedAttention, OverLimit = true };
             }
-            await db.RequirePreparationAsync(wedding.Id, ct, db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue);
         }
         return await SaveNamedRsvp(wedding, guest, rsvp, members, actor, input, status, allowIdentityEdits, approved, now, ct);
     }
@@ -617,7 +617,9 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             var oldScopedPolicy = policy.RsvpCheckInPolicy;
             var scopedNextPolicy = input.RsvpCheckInPolicy ?? policy.RsvpCheckInPolicy;
             var scopedNextWalkIns = input.AllowWalkIns ?? policy.AllowWalkIns;
+            // A trial check-in before the start does not decide the rule; the owner confirms it when the reception starts.
             if ((policy.RsvpCheckInPolicy != scopedNextPolicy || policy.AllowWalkIns && !scopedNextWalkIns) &&
+                await db.ReceptionHasStartedAsync(weddingId, ct) &&
                 (policy.CheckInPolicyLocked || await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId && x.ExceptionReason != DemoMarkers.CheckIn, ct)))
                 throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
             policy.Update(input.PlusOneLimit, scopedNextPolicy, scopedNextWalkIns);

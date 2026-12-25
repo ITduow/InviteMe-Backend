@@ -73,7 +73,7 @@ public sealed class AbsentGuestSeatReleaseTests
             var arrival = await Read<ArrivalDto>(await owner.PostAsJsonAsync(planning + "/arrivals", new RecordArrival(Guid.NewGuid(), name, 1, MemberNames: [name])));
             return await owner.PostAsJsonAsync($"{planning}/arrivals/{arrival.Id}/admit", new AdmitArrival(arrival.Version, MemberNames: [name]));
         }
-        await Rejected(await WalkIn("Khách Lạ Một"), HttpStatusCode.UnprocessableEntity, "CAPACITY_EXCEEDED");
+        await Rejected(await WalkIn("Khách Lạ Một"), HttpStatusCode.UnprocessableEntity, "CAPACITY_COMMITTED_EXCEEDED");
 
         // Two counters press at once: same result, one audit entry per person.
         var released = await Task.WhenAll(staff.PostAsJsonAsync(url, absent), staff.PostAsJsonAsync(url, absent));
@@ -94,7 +94,14 @@ public sealed class AbsentGuestSeatReleaseTests
         await Read<ArrivalDto>(await WalkIn("Khách Lạ Hai"));
         await Read<CheckInResultDto>(await staff.PostAsJsonAsync(planning + "/check-ins", new CheckInGuests(null, guest.Id, [ids[2]])));
         Assert.Null(await db.Set<Guest>().Where(p => p.Id == ids[2]).Select(p => p.SeatReleasedAt).SingleAsync());
-        await Rejected(await staff.PostAsJsonAsync(planning + "/check-ins", new CheckInGuests(null, guest.Id, [ids[3]])), HttpStatusCode.UnprocessableEntity, "CAPACITY_EXCEEDED");
+        // The hall is full now, but someone who confirmed is never turned away: the counter sees one person too many.
+        var late = await Read<CheckInResultDto>(await staff.PostAsJsonAsync(planning + "/check-ins", new CheckInGuests(null, guest.Id, [ids[3]])));
+        Assert.Equal(1, late.OverCapacityBy);
+        Assert.Null(await db.Set<Guest>().Where(p => p.Id == ids[3]).Select(p => p.SeatReleasedAt).SingleAsync());
+        await Rejected(await WalkIn("Khách Lạ Ba"), HttpStatusCode.UnprocessableEntity, "CAPACITY_EXCEEDED");
+        await Read<VoidCheckInResultDto>(await staff.PostAsJsonAsync($"{planning}/check-ins/{ids[3]}/void", new VoidCheckIn("Bấm nhầm")));
+        await Read<ReleaseSeatsResultDto>(await staff.PostAsJsonAsync(url, new ReleaseSeats([ids[3]])));
+        Assert.NotNull(await db.Set<Guest>().Where(p => p.Id == ids[3]).Select(p => p.SeatReleasedAt).SingleAsync());
 
         // Giving a released person a seat again takes the release back.
         await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(planning + "/seating-plan", new ChangePlanningSeating(

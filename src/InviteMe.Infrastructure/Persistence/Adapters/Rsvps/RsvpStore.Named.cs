@@ -96,6 +96,16 @@ public sealed partial class RsvpStore
         if (checkedIn.Any(id => targets.GetValueOrDefault(id) != Attending))
             throw Rule("RSVP_ALREADY_CHECKED_IN", "Khách đã check-in. Hãy hủy check-in trước khi đổi trạng thái tham dự.");
 
+        // While receiving, someone who now says yes takes one of the places left over, like any other late arrival.
+        if (actor is not null && await db.ReceptionHasStartedAsync(wedding.Id, ct, db.Entry(invitation).Property<Guid?>("ReceptionId").CurrentValue))
+        {
+            int Kept(Func<Guest, string?> status) => members.Count(p => status(p) == Attending && p.SeatReleasedAt is null && !checkedIn.Contains(p.Id));
+            var added = Kept(p => targets[p.Id]) - Kept(p => original.GetValueOrDefault(p.Id));
+            var hall = await ReceptionGuestPersistence.HallUsageAsync(db, wedding.Id, ct);
+            if (added > 0 && hall.Kept + added > hall.Max)
+                throw Rule("RSVP_NO_ROOM", $"Tiệc đang đón khách và chỉ còn dư {Math.Max(0, hall.Max!.Value - hall.Kept)} chỗ, không đủ cho {added} người. Khách vẫn đến thì ghi nhận tại quầy.");
+        }
+
         first ??= members.FirstOrDefault();
         if (first is not null && input.DietaryNote is not null) first.DietaryNote = Normalize(input.DietaryNote);
         var note = input.Note is null ? response?.Note : Normalize(input.Note);
