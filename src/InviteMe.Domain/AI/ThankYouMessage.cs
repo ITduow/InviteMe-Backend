@@ -272,7 +272,7 @@ public static class ThankYouMessageContent
             if (amount is null) throw new ArgumentException("Gift amount opt-in is required.", nameof(amount));
             values[GiftAmount] = string.Concat(amount.Value.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("vi-VN")), "đ");
         }
-        return ThankYouPronouns.Fill(text, voice, values);
+        return ThankYouPronouns.FillForVoice(text, voice, values);
     }
 
     private static int Count(string value, string token)

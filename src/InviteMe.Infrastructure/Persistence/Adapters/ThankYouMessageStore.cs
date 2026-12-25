@@ -141,7 +141,10 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
             .Select(g => new
             {
                 g.PartyId,
-                Dto = new InviteMe.Application.Features.Guests.Planning.PlanningGuestDto(g.Id, g.Version, g.Party!.RecipientName, g.Party.Honorific,
+                Dto = new InviteMe.Application.Features.Guests.Planning.PlanningGuestDto(g.Id, g.Version, g.Party!.RecipientName,
+                    g.Party.Honorific != null && g.Party.Honorific != ""
+                        ? g.Party.Honorific
+                        : g.Party.Members.Where(m => m.ArchivedAt == null && m.Honorific != null && m.Honorific != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Honorific).FirstOrDefault(),
                     g.Members.Count(p => p.ArchivedAt == null), g.Party.Side, g.Party.Group,
                     g.Party.Members.Where(m => m.ArchivedAt == null && m.Phone != null && m.Phone != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Phone).FirstOrDefault(),
                     g.Party.Note,
@@ -503,6 +506,42 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
             var length = SmsSegmentCounter.Measure(content);
             return new ThankYouSmsPreviewItem(guest.Id, voice.Name, content, length.Encoding, length.Units, length.Segments, !string.IsNullOrWhiteSpace(guest.Phone));
         }).ToArray();
+    }
+
+    public async Task<IReadOnlyList<ThankYouSendBatchSummaryDto>> ListBatchesAsync(Guid weddingId, int limit, CancellationToken ct)
+    {
+        var batches = await db.ThankYouSendBatches.AsNoTracking()
+            .Where(x => x.WeddingId == weddingId)
+            .OrderByDescending(x => x.CreatedAt)
+            .ThenByDescending(x => x.Id)
+            .Take(limit)
+            .Select(x => new { x.Id, x.CreatedAt, x.ReceptionId, x.ReceptionTypeSnapshot })
+            .ToListAsync(ct);
+        if (batches.Count == 0) return [];
+        var batchIds = batches.Select(b => b.Id).ToArray();
+        var jobsByBatch = (await db.ThankYouSendJobs.AsNoTracking()
+            .Where(x => batchIds.Contains(x.BatchId))
+            .Select(x => new { x.BatchId, x.Channel, x.Status })
+            .ToListAsync(ct))
+            .ToLookup(x => x.BatchId);
+        var summaries = new List<ThankYouSendBatchSummaryDto>(batches.Count);
+        foreach (var batch in batches)
+        {
+            var jobs = jobsByBatch[batch.Id].ToArray();
+            var sent = jobs.Count(x => x.Status is "SENT" or "DELIVERED");
+            var failed = jobs.Count(x => x.Status == "FAILED");
+            var accepted = jobs.Count(x => x.Status == "ACCEPTED");
+            var delivered = jobs.Count(x => x.Status == "DELIVERED");
+            var unknown = jobs.Count(x => x.Status is "UNKNOWN" or "REVIEW_REQUIRED");
+            var simulated = jobs.Count(x => x.Status == "SIMULATED");
+            var pending = jobs.Count(x => x.Status is "PENDING" or "SENDING");
+            var status = pending + accepted > 0 ? "PENDING" : unknown > 0 ? "NEEDS_REVIEW" : failed == jobs.Length ? "FAILED" :
+                failed > 0 ? "PARTIAL_FAILED" : simulated == jobs.Length ? "SIMULATED" : simulated > 0 ? "COMPLETED" : "SENT";
+            var channels = jobs.Select(x => x.Channel).Distinct(StringComparer.Ordinal).OrderBy(c => c, StringComparer.Ordinal).ToArray();
+            summaries.Add(new(batch.Id, status, channels, jobs.Length, sent, failed, pending, batch.CreatedAt,
+                accepted, delivered, unknown, simulated, batch.ReceptionId, batch.ReceptionTypeSnapshot));
+        }
+        return summaries;
     }
 
     public async Task<ThankYouSendBatchDto> BatchAsync(Guid weddingId, Guid batchId, CancellationToken ct)

@@ -73,7 +73,7 @@ public static class ThankYouContent
         var giftThanks = paidGiftAmount is > 0
             ? $"{ThankYouPronouns.Capitalize(voice.CouplePronoun)} rất trân trọng món quà {paidGiftAmount.Value.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"))}đ {voice.GuestPronoun} dành tặng."
             : "";
-        return string.Join("\n", ThankYouPronouns.Fill(template, voice,
+        return string.Join("\n", ThankYouPronouns.FillForVoice(template, voice,
                 new Dictionary<string, string> { [Placeholder] = voice.Name.Trim(), [GiftPlaceholder] = giftThanks })
             .Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n')
             .Split('\n').Select(x => x.Trim()).Where(x => x.Length > 0));
