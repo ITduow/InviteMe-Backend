@@ -10,3 +10,4 @@ TestResults/
 **/appsettings.Local.json
 **/appsettings.Development.json
 *.user
+.claude/settings.local.json
