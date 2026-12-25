@@ -63,7 +63,7 @@ public static class GiftExcelExport
             ExcelWorkbookHelper.SetText(s2.Cell(row, 1), g.GiverName);
             s2.Cell(row, 2).Value = MethodLabel(g.Method);
             ExcelWorkbookHelper.SetMoney(s2.Cell(row, 3), g.AmountReceived);
-            s2.Cell(row, 4).Value = StatusLabel(g.Status);
+            s2.Cell(row, 4).Value = StatusLabel(g);
             s2.Cell(row, 5).Value = ConfirmationLabel(g.Confirmation);
             ExcelWorkbookHelper.SetText(s2.Cell(row, 6), g.Message);
             s2.Cell(row, 7).Value = ExcelWorkbookHelper.FormatDateTime(g.PaidAt ?? g.CreatedAt, tz);
@@ -117,14 +117,18 @@ public static class GiftExcelExport
         _ => method
     };
 
-    private static string StatusLabel(string status) => status switch
+    // Only QR and transfer gifts wait for a bank transfer; the web gift list uses the same words.
+    private static string StatusLabel(GiftDto gift) => gift.Status switch
     {
+        Gift.Pending or Gift.Claimed when gift.Method == Gift.Item => "Chưa nhận quà",
+        Gift.Pending or Gift.Claimed when gift.Method == Gift.Cash =>
+            gift.AmountExpected is null && gift.AmountReceived is null ? "Chưa mở phong bì" : "Chờ xác nhận",
         Gift.Paid => "Đã nhận",
         Gift.Pending => "Chờ nhận",
         Gift.Claimed => "Khách báo đã chuyển",
         Gift.Expired => "Hết hạn",
         Gift.Cancelled => "Đã huỷ",
-        _ => status
+        _ => gift.Status
     };
 
     private static string ConfirmationLabel(string? confirmation) => confirmation switch
