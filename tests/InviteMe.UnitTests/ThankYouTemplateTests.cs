@@ -132,7 +132,8 @@ public sealed class ThankYouTemplateTests
         Assert.Equal(1, transport.Calls); Assert.Equal("Xin cảm ơn {{GuestName}}", result.Text);
         Assert.Equal(123L, result.InputTokens); Assert.Equal(45L, result.OutputTokens);
         using var json = JsonDocument.Parse(body!);
-        Assert.Equal("gpt-5-nano", json.RootElement.GetProperty("model").GetString());
+        Assert.Equal("gpt-5.4-nano", json.RootElement.GetProperty("model").GetString());
+        Assert.Equal("none", json.RootElement.GetProperty("reasoning").GetProperty("effort").GetString());
         Assert.Equal(2048, json.RootElement.GetProperty("max_output_tokens").GetInt32());
         Assert.False(json.RootElement.GetProperty("store").GetBoolean());
         Assert.False(json.RootElement.TryGetProperty("temperature", out _));
@@ -140,10 +141,32 @@ public sealed class ThankYouTemplateTests
     }
 
     [Fact]
+    public async Task ResponsesAdapterOmitsGpt5OnlyParametersForGpt4Models()
+    {
+        string? body = null;
+        var transport = new FakeTransport(async (request, ct) =>
+        {
+            body = await request.Content!.ReadAsStringAsync(ct);
+            return Response(200, GoodResponse);
+        });
+        var generator = new OpenAiTextGenerator(
+            new HttpClient(transport),
+            Options.Create(new OpenAiOptions { ApiKey = "test-not-a-real-key", Model = "gpt-4o-mini" }));
+
+        await generator.GenerateAsync(new("WARM", "vi", null), default);
+
+        using var json = JsonDocument.Parse(body!);
+        Assert.Equal("gpt-4o-mini", json.RootElement.GetProperty("model").GetString());
+        Assert.False(json.RootElement.TryGetProperty("reasoning", out _));
+        Assert.False(json.RootElement.TryGetProperty("text", out _));
+    }
+
+    [Fact]
     public async Task InvitationPurposeUsesEmailOnlyCopyWithoutDuplicatingEventDetails()
     {
         string? instructions = null;
         string? serializedInput = null;
+        string? schemaName = null;
         var responseBody = """
             {"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"subject\":\"Mời dự cưới\",\"emailContent\":\"{{GuestName}} {{RsvpLink}} {{QrLink}}\",\"smsContent\":\"{{GuestName}} {{RsvpLink}}\"}"}]}]}
             """;
@@ -152,10 +175,16 @@ public sealed class ThankYouTemplateTests
             using var payload = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
             instructions = payload.RootElement.GetProperty("instructions").GetString();
             serializedInput = payload.RootElement.GetProperty("input").GetString();
+            if (payload.RootElement.TryGetProperty("text", out var text) &&
+                text.TryGetProperty("format", out var format) &&
+                format.TryGetProperty("name", out var name))
+                schemaName = name.GetString();
             return Response(200, responseBody);
         });
 
         var result = await Generator(transport).GenerateAsync(new("WARM", "vi", null, "WEDDING_INVITATION"), default);
+
+        Assert.Equal("wedding_invitation_email", schemaName);
 
         Assert.Contains("emailContent", instructions);
         Assert.DoesNotContain("smsContent", instructions);
