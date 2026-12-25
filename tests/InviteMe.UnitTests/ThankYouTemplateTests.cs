@@ -161,6 +161,29 @@ public sealed class ThankYouTemplateTests
         Assert.False(json.RootElement.TryGetProperty("text", out _));
     }
 
+    [Theory]
+    [InlineData("gpt-5-nano")]
+    [InlineData("gpt-5-nano-2025-08-07")]
+    [InlineData("  GPT-5-NANO  ")]
+    public async Task DeprecatedGpt5NanoModelIsAutomaticallyUpgradedToGpt54Nano(string configuredModel)
+    {
+        string? body = null;
+        var transport = new FakeTransport(async (request, ct) =>
+        {
+            body = await request.Content!.ReadAsStringAsync(ct);
+            return Response(200, GoodResponse);
+        });
+        var generator = new OpenAiTextGenerator(
+            new HttpClient(transport),
+            Options.Create(new OpenAiOptions { ApiKey = "test-not-a-real-key", Model = configuredModel }));
+
+        await generator.GenerateAsync(new("WARM", "vi", null), default);
+
+        using var json = JsonDocument.Parse(body!);
+        Assert.Equal("gpt-5.4-nano", json.RootElement.GetProperty("model").GetString());
+        Assert.Equal("none", json.RootElement.GetProperty("reasoning").GetProperty("effort").GetString());
+    }
+
     [Fact]
     public async Task InvitationPurposeUsesEmailOnlyCopyWithoutDuplicatingEventDetails()
     {
