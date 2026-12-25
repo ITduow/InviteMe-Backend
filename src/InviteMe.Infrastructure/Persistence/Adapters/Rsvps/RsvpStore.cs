@@ -674,7 +674,9 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var latest = await db.Set<RsvpChangeRequest>().AsNoTracking()
             .Where(x => x.GuestId == guest.Id && x.Status != RsvpChangeRequest.Superseded)
             .OrderByDescending(x => x.RequestedAt).FirstOrDefaultAsync(ct);
-        var useRequest = latest is not null && (latest.Status == RsvpChangeRequest.Pending || rsvp is null || latest.RequestedAt > rsvp.UpdatedAt);
+        // Rejected and no newer answer since: the guest is told, and what is saved stays the current answer.
+        var rejected = latest?.Status == RsvpChangeRequest.Rejected && (rsvp is null || latest.ResolvedAt > rsvp.UpdatedAt);
+        var useRequest = latest is not null && !rejected && (latest.Status == RsvpChangeRequest.Pending || rsvp is null || latest.RequestedAt > rsvp.UpdatedAt);
         var appliedResponse = rsvp?.ResponsePayload is { } payload ? ReadChange(payload) : null;
         var response = useRequest ? ReadChange(latest!.Payload) : appliedResponse;
         var pendingRequest = pending is null ? null : ToDto(pending, guest.Party!.RecipientName);
@@ -688,7 +690,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                 ExtraAttendees = requestedAttendees.Where(a => a.Decision != Declined).Skip(appliedCount).ToArray()
             };
         }
-        var receipt = useRequest ? latest!.Reason switch
+        var receipt = rejected ? RsvpMessages.ChangeNotAccepted(latest!.Reason, hasSavedAnswer: rsvp is not null) : useRequest ? latest!.Reason switch
         {
             RsvpChangeRequest.LateReason => "Phản hồi của bạn đã được gửi sau hạn xác nhận. Gia đình đã nhận thông tin và sẽ liên hệ nếu cần điều chỉnh.",
             RsvpChangeRequest.ExtraPeopleReason => "Đã nhận thông tin người đi cùng bổ sung. Gia đình sẽ liên hệ để thống nhất việc đón tiếp.",
@@ -713,10 +715,10 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                     p.AttendanceStatus == Attending, p.AttendanceStatus == Declined), p.Id)).ToList(),
             members.Select(p => new RsvpParticipantDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus, p.Id)).ToList(),
             locked, deadline, pendingRequest, rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId, response,
-            useRequest ? latest!.RequestedAt : rsvp?.UpdatedAt, Address(receipt), rsvp?.MaybePartySize ?? 0, phase);
+            useRequest || rejected ? latest!.RequestedAt : rsvp?.UpdatedAt, Address(receipt), rsvp?.MaybePartySize ?? 0, phase, rejected);
     }
 
-    // Public receipts describe what was received, never the couple's approval workflow.
+    // Public receipts describe what was received, or politely that a change could not be applied; never who decided or why.
     private static RsvpDto GuestView(RsvpDto value) => value with
     { Message = value.ReceiptNotice };
 

@@ -20,6 +20,21 @@ public sealed class GuestAddressTests
         Assert.Equal(text, ThankYouPronouns.Address(text, Friend));
     }
 
+    [Theory]
+    [InlineData("EXTRA_PEOPLE", true, "chưa sắp xếp được chỗ")]
+    [InlineData("LOCKED", true, "chưa thể áp dụng thay đổi bác gửi")]
+    [InlineData("DEADLINE_PASSED", true, "chưa thể áp dụng thay đổi bác gửi")]
+    [InlineData("LOCKED", false, "chưa thể nhận phản hồi bác gửi")]
+    public void ChangeNotAcceptedIsPoliteAndOnlyMentionsASavedAnswerWhenThereIsOne(string reason, bool saved, string expected)
+    {
+        var text = ThankYouPronouns.Address(InviteMe.Application.Features.Rsvps.RsvpMessages.ChangeNotAccepted(reason, saved), Elder);
+        Assert.Contains(expected, text);
+        Assert.Equal(saved, text.Contains("trước đó của bác vẫn được giữ nguyên"));
+        Assert.Contains("Bác vui lòng liên hệ gia đình", text);
+        Assert.DoesNotContain("bạn", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("từ chối", text, StringComparison.OrdinalIgnoreCase);
+    }
+
     [Fact]
     public void EmailBodyAndFooterUseTheSameFormOfAddress()
     {

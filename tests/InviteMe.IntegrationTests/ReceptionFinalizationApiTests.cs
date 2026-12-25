@@ -184,8 +184,21 @@ public sealed class ReceptionFinalizationApiTests
         Assert.Equal(2, summary.Overview.ExceptionAdmittedPeople);
         Assert.Equal(3, summary.Overview.ActualEnteredTotal); // 1 check-in + 2 exception (OFFICIAL arrival excluded!)
         Assert.Equal(1, summary.CheckInAndArrival.ConvertedOfficialArrivalsExcluded);
-        Assert.Equal(1_000_000m, summary.GiftSummary.ConfirmedAmountVnd);
+        Assert.Equal(1_000_000m, summary.GiftSummary!.ConfirmedAmountVnd);
         Assert.Single(summary.SeatingAndCapacity.Tables);
         Assert.Equal(1, summary.SeatingAndCapacity.CheckedInWithAssignedSeat);
+
+        // 9. Desk staff (check-in + gift recording, no GIFT_VIEW) read the summary without any gift figures
+        using var desk = await CoHostPermissionTests.SignIn(factory, "reception-finalize-desk");
+        await CoHostPermissionTests.AddCoHostAsync(owner, desk, wedding.Id, "CHECKIN_MANAGE", "GIFT_RECORD");
+        var deskResponse = await desk.GetAsync($"{basePath}/{groom.Id}/summary");
+        Assert.Equal(HttpStatusCode.OK, deskResponse.StatusCode);
+        Assert.DoesNotContain("1000000", await deskResponse.Content.ReadAsStringAsync());
+        var deskSummary = (await deskResponse.Content.ReadFromJsonAsync<PostReceptionSummaryDto>())!;
+        Assert.Null(deskSummary.GiftSummary);
+        Assert.Equal(1, deskSummary.Overview.CheckedInTotal);
+
+        // 10. Someone outside the wedding cannot open the summary at all
+        Assert.False((await outsider.GetAsync($"{basePath}/{groom.Id}/summary")).IsSuccessStatusCode);
     });
 }

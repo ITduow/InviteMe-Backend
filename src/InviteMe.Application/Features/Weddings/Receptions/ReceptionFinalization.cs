@@ -143,4 +143,4 @@ public sealed record PostReceptionSummaryDto(
     PostReceptionCheckInDto CheckInAndArrival,
     PostReceptionSeatingDto SeatingAndCapacity,
     IReadOnlyList<PostReceptionGroupRowDto> GuestGroups,
-    PostReceptionGiftDto GiftSummary);
+    PostReceptionGiftDto? GiftSummary);

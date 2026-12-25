@@ -249,6 +249,7 @@ public sealed class RsvpApiTests
         var rejected = await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{more.PendingRequest!.Id}/reject", null));
         Assert.Equal(2, rejected.PartySize);
         Assert.Null(rejected.PendingRequest);
+        Assert.True((await c.GetFromJsonAsync<RsvpDto>(party.Url))!.ChangeRejected);
         Assert.Equal(2, await Confirmed(db, w));
     });
 
@@ -325,6 +326,17 @@ public sealed class RsvpApiTests
         var again = (await (await c.PutAsJsonAsync(a.Url, new SubmitRsvp(applied.Version, "ATTENDING", 1))).Content.ReadFromJsonAsync<RsvpDto>())!;
         var rejected = await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{again.PendingRequest!.Id}/reject", null));
         Assert.Equal(("DECLINED", (RsvpRequestDto?)null), (rejected.Status, rejected.PendingRequest));
+        var told = (await c.GetFromJsonAsync<RsvpDto>(a.Url))!;
+        Assert.True(told.ChangeRejected);
+        Assert.Contains("chưa thể áp dụng thay đổi", told.Message);
+        Assert.Contains("vẫn được giữ nguyên", told.Message);
+
+        // Sending the rejected change again is a new request, not "nothing changed".
+        var retried = await c.PutAsJsonAsync(a.Url, new SubmitRsvp(told.Version, "ATTENDING", 1));
+        Assert.Equal(HttpStatusCode.Accepted, retried.StatusCode);
+        var waiting = (await retried.Content.ReadFromJsonAsync<RsvpDto>())!;
+        Assert.False(waiting.ChangeRejected); // the new request replaces the old notice
+        Assert.NotNull(waiting.PendingRequest);
 
         // The couple locks a whole group before the deadline: the group's guests can only send requests; the couple still edits directly.
         var open = await Wedding(db, ownerId, "rsvp-lock-group", 10);
@@ -341,7 +353,14 @@ public sealed class RsvpApiTests
         Assert.Equal(2, locked.Affected);
         var g1 = await Seed(db, imported.Items[0].GuestId);
         Assert.Equal(HttpStatusCode.Accepted, (await c.PostAsJsonAsync(g1.Url, new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
-        Assert.True((await c.GetFromJsonAsync<RsvpDto>(g1.Url))!.Locked);
+        var firstAnswer = (await c.GetFromJsonAsync<RsvpDto>(g1.Url))!;
+        Assert.True(firstAnswer.Locked);
+        // Rejecting the very first answer: there is no earlier answer to keep, so the text must not claim one.
+        await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{open}/rsvps/requests/{firstAnswer.PendingRequest!.Id}/reject", null));
+        var neverSaved = (await c.GetFromJsonAsync<RsvpDto>(g1.Url))!;
+        Assert.Equal((true, (Guid?)null), (neverSaved.ChangeRejected, neverSaved.RsvpId));
+        Assert.DoesNotContain("giữ nguyên", neverSaved.Message);
+        Assert.Equal(HttpStatusCode.Accepted, (await c.PostAsJsonAsync(g1.Url, new SubmitRsvp(0, "ATTENDING", 1))).StatusCode);
         // The couple entering the answer directly closes the guest's waiting request: it no longer counts as pending.
         var direct = await Read<RsvpDto>(await owner.PutAsJsonAsync($"/api/weddings/{open}/rsvps/{g1.GuestId}", new SubmitRsvp(0, "ATTENDING", 1, Source: RsvpSource.Phone)));
         Assert.Null(direct.PendingRequest);
@@ -790,13 +809,20 @@ public sealed class RsvpApiTests
             (await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{requestId}/approve", null)).StatusCode);
         await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{requestId}/reject", null));
         var rejectedReceipt = (await guest.GetFromJsonAsync<RsvpDto>(party.Url))!;
-        Assert.Equal(3, rejectedReceipt.Response!.Attendees!.Count); // their submitted intentions remain visible
+        Assert.Equal(2, rejectedReceipt.Response!.Attendees!.Count); // the saved answer, without the person who was not accepted
         Assert.Equal(2, rejectedReceipt.Participants.Count);
         Assert.Null(rejectedReceipt.PendingRequest);
         Assert.DoesNotContain("từ chối", rejectedReceipt.Message!, StringComparison.OrdinalIgnoreCase);
-        var valid = rejectedReceipt.Response.Attendees.Take(2).ToArray();
+        // The guest is told, politely, that the extra people could not be added and the saved answer stands.
+        Assert.False(extra.ChangeRejected);
+        Assert.True(rejectedReceipt.ChangeRejected);
+        Assert.Contains("chưa sắp xếp được chỗ", rejectedReceipt.ReceiptNotice);
+        Assert.Contains("vẫn được giữ nguyên", rejectedReceipt.ReceiptNotice);
+        var valid = rejectedReceipt.Response.Attendees.ToArray();
         var corrected = await Read<RsvpDto>(await guest.PutAsJsonAsync(party.Url,
             new SubmitRsvp(rejectedReceipt.Version, "ATTENDING", Attendees: valid)));
+        Assert.False(corrected.ChangeRejected); // sending the saved answer again settles the notice
+        Assert.Null(corrected.ReceiptNotice);
         await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/locks", new LockRsvps(true, [party.GuestId]));
         valid[0] = valid[0] with { Decision = "DECLINED" };
         var lateResponse = await guest.PutAsJsonAsync(party.Url, new SubmitRsvp(corrected.Version, "MAYBE", Attendees: valid));
@@ -806,6 +832,41 @@ public sealed class RsvpApiTests
         Assert.Equal("DECLINED", late.Response!.Attendees![0].Decision); // public receipt shows what they sent
         Assert.DoesNotContain("duyệt", late.Message!, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(2, await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == party.GuestId));
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task ARejectedSwapShowsTheSavedAnswerAndCanBeRequestedAgain() => WithApi(async (db, factory, owner, ownerId) =>
+    {
+        var w = await Wedding(db, ownerId, "rejected-swap-rsvp", 4);
+        var party = await Party(db, owner, w, "An", 2);
+        using var guest = factory.CreateHttpsClient();
+        var other = (await guest.GetFromJsonAsync<RsvpDto>(party.Url))!.Participants[1].Id;
+        RsvpAttendee[] Coming(string main, string second) => [new(party.Main, null, main), new(other, null, second)];
+        var saved = await Read<RsvpDto>(await guest.PostAsJsonAsync(party.Url, new SubmitRsvp(0, "ATTENDING", Attendees: Coming("ATTENDING", "DECLINED"))));
+        await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvps/locks", new LockRsvps(true, [party.GuestId]));
+
+        // Same number of people, but the other person comes.
+        var swap = new SubmitRsvp(saved.Version, "ATTENDING", Attendees: Coming("DECLINED", "ATTENDING"));
+        var first = (await (await guest.PutAsJsonAsync(party.Url, swap)).Content.ReadFromJsonAsync<RsvpDto>())!;
+        // "Đã xem" on the saved answer while the request waits must not hide the later decision from the guest.
+        await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/{party.GuestId}/acknowledge", null));
+        await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{first.PendingRequest!.Id}/reject", null));
+
+        var seen = (await guest.GetFromJsonAsync<RsvpDto>(party.Url))!;
+        Assert.True(seen.ChangeRejected);
+        Assert.Equal(["ATTENDING", "DECLINED"], seen.Response!.Attendees!.Select(p => p.Decision));
+
+        // Asking again reaches the couple as a new request.
+        var again = await guest.PutAsJsonAsync(party.Url, swap);
+        Assert.Equal(HttpStatusCode.Accepted, again.StatusCode);
+        var second = (await again.Content.ReadFromJsonAsync<RsvpDto>())!;
+        Assert.NotEqual(first.PendingRequest.Id, second.PendingRequest!.Id);
+        await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{second.PendingRequest.Id}/reject", null));
+
+        // Keeping the saved answer is not a change, so it does not bother the couple with a request.
+        var kept = await guest.PutAsJsonAsync(party.Url, new SubmitRsvp(saved.Version, "ATTENDING", Attendees: seen.Response.Attendees));
+        Assert.Null((await kept.Content.ReadFromJsonAsync<RsvpDto>())!.PendingRequest);
+        Assert.Equal(0, await db.Set<RsvpChangeRequest>().CountAsync(x => x.Status == RsvpChangeRequest.Pending));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
