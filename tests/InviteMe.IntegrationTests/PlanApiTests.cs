@@ -110,6 +110,10 @@ public sealed class PlanApiTests
         Assert.All(plans, p => Assert.True(p.Limits.PremiumTemplates));
         Assert.Equal(new[] { "true", "true", "true" }, await db.Database.SqlQueryRaw<string>(
             "SELECT limits_json->>'premiumTemplates' AS \"Value\" FROM inviteme.plans WHERE code IN ('FREE','BASIC','PREMIUM') ORDER BY price").ToArrayAsync());
+        Assert.Equal(new[] { (Plan.Free, (int?)0), (Plan.Basic, 15), (Plan.Premium, 50) },
+            plans.Select(x => (x.Code, x.Limits.AiThankYouRuns)).ToArray());
+        Assert.Equal(new[] { "0", "15", "50" }, await db.Database.SqlQueryRaw<string>(
+            "SELECT limits_json->>'aiThankYouRuns' AS \"Value\" FROM inviteme.plans WHERE code IN ('FREE','BASIC','PREMIUM') ORDER BY price").ToArrayAsync());
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -386,6 +390,10 @@ public sealed class PlanApiTests
     public Task AiThankYouRunsSurviveDraftDeletionCountAiSmsAndSerializeConcurrentRuns() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
+        // Tighten BASIC to 1 run for this boundary/concurrency test so one generation saturates the limit.
+        var basicPlan = await db.Set<Plan>().SingleAsync(x => x.Code == Plan.Basic);
+        basicPlan.Update(basicPlan.Name, basicPlan.Price, (PlanLimits.Parse(basicPlan.LimitsJson) with { AiThankYouRuns = 1 }).ToJson(), basicPlan.Status);
+        await db.SaveChangesAsync();
         var ai = new StubAiGenerator();
         await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>

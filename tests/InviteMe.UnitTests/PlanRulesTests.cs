@@ -1,4 +1,6 @@
 using InviteMe.Application.Features.Billing;
+using InviteMe.Infrastructure.Persistence.Migrations;
+using Microsoft.EntityFrameworkCore.Migrations.Operations;
 
 namespace InviteMe.UnitTests;
 
@@ -70,5 +72,35 @@ public sealed class PlanRulesTests
     {
         var input = new UpdatePlan("Cơ bản", 299_000, "ACTIVE", new PlanLimits(Receptions: receptions));
         Assert.Equal(valid, new UpdatePlanValidator().Validate(input).IsValid);
+    }
+
+    [Fact]
+    public void AiThankYouRunLimitUpgradeMigrationRaisesBasicTo15AndPremiumTo50WithoutLoweringCustomLimits()
+    {
+        var migration = new RaisePlanAiThankYouRunLimits();
+        var upSql = string.Join("\n", migration.UpOperations.OfType<SqlOperation>().Select(x => x.Sql));
+        var downSql = string.Join("\n", migration.DownOperations.OfType<SqlOperation>().Select(x => x.Sql));
+
+        Assert.Contains("aiThankYouRuns", upSql);
+        Assert.Contains("{\"aiThankYouRuns\":15}", upSql);
+        Assert.Contains("{\"aiThankYouRuns\":50}", upSql);
+        Assert.Contains("jsonb_typeof", upSql);
+        Assert.Contains("code = 'BASIC'", upSql);
+        Assert.Contains("code = 'PREMIUM'", upSql);
+        Assert.Contains("{\"aiThankYouRuns\":1}", downSql);
+        Assert.Contains("{\"aiThankYouRuns\":5}", downSql);
+    }
+
+    [Fact]
+    public void AiThankYouRunsRequiredPlanMatchesUpdatedTierLimits()
+    {
+        PlanDto Plan(string code, decimal price, int? runs) => new(code, code, price, "VND", new(AiThankYouRuns: runs));
+        var plans = new[] { Plan("FREE", 0, 0), Plan("BASIC", 299_000, 15), Plan("PREMIUM", 699_000, 50) };
+
+        Assert.Equal("BASIC", PlanRules.RequiredPlan(plans, x => x.AiThankYouRuns is null or >= 1, currentPrice: 0m));
+        Assert.Equal("PREMIUM", PlanRules.RequiredPlan(plans, x => x.AiThankYouRuns is null or >= 16, currentPrice: 299_000m));
+        Assert.Null(PlanRules.RequiredPlan(plans, x => x.AiThankYouRuns is null or >= 51, currentPrice: 699_000m));
+        Assert.Equal(50, PlanRules.Limit(plans[2].Limits, PlanQuota.AiThankYouRuns));
+        Assert.Null(PlanRules.Limit(PlanLimits.Unlimited, PlanQuota.AiThankYouRuns));
     }
 }
