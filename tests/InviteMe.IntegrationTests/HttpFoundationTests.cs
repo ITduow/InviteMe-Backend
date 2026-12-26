@@ -30,6 +30,8 @@ public sealed class HttpFoundationTests(ApiFactory factory) : IClassFixture<ApiF
                 Assert.Contains(path.Name, new[]
                 {
                     "/api/public/weddings/{slug}",
+                    "/api/public/weddings/{slug}/announcement",
+                    "/api/public/weddings/{slug}/announcement/wishes",
                     "/api/public/weddings/{slug}/wishes",
                     "/api/public/weddings/{slug}/wishes/{wishId}/comments",
                     "/api/public/weddings/{slug}/wishes/{wishId}/like"
