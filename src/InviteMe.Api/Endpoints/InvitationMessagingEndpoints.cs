@@ -21,11 +21,13 @@ internal static class InvitationMessagingEndpoints
             .WithName(prefix + "GetInvitationMessageDraft").Produces<InvitationDraftDto>().ProducesProblem(403);
         group.MapPost("/draft/generate", async (Guid weddingId, GenerateInvitationDraft input, InvitationMessagingHandler handler, CancellationToken ct) =>
             Results.Ok(await handler.GenerateAsync(weddingId, input, ct)))
-            .WithName(prefix + "GenerateInvitationMessageDraft").Produces<InvitationDraftDto>().ProducesValidationProblem()
+            .WithName(prefix + "GenerateInvitationMessageDraft").RequireRateLimiting("AiInvitationGeneration")
+            .Produces<InvitationDraftDto>().ProducesValidationProblem()
             .ProducesProblem(403).ProducesProblem(429).ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
         group.MapPost("/draft/generate-sms", async (Guid weddingId, GenerateInvitationSmsDraft input, InvitationMessagingHandler handler, CancellationToken ct) =>
             Results.Ok(await handler.GenerateSmsAsync(weddingId, input, ct)))
-            .WithName(prefix + "GenerateInvitationSmsDraft").Produces<InvitationDraftDto>().ProducesValidationProblem()
+            .WithName(prefix + "GenerateInvitationSmsDraft").RequireRateLimiting("AiInvitationGeneration")
+            .Produces<InvitationDraftDto>().ProducesValidationProblem()
             .ProducesProblem(403).ProducesProblem(404).ProducesProblem(409).ProducesProblem(422).ProducesProblem(429).ProducesProblem(502).ProducesProblem(503).ProducesProblem(504);
         group.MapPost("/sms-preflight", async (Guid weddingId, PreviewInvitationSmsRecipients input,
             InvitationMessagingHandler handler, HttpContext http, CancellationToken ct) =>
