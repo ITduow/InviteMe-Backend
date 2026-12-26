@@ -165,6 +165,7 @@ public static class DependencyInjection
         services.AddScoped<InviteMe.Application.Features.Music.IMusicTrackStore, MusicTrackStore>();
         services.AddHttpClient<InviteMe.Application.Features.Music.IMusicFileStorage, MusicFileStorage>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Website.IWeddingWebsiteStore, WeddingWebsiteStore>();
+        services.AddScoped<InviteMe.Application.Features.Weddings.Announcements.IWeddingAnnouncementStore, WeddingAnnouncementStore>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Website.IWeddingEventStore, WeddingEventStore>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Website.IStoryWishStore, StoryWishStore>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Setup.IWeddingMediaCatalog, WeddingMediaCatalog>();
