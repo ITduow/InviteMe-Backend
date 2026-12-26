@@ -54,7 +54,7 @@ public sealed class ReceptionExpansionTests
         Assert.Equal(2, await db.Set<Guest>().CountAsync(x => x.WeddingId == wedding));
         Assert.Equal(0, await db.Set<ReceptionInvitation>().Where(x => x.WeddingId == wedding).SumAsync(x => x.AdditionalGuestAllowance));
         Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding));
-        Assert.Equal("Legacy guest", (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest)).Party!.RecipientName);
+        Assert.Equal("Legacy guest", (await db.Set<ReceptionInvitation>().Include(x => x.Members).SingleAsync(x => x.Id == guest)).RecipientName);
         Assert.Equal(token, (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == guest)).InvitationToken);
         Assert.Equal(7, await Scalar<int>(db, $"SELECT \"Version\" FROM inviteme.seating_plans WHERE \"WeddingId\"='{wedding}'"));
     });
@@ -89,7 +89,7 @@ public sealed class ReceptionExpansionTests
         await Assert.ThrowsAsync<PostgresException>(() => db.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE inviteme.wedding_receptions SET \"Name\" = '   ' WHERE \"Id\" = {groom.Id}"));
         db.ChangeTracker.Clear();
-        var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = firstWedding, RecipientName = "Foreign reception", AdditionalGuestAllowance = 1 };
+        var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = firstWedding, PartyName = "Foreign reception", AdditionalGuestAllowance = 1 };
         db.Add(guest); db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue = other.Id;
         await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
         db.ChangeTracker.Clear();

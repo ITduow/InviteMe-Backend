@@ -25,7 +25,7 @@ public sealed class ReceptionGuestRsvpApiTests
         var wedding = await Read<WeddingSetupDto>(await owner.PostAsJsonAsync("/api/weddings",
             new CreateWeddingInput("Quota test", "scoped-quota", at, "Shared hall", "Shared address", 200, at.AddDays(-7))), HttpStatusCode.Created);
         var legacyId = Guid.NewGuid();
-        var legacy = new ReceptionInvitation { Id = legacyId, WeddingId = wedding.Id, RecipientName = "Preserved legacy",
+        var legacy = new ReceptionInvitation { Id = legacyId, WeddingId = wedding.Id, PartyName = "Preserved legacy",
             InvitationToken = new string('b', 64), Version = 7 };
         db.Add(legacy);
         PlanningTestData.AddNamedMembers(db, legacy, 46, "PENDING");
@@ -108,7 +108,7 @@ public sealed class ReceptionGuestRsvpApiTests
         var groomPath = GuestPath(wedding.Id, groom.Id);
         var bridePath = GuestPath(wedding.Id, bride.Id);
         var a = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, groom.Id, new("Groom guest", ExpectedPeople: 2, Phone: "0901234567")), HttpStatusCode.Created);
-        var partyId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.Id == a.Id).Select(x => x.PartyId).SingleAsync();
+        var partyId = a.Id;
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyId}/receptions",
             new SetWeddingGuestReceptions([new(groom.Id, 2), new(bride.Id, 2)]))).StatusCode);
         var b = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, bride.Id, new("Groom guest", ExpectedPeople: 2, Phone: "0901234567")), HttpStatusCode.Created);

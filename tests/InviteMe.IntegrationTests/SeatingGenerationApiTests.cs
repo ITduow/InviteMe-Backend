@@ -21,8 +21,8 @@ public sealed class SeatingGenerationApiTests
         {
             var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception-" + host);
             var guests = await PlanningTestData.Guests(db, wedding.Id, "PENDING", "Bride family", "Groom family");
-            guests[0].Side = "BRIDE"; guests[1].Side = "GROOM";
-            guests[0].Group = guests[1].Group = GuestGroupKind.FAMILY;
+            guests[0].Members[0].Side = "BRIDE"; guests[1].Members[0].Side = "GROOM";
+            guests[0].Members[0].Group = guests[1].Members[0].Group = GuestGroupKind.FAMILY;
             await db.SaveChangesAsync();
             var url = $"/api/weddings/{wedding.Id}/guest-planning/seating-plan";
             var config = new GenerateSeating(0, ReceptionMode: host);
@@ -76,7 +76,7 @@ public sealed class SeatingGenerationApiTests
         var grants=new UpdateCoHostScopesInput([new("SEATING_VIEW",[GuestGroupKind.RELATIVES],false),new("SEATING_EDIT",[GuestGroupKind.RELATIVES],false)]);
         Assert.Equal(HttpStatusCode.OK,(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/co-hosts/{member.UserId}/scopes",grants)).StatusCode);
         var guests=await PlanningTestData.Guests(db,wedding.Id,"CONFIRMED","A","B","C","D","E","F");
-        foreach(var g in guests) { g.Side="BRIDE"; PlanningTestData.AddNamedMembers(db, g, 7, "ATTENDING"); }
+        foreach(var g in guests) { g.Members[0].Side="BRIDE"; PlanningTestData.AddNamedMembers(db, g, 7, "ATTENDING"); }
         var free=await db.Set<Plan>().SingleAsync(p=>p.Code==Plan.Free);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId,free.Id,wedding.Id,DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
@@ -101,7 +101,7 @@ public sealed class SeatingGenerationApiTests
         client.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",(await login.Content.ReadFromJsonAsync<TokenDto>())!.AccessToken);
         var wedding=await CoHostPermissionTests.CreateWedding(db,client,"generation");
         var guests=await PlanningTestData.Guests(db,wedding.Id,"DECLINED","A","B");
-        foreach(var g in guests) { g.Side="GROOM"; PlanningTestData.AddNamedMembers(db, g, 7, "DECLINED"); }
+        foreach(var g in guests) { g.Members[0].Side="GROOM"; PlanningTestData.AddNamedMembers(db, g, 7, "DECLINED"); }
         await db.SaveChangesAsync();
         var url=$"/api/weddings/{wedding.Id}/guest-planning/seating-plan";
         var priority = SeatingPlanner.DefaultPositionPriority.Reverse().ToArray();
@@ -149,7 +149,7 @@ public sealed class SeatingGenerationApiTests
         var invalid=await client.PatchAsJsonAsync(url,new ChangePlanningSeating(plan.Version,"MOVE_TABLE_SLOT",first.Id,TargetRow:1,TargetColumn:3));
         Assert.Equal(HttpStatusCode.UnprocessableEntity,invalid.StatusCode);
         var bride=await PlanningTestData.Guests(db,wedding.Id,"CONFIRMED","Bride");
-        bride[0].Side="BRIDE"; await db.SaveChangesAsync();
+        bride[0].Members[0].Side="BRIDE"; await db.SaveChangesAsync();
         var bridePlace=await db.Set<Guest>().SingleAsync(p=>p.ReceptionInvitationId==bride[0].Id);
         var move=await client.PatchAsJsonAsync(url,new ChangePlanningSeating(plan.Version,"MOVE_PLACES",first.Id,PlaceIds:[bridePlace.Id]));
         Assert.Equal(HttpStatusCode.OK,move.StatusCode);

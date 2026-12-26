@@ -653,12 +653,8 @@ public sealed class Sprint6InvitationTemplateAndBindingTests
                 new ExportPrintedInvitationCards(GuestIds: [guest1.Id, guest2.Id])));
             var card1 = Assert.Single(printed.Cards, c => c.GuestId == guest1.Id);
 
-            // Verify A+ printed export did NOT issue any wedding-wide Party.InvitationToken
-            var partyTokens = await db.Set<Party>().AsNoTracking()
-                .Where(p => p.WeddingId == wedding.Id)
-                .Select(p => p.InvitationToken)
-                .ToListAsync();
-            Assert.All(partyTokens, Assert.Null);
+            // Option B removed Party.InvitationToken completely; tokens live only on ReceptionInvitation.
+            Assert.NotNull(card1.InvitationUrl);
 
             // 4. Compare Studio == Public URL == Printed Card across ceremony title, date, time, venue, and personalized wording!
             Assert.Equal(NodeProp(studioPreview1.Document!.Value, "n_title", "text"), NodeProp(pub1.Document, "n_title", "text"));

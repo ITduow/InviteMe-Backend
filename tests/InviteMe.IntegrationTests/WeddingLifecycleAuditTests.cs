@@ -35,13 +35,13 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
             new CreatePlanningGuest("Same invited family", ExpectedPeople: 4, Phone: "0901234567", Email: "family@example.test").Named()));
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == g.Id);
         // Under InviteMe A+, cross-reception sharing of a single Party is rejected; each reception manages its own independent Party.
-        var crossAttempt = await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}/receptions",
+        var crossAttempt = await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.Id}/receptions",
             new SetWeddingGuestReceptions([new(groom.Id, 4), new(bride.Id, 4)]));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, crossAttempt.StatusCode);
         var b = await Read<PlanningGuestDto>(await Post(owner, Root(bride.Id) + "/guest-planning/guests",
             new CreatePlanningGuest("Same invited family", ExpectedPeople: 4, Phone: "0901234567", Email: "family@example.test").Named()));
         Assert.NotEqual(g.Id, b.Id);
-        Assert.Equal(2, await db.Set<Party>().CountAsync(x => x.WeddingId == wedding.Id));
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding.Id));
         Assert.Equal(8, await Usage());
         output.WriteLine("01: Wedding + GROOM/BRIDE/JOINT; same family independently reserves 4+4=8 commercial places.");
 

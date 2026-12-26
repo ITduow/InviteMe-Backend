@@ -141,7 +141,7 @@ public sealed class GuestManagementLifecycleTests
         var race = await Task.WhenAll(Save("Concurrent A", contenderGroom, Guid.NewGuid()), Save("Concurrent B", contenderBride, Guid.NewGuid(), ["Companion B"]));
         var winner = await Read<PlanningGuestDto>(Assert.Single(race, response => response.StatusCode == HttpStatusCode.Created));
         Assert.Single(race, response => response.StatusCode == HttpStatusCode.UnprocessableEntity);
-        Assert.Equal(2, await db.Set<Party>().CountAsync(p => p.WeddingId == wedding.Id));
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(p => p.WeddingId == wedding.Id));
         var winnerParty = (await owner.GetFromJsonAsync<WeddingGuestRowDto>(root + $"/wedding-guests/{winner.PartyId}"))!;
         Assert.Contains(winnerParty.TotalSlots, new[] { 1, 2 });
         Assert.Equal(1, winnerParty.Receptions.Count(r => r.ReceptionInvitationId is not null));
@@ -162,7 +162,7 @@ public sealed class GuestManagementLifecycleTests
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == created.Id);
-        var root = $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}";
+        var root = $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.Id}";
         var row = await Read<WeddingGuestRowDto>(await owner.GetAsync(root));
         var slots = new SetWeddingGuestReceptions([new(reception.Id, 2)], row.Version,
             row.Receptions.ToDictionary(r => r.ReceptionId, r => r.Version));
@@ -181,7 +181,7 @@ public sealed class GuestManagementLifecycleTests
 
         db.AddRange(Enumerable.Range(1, 48).Select(i => new Guest
         {
-            Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyId = invitation.PartyId, FullName = $"Member {i}"
+            Id = Guid.NewGuid(), WeddingId = wedding.Id, ReceptionInvitationId = invitation.Id, FullName = $"Member {i}"
         }));
         await db.SaveChangesAsync();
         var lastMember = new CreatePartyMember(Guid.NewGuid(), "Member 50");
@@ -205,7 +205,7 @@ public sealed class GuestManagementLifecycleTests
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         Assert.Equal(1, created.ExpectedPeople); // the default of two is one named person and one place left to fill
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == created.Id);
-        var root = $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.PartyId}";
+        var root = $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.Id}";
         async Task<WeddingGuestRowDto> Get() => await Read<WeddingGuestRowDto>(await owner.GetAsync(root));
         var row = await Get();
         Assert.False(row.Published);
@@ -296,7 +296,7 @@ public sealed class GuestManagementLifecycleTests
         brideReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var brideCreated = await Read<PlanningGuestDto>(await owner.SendAsync(brideReq));
         var brideInv = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == brideCreated.Id);
-        var brideRoot = $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{brideInv.PartyId}";
+        var brideRoot = $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{brideInv.Id}";
         var linh = await Read<PartyMemberDto>(await owner.PostAsJsonAsync(brideRoot + "/members", new CreatePartyMember(Guid.NewGuid(), "Linh")));
         await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(brideRoot + "/member-reception",
             new ToggleMemberReception(linh.Id.ToString(), bride.Id, true, "PENDING")));

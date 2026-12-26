@@ -53,7 +53,7 @@ public sealed class ReceptionWalkInApiTests
         var replay = await Read<WalkInResultDto>(await Send(owner, path, key, stranger));
         Assert.Equal(dung.GuestId, replay.GuestId);
         Assert.Equal(dung.Places.Select(x => x.PlaceId), replay.Places.Select(x => x.PlaceId));
-        Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync(x => x.Party!.RecipientName.Contains("Phạm Thị Dung")));
+        Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync(x => x.Members.Any(m => m.FullName.Contains("Phạm Thị Dung"))));
         await Problem(HttpStatusCode.Conflict, "IDEMPOTENCY_KEY_REUSED", await Send(owner, path, key, stranger with { People = 1, Names = null }));
 
         // Physical capacity is hard: an old-client override reason cannot bypass it.

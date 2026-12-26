@@ -36,7 +36,7 @@ public sealed class AdditionalGuestAllowanceTests
             Assert.Equal(1, quotaBefore.Allocated);
 
             var party = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(
-                planning + $"/wedding-guests/{invitation.PartyId}/receptions",
+                planning + $"/wedding-guests/{invitation.Id}/receptions",
                 new SetWeddingGuestReceptions([new(reception.Id, 5)])));
             Assert.Equal(4, Assert.Single(party.Receptions).AdditionalGuestAllowance);
             Assert.Equal(1, (await Read<PlanningCapacityDto>(await owner.GetAsync(planning + "/capacity"))).Allocated);
@@ -71,7 +71,7 @@ public sealed class AdditionalGuestAllowanceTests
                      new(null, "Lê Thanh Hà", "ATTENDING")])));
             Assert.Equal("EXTRA_PEOPLE", queued.PendingRequest?.Reason);
             Assert.Equal(2, queued.PartySize);
-            Assert.Equal(2, await db.Set<Guest>().CountAsync(g => g.PartyId == invitation.PartyId));
+            Assert.Equal(2, await db.Set<Guest>().CountAsync(g => g.ReceptionInvitationId == invitation.Id));
             Assert.Equal(2, await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == invitation.Id));
             Assert.Equal(2, (await Read<PlanningCapacityDto>(await owner.GetAsync(planning + "/capacity"))).Allocated);
 
@@ -84,7 +84,7 @@ public sealed class AdditionalGuestAllowanceTests
             Assert.Equal(3, (await Read<PlanningCapacityDto>(await owner.GetAsync(planning + "/capacity"))).Allocated);
 
             var added = await Read<PartyMemberDto>(await owner.PostAsJsonAsync(
-                planning + $"/wedding-guests/{invitation.PartyId}/members",
+                planning + $"/wedding-guests/{invitation.Id}/members",
                 new CreatePartyMember(Guid.NewGuid(), "Phạm Hồng Nhung")));
             Assert.True(await db.Set<Guest>().AnyAsync(p => p.ReceptionInvitationId == invitation.Id && p.Id == added.Id));
             Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM inviteme.archived_invitation_slots WHERE \"InvitationId\" = {invitation.Id}").SingleAsync());

@@ -57,7 +57,7 @@ public sealed class AdminStore(
         var drafts = await db.Weddings.AsNoTracking().LongCountAsync(x => x.Status == "DRAFT", ct);
         var published = await db.Weddings.AsNoTracking().LongCountAsync(x => x.Status == "PUBLISHED", ct);
         var closed = await db.Weddings.AsNoTracking().LongCountAsync(x => x.Status == "CLOSED", ct);
-        var guests = await db.Set<Party>().AsNoTracking()
+        var guests = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .LongCountAsync(x => x.ArchivedAt == null && db.Weddings.Any(w => w.Id == x.WeddingId && w.Status != "ARCHIVED"), ct);
         var sent = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
             .LongCountAsync(x => x.Status == "SENT" || x.Status == "DELIVERED", ct);
@@ -324,7 +324,7 @@ public sealed class AdminStore(
             row.Wedding.Title, row.Wedding.Slug, row.Wedding.Status, row.Wedding.MaxCapacity, row.Wedding.CreatedAt);
         var plan = await entitlements.GetAsync(weddingId, ct);
         var settings = await db.WeddingSettings.AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
-        var activeGuests = await db.Set<Party>().AsNoTracking()
+        var activeGuests = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .CountAsync(x => x.WeddingId == weddingId && x.ArchivedAt == null, ct);
         var jobs = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId)
             .GroupBy(_ => 1)

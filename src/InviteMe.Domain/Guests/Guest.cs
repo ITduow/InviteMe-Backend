@@ -4,8 +4,7 @@ public sealed class Guest
 {
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }
-    public Guid PartyId { get; set; }
-    public Guid? ReceptionInvitationId { get; set; }
+    public Guid ReceptionInvitationId { get; set; }
     public int InvitationOrder { get; set; }
     public string AttendanceStatus { get; set; } = "PENDING";
     public string? DietaryNote { get; set; }

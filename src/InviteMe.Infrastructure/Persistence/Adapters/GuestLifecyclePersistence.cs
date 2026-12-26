@@ -10,7 +10,7 @@ internal static class GuestLifecyclePersistence
 {
     // Global identity protection survives closing a window; email delivery is independent.
     public static Task<bool> Published(InviteMeDbContext db, Guid weddingId, Guid partyId, CancellationToken ct) =>
-        db.Set<ReceptionInvitation>().IgnoreQueryFilters().AnyAsync(g => g.WeddingId == weddingId && g.PartyId == partyId &&
+        db.Set<ReceptionInvitation>().IgnoreQueryFilters().AnyAsync(g => g.WeddingId == weddingId && g.Id == partyId &&
             (db.Set<WeddingReception>().Any(r => r.Id == EF.Property<Guid?>(g, "ReceptionId") && r.RsvpOpensAt <= DateTimeOffset.UtcNow)
              || db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.GuestId == g.Id)
              || db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters().Any(c => c.GuestId == g.Id)), ct);
@@ -39,7 +39,7 @@ internal static class GuestLifecyclePersistence
     public static async Task RequirePartyNameEdit(InviteMeDbContext db, Guid weddingId, Guid partyId, CancellationToken ct)
     {
         var invitations = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
-            .Where(g => g.WeddingId == weddingId && g.PartyId == partyId && g.ArchivedAt == null)
+            .Where(g => g.WeddingId == weddingId && g.Id == partyId && g.ArchivedAt == null)
             .ToListAsync(ct);
         foreach (var invitation in invitations)
             if (await Phase(db, invitation, ct) == "OPEN")

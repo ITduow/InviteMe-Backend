@@ -55,29 +55,21 @@ public sealed class InvitationWordingStore(InviteMeDbContext db) : IInvitationWo
         var scopeIds = groupScope?.ToArray();
         if (db.CurrentReceptionId.HasValue)
         {
-            return await db.Set<ReceptionInvitation>().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null && x.Party!.ArchivedAt == null
-                    && (scopeIds == null || x.Party.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group))))
-                .Select(x => new WordingRecipient(x.Id, x.Party!.RecipientName, x.Party.Honorific))
+            var inv = await db.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null
+                    && (scopeIds == null || x.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group))))
                 .SingleOrDefaultAsync(ct);
+            return inv is null ? null : new WordingRecipient(inv.Id, inv.RecipientName, inv.Honorific);
         }
 
         if (db.ReceptionContext?.IsRestrictedCoHost == true)
             return null;
 
-        var receptionMatch = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null && x.Party!.ArchivedAt == null
-                && (scopeIds == null || x.Party.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group))))
-            .Select(x => new WordingRecipient(x.Id, x.Party!.RecipientName, x.Party.Honorific))
-            .SingleOrDefaultAsync(ct);
-        if (receptionMatch is not null)
-            return receptionMatch;
-
-        return await db.Set<Party>().AsNoTracking()
+        var receptionMatch = await db.Set<ReceptionInvitation>().Include(x => x.Members).IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null
                 && (scopeIds == null || x.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group))))
-            .Select(x => new WordingRecipient(x.Id, x.RecipientName, x.Honorific))
             .SingleOrDefaultAsync(ct);
+        return receptionMatch is null ? null : new WordingRecipient(receptionMatch.Id, receptionMatch.RecipientName, receptionMatch.Honorific);
     }
 
     private static WordingSettingsDto Dto(InvitationWordingSettings settings) =>

@@ -28,7 +28,7 @@ public sealed class GuestAccessApiTests
         { Content = JsonContent.Create(new PlanningImport([new PlanningRow(2, "Nguyễn Văn An", "Bác", 4, "BRIDE", InviteMe.Domain.Guests.GuestGroupKind.RELATIVES).Named()])) };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
-        var guest = await db.Set<ReceptionInvitation>().Include(x => x.Party).AsNoTracking().SingleAsync();
+        var guest = await db.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking().SingleAsync();
         var token = guest.InvitationToken!;
         using var anonymous = factory.CreateHttpsClient();
 
@@ -56,7 +56,7 @@ public sealed class GuestAccessApiTests
 
         // Guest07: nothing is shown before the plan is published.
         var hidden = (await anonymous.GetFromJsonAsync<GuestSeatsDto>($"/api/guest-invitations/{token}/seats"))!;
-        Assert.Equal((guest.Party!.RecipientName, (string?)null, false, 0), (hidden.RecipientName, hidden.Honorific, hidden.Published, hidden.Seats.Count));
+        Assert.Equal((guest.RecipientName, (string?)null, false, 0), (hidden.RecipientName, hidden.Honorific, hidden.Published, hidden.Seats.Count));
 
         // Seat the representative and the second place on "Bàn 1".
         var plan = await Change(owner, path, new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 10));

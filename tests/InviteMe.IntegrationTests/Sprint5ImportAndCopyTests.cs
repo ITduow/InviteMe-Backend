@@ -163,8 +163,8 @@ public sealed class Sprint5ImportAndCopyTests
                     [new(2, "CREATE_SEPARATE"), new(3, "CREATE_SEPARATE")]));
             Assert.Equal((2, 4), (cleanResultB.CreatedGuestCount, cleanResultB.CreatedPlaceCount));
 
-            var partiesA = await db.Set<Party>().AsNoTracking().Where(p => p.WeddingId == wedding.Id && p.ReceptionId == recA.Id).Select(p => p.Id).ToListAsync();
-            var partiesB = await db.Set<Party>().AsNoTracking().Where(p => p.WeddingId == wedding.Id && p.ReceptionId == recB.Id).Select(p => p.Id).ToListAsync();
+            var partiesA = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(p => p.WeddingId == wedding.Id && EF.Property<Guid?>(p, "ReceptionId") == recA.Id).Select(p => p.Id).ToListAsync();
+            var partiesB = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(p => p.WeddingId == wedding.Id && EF.Property<Guid?>(p, "ReceptionId") == recB.Id).Select(p => p.Id).ToListAsync();
             Assert.Equal(2, partiesA.Count);
             Assert.Equal(2, partiesB.Count);
             Assert.Empty(partiesA.Intersect(partiesB));
@@ -564,20 +564,18 @@ public sealed class Sprint5ImportAndCopyTests
             Assert.NotEqual(mb.Id, copiedInvId);
 
             var copiedInv = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
-                .Include(g => g.Party)
                 .Include(g => g.Members)
                 .AsNoTracking()
                 .SingleAsync(g => g.Id == copiedInvId);
-            Assert.NotEqual(ma.PartyId, copiedInv.PartyId);
-            Assert.Equal(recB.Id, copiedInv.Party!.ReceptionId);
-            Assert.Null(copiedInv.Party.InvitationToken);
+            Assert.NotEqual(ma.Id, copiedInv.Id);
+            Assert.Equal(recB.Id, db.Entry(copiedInv).Property<Guid?>("ReceptionId").CurrentValue);
             Assert.False(string.IsNullOrWhiteSpace(copiedInv.InvitationToken));
             Assert.NotEqual(
                 await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == ma.Id).Select(g => g.InvitationToken).SingleAsync(),
                 copiedInv.InvitationToken);
 
-            var sourceGuestIds = await db.Set<Guest>().AsNoTracking().Where(g => g.PartyId == ma.PartyId).Select(g => g.Id).ToListAsync();
-            var copiedGuestIds = await db.Set<Guest>().AsNoTracking().Where(g => g.PartyId == copiedInv.PartyId).Select(g => g.Id).ToListAsync();
+            var sourceGuestIds = await db.Set<Guest>().AsNoTracking().Where(g => g.ReceptionInvitationId == ma.Id).Select(g => g.Id).ToListAsync();
+            var copiedGuestIds = await db.Set<Guest>().AsNoTracking().Where(g => g.ReceptionInvitationId == copiedInv.Id).Select(g => g.Id).ToListAsync();
             Assert.Equal(3, copiedGuestIds.Count);
             Assert.Empty(sourceGuestIds.Intersect(copiedGuestIds));
 
@@ -587,7 +585,7 @@ public sealed class Sprint5ImportAndCopyTests
             Assert.Equal(0, copiedGifts.GetArrayLength());
 
             // 4. Mutating source MA in RecA does NOT affect copied record in RecB
-            var maPath = $"{basePath}/receptions/{recA.Id}/guest-planning/wedding-guests/{ma.PartyId}";
+            var maPath = $"{basePath}/receptions/{recA.Id}/guest-planning/wedding-guests/{ma.Id}";
             var maDetail = await Read<WeddingGuestRowDto>(await owner.GetAsync(maPath));
             Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(
                 maPath,
@@ -602,7 +600,7 @@ public sealed class Sprint5ImportAndCopyTests
                     "Đổi ghi chú A",
                     maSlot.Id))).StatusCode);
 
-            var copiedAfterSourceEdit = await db.Set<Party>().Include(p => p.Members).AsNoTracking().SingleAsync(p => p.Id == copiedInv.PartyId);
+            var copiedAfterSourceEdit = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(p => p.Members).AsNoTracking().SingleAsync(p => p.Id == copiedInv.Id);
             Assert.Equal("Bé An & Chị Lan & Nguyễn Văn Minh", copiedAfterSourceEdit.RecipientName);
             Assert.Equal("0901234567", PartyContacts.FirstPhone(copiedAfterSourceEdit.Members));
 
@@ -702,7 +700,7 @@ public sealed class Sprint5ImportAndCopyTests
             // Copy B -> C (chain A -> B -> C)
             var invBA = invBList.Single(i => i.ThankYouIdentityId == invA.ThankYouIdentityId);
             using (var req = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{recC.Id}/guest-planning/copy")
-            { Content = JsonContent.Create(new CopyGuestsRequest(recB.Id, PartyIds: [invBA.PartyId])) })
+            { Content = JsonContent.Create(new CopyGuestsRequest(recB.Id, PartyIds: [invBA.Id])) })
             {
                 req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 var resBC = await Read<CopyGuestsResultDto>(await owner.SendAsync(req));

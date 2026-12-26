@@ -98,10 +98,7 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
     {
         var weddingId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.InvitationToken == invitationToken && x.ArchivedAt == null)
-            .Select(x => (Guid?)x.WeddingId).SingleOrDefaultAsync(ct)
-            ?? await db.Set<Party>().AsNoTracking()
-                .Where(x => x.InvitationToken == invitationToken && x.ArchivedAt == null)
-                .Select(x => (Guid?)x.WeddingId).SingleOrDefaultAsync(ct);
+            .Select(x => (Guid?)x.WeddingId).SingleOrDefaultAsync(ct);
         return weddingId is { } id && (await LimitsAsync(id, ct)).BrandingBadge;
     }
 
