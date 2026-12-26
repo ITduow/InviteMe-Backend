@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using InviteMe.Application.Features.AI.ThankYouMessages;
 using InviteMe.Application.Features.AI.ThankYouTemplates;
+using InviteMe.Application.Features.Billing;
 using InviteMe.Application.Features.Gifts;
 using InviteMe.Application.Features.Guests.Planning;
 using InviteMe.Application.Features.Identity.Accounts;
@@ -11,6 +12,7 @@ using InviteMe.Application.Features.Invitations.Messaging;
 using InviteMe.Application.Features.Weddings.CoHosts;
 using InviteMe.Application.Ports.AI;
 using InviteMe.Application.Ports.Authentication;
+using InviteMe.Domain.Billing;
 using InviteMe.Domain.Gifts;
 using InviteMe.Domain.Guests;
 using InviteMe.Infrastructure.Persistence;
@@ -104,6 +106,10 @@ public sealed class ThankYouMessageApiTests
     public Task OneSharedTemplateAndOneSendSupportAllGuestsBeyondTheFormer180Limit() => WithApi(async (db, f) =>
     {
         await PlanApiTests.UseBasicPlan(db, f.WeddingId);
+        // Tighten BASIC to 1 run for this quota-boundary assertion (seeded BASIC now allows 15 runs).
+        var basicPlan = await db.Set<Plan>().SingleAsync(x => x.Code == Plan.Basic);
+        basicPlan.Update(basicPlan.Name, basicPlan.Price, (PlanLimits.Parse(basicPlan.LimitsJson) with { AiThankYouRuns = 1 }).ToJson(), basicPlan.Status);
+        await db.SaveChangesAsync();
         var extra = await PlanningTestData.Guests(db, f.WeddingId, "PENDING",
             Enumerable.Range(1, 179).Select(index => $"Bulk guest {index}").ToArray());
         foreach (var guest in extra)
