@@ -12,7 +12,7 @@ public sealed class WeddingAnnouncementConfiguration : IEntityTypeConfiguration<
         builder.HasKey(x => x.WeddingId);
         builder.Property(x => x.WeddingId).HasColumnName("wedding_id");
         builder.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(20).IsRequired();
-        builder.Property(x => x.TemplateKey).HasColumnName("template_key").HasMaxLength(40).IsRequired();
+        builder.Property(x => x.TemplateKey).HasColumnName("template_key").HasMaxLength(60).IsRequired();
         builder.Property(x => x.DraftJson).HasColumnName("draft_json").HasColumnType("jsonb").IsRequired();
         builder.Property(x => x.PublishedSnapshotJson).HasColumnName("published_snapshot_json").HasColumnType("jsonb");
         builder.Property(x => x.Version).HasColumnName("version").IsRequired();

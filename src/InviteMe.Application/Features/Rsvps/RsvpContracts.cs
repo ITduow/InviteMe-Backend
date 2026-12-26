@@ -71,7 +71,7 @@ public sealed record RsvpDto(Guid GuestId, string RecipientName, int Version, Gu
     IReadOnlyList<RsvpParticipantDto> Participants, bool Locked, DateTimeOffset? RsvpDeadline, RsvpRequestDto? PendingRequest,
     DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, Guid? ReceptionId = null,
     SubmitRsvp? Response = null, DateTimeOffset? ResponseReceivedAt = null, string? ReceiptNotice = null, int MaybePartySize = 0, string Phase = "OPEN",
-    bool ChangeRejected = false, int AutoApproveExtraRemaining = 0);
+    bool ChangeRejected = false, int AutoApproveExtraRemaining = 0, bool AllowExtraSlotRequests = true);
 
 /// <summary>
 /// Store result: the wedding is needed for the realtime notification but never shown to the guest.
