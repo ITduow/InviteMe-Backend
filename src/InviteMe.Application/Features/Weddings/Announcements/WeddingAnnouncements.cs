@@ -85,6 +85,8 @@ public interface IWeddingAnnouncementStore
     Task<StoredAnnouncement> PublishAsync(Guid weddingId, Guid actorId, int expectedVersion,
         string templateKey, string draftJson, string snapshotJson, CancellationToken ct);
     Task<StoredAnnouncement> UnpublishAsync(Guid weddingId, Guid actorId, int expectedVersion, CancellationToken ct);
+    Task<StoredAnnouncement> ForceUnpublishByAdminAsync(Guid weddingId, Guid adminId, string reason, CancellationToken ct) =>
+        throw new NotSupportedException();
 }
 
 public static class AnnouncementRules
@@ -162,10 +164,15 @@ public static class AnnouncementRules
         }
     }
 
-    public static (string TemplateKey, AnnouncementContent Content) NormalizeAndValidate(string? templateKey, AnnouncementContent? content)
+    public static (string TemplateKey, AnnouncementContent Content) NormalizeAndValidate(string? templateKey, AnnouncementContent? content, bool allowCustomTemplateKey = false)
     {
-        var normalizedTemplate = (templateKey ?? "").Trim();
-        if (!AllowedTemplates.Contains(normalizedTemplate))
+        var normalizedTemplate = (templateKey ?? "").Trim().ToLowerInvariant();
+        if (allowCustomTemplateKey)
+        {
+            if (normalizedTemplate.Length is < 2 or > 60)
+                throw Invalid("ANNOUNCEMENT_TEMPLATE_INVALID", "Mẫu thông báo hỷ không hợp lệ.");
+        }
+        else if (!AllowedTemplates.Contains(normalizedTemplate))
             throw Invalid("ANNOUNCEMENT_TEMPLATE_INVALID", "Mẫu thông báo hỷ không hợp lệ.");
         if (content is null)
             throw Invalid("ANNOUNCEMENT_CONTENT_REQUIRED", "Nội dung thông báo hỷ không được để trống.");
@@ -290,7 +297,8 @@ public sealed class WeddingAnnouncementHandler(
     IStoryWishStore wishes,
     IAiTextGenerator ai,
     IQrCodeRenderer qr,
-    InvitationMessagingLinks links)
+    InvitationMessagingLinks links,
+    IAnnouncementTemplateStore? templateStore = null)
 {
     public async Task<AnnouncementDto> GetAsync(Guid weddingId, CancellationToken ct)
     {
@@ -304,7 +312,8 @@ public sealed class WeddingAnnouncementHandler(
         var actor = await RequireOwnerAsync(weddingId, ct);
         if (input.ExpectedVersion < 0)
             throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_VERSION", "ExpectedVersion must be non-negative.");
-        var (templateKey, content) = AnnouncementRules.NormalizeAndValidate(input.TemplateKey, input.Content);
+        var existing = await store.GetAsync(weddingId, ct) ?? throw MissingWedding();
+        var (templateKey, content) = await ValidateTemplateAndContentAsync(input.TemplateKey, input.Content, existing.TemplateKey, ct);
         var saved = await store.SaveDraftAsync(weddingId, actor, input.ExpectedVersion, templateKey,
             AnnouncementRules.Serialize(content), ct);
         return ToDto(saved);
@@ -317,11 +326,34 @@ public sealed class WeddingAnnouncementHandler(
             throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_VERSION", "ExpectedVersion must be non-negative.");
         var currentRow = await store.GetAsync(weddingId, ct) ?? throw MissingWedding();
         var content = AnnouncementRules.ParseOrDefault(currentRow.DraftJson, currentRow);
-        var (templateKey, normalized) = AnnouncementRules.NormalizeAndValidate(currentRow.TemplateKey, content);
+        var (templateKey, normalized) = await ValidateTemplateAndContentAsync(currentRow.TemplateKey, content, currentRow.TemplateKey, ct);
         var serialized = AnnouncementRules.Serialize(normalized);
         var snapshot = JsonSerializer.Serialize(new PublishedSnapshot(templateKey, normalized), AnnouncementRules.Json);
         var published = await store.PublishAsync(weddingId, actor, expectedVersion, templateKey, serialized, snapshot, ct);
         return ToDto(published);
+    }
+
+    public async Task<AnnouncementDto> AdminForceUnpublishAsync(Guid weddingId, Guid adminId, string? reason, CancellationToken ct)
+    {
+        var trimmed = (reason ?? "").Trim();
+        if (trimmed.Length is < 5 or > 300 || trimmed.Contains('<') || trimmed.Contains('>'))
+            throw new ApplicationProblemException(ProblemKind.BadRequest, "ADMIN_REASON_INVALID",
+                "Vui lòng nhập lý do tạm ẩn từ 5 đến 300 ký tự.");
+        var unpublished = await store.ForceUnpublishByAdminAsync(weddingId, adminId, trimmed, ct);
+        return ToDto(unpublished);
+    }
+
+    private async Task<(string TemplateKey, AnnouncementContent Content)> ValidateTemplateAndContentAsync(
+        string? templateKey, AnnouncementContent? content, string? currentWeddingTemplateKey, CancellationToken ct)
+    {
+        if (templateStore is null)
+            return AnnouncementRules.NormalizeAndValidate(templateKey, content);
+
+        var (normalizedKey, normalizedContent) = AnnouncementRules.NormalizeAndValidate(templateKey, content, allowCustomTemplateKey: true);
+        if (!await templateStore.IsSelectableForWeddingAsync(normalizedKey, currentWeddingTemplateKey, ct))
+            throw new ApplicationProblemException(ProblemKind.BadRequest, "ANNOUNCEMENT_TEMPLATE_INVALID",
+                "Mẫu thông báo hỷ không khả dụng hoặc chưa được xuất bản.");
+        return (normalizedKey, normalizedContent);
     }
 
     public async Task<AnnouncementDto> UnpublishAsync(Guid weddingId, int expectedVersion, CancellationToken ct)

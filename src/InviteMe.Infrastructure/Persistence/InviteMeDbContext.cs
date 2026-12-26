@@ -35,6 +35,7 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
     public DbSet<StoryTemplate> StoryTemplates => Set<StoryTemplate>();
     public DbSet<WeddingSettings> WeddingSettings => Set<WeddingSettings>();
     public DbSet<WeddingAnnouncement> WeddingAnnouncements => Set<WeddingAnnouncement>();
+    public DbSet<AnnouncementTemplate> AnnouncementTemplates => Set<AnnouncementTemplate>();
     public DbSet<WeddingWebsiteVersion> WeddingWebsiteVersions => Set<WeddingWebsiteVersion>();
     public DbSet<WeddingEvent> WeddingEvents => Set<WeddingEvent>();
     public DbSet<InviteMe.Infrastructure.Persistence.Adapters.StoryWishRow> StoryWishes => Set<InviteMe.Infrastructure.Persistence.Adapters.StoryWishRow>();

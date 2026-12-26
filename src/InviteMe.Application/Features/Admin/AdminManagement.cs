@@ -29,8 +29,10 @@ public sealed record AdminUserRoleInput(string Role);
 
 public sealed record AdminWeddingDto(Guid Id, Guid OwnerUserId, string OwnerEmail, string Title, string Slug,
     string Status, int? Capacity, DateTimeOffset CreatedAt);
+public sealed record AdminWeddingAnnouncementDto(string Status, string TemplateKey, DateTimeOffset? PublishedAt, DateTimeOffset? UpdatedAt, int Version);
 public sealed record AdminWeddingDetailDto(AdminWeddingDto Wedding, WeddingPlanDto Plan, string WebsiteStatus,
-    int ActiveGuests, int EmailInvitationsSent, int SmsInvitationsSent, int FailedInvitationJobs, int PendingInvitationJobs);
+    int ActiveGuests, int EmailInvitationsSent, int SmsInvitationsSent, int FailedInvitationJobs, int PendingInvitationJobs,
+    AdminWeddingAnnouncementDto? Announcement = null);
 public sealed record AdminWeddingQuery(int Page = 1, int PageSize = 25, string? Search = null, string? Status = null);
 
 public sealed record AdminTemplateDto(Guid Id, string Name, string Slug, string? Theme, string? PreviewUrl,

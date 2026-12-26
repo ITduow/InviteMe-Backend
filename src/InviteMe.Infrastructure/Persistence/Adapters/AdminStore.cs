@@ -335,8 +335,14 @@ public sealed class AdminStore(
                 Failed = group.Count(x => x.Status == "FAILED"),
                 Pending = group.Count(x => x.Status == "PENDING")
             }).SingleOrDefaultAsync(ct);
+        var announcementRow = await db.WeddingAnnouncements.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
+        var announcement = announcementRow is null
+            ? null
+            : new AdminWeddingAnnouncementDto(announcementRow.Status.ToString(), announcementRow.TemplateKey,
+                announcementRow.PublishedAt, announcementRow.UpdatedAt, announcementRow.Version);
         return new(weddingDto, plan, settings?.WebsiteStatus.ToString() ?? "DRAFT", activeGuests,
-            jobs?.EmailSent ?? 0, jobs?.SmsSent ?? 0, jobs?.Failed ?? 0, jobs?.Pending ?? 0);
+            jobs?.EmailSent ?? 0, jobs?.SmsSent ?? 0, jobs?.Failed ?? 0, jobs?.Pending ?? 0, announcement);
     }
 
     public async Task<PagedResult<AdminTemplateDto>> ListTemplatesAsync(AdminTemplateQuery input, CancellationToken ct)

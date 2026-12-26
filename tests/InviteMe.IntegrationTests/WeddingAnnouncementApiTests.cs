@@ -37,11 +37,13 @@ public sealed class WeddingAnnouncementApiTests(ApiFactory factory) : IClassFixt
         {
             services.RemoveAll<IWeddingAccessReader>();
             services.RemoveAll<IWeddingAnnouncementStore>();
+            services.RemoveAll<IAnnouncementTemplateStore>();
             services.RemoveAll<IWeddingEntitlements>();
             services.RemoveAll<IStoryWishStore>();
             services.RemoveAll<IAiTextGenerator>();
             services.AddSingleton<IWeddingAccessReader>(new Reader(weddingId, ownerId, cohostId));
             services.AddSingleton<IWeddingAnnouncementStore>(store);
+            services.AddSingleton<IAnnouncementTemplateStore>(new StubTemplateStore());
             services.AddSingleton<IWeddingEntitlements>(new StubEntitlements());
             services.AddSingleton<IStoryWishStore>(wishes);
             services.AddSingleton<IAiTextGenerator>(ai);
@@ -195,6 +197,20 @@ public sealed class WeddingAnnouncementApiTests(ApiFactory factory) : IClassFixt
         public Task<bool> DeleteWishAsync(Guid weddingId, Guid wishId, Guid actorId, CancellationToken ct) => throw new NotImplementedException();
         public Task<bool> DeleteCommentAsync(Guid weddingId, Guid wishId, Guid commentId, Guid actorId, CancellationToken ct) => throw new NotImplementedException();
         public Task<StoryWishLikeDto?> SetLikedAsync(string slug, Guid wishId, string visitorKeyHash, bool liked, CancellationToken ct) => throw new NotImplementedException();
+    }
+
+    private sealed class StubTemplateStore : IAnnouncementTemplateStore
+    {
+        public Task<IReadOnlyList<AdminAnnouncementTemplateDto>> ListAdminAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<AdminAnnouncementTemplateDto>>([]);
+        public Task<AdminAnnouncementTemplateDto?> GetAdminAsync(Guid id, CancellationToken ct) => Task.FromResult<AdminAnnouncementTemplateDto?>(null);
+        public Task<IReadOnlyList<AnnouncementTemplateDto>> ListPublicAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<AnnouncementTemplateDto>>([]);
+        public Task<bool> IsSelectableForWeddingAsync(string key, string? currentWeddingTemplateKey, CancellationToken ct) =>
+            Task.FromResult(AnnouncementRules.AllowedTemplates.Contains(key));
+        public Task<AdminAnnouncementTemplateDto> CreateAsync(CreateAnnouncementTemplateInput input, Guid actorId, CancellationToken ct) => throw new NotImplementedException();
+        public Task<AdminAnnouncementTemplateDto> UpdateAsync(Guid id, UpdateAnnouncementTemplateInput input, Guid actorId, CancellationToken ct) => throw new NotImplementedException();
+        public Task<AdminAnnouncementTemplateDto> PublishAsync(Guid id, int expectedVersion, Guid actorId, CancellationToken ct) => throw new NotImplementedException();
+        public Task<AdminAnnouncementTemplateDto> ArchiveAsync(Guid id, int expectedVersion, bool archive, Guid actorId, CancellationToken ct) => throw new NotImplementedException();
+        public Task DeleteAsync(Guid id, int expectedVersion, Guid actorId, CancellationToken ct) => throw new NotImplementedException();
     }
 
     private sealed class MemoryAnnouncementStore(Guid weddingId, string slug) : IWeddingAnnouncementStore
