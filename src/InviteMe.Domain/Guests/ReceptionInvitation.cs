@@ -40,6 +40,8 @@ public sealed class ReceptionInvitation
     [NotMapped] public string? Note { get => Profile.Note; set => Profile.Note = value; }
     public List<Guest> Members { get; set; } = [];
     public int AdditionalGuestAllowance { get; set; }
+    /// <summary>Total guest-added companions already auto-approved under the reception's plus-one limit.</summary>
+    public int AutoApprovedExtraCount { get; set; }
     [NotMapped] public int NamedGuestCount => Members.Count(p => p.ArchivedAt == null);
 
     [NotMapped] public int ExpectedPeople => NamedGuestCount;

@@ -161,3 +161,33 @@ public sealed class WeddingRsvpSettings
     /// <summary>Threshold ("ngưỡng") of one invitation: the people invited on it + the wedding plus-one limit.</summary>
     public static int Threshold(int invitedPeople, int plusOneLimit) => Math.Max(1, invitedPeople) + plusOneLimit;
 }
+
+/// <summary>
+/// Pure policy for auto-approving companions added by a guest on their RSVP link vs. routing unusual counts to the couple.
+/// </summary>
+public static class RsvpAutoApprovalPolicy
+{
+    /// <summary>
+    /// Remaining companion slots that can be auto-approved for one invitation:
+    /// the greater of the invitation's own unnamed allowance and the reception/wedding plus-one limit minus already auto-approved extras.
+    /// </summary>
+    public static int RemainingAllowance(int invitationAllowance, int policyPlusOneLimit, int alreadyAutoApprovedCount)
+    {
+        var ownAllowance = Math.Max(0, invitationAllowance);
+        var policyRemaining = Math.Max(0, Math.Max(0, policyPlusOneLimit) - Math.Max(0, alreadyAutoApprovedCount));
+        return Math.Max(ownAllowance, policyRemaining);
+    }
+
+    public static bool ShouldQueueExtraCompanions(
+        int additions,
+        int invitationAllowance,
+        int policyPlusOneLimit,
+        int alreadyAutoApprovedCount,
+        int requestedPeople,
+        int maxPartyPlacesPerReception)
+    {
+        if (additions <= 0) return false;
+        if (requestedPeople > maxPartyPlacesPerReception) return true;
+        return additions > RemainingAllowance(invitationAllowance, policyPlusOneLimit, alreadyAutoApprovedCount);
+    }
+}

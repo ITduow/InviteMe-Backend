@@ -390,7 +390,10 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             await db.RequirePreparationAsync(wedding.Id, ct, db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue);
             var extraAllowed = await db.Set<WeddingReception>().Where(r => r.Id == db.CurrentReceptionId && r.WeddingId == wedding.Id)
                 .Select(r => (bool?)r.AllowExtraSlotRequests).SingleOrDefaultAsync(ct) ?? true;
-            var queue = actor is null && (additions > guest.AdditionalGuestAllowance || requestedPeople > GuestPlanningLimits.MaxPartyPlacesPerReception);
+            var policyPlusOneLimit = await PolicyPlusOneLimitAsync(wedding.Id, ct);
+            var queue = actor is null && RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
+                additions, guest.AdditionalGuestAllowance, policyPlusOneLimit, guest.AutoApprovedExtraCount,
+                requestedPeople, GuestPlanningLimits.MaxPartyPlacesPerReception);
             if (requestedPeople > GuestPlanningLimits.MaxPartyPlacesPerReception && actor is not null)
                 throw Rule("PARTY_SIZE_LIMIT", GuestPlanningLimits.PartyPlacesLimitMessage);
             if (!queue)
@@ -695,7 +698,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var receipt = rejected ? RsvpMessages.ChangeNotAccepted(latest!.Reason, hasSavedAnswer: rsvp is not null) : useRequest ? latest!.Reason switch
         {
             RsvpChangeRequest.LateReason => "Phản hồi của bạn đã được gửi sau hạn xác nhận. Gia đình đã nhận thông tin và sẽ liên hệ nếu cần điều chỉnh.",
-            RsvpChangeRequest.ExtraPeopleReason => "Đã nhận thông tin người đi cùng bổ sung. Gia đình sẽ liên hệ để thống nhất việc đón tiếp.",
+            RsvpChangeRequest.ExtraPeopleReason => RsvpMessages.ExtraPeopleReceived(pendingRequest?.ExtraAttendees?.Count ?? 0),
             _ => "Gia đình đã nhận thay đổi của bạn và sẽ liên hệ nếu cần điều chỉnh."
         } : null;
         var voice = ThankYouVoices.For([], guest.Party!.RecipientName, guest.Party.Honorific);
@@ -703,6 +706,9 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var status = rsvp?.Status ?? Pending;
         var members = await db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId == guest.Id && p.ArchivedAt == null)
             .OrderBy(p => p.InvitationOrder).ThenBy(p => p.Id).ToListAsync(ct);
+        var policyPlusOneLimit = await PolicyPlusOneLimitAsync(guest.WeddingId, ct);
+        var autoApproveRemaining = RsvpAutoApprovalPolicy.RemainingAllowance(
+            guest.AdditionalGuestAllowance, policyPlusOneLimit, guest.AutoApprovedExtraCount);
         var threshold = members.Count + guest.AdditionalGuestAllowance;
         var over = rsvp?.OverThreshold(threshold) ?? false;
         var answered = rsvp is not null && status is Attending or Declined;
@@ -717,7 +723,19 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                     p.AttendanceStatus == Attending, p.AttendanceStatus == Declined), p.Id)).ToList(),
             members.Select(p => new RsvpParticipantDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus, p.Id)).ToList(),
             locked, deadline, pendingRequest, rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId, response,
-            useRequest || rejected ? latest!.RequestedAt : rsvp?.UpdatedAt, Address(receipt), rsvp?.MaybePartySize ?? 0, phase, rejected);
+            useRequest || rejected ? latest!.RequestedAt : rsvp?.UpdatedAt, Address(receipt), rsvp?.MaybePartySize ?? 0, phase, rejected,
+            autoApproveRemaining);
+    }
+
+    private async Task<int> PolicyPlusOneLimitAsync(Guid weddingId, CancellationToken ct)
+    {
+        if (db.CurrentReceptionId is { } receptionId)
+            return await db.Set<ReceptionRsvpPolicy>().AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.ReceptionId == receptionId)
+                .Select(x => (int?)x.PlusOneLimit).SingleOrDefaultAsync(ct) ?? 0;
+        return await db.Set<WeddingRsvpSettings>().AsNoTracking()
+            .Where(x => x.WeddingId == weddingId)
+            .Select(x => (int?)x.PlusOneLimit).SingleOrDefaultAsync(ct) ?? 0;
     }
 
     // Public receipts describe what was received, or politely that a change could not be applied; never who decided or why.

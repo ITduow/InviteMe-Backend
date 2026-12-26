@@ -70,6 +70,63 @@ public sealed class RsvpValidationTests
     }
 
     [Theory]
+    [InlineData(0, 0, 0, 0)] // default strict manual approval
+    [InlineData(0, 2, 0, 2)] // policy allows up to 2 auto-approved companions
+    [InlineData(0, 2, 1, 1)] // 1 already auto-approved -> 1 remaining
+    [InlineData(0, 2, 2, 0)] // 2 already auto-approved -> 0 remaining (anti-abuse on repeated edits)
+    [InlineData(0, 2, 5, 0)] // never negative
+    [InlineData(4, 2, 1, 4)] // per-invitation allowance beats lower policy limit
+    public void AutoApprovalRemainingRespectsPolicyAllowanceAndAlreadyApprovedCount(
+        int invitationAllowance, int policyPlusOneLimit, int alreadyApproved, int expected)
+    {
+        Assert.Equal(expected, InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.RemainingAllowance(
+            invitationAllowance, policyPlusOneLimit, alreadyApproved));
+    }
+
+    [Fact]
+    public void AutoApprovalPolicyQueuesOnlyWhenExceedingRemainingLimitOrMaxPartyCap()
+    {
+        // Within policy limit (2): 1 or 2 companions are auto-approved
+        Assert.False(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
+            additions: 2, invitationAllowance: 0, policyPlusOneLimit: 2, alreadyAutoApprovedCount: 0,
+            requestedPeople: 3, maxPartyPlacesPerReception: 12));
+
+        // Exceeds policy limit (3 > 2): queued for couple approval
+        Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
+            additions: 3, invitationAllowance: 0, policyPlusOneLimit: 2, alreadyAutoApprovedCount: 0,
+            requestedPeople: 4, maxPartyPlacesPerReception: 12));
+
+        // Repeated edit after 2 already auto-approved: adding 1 more is queued
+        Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
+            additions: 1, invitationAllowance: 0, policyPlusOneLimit: 2, alreadyAutoApprovedCount: 2,
+            requestedPeople: 4, maxPartyPlacesPerReception: 12));
+
+        // Hard party cap (13 > 12): always queued even with generous policy limit
+        Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
+            additions: 1, invitationAllowance: 5, policyPlusOneLimit: 5, alreadyAutoApprovedCount: 0,
+            requestedPeople: 13, maxPartyPlacesPerReception: 12));
+
+        // No extra companions added: never queued
+        Assert.False(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
+            additions: 0, invitationAllowance: 0, policyPlusOneLimit: 0, alreadyAutoApprovedCount: 0,
+            requestedPeople: 2, maxPartyPlacesPerReception: 12));
+    }
+
+    [Fact]
+    public void ExtraPeopleReceiptIsPoliteMentionsCountAndAdaptsHonorific()
+    {
+        var elder = InviteMe.Application.Features.AI.ThankYouVoices.For([], "An", "Bác");
+        var polite = InviteMe.Domain.AI.ThankYouPronouns.Address(RsvpMessages.ExtraPeopleReceived(3), elder);
+        Assert.Contains("Cảm ơn bác", polite);
+        Assert.Contains("3 người đi cùng bổ sung", polite);
+        Assert.Contains("Gia đình sẽ liên hệ", polite);
+        Assert.DoesNotContain("bạn", polite, StringComparison.OrdinalIgnoreCase);
+
+        var generic = RsvpMessages.ExtraPeopleReceived(0);
+        Assert.Contains("Gia đình sẽ liên hệ", generic);
+    }
+
+    [Theory]
     [InlineData(1, 0, 1)]  // single invitation, no plus-one
     [InlineData(1, 1, 2)]  // plus-one limit 1: one person invited may come as two
     [InlineData(4, 1, 5)]  // a family of 4 may come as five

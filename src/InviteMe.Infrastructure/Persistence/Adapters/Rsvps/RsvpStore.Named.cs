@@ -122,9 +122,11 @@ public sealed partial class RsvpStore
             if (additions > 0)
             {
                 invitation.AdditionalGuestAllowance = Math.Max(0, invitation.AdditionalGuestAllowance - additions);
+                if (actor is null && approved is null)
+                    invitation.AutoApprovedExtraCount += additions;
                 invitation.Version++;
                 db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "reception_invitations", invitation.Id, "RSVP_EXTRA_GUESTS_ADDED", actor,
-                    metadata: JsonSerializer.Serialize(new { addedGuests = additions }, SnapshotJson)));
+                    metadata: JsonSerializer.Serialize(new { addedGuests = additions, autoApproved = actor is null && approved is null }, SnapshotJson)));
             }
             var reason = approved is not null ? "RSVP_CHANGE_APPROVED" : response is null ? "RSVP_SUBMITTED" : "RSVP_UPDATED";
             if (response is null) { response = RsvpResponse.Create(wedding.Id, invitation.Id, now); db.Add(response); }
