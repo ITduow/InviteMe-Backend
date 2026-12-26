@@ -34,14 +34,10 @@ public static class ThankYouPronouns
     public static string Address(string text, ThankYouVoice voice) =>
         FillForVoice(text, voice, new Dictionary<string, string>());
 
-    // Adapts both explicit pronoun tokens and any fixed neutral pronouns ("bạn", "chúng mình", ...) for non-friend voices.
-    public static string FillForVoice(string text, ThankYouVoice voice, IReadOnlyDictionary<string, string> others)
-    {
-        var source = voice.GuestPronoun == ThankYouVoice.FriendGuest && voice.CouplePronoun == ThankYouVoice.FriendCouple
-            ? text
-            : FromFixedWords(text);
-        return Fill(source, voice, others);
-    }
+    // Adapts both explicit pronoun tokens and any fixed pronouns ("bạn", "anh chị", "chúng mình", "chúng em", ...)
+    // so every recipient — including friends — reads their matching form of address even if the host edited the draft.
+    public static string FillForVoice(string text, ThankYouVoice voice, IReadOnlyDictionary<string, string> others) =>
+        Fill(FromFixedWords(text), voice, others);
 
     public static string Capitalize(string value) => value.Length == 0 ? value : char.ToUpper(value[0], Vietnamese) + value[1..];
     private static readonly System.Globalization.CultureInfo Vietnamese = System.Globalization.CultureInfo.GetCultureInfo("vi-VN");

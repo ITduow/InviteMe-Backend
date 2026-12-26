@@ -14,6 +14,9 @@ public static class ThankYouVoices
         "Anh", "Chị", "Em", "Bạn"
     ];
 
+    public static string? ResolveHonorific(string? memberHonorific, string? partyHonorific) =>
+        NonEmpty(memberHonorific) ?? NonEmpty(partyHonorific);
+
     public static ThankYouVoice For(IReadOnlyList<WordingPreset> presets, string recipientName, string? recipientHonorific)
     {
         var name = InvitationWording.Clean(recipientName);
