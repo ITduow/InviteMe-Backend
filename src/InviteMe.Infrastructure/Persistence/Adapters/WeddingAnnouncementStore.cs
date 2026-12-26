@@ -110,6 +110,25 @@ public sealed class WeddingAnnouncementStore(InviteMeDbContext db, TimeProvider 
         return (await GetAsync(weddingId, ct))!;
     }
 
+    public async Task<StoredAnnouncement> ForceUnpublishByAdminAsync(Guid weddingId, Guid adminId, string reason, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWeddingAsync(weddingId, ct);
+        var row = await db.WeddingAnnouncements.SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct)
+            ?? throw new ApplicationProblemException(ProblemKind.NotFound, "ANNOUNCEMENT_NOT_FOUND", "Đám cưới này chưa tạo thông báo hỷ.");
+        if (row.Status != AnnouncementPublicationStatus.PUBLISHED)
+            throw new ApplicationProblemException(ProblemKind.Conflict, "ANNOUNCEMENT_NOT_PUBLISHED",
+                "Thông báo hỷ hiện không ở trạng thái công khai.");
+
+        row.Unpublish(clock.GetUtcNow());
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_announcements", weddingId,
+            "WEDDING_ANNOUNCEMENT_ADMIN_UNPUBLISHED", adminId,
+            metadata: JsonSerializer.Serialize(new { row.Version, reason })));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return (await GetAsync(weddingId, ct))!;
+    }
+
     private async Task<Wedding> LockWeddingAsync(Guid weddingId, CancellationToken ct) =>
         await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE")
             .SingleOrDefaultAsync(ct)

@@ -36,6 +36,7 @@ public static class DependencyInjection
         services.AddScoped<InviteMe.Application.Features.Invitations.PrintDesigns.PrintTemplateHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Website.WeddingWebsiteHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Announcements.WeddingAnnouncementHandler>();
+        services.AddScoped<InviteMe.Application.Features.Weddings.Announcements.AnnouncementTemplateHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Website.WeddingEventHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Website.StoryWishHandler>();
         services.AddScoped<InviteMe.Application.Features.Weddings.Setup.WeddingMediaHandler>();
