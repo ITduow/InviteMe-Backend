@@ -1,8 +1,16 @@
 namespace InviteMe.Domain.Guests;
 
+public sealed record InvitationMemberContact(
+    Guid GuestId,
+    string FullName,
+    string? Honorific,
+    string? Phone,
+    string? Email);
+
 /// <summary>
 /// Single source of truth projections derived from an invitation's active Guest members.
 /// Representative order is always (InvitationOrder, Id) matching PartyContacts.
+/// For messaging, use RecipientForChannel so name, honorific, and contact always come from the same person.
 /// </summary>
 public static class InvitationProfile
 {
@@ -13,6 +21,28 @@ public static class InvitationProfile
 
     public static Guest? Representative(IEnumerable<Guest> members) =>
         ActiveMembers(members).FirstOrDefault();
+
+    public static InvitationMemberContact? RecipientForChannel(IEnumerable<Guest> members, string? channel = null)
+    {
+        var active = ActiveMembers(members);
+        if (active.Length == 0) return null;
+
+        Guest? chosen = channel?.Trim().ToUpperInvariant() switch
+        {
+            "SMS" => active.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m.Phone)),
+            "EMAIL" => active.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m.Email)),
+            _ => active.FirstOrDefault(m => !string.IsNullOrWhiteSpace(m.Email) || !string.IsNullOrWhiteSpace(m.Phone))
+                 ?? active[0],
+        };
+
+        if (chosen is null) return null;
+        return new InvitationMemberContact(
+            chosen.Id,
+            chosen.FullName.Trim(),
+            string.IsNullOrWhiteSpace(chosen.Honorific) ? null : chosen.Honorific.Trim(),
+            string.IsNullOrWhiteSpace(chosen.Phone) ? null : chosen.Phone.Trim(),
+            string.IsNullOrWhiteSpace(chosen.Email) ? null : chosen.Email.Trim());
+    }
 
     public static string DisplayName(IEnumerable<Guest> members, string? partyName = null)
     {

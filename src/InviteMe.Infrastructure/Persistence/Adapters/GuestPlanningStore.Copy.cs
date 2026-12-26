@@ -424,8 +424,19 @@ public sealed partial class GuestPlanningStore
             var sharedThankYouIdentityId = item.SourceInvitation.ThankYouIdentityId ?? Guid.NewGuid();
             if (item.SourceInvitation.ThankYouIdentityId is null)
             {
-                item.SourceInvitation.ThankYouIdentityId = sharedThankYouIdentityId;
-                item.SourceInvitation.Version++;
+                var updated = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
+                    .Where(i => i.Id == item.SourceInvitation.Id && i.ThankYouIdentityId == null)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(i => i.ThankYouIdentityId, sharedThankYouIdentityId)
+                        .SetProperty(i => i.Version, i => i.Version + 1), ct);
+                if (updated == 0)
+                {
+                    // Another concurrent copy assigned it first; reuse the existing ID without overwriting.
+                    sharedThankYouIdentityId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                        .Where(i => i.Id == item.SourceInvitation.Id)
+                        .Select(i => i.ThankYouIdentityId)
+                        .SingleAsync(ct) ?? sharedThankYouIdentityId;
+                }
             }
 
             var newInvitation = new ReceptionInvitation
