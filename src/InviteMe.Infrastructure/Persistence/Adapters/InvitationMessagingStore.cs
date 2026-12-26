@@ -183,7 +183,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
     {
         public Guid MemberId, InvitationId, PartyId;
         public required string Name;
-        public string? Honorific, Email, Phone, Token;
+        public string? Honorific, PartyHonorific, Email, Phone, Token;
         public GuestGroupKind Group;
         public GuestGroupKind[] Groups = [];
         public Guid? ReceptionId;
@@ -202,7 +202,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         where i.WeddingId == weddingId && i.ArchivedAt == null && i.Party!.ArchivedAt == null
            && m.WeddingId == weddingId && m.PartyId == i.PartyId && m.ArchivedAt == null
         select new MemberTarget { MemberId = m.Id, InvitationId = i.Id, PartyId = i.PartyId, ReceptionId = EF.Property<Guid?>(i, "ReceptionId"), Name = m.FullName,
-            Honorific = m.Honorific, Email = m.Email, Phone = m.Phone, Token = i.InvitationToken, Group = m.Group, Groups = i.Party!.Members.Where(p => p.ArchivedAt == null).Select(p => p.Group).ToArray() };
+            Honorific = m.Honorific, PartyHonorific = i.Party!.Honorific, Email = m.Email, Phone = m.Phone, Token = i.InvitationToken, Group = m.Group, Groups = i.Party!.Members.Where(p => p.ArchivedAt == null).Select(p => p.Group).ToArray() };
 
     public async Task<InvitationRecipient?> FindRecipientAsync(Guid weddingId, Guid guestId, CancellationToken ct)
     {
@@ -210,7 +210,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         var member = await MemberTargets(weddingId).FirstOrDefaultAsync(x => x.MemberId == guestId, ct);
         if (member is not null)
         {
-            var voice = voices(member.ReceptionId, member.Name, member.Honorific);
+            var voice = voices(member.ReceptionId, member.Name, ThankYouVoices.ResolveHonorific(member.Honorific, member.PartyHonorific));
             return new(member.MemberId, voice.Name, member.Email, member.Phone,
                 await EnsureInvitationTokenAsync(weddingId, member.InvitationId, member.Token, ct), "", member.Group, member.Groups) { Voice = voice };
         }
@@ -268,7 +268,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         var individual = new List<InvitationRecipient>();
         foreach (var m in people.DistinctBy(m => m.MemberId))
         {
-            var voice = voices(m.ReceptionId, m.Name, m.Honorific);
+            var voice = voices(m.ReceptionId, m.Name, ThankYouVoices.ResolveHonorific(m.Honorific, m.PartyHonorific));
             individual.Add(new(m.MemberId, voice.Name, m.Email, m.Phone,
                 await EnsureInvitationTokenAsync(weddingId, m.InvitationId, m.Token, ct), "", m.Group, m.Groups) { Voice = voice });
         }
@@ -385,7 +385,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                 tokens[member.InvitationId] = token = aPlusEnabled
                     ? await EnsureInvitationTokenAsync(weddingId, member.InvitationId, member.Token, ct)
                     : member.Token;
-            targets.Add((member.InvitationId, null, member.MemberId, voices(member.ReceptionId, member.Name, member.Honorific), member.Email, member.Phone, token));
+            targets.Add((member.InvitationId, null, member.MemberId, voices(member.ReceptionId, member.Name, ThankYouVoices.ResolveHonorific(member.Honorific, member.PartyHonorific)), member.Email, member.Phone, token));
         }
 
         if (!db.CurrentReceptionId.HasValue && !aPlusEnabled)

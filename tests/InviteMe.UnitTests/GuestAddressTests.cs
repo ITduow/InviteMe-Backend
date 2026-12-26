@@ -59,6 +59,42 @@ public sealed class GuestAddressTests
         Assert.Equal("Chúng cháu mời bác đến chung vui.", InvitationMessageTemplate.AddressSms("Chúng mình mời bạn đến chung vui.", Elder));
     }
 
+    [Fact]
+    public void SmsAdaptsManualNonNeutralPronounsForFriendsAndAllRoles()
+    {
+        var sister = ThankYouVoices.For([], "Hoa", "Chị");
+        var younger = ThankYouVoices.For([], "Huy", "Em");
+
+        const string manualCopy = "Thân mời {{GuestName}} đến dự tiệc cùng chúng em. Rất mong được đón anh chị!\n{{RsvpButton: Xác nhận tham dự}}";
+
+        var friendAddressed = InvitationMessageTemplate.AddressSms(manualCopy, Friend);
+        Assert.Contains("cùng chúng mình. Rất mong được đón bạn!", friendAddressed);
+        Assert.DoesNotContain("chúng em", friendAddressed, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("anh chị", friendAddressed, StringComparison.OrdinalIgnoreCase);
+
+        var sisterAddressed = InvitationMessageTemplate.AddressSms(manualCopy, sister);
+        var sisterRendered = InvitationMessageTemplate.RenderSms(sisterAddressed, sister.Name, "Minh & Lan", null, "Asia/Ho_Chi_Minh", "https://app.test/invite/abc");
+        Assert.Contains("Thân mời Chị Hoa đến dự tiệc cùng chúng em. Rất mong được đón chị!", sisterRendered);
+        Assert.Contains("Xác nhận tham dự: https://app.test/invite/abc", sisterRendered);
+
+        var youngerAddressed = InvitationMessageTemplate.AddressSms(manualCopy, younger);
+        var youngerRendered = InvitationMessageTemplate.RenderSms(youngerAddressed, younger.Name, "Minh & Lan", null, "Asia/Ho_Chi_Minh", "https://app.test/invite/def");
+        Assert.Contains("Thân mời Em Huy đến dự tiệc cùng anh chị. Rất mong được đón em!", youngerRendered);
+
+        var elderAddressed = InvitationMessageTemplate.AddressSms("Chúng cháu kính mời bạn đến chung vui!", Friend);
+        Assert.Equal("Chúng mình kính mời bạn đến chung vui!", elderAddressed);
+    }
+
+    [Theory]
+    [InlineData("Em", "Bác", "Em")]
+    [InlineData(null, "Chị", "Chị")]
+    [InlineData("   ", "Bác", "Bác")]
+    [InlineData(null, "   ", null)]
+    public void MemberHonorificFallsBackToPartyHonorificWhenBlankOrMissing(string? memberHonorific, string? partyHonorific, string? expected)
+    {
+        Assert.Equal(expected, ThankYouVoices.ResolveHonorific(memberHonorific, partyHonorific));
+    }
+
     [Theory, InlineData(false), InlineData(true)]
     public void ReminderSpeaksToElders(bool maybe)
     {
