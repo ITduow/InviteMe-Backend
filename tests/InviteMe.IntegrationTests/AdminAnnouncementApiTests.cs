@@ -36,6 +36,8 @@ public sealed class AdminAnnouncementApiTests(ApiFactory factory) : IClassFixtur
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsJsonAsync(
             $"/api/admin/weddings/{Guid.NewGuid()}/announcement/unpublish",
             new AdminForceUnpublishAnnouncementInput("Vi phạm chính sách nội dung"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await client.PostAsync(
+            $"/api/admin/weddings/{Guid.NewGuid()}/announcement/unlock", null)).StatusCode);
 
         // Normal USER role is forbidden on Admin endpoints (403).
         client.DefaultRequestHeaders.Authorization = UserToken(Guid.NewGuid());
@@ -43,6 +45,20 @@ public sealed class AdminAnnouncementApiTests(ApiFactory factory) : IClassFixtur
         Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsJsonAsync(
             $"/api/admin/weddings/{Guid.NewGuid()}/announcement/unpublish",
             new AdminForceUnpublishAnnouncementInput("Vi phạm chính sách nội dung"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await client.PostAsync(
+            $"/api/admin/weddings/{Guid.NewGuid()}/announcement/unlock", null)).StatusCode);
+
+        // Admin announcement moderation endpoints must require Admin.Weddings.Manage (not read-only Admin.Weddings.View).
+        var endpointSource = app.Services.GetRequiredService<Microsoft.AspNetCore.Routing.EndpointDataSource>();
+        foreach (var endpointName in new[] { "AdminForceUnpublishWeddingAnnouncement", "AdminUnlockWeddingAnnouncement" })
+        {
+            var endpoint = endpointSource.Endpoints.Single(e =>
+                e.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.EndpointNameMetadata>()?.EndpointName == endpointName);
+            var policies = endpoint.Metadata.GetOrderedMetadata<Microsoft.AspNetCore.Authorization.IAuthorizeData>()
+                .Select(x => x.Policy).Where(x => x is not null).ToArray();
+            Assert.Contains("Admin.Weddings.Manage", policies);
+            Assert.DoesNotContain("Admin.Weddings.View", policies);
+        }
     }
 
     private static AuthenticationHeaderValue UserToken(Guid id)

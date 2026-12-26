@@ -340,7 +340,8 @@ public sealed class AdminStore(
         var announcement = announcementRow is null
             ? null
             : new AdminWeddingAnnouncementDto(announcementRow.Status.ToString(), announcementRow.TemplateKey,
-                announcementRow.PublishedAt, announcementRow.UpdatedAt, announcementRow.Version);
+                announcementRow.PublishedAt, announcementRow.UpdatedAt, announcementRow.Version,
+                announcementRow.IsAdminLocked, announcementRow.AdminLockReason, announcementRow.AdminLockedAt);
         return new(weddingDto, plan, settings?.WebsiteStatus.ToString() ?? "DRAFT", activeGuests,
             jobs?.EmailSent ?? 0, jobs?.SmsSent ?? 0, jobs?.Failed ?? 0, jobs?.Pending ?? 0, announcement);
     }

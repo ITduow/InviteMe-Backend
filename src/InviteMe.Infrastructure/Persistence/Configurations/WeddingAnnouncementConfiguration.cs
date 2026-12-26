@@ -17,6 +17,9 @@ public sealed class WeddingAnnouncementConfiguration : IEntityTypeConfiguration<
         builder.Property(x => x.PublishedSnapshotJson).HasColumnName("published_snapshot_json").HasColumnType("jsonb");
         builder.Property(x => x.Version).HasColumnName("version").IsRequired();
         builder.Property(x => x.PublishedAt).HasColumnName("published_at");
+        builder.Property(x => x.AdminLockedAt).HasColumnName("admin_locked_at");
+        builder.Property(x => x.AdminLockedBy).HasColumnName("admin_locked_by");
+        builder.Property(x => x.AdminLockReason).HasColumnName("admin_lock_reason").HasMaxLength(300);
         builder.Property(x => x.CreatedAt).HasColumnName("created_at").IsRequired();
         builder.Property(x => x.UpdatedAt).HasColumnName("updated_at").IsRequired();
         builder.HasOne<Wedding>().WithOne().HasForeignKey<WeddingAnnouncement>(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);

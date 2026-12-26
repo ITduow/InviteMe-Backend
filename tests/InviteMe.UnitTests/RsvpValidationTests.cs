@@ -88,28 +88,67 @@ public sealed class RsvpValidationTests
     {
         // Within policy limit (2): 1 or 2 companions are auto-approved
         Assert.False(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 2, invitationAllowance: 0, policyPlusOneLimit: 2, alreadyAutoApprovedCount: 0,
+            additions: 2, invitationAllowance: 0, policyAutoApproveLimit: 2, alreadyAutoApprovedCount: 0,
             requestedPeople: 3, maxPartyPlacesPerReception: 12));
 
         // Exceeds policy limit (3 > 2): queued for couple approval
         Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 3, invitationAllowance: 0, policyPlusOneLimit: 2, alreadyAutoApprovedCount: 0,
+            additions: 3, invitationAllowance: 0, policyAutoApproveLimit: 2, alreadyAutoApprovedCount: 0,
             requestedPeople: 4, maxPartyPlacesPerReception: 12));
 
         // Repeated edit after 2 already auto-approved: adding 1 more is queued
         Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 1, invitationAllowance: 0, policyPlusOneLimit: 2, alreadyAutoApprovedCount: 2,
+            additions: 1, invitationAllowance: 0, policyAutoApproveLimit: 2, alreadyAutoApprovedCount: 2,
             requestedPeople: 4, maxPartyPlacesPerReception: 12));
 
         // Hard party cap (13 > 12): always queued even with generous policy limit
         Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 1, invitationAllowance: 5, policyPlusOneLimit: 5, alreadyAutoApprovedCount: 0,
+            additions: 1, invitationAllowance: 5, policyAutoApproveLimit: 5, alreadyAutoApprovedCount: 0,
             requestedPeople: 13, maxPartyPlacesPerReception: 12));
 
         // No extra companions added: never queued
         Assert.False(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 0, invitationAllowance: 0, policyPlusOneLimit: 0, alreadyAutoApprovedCount: 0,
+            additions: 0, invitationAllowance: 0, policyAutoApproveLimit: 0, alreadyAutoApprovedCount: 0,
             requestedPeople: 2, maxPartyPlacesPerReception: 12));
+    }
+
+    [Fact]
+    public void AutoApprovalPolicyRespectsReceptionExtraSlotSwitch()
+    {
+        // Reception disabled extra slot requests -> policyAutoApproveLimit (3) must NOT auto-approve extra companions
+        Assert.Equal(0, InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.RemainingAllowance(
+            invitationAllowance: 0, policyAutoApproveLimit: 3, alreadyAutoApprovedCount: 0, allowExtraSlotRequests: false));
+        Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
+            additions: 1, invitationAllowance: 0, policyAutoApproveLimit: 3, alreadyAutoApprovedCount: 0,
+            requestedPeople: 2, maxPartyPlacesPerReception: 12, allowExtraSlotRequests: false));
+
+        // Invitation's own pre-allocated unnamed slots still work even when extra slot requests are disabled
+        Assert.Equal(2, InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.RemainingAllowance(
+            invitationAllowance: 2, policyAutoApproveLimit: 5, alreadyAutoApprovedCount: 0, allowExtraSlotRequests: false));
+        Assert.False(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
+            additions: 2, invitationAllowance: 2, policyAutoApproveLimit: 5, alreadyAutoApprovedCount: 0,
+            requestedPeople: 3, maxPartyPlacesPerReception: 12, allowExtraSlotRequests: false));
+        Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
+            additions: 3, invitationAllowance: 2, policyAutoApproveLimit: 5, alreadyAutoApprovedCount: 0,
+            requestedPeople: 4, maxPartyPlacesPerReception: 12, allowExtraSlotRequests: false));
+    }
+
+    [Fact]
+    public void LegacyPlusOneLimitDoesNotEnableAutoApprovalAndValidatorBoundsAutoApproveExtraLimit()
+    {
+        var receptionPolicy = new InviteMe.Domain.Rsvps.ReceptionRsvpPolicy { WeddingId = Guid.NewGuid(), ReceptionId = Guid.NewGuid() };
+        receptionPolicy.Update(plusOneLimit: 4, policy: InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired, allowWalkIns: false);
+        Assert.Equal(4, receptionPolicy.PlusOneLimit);
+        Assert.Equal(0, receptionPolicy.AutoApproveExtraLimit);
+
+        receptionPolicy.Update(plusOneLimit: 4, policy: InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired, allowWalkIns: false, autoApproveExtraLimit: 2);
+        Assert.Equal(2, receptionPolicy.AutoApproveExtraLimit);
+
+        var validator = new SaveRsvpSettingsValidator();
+        Assert.True(validator.Validate(new SaveRsvpSettings(0, 0, AutoApproveExtraLimit: 0)).IsValid);
+        Assert.True(validator.Validate(new SaveRsvpSettings(0, 0, AutoApproveExtraLimit: 20)).IsValid);
+        Assert.False(validator.Validate(new SaveRsvpSettings(0, 0, AutoApproveExtraLimit: -1)).IsValid);
+        Assert.False(validator.Validate(new SaveRsvpSettings(0, 0, AutoApproveExtraLimit: 21)).IsValid);
     }
 
     [Fact]

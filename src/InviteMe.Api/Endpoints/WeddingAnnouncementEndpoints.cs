@@ -87,17 +87,27 @@ internal static class WeddingAnnouncementEndpoints
             .Produces(StatusCodes.Status204NoContent)
             .ProducesProblem(404).ProducesProblem(409);
 
-        // Platform Admin force-unpublish for policy violations on a wedding announcement
+        // Platform Admin force-unpublish & moderation lock/unlock for policy violations on a wedding announcement
         endpoints.MapPost("/api/admin/weddings/{weddingId:guid}/announcement/unpublish",
                 (Guid weddingId, AdminForceUnpublishAnnouncementInput input, WeddingAnnouncementHandler handler,
                     ICurrentUser current, CancellationToken ct) =>
                     handler.AdminForceUnpublishAsync(weddingId, RequireActor(current), input.Reason, ct))
             .RequireAuthorization("PlatformAdmin")
-            .RequireAuthorization(AdminPolicyNames.WeddingsView)
+            .RequireAuthorization(AdminPolicyNames.WeddingsManage)
             .WithTags("Platform Administration")
             .WithName("AdminForceUnpublishWeddingAnnouncement")
             .Produces<AnnouncementDto>()
-            .ProducesProblem(400).ProducesProblem(404).ProducesProblem(409);
+            .ProducesProblem(400).ProducesProblem(403).ProducesProblem(404).ProducesProblem(409);
+
+        endpoints.MapPost("/api/admin/weddings/{weddingId:guid}/announcement/unlock",
+                (Guid weddingId, WeddingAnnouncementHandler handler, ICurrentUser current, CancellationToken ct) =>
+                    handler.AdminUnlockAsync(weddingId, RequireActor(current), ct))
+            .RequireAuthorization("PlatformAdmin")
+            .RequireAuthorization(AdminPolicyNames.WeddingsManage)
+            .WithTags("Platform Administration")
+            .WithName("AdminUnlockWeddingAnnouncement")
+            .Produces<AnnouncementDto>()
+            .ProducesProblem(403).ProducesProblem(404).ProducesProblem(409);
 
         // Host wedding announcement endpoints
         var host = endpoints.MapGroup("/api/weddings/{weddingId:guid}/announcement")
