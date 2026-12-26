@@ -421,12 +421,20 @@ public sealed partial class GuestPlanningStore
             if (newCompanions.Length > 0)
                 db.AddRange(newCompanions);
 
+            var sharedThankYouIdentityId = item.SourceInvitation.ThankYouIdentityId ?? Guid.NewGuid();
+            if (item.SourceInvitation.ThankYouIdentityId is null)
+            {
+                item.SourceInvitation.ThankYouIdentityId = sharedThankYouIdentityId;
+                item.SourceInvitation.Version++;
+            }
+
             var newInvitation = new ReceptionInvitation
             {
                 Id = Guid.NewGuid(),
                 WeddingId = weddingId,
                 PartyId = newParty.Id,
                 Party = newParty,
+                ThankYouIdentityId = sharedThankYouIdentityId,
                 InvitationToken = InvitationToken.Generate(),
                 GiftTransferCode = null,
                 HandDeliveredAt = null
