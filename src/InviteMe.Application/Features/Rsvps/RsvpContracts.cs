@@ -71,7 +71,7 @@ public sealed record RsvpDto(Guid GuestId, string RecipientName, int Version, Gu
     IReadOnlyList<RsvpParticipantDto> Participants, bool Locked, DateTimeOffset? RsvpDeadline, RsvpRequestDto? PendingRequest,
     DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, Guid? ReceptionId = null,
     SubmitRsvp? Response = null, DateTimeOffset? ResponseReceivedAt = null, string? ReceiptNotice = null, int MaybePartySize = 0, string Phase = "OPEN",
-    bool ChangeRejected = false);
+    bool ChangeRejected = false, int AutoApproveExtraRemaining = 0);
 
 /// <summary>
 /// Store result: the wedding is needed for the realtime notification but never shown to the guest.
@@ -97,6 +97,12 @@ public static class RsvpMessages
     /// <summary>Over the threshold: the answer is saved, the couple is told and may contact the guest.</summary>
     public static string OverLimit(int maxPeople) =>
         $"Thiệp này dự kiến tối đa {maxPeople} người. Cô dâu chú rể đã nhận được số người của bạn và sẽ liên hệ nếu cần sắp xếp thêm.";
+
+    /// <summary>Polite receipt when extra companions exceed the auto-approve threshold and need couple review.</summary>
+    public static string ExtraPeopleReceived(int extraCount) =>
+        extraCount > 0
+            ? $"Cảm ơn bạn đã chia sẻ thông tin {extraCount} người đi cùng bổ sung. Vì số lượng khách đi cùng tăng thêm so với dự kiến ban đầu của thiệp, thông tin đã được chuyển tới cô dâu chú rể để sắp xếp bàn tiệc chu đáo nhất. Gia đình sẽ liên hệ để thống nhất việc đón tiếp."
+            : "Đã nhận thông tin người đi cùng bổ sung. Gia đình sẽ liên hệ để thống nhất việc đón tiếp.";
 
     /// <summary>Polite text after a saved answer (meeting 26/10: "lời cảm ơn lịch sự, tinh tế"). Times are shown in Vietnam time.</summary>
     public static string? ThankYou(string status, DateTimeOffset? deadline) => status switch

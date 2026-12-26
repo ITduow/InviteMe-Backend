@@ -1725,6 +1725,12 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset?>("ArchivedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("AutoApprovedExtraCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("auto_approved_extra_count");
+
                     b.Property<string>("DeliveryPreference")
                         .IsRequired()
                         .ValueGeneratedOnAdd()

@@ -54,6 +54,7 @@ public sealed class GuestPlanningModel :
         guests.Property(x => x.InvitationToken).HasMaxLength(64);
         guests.Property(x => x.GiftTransferCode).HasMaxLength(10);
         guests.Property(x => x.ThankYouIdentityId).HasColumnName("thank_you_identity_id");
+        guests.Property(x => x.AutoApprovedExtraCount).HasColumnName("auto_approved_extra_count").HasDefaultValue(0);
         guests.Property(x => x.DeliveryPreference).HasColumnName("delivery_preference").HasMaxLength(16).IsRequired()
             .HasDefaultValue(InvitationDeliveryPreference.Unassigned);
         guests.Property(x => x.PrintedExportedAt).HasColumnName("printed_exported_at");
