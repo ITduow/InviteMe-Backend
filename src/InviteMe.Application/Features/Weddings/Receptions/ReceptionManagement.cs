@@ -14,7 +14,8 @@ public sealed record ReceptionDto(Guid Id, Guid WeddingId, string Name, WeddingR
     DateTimeOffset? RsvpOpensAt = null, bool RsvpLocked = false, string RsvpPhase = "NOT_OPEN",
     DateTimeOffset? FinalizedAt = null, Guid? FinalizedBy = null, string? FinalizedByName = null, DateTimeOffset? ReceptionStartedAt = null,
     string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null, bool UsesNameAsInvitationTitle = true,
-    bool ReadyForGuests = false, bool ReadyForPublish = false);
+    bool ReadyForGuests = false, bool ReadyForPublish = false,
+    bool NotifyOnReceptionStart = true, bool NotifyOnVipArrival = true, bool NotifyOnCheckInExceptions = true);
 public sealed record ReceptionOperationalMetricsDto(
     Guid ReceptionId,
     string Name,
@@ -57,9 +58,10 @@ public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? Opens
 public sealed record CreateReception(string Name, DateTimeOffset? StartsAt = null,
     DateTimeOffset? EndsAt = null, string Timezone = "Asia/Ho_Chi_Minh", string? VenueName = null,
     string? VenueAddress = null, DateTimeOffset? RsvpDeadline = null, int? MaxCapacity = null, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null,
-    string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null)
+    string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null,
+    bool? NotifyOnReceptionStart = null, bool? NotifyOnVipArrival = null, bool? NotifyOnCheckInExceptions = null)
 {
-    public UpdateReception Information() => new(1, Name, StartsAt, EndsAt, Timezone, VenueName, VenueAddress, RsvpDeadline, MaxCapacity, DefaultPartySlots, AllowExtraSlotRequests, InvitationTitle, WelcomeAt, MapUrl);
+    public UpdateReception Information() => new(1, Name, StartsAt, EndsAt, Timezone, VenueName, VenueAddress, RsvpDeadline, MaxCapacity, DefaultPartySlots, AllowExtraSlotRequests, InvitationTitle, WelcomeAt, MapUrl, null, NotifyOnReceptionStart, NotifyOnVipArrival, NotifyOnCheckInExceptions);
 }
 public sealed record ReceptionFieldChangeDto(
     string Field,
@@ -81,7 +83,8 @@ public sealed record ReceptionUpdateImpactDto(
 
 public sealed record UpdateReception(int ExpectedVersion, string Name, DateTimeOffset? StartsAt, DateTimeOffset? EndsAt,
     string Timezone, string? VenueName, string? VenueAddress, DateTimeOffset? RsvpDeadline, int? MaxCapacity, int? DefaultPartySlots = null, bool? AllowExtraSlotRequests = null,
-    string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null, bool? ConfirmInvitationImpact = null);
+    string? InvitationTitle = null, DateTimeOffset? WelcomeAt = null, string? MapUrl = null, bool? ConfirmInvitationImpact = null,
+    bool? NotifyOnReceptionStart = null, bool? NotifyOnVipArrival = null, bool? NotifyOnCheckInExceptions = null);
 
 public interface IReceptionManagementStore
 {

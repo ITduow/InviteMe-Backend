@@ -17,12 +17,14 @@ public sealed record ArrivalDto(Guid Id, string GuestName, int PeopleCount, Date
 public sealed record ArrivalSummary(int RecordedPeople, int WaitingPeople, int NotAdmittedPeople, int ExceptionPeople,
     int OfficialCheckedIn, int ActualEntered, int WalkInAdmittedPeople = 0);
 public sealed record ArrivalReserveTable(Guid Id, string Name, int Capacity, int Occupied, bool IsOpen);
-public sealed record AssignArrivalTable(int ExpectedVersion, Guid TableId);
+public sealed record ArrivalMainTable(Guid Id, string Name, int Capacity, int Occupied, string? Side, int DeclinedSeated = 0);
+public sealed record AssignArrivalTable(int ExpectedVersion, Guid TableId, bool ReleaseDeclinedSeats = false);
 public sealed record ArrivalPage(IReadOnlyList<ArrivalDto> Items, int TotalItems, int Page, ArrivalSummary Summary,
     IReadOnlyList<ArrivalReserveTable>? ReserveTables = null, bool IsReceiving = false,
     // Places left beyond the ones kept; negative when over, null when the reception has no capacity.
     int? WalkInRoom = null, int ConfirmedPeople = 0, int OtherPeopleInside = 0, int UnansweredPeople = 0,
-    int PendingRsvpRequests = 0, int DeclinedSeated = 0);
+    int PendingRsvpRequests = 0, int DeclinedSeated = 0,
+    IReadOnlyList<ArrivalMainTable>? MainTables = null);
 public interface IReceptionArrivalStore
 {
     Task<ArrivalPage> ListAsync(Guid weddingId, int page, CancellationToken ct);

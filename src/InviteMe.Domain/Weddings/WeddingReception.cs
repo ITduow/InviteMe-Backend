@@ -73,6 +73,9 @@ public sealed class WeddingReception
     public int? MaxCapacity { get; private set; }
     public int DefaultPartySlots { get; private set; } = 1;
     public bool AllowExtraSlotRequests { get; private set; } = true;
+    public bool NotifyOnReceptionStart { get; private set; } = true;
+    public bool NotifyOnVipArrival { get; private set; } = true;
+    public bool NotifyOnCheckInExceptions { get; private set; } = true;
     public DateTimeOffset? ReceptionStartedAt { get; private set; }
     public void StartReception(DateTimeOffset now)
     {
@@ -122,7 +125,8 @@ public sealed class WeddingReception
         int? defaultPartySlots = null, bool? allowExtraSlotRequests = null,
         string? name = null, string? invitationTitle = null, bool updateInvitationTitle = false,
         DateTimeOffset? welcomeAt = null, bool updateWelcomeAt = false,
-        string? mapUrl = null, bool updateMapUrl = false)
+        string? mapUrl = null, bool updateMapUrl = false,
+        bool? notifyOnReceptionStart = null, bool? notifyOnVipArrival = null, bool? notifyOnCheckInExceptions = null)
     {
         RequireActive();
         if (name is not null) Name = NormalizeName(name);
@@ -148,6 +152,9 @@ public sealed class WeddingReception
         if (defaultPartySlots is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(defaultPartySlots));
         if (defaultPartySlots.HasValue) DefaultPartySlots = defaultPartySlots.Value;
         if (allowExtraSlotRequests.HasValue) AllowExtraSlotRequests = allowExtraSlotRequests.Value;
+        if (notifyOnReceptionStart.HasValue) NotifyOnReceptionStart = notifyOnReceptionStart.Value;
+        if (notifyOnVipArrival.HasValue) NotifyOnVipArrival = notifyOnVipArrival.Value;
+        if (notifyOnCheckInExceptions.HasValue) NotifyOnCheckInExceptions = notifyOnCheckInExceptions.Value;
         if (updateWelcomeAt) WelcomeAt = welcomeAt?.ToUniversalTime();
         if (updateMapUrl) MapUrl = string.IsNullOrWhiteSpace(mapUrl) ? null : mapUrl.Trim();
         StartsAt = startsAt?.ToUniversalTime(); EndsAt = endsAt?.ToUniversalTime(); Timezone = timezone;

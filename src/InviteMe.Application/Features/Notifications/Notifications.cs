@@ -16,12 +16,21 @@ public static class NotificationTypes
         RsvpChangeRequested = "RSVP_CHANGE_REQUESTED",
         GiftClaimed = "GIFT_CLAIMED", GiftDeskPending = "GIFT_DESK_PENDING", GiftItemDeclared = "GIFT_ITEM_DECLARED",
         GiftReceived = "GIFT_RECEIVED", GiftUnmatched = "GIFT_UNMATCHED",
-        ArrivalPendingReview = "ARRIVAL_PENDING_REVIEW";
+        ArrivalPendingReview = "ARRIVAL_PENDING_REVIEW",
+        ReceptionStarted = "RECEPTION_STARTED",
+        VipGuestArrived = "VIP_GUEST_ARRIVED",
+        CheckInNoSeat = "CHECKIN_NO_SEAT",
+        ReserveTableOpened = "RESERVE_TABLE_OPENED",
+        CapacityExceeded = "CAPACITY_EXCEEDED",
+        ArrivalMilestone = "ARRIVAL_MILESTONE",
+        ExceptionArrival = "EXCEPTION_ARRIVAL",
+        DuplicateQrAlert = "DUPLICATE_QR_ALERT";
 
     public static readonly IReadOnlySet<string> Gifts = new HashSet<string> { GiftClaimed, GiftDeskPending, GiftItemDeclared, GiftReceived, GiftUnmatched };
     public static readonly IReadOnlySet<string> ActionRequired = new HashSet<string>
     {
-        RsvpChangeRequested, GiftClaimed, GiftDeskPending, GiftItemDeclared, GiftUnmatched, ArrivalPendingReview
+        RsvpChangeRequested, GiftClaimed, GiftDeskPending, GiftItemDeclared, GiftUnmatched,
+        ArrivalPendingReview, CheckInNoSeat, CapacityExceeded, ExceptionArrival
     };
 }
 
@@ -46,6 +55,161 @@ public sealed record RsvpNotificationData(Guid GuestId, string GuestName, string
 /// The couple checks the money themselves.</summary>
 public sealed record GiftNotificationData(Guid GiftId, string? GiverName, string Method, long? Amount, string? ItemName = null,
     Guid? ReceptionId = null, string? ReceptionName = null, Guid? TransactionId = null);
+
+/// <summary>Day-of-event reception notification data: check-in milestones, VIP arrival, unseated guests, reserve tables and capacity alerts.</summary>
+public sealed record ReceptionNotificationData(
+    Guid? ReceptionId = null,
+    string? ReceptionName = null,
+    Guid? GuestId = null,
+    string? GuestName = null,
+    int? People = null,
+    Guid? ArrivalId = null,
+    Guid? TableId = null,
+    string? TableName = null,
+    int? Capacity = null,
+    int? OverCapacityBy = null,
+    string? Group = null,
+    string? ActorName = null,
+    IReadOnlyList<Guid>? PlaceIds = null,
+    int? Milestone = null,
+    int? ArrivedCount = null,
+    int? ExpectedCount = null,
+    int? MinutesSinceFirstCheckIn = null);
+
+public sealed record CheckInNotificationContext(
+    Guid? ReceptionId,
+    string? ReceptionName,
+    Guid GuestId,
+    string GuestName,
+    int CheckedInPeople,
+    InviteMe.Domain.Guests.GuestGroupKind Group,
+    bool IsFirstCheckIn,
+    IReadOnlyList<Guid> UnseatedPlaceIds,
+    string? TableName,
+    int OverCapacityBy,
+    int PreviousArrived = 0,
+    int CurrentArrived = 0,
+    int ExpectedPlaces = 0,
+    bool IsExceptionArrival = false);
+
+public sealed record ReceptionNotificationSettings(
+    bool NotifyOnReceptionStart = true,
+    bool NotifyOnVipArrival = true,
+    bool NotifyOnCheckInExceptions = true)
+{
+    public static readonly ReceptionNotificationSettings AllEnabled = new();
+}
+
+/// <summary>
+/// Pure day-of-event notification decision rules. Avoids spamming the bell on every normal check-in:
+/// only emits milestones (first arrival, 25/50/75/90/100%), VIP/Family arrivals, duplicate QR warnings,
+/// and actionable exceptions (no seat, declined/released guest arrival, over capacity).
+/// </summary>
+public static class ReceptionNotifications
+{
+    public static readonly int[] ArrivalMilestones = [25, 50, 75, 90, 100];
+    public static readonly TimeSpan DuplicateQrAlertCooldown = TimeSpan.FromMinutes(2);
+
+    public static bool IsEnabledBySettings(string type, ReceptionNotificationSettings settings) => type switch
+    {
+        NotificationTypes.ReceptionStarted or NotificationTypes.ArrivalMilestone => settings.NotifyOnReceptionStart,
+        NotificationTypes.VipGuestArrived => settings.NotifyOnVipArrival,
+        NotificationTypes.CheckInNoSeat or NotificationTypes.ArrivalPendingReview
+            or NotificationTypes.ExceptionArrival or NotificationTypes.CapacityExceeded
+            or NotificationTypes.ReserveTableOpened or NotificationTypes.DuplicateQrAlert => settings.NotifyOnCheckInExceptions,
+        _ => true
+    };
+
+    public static bool IsVipGroup(InviteMe.Domain.Guests.GuestGroupKind group) =>
+        group is InviteMe.Domain.Guests.GuestGroupKind.VIP or InviteMe.Domain.Guests.GuestGroupKind.FAMILY;
+
+    /// <summary>Returns the highest milestone (25/50/75/90/100%) newly crossed by this check-in, or null if none.</summary>
+    public static int? CrossedMilestone(int previousArrived, int currentArrived, int expectedPlaces)
+    {
+        if (expectedPlaces <= 0 || currentArrived <= previousArrived) return null;
+        var prevPct = Math.Max(0, previousArrived) * 100 / expectedPlaces;
+        var currPct = Math.Max(0, currentArrived) * 100 / expectedPlaces;
+        int? crossed = null;
+        foreach (var m in ArrivalMilestones)
+        {
+            if (prevPct < m && currPct >= m) crossed = m;
+        }
+        return crossed;
+    }
+
+    public static IReadOnlyList<(string Type, ReceptionNotificationData Data)> ForCheckIn(CheckInNotificationContext ctx)
+    {
+        var list = new List<(string Type, ReceptionNotificationData Data)>(6);
+        if (ctx.IsFirstCheckIn)
+        {
+            list.Add((NotificationTypes.ReceptionStarted, new(
+                ReceptionId: ctx.ReceptionId, ReceptionName: ctx.ReceptionName,
+                GuestId: ctx.GuestId, GuestName: ctx.GuestName, People: ctx.CheckedInPeople)));
+        }
+        if (IsVipGroup(ctx.Group))
+        {
+            list.Add((NotificationTypes.VipGuestArrived, new(
+                ReceptionId: ctx.ReceptionId, ReceptionName: ctx.ReceptionName,
+                GuestId: ctx.GuestId, GuestName: ctx.GuestName, People: ctx.CheckedInPeople,
+                TableName: ctx.TableName, Group: ctx.Group.ToString())));
+        }
+        if (ctx.IsExceptionArrival)
+        {
+            list.Add((NotificationTypes.ExceptionArrival, new(
+                ReceptionId: ctx.ReceptionId, ReceptionName: ctx.ReceptionName,
+                GuestId: ctx.GuestId, GuestName: ctx.GuestName, People: ctx.CheckedInPeople,
+                PlaceIds: ctx.UnseatedPlaceIds.Count > 0 ? ctx.UnseatedPlaceIds : null)));
+        }
+        if (ctx.UnseatedPlaceIds.Count > 0)
+        {
+            list.Add((NotificationTypes.CheckInNoSeat, new(
+                ReceptionId: ctx.ReceptionId, ReceptionName: ctx.ReceptionName,
+                GuestId: ctx.GuestId, GuestName: ctx.GuestName, People: ctx.UnseatedPlaceIds.Count,
+                PlaceIds: ctx.UnseatedPlaceIds)));
+        }
+        if (ctx.OverCapacityBy > 0)
+        {
+            list.Add((NotificationTypes.CapacityExceeded, new(
+                ReceptionId: ctx.ReceptionId, ReceptionName: ctx.ReceptionName,
+                GuestId: ctx.GuestId, GuestName: ctx.GuestName, OverCapacityBy: ctx.OverCapacityBy)));
+        }
+        if (CrossedMilestone(ctx.PreviousArrived, ctx.CurrentArrived, ctx.ExpectedPlaces) is { } milestone)
+        {
+            list.Add((NotificationTypes.ArrivalMilestone, new(
+                ReceptionId: ctx.ReceptionId, ReceptionName: ctx.ReceptionName,
+                Milestone: milestone, ArrivedCount: ctx.CurrentArrived, ExpectedCount: ctx.ExpectedPlaces)));
+        }
+        return list;
+    }
+
+    public static (string Type, ReceptionNotificationData Data) ForArrivalPending(
+        Guid? receptionId, string? receptionName, Guid arrivalId, string guestName, int people) =>
+        (NotificationTypes.ArrivalPendingReview, new(
+            ReceptionId: receptionId, ReceptionName: receptionName,
+            ArrivalId: arrivalId, GuestName: guestName, People: people));
+
+    public static (string Type, ReceptionNotificationData Data) ForExceptionArrival(
+        Guid? receptionId, string? receptionName, Guid? arrivalId, Guid? guestId, string guestName, int people) =>
+        (NotificationTypes.ExceptionArrival, new(
+            ReceptionId: receptionId, ReceptionName: receptionName,
+            ArrivalId: arrivalId, GuestId: guestId, GuestName: guestName, People: people));
+
+    public static (string Type, ReceptionNotificationData Data)? ForDuplicateQrAlert(
+        Guid? receptionId, string? receptionName, Guid guestId, string guestName, TimeSpan elapsedSincePreviousCheckIn)
+    {
+        if (elapsedSincePreviousCheckIn < DuplicateQrAlertCooldown) return null;
+        var minutes = Math.Max(2, (int)Math.Round(elapsedSincePreviousCheckIn.TotalMinutes));
+        return (NotificationTypes.DuplicateQrAlert, new(
+            ReceptionId: receptionId, ReceptionName: receptionName,
+            GuestId: guestId, GuestName: guestName, MinutesSinceFirstCheckIn: minutes));
+    }
+
+    public static (string Type, ReceptionNotificationData Data) ForReserveTableOpened(
+        Guid? receptionId, string? receptionName, Guid tableId, string tableName, int capacity, string? actorName) =>
+        (NotificationTypes.ReserveTableOpened, new(
+            ReceptionId: receptionId, ReceptionName: receptionName,
+            TableId: tableId, TableName: tableName, Capacity: capacity, ActorName: actorName));
+}
 
 public sealed record NotificationUnreadCounts(int Count, int ActionRequired, int Updates);
 

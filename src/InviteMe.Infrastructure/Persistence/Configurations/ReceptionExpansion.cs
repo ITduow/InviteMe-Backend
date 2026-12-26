@@ -16,6 +16,9 @@ internal static class ReceptionExpansion
         var reception = model.Entity<WeddingReception>();
         reception.Property(r => r.DefaultPartySlots).HasDefaultValue(1).ValueGeneratedNever();
         reception.Property(r => r.AllowExtraSlotRequests).HasDefaultValue(true).ValueGeneratedNever();
+        reception.Property(r => r.NotifyOnReceptionStart).HasDefaultValue(true).ValueGeneratedNever();
+        reception.Property(r => r.NotifyOnVipArrival).HasDefaultValue(true).ValueGeneratedNever();
+        reception.Property(r => r.NotifyOnCheckInExceptions).HasDefaultValue(true).ValueGeneratedNever();
         reception.Ignore(r => r.EffectiveInvitationTitle);
         reception.ToTable("wedding_receptions", t =>
         {

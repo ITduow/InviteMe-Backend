@@ -47,7 +47,10 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             name: input.Name,
             invitationTitle: input.InvitationTitle, updateInvitationTitle: true,
             welcomeAt: input.WelcomeAt, updateWelcomeAt: true,
-            mapUrl: input.MapUrl, updateMapUrl: true);
+            mapUrl: input.MapUrl, updateMapUrl: true,
+            notifyOnReceptionStart: input.NotifyOnReceptionStart ?? true,
+            notifyOnVipArrival: input.NotifyOnVipArrival ?? true,
+            notifyOnCheckInExceptions: input.NotifyOnCheckInExceptions ?? true);
         ValidateDeadline(row, input.RsvpDeadline, input.StartsAt);
         db.Add(row);
         var shared = await db.WeddingSettings.AsNoTracking()
@@ -111,7 +114,10 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             name: input.Name,
             invitationTitle: input.InvitationTitle, updateInvitationTitle: true,
             welcomeAt: input.WelcomeAt, updateWelcomeAt: true,
-            mapUrl: input.MapUrl, updateMapUrl: true);
+            mapUrl: input.MapUrl, updateMapUrl: true,
+            notifyOnReceptionStart: input.NotifyOnReceptionStart ?? row.NotifyOnReceptionStart,
+            notifyOnVipArrival: input.NotifyOnVipArrival ?? row.NotifyOnVipArrival,
+            notifyOnCheckInExceptions: input.NotifyOnCheckInExceptions ?? row.NotifyOnCheckInExceptions);
         if (widgets.Changes.Count > 0)
         {
             var design = widgets.Design;
@@ -514,5 +520,8 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             row.FinalizedAt, row.FinalizedBy, finalizedByName, row.ReceptionStartedAt,
             row.InvitationTitle, row.WelcomeAt, row.MapUrl, string.IsNullOrWhiteSpace(row.InvitationTitle),
             ReadyForGuests: row.IsLegacy || row.MaxCapacity is > 0 || weddingMaxCapacity is > 0,
-            ReadyForPublish: row.IsLegacy || (row.StartsAt.HasValue && !string.IsNullOrWhiteSpace(row.VenueName)));
+            ReadyForPublish: row.IsLegacy || (row.StartsAt.HasValue && !string.IsNullOrWhiteSpace(row.VenueName)),
+            NotifyOnReceptionStart: row.NotifyOnReceptionStart,
+            NotifyOnVipArrival: row.NotifyOnVipArrival,
+            NotifyOnCheckInExceptions: row.NotifyOnCheckInExceptions);
 }

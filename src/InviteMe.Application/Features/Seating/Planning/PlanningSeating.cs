@@ -13,11 +13,11 @@ public sealed record PlanningAssignmentDto(Guid PlaceId, Guid TableId, int SeatN
 public sealed record PlanningSeatingPlace(Guid Id, Guid GuestId, int Position, PlanningPersonDto? Person,
     bool IsDeclined = false, bool IsCheckedIn = false);
 public sealed record PlanningSeatingDto(Guid WeddingId, int Version, IReadOnlyList<PlanningTableDto> Tables,
-    IReadOnlyList<PlanningGuestDto> Guests, IReadOnlyList<PlanningSeatingPlace> Places, IReadOnlyList<PlanningAssignmentDto> Assignments, int BrideTablesPerRow = 2, int GroomTablesPerRow = 2, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<PlanningArrivalSeatDto>? ArrivalSeats = null);
+    IReadOnlyList<PlanningGuestDto> Guests, IReadOnlyList<PlanningSeatingPlace> Places, IReadOnlyList<PlanningAssignmentDto> Assignments, int BrideTablesPerRow = 2, int GroomTablesPerRow = 2, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<PlanningArrivalSeatDto>? ArrivalSeats = null, int? MaxCapacity = null);
 public sealed record ChangePlanningSeating(int ExpectedVersion, string Action, Guid? TableId = null,
     string? Name = null, int? Capacity = null, IReadOnlyList<Guid>? PlaceIds = null, int? SeatNumber = null,
     int? TableCount = null,
-    Guid? DragToken = null, InviteMe.Domain.Guests.GuestGroupKind? Group = null, int? TargetRow = null, int? TargetColumn = null, int? BrideTablesPerRow = null, int? GroomTablesPerRow = null, string? Side = null, int? Row = null, int? Column = null, CanvasLayout? CanvasLayout = null);
+    Guid? DragToken = null, InviteMe.Domain.Guests.GuestGroupKind? Group = null, int? TargetRow = null, int? TargetColumn = null, int? BrideTablesPerRow = null, int? GroomTablesPerRow = null, string? Side = null, int? Row = null, int? Column = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<Guid>? ReleasePlaceIds = null);
 
 public interface IPlanningSeatingStore
 {
@@ -56,11 +56,18 @@ public sealed class ChangePlanningSeatingValidator : AbstractValidator<ChangePla
             RuleFor(x => x.Name).NotEmpty().MaximumLength(100);
             RuleFor(x => x.Capacity).NotNull().InclusiveBetween(1, 20);
         });
+        RuleFor(x => x).Must(x => x.ReleasePlaceIds is null || x.Action == "MOVE_PLACES");
         When(x => x.Action == "MOVE_PLACES", () =>
         {
             RuleFor(x => x.PlaceIds).Must(x => x is { Count: >= 1 and <= 500 } && x.All(id => id != Guid.Empty) && x.Distinct().Count() == x.Count);
             RuleFor(x => x.SeatNumber).GreaterThan(0).When(x => x.SeatNumber.HasValue);
             RuleFor(x => x).Must(x => x.SeatNumber is null || x.TableId.HasValue);
+            When(x => x.ReleasePlaceIds is not null, () =>
+            {
+                RuleFor(x => x.TableId).NotNull();
+                RuleFor(x => x.ReleasePlaceIds).Must(x => x is { Count: >= 1 and <= 50 } && x.All(id => id != Guid.Empty) && x.Distinct().Count() == x.Count);
+                RuleFor(x => x).Must(x => x.PlaceIds is null || !x.ReleasePlaceIds!.Any(id => x.PlaceIds.Contains(id)));
+            });
         });
         When(x => x.Action == "SET_RESERVE_TABLES", () =>
         {
