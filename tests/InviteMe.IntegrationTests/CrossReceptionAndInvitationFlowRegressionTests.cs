@@ -201,10 +201,9 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         var leaderGuest = await db.Set<Guest>().AsNoTracking().SingleAsync(g => g.Id == Guid.Parse(leaderKey));
         Assert.Equal("Phạm Minh Quân Mới", leaderGuest.FullName);
 
-        // 2. A+ (Sprint 7): New messaging requires explicit reception scope and never mints new Party.InvitationToken;
-        // pre-existing legacy Party.InvitationToken values created before migration remain compatible for public card, QR, seats, and check-in.
+        // 2. Option B removed Party.InvitationToken; messaging requires explicit reception scope and uses ReceptionInvitation.InvitationToken.
         var preMigrationLegacyPartyToken = InviteMe.Infrastructure.Authentication.InvitationToken.Generate();
-        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.parties SET \"InvitationToken\" = {preMigrationLegacyPartyToken} WHERE \"Id\" = {partyId}");
+        await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.reception_invitations SET \"InvitationToken\" = {preMigrationLegacyPartyToken} WHERE \"Id\" = {created.Id}");
 
         // Publish ONLY wedding-level invitation design (no reception-specific design)
         var savedDesign = await Read<InvitationDesignDto>(await owner.PutAsJsonAsync($"{basePath}/invitation-design",
@@ -315,15 +314,14 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.NotNull((await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == created.Id)).ArchivedAt);
         Assert.False(await db.Set<SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.PlaceId == groomSlot.Id));
 
-        var reInvited = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(
-            $"{basePath}/guest-planning/wedding-guests/{partyId}/member-reception",
-            new ToggleMemberReception(leaderKey, groom.Id, true)));
-        Assert.NotNull(reInvited.Receptions.Single(r => r.ReceptionId == groom.Id).ReceptionInvitationId);
-
-        // Restoring the old archived ReceptionInvitation after re-inviting the same Party returns 409 Conflict instead of 500!
+        // Under Option B, restoring with the archived version is idempotent; restoring again with the live version returns 409 Conflict (GUEST_NOT_ARCHIVED).
         var archivedRow = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == created.Id);
+        var restoredRow = await Read<PlanningGuestDto>(await owner.PostAsync(
+            $"{basePath}/receptions/{groom.Id}/guest-planning/guests/{created.Id}/restore?expectedVersion={archivedRow.Version}", null));
+        Assert.Equal(created.Id, restoredRow.Id);
+        Assert.NotNull(restoredRow.InvitationPath);
         var conflictRestore = await owner.PostAsync(
-            $"{basePath}/receptions/{groom.Id}/guest-planning/guests/{created.Id}/restore?expectedVersion={archivedRow.Version}", null);
+            $"{basePath}/receptions/{groom.Id}/guest-planning/guests/{created.Id}/restore?expectedVersion={restoredRow.Version}", null);
         Assert.Equal(HttpStatusCode.Conflict, conflictRestore.StatusCode);
     });
 
@@ -448,6 +446,8 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal(placesBeforeWalkIn + 1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
 
         var walkInPartyId = walkIn.GuestId;
+        var walkInToken = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(p => p.Id == walkInPartyId).Select(p => p.InvitationToken!).SingleAsync();
         var walkInPlaceId = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
             .Where(s => s.ReceptionInvitationId == walkIn.GuestId).Select(s => s.Id).SingleAsync();
 
@@ -459,7 +459,8 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal(placesBeforeWalkIn, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
         var voidedWalkInParty = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(p => p.Id == walkInPartyId);
         Assert.NotNull(voidedWalkInParty.ArchivedAt);
-        Assert.Equal(HttpStatusCode.NotFound, (await anon.GetAsync($"/api/guest-invitations/{voidedWalkInParty.InvitationToken}")).StatusCode);
+        Assert.Null(voidedWalkInParty.InvitationToken);
+        Assert.Equal(HttpStatusCode.NotFound, (await anon.GetAsync($"/api/guest-invitations/{walkInToken}")).StatusCode);
         Assert.Equal(0, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(s => s.ReceptionInvitationId == walkIn.GuestId && s.ArchivedAt == null));
 
         // 7. Walk-in sealed cash envelope at reception counter (GuestId == null, Amount == null) succeeds + multi-reception Thank-You deduplicates Party & sums PAID gifts across Groom + Bride!

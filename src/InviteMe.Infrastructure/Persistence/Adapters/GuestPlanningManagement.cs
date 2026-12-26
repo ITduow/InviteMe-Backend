@@ -107,9 +107,12 @@ public sealed partial class GuestPlanningStore
         if (party.Version != expectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
         if (!await db.Set<Guest>().AnyAsync(g => g.WeddingId == weddingId && g.ReceptionInvitationId == partyId && g.Id != memberId && g.ArchivedAt == null, ct))
             throw Rule("PARTY_LAST_MEMBER", "Hãy lưu trữ nhóm nếu không còn người nào được mời.");
-        var person = await db.Set<Guest>().SingleOrDefaultAsync(g => g.Id == memberId && g.ReceptionInvitationId == partyId && g.WeddingId == weddingId && g.ArchivedAt == null, ct) ?? throw Missing("PARTICIPANT_NOT_FOUND");
-        if (await db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.PersonGuestId == memberId, ct))
-            throw Rule("MEMBER_HAS_SLOTS", "Thành viên đang được xếp chỗ. Hãy gỡ chỗ của người này trước khi xóa khỏi nhóm.");
+        var person = await db.Set<Guest>().SingleOrDefaultAsync(g => g.Id == memberId && g.ReceptionInvitationId == partyId && g.WeddingId == weddingId, ct) ?? throw Missing("PARTICIPANT_NOT_FOUND");
+        if (person.ArchivedAt is not null) return;
+        if (person.AttendanceStatus != "PENDING"
+            || await GuestLifecyclePersistence.Phase(db, party, ct) == "CLOSED"
+            || await db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.PersonGuestId == memberId, ct))
+            throw Rule("MEMBER_HAS_SLOTS", "Thành viên đang có suất hoặc đã phản hồi. Hãy bỏ mời người này khỏi tiệc trước khi xóa khỏi nhóm.");
         person.ArchivedAt = DateTimeOffset.UtcNow; person.Version++; party.Version++; party.UpdatedAt = DateTimeOffset.UtcNow;
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guests", memberId, "PARTY_MEMBER_ARCHIVED", actorId));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);

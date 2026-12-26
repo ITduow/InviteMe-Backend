@@ -507,6 +507,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var manual = input.Invitations;
         if (manual is not null && (db.ReceptionContext?.Enabled != true || db.CurrentReceptionId.HasValue))
             throw Rule("GUEST_RECEPTION_SCOPE_REQUIRED", "Tạo nhóm cho nhiều tiệc chỉ khả dụng trong danh sách khách toàn đám cưới.");
+        if (manual is not null && manual.Receptions.Count > 1)
+            throw Rule("CROSS_RECEPTION_PARTY_FORBIDDEN", "Nhóm khách của từng buổi tiệc là độc lập; không thể tạo một nhóm trải dài nhiều tiệc.");
         var targetIds = manual?.Receptions.Select(r => r.ReceptionId).ToArray()
             ?? (db.CurrentReceptionId is { } scopedId ? [scopedId] : []);
         if (db.ReceptionContext?.Enabled == true && targetIds.Length == 0)
@@ -1018,7 +1020,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 {
                     Id = Guid.NewGuid(),
                     WeddingId = weddingId,
-                    PartyName = r.Members is { Count: > 0 } ? PlanningText.Clean(r.RecipientName) : null,
+                    PartyName = null,
                     InvitationToken = InvitationToken.Generate(),
                     ThankYouIdentityId = sharedIdentity,
                 };
@@ -1226,7 +1228,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         {
             Id = Guid.NewGuid(),
             WeddingId = weddingId,
-            PartyName = input.Companions is { Count: > 0 } ? PlanningText.Clean(input.RecipientName) : null,
+            PartyName = null,
             InvitationToken = InvitationToken.Generate()
         };
         var primary = new Guest
@@ -1852,14 +1854,23 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             guests = members.OrderBy(p => p.Id).Select(p => new { guestId = p.Id, attendanceStatus = p.AttendanceStatus }) });
         var oldStatus = priorRsvp?.Status; var oldSize = priorRsvp?.ConfirmedPartySize; var oldSnapshot = Snapshot(oldStatus, oldSize ?? 0);
         if (!Guid.TryParse(input.MemberKey, out var personId)) throw Missing("PARTICIPANT_NOT_FOUND");
-        var person = await db.Set<Guest>().SingleOrDefaultAsync(p => p.Id == personId && p.ReceptionInvitationId == invitation.Id && p.WeddingId == weddingId && p.ArchivedAt == null, ct)
+        var person = await db.Set<Guest>().SingleOrDefaultAsync(p => p.Id == personId && p.ReceptionInvitationId == invitation.Id && p.WeddingId == weddingId, ct)
             ?? throw Missing("PARTICIPANT_NOT_FOUND");
-        var invited = person.ReceptionInvitationId == invitation.Id;
+        if (person.ArchivedAt is not null && !input.Invited)
+            throw Missing("PARTICIPANT_NOT_FOUND");
+        var invited = person.ReceptionInvitationId == invitation.Id && person.ArchivedAt is null;
         if (invited && (!input.Invited || input.AttendanceStatus is "DECLINED" or "MAYBE" or "PENDING") &&
             await db.Set<GuestCheckIn>().IgnoreQueryFilters().AnyAsync(c => c.PersonGuestId == person.Id, ct))
             throw Rule("GUEST_ALREADY_CHECKED_IN", "Người này đã check-in. Hãy hủy check-in trước khi chỉnh phản hồi.");
         if (input.Invited)
         {
+            if (person.ArchivedAt is not null)
+            {
+                person.ArchivedAt = null;
+                person.InvitationOrder = members.Select(p => p.InvitationOrder).DefaultIfEmpty(0).Max() + 1;
+                invitation.AdditionalGuestAllowance = Math.Max(0, invitation.AdditionalGuestAllowance - 1);
+                members.Add(person);
+            }
             if (input.AttendanceStatus is "ATTENDING" or "DECLINED" or "PENDING" or "MAYBE") person.AttendanceStatus = input.AttendanceStatus;
         }
         else

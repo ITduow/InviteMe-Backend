@@ -563,12 +563,15 @@ public sealed class Sprint5ImportAndCopyTests
             Assert.NotEqual(ma.Id, copiedInvId);
             Assert.NotEqual(mb.Id, copiedInvId);
 
-            var copiedInv = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
+            var copiedInvEntry = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
                 .Include(g => g.Members)
                 .AsNoTracking()
-                .SingleAsync(g => g.Id == copiedInvId);
+                .Where(g => g.Id == copiedInvId)
+                .Select(g => new { Invitation = g, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") })
+                .SingleAsync();
+            var copiedInv = copiedInvEntry.Invitation;
             Assert.NotEqual(ma.Id, copiedInv.Id);
-            Assert.Equal(recB.Id, db.Entry(copiedInv).Property<Guid?>("ReceptionId").CurrentValue);
+            Assert.Equal(recB.Id, copiedInvEntry.ReceptionId);
             Assert.False(string.IsNullOrWhiteSpace(copiedInv.InvitationToken));
             Assert.NotEqual(
                 await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == ma.Id).Select(g => g.InvitationToken).SingleAsync(),

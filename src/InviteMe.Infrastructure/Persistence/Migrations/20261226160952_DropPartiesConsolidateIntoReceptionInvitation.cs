@@ -50,6 +50,17 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     updated_at = p."UpdatedAt"
                 FROM inviteme.parties p
                 WHERE p."Id" = ri."WeddingGuestId";
+
+                -- Attach any legacy unallocated guests to their party's reception_invitation before enforcing NOT NULL + FK.
+                UPDATE inviteme.guests g
+                SET "ReceptionInvitationId" = ri."Id"
+                FROM (
+                    SELECT DISTINCT ON ("WeddingGuestId") "WeddingGuestId", "Id"
+                    FROM inviteme.reception_invitations
+                    ORDER BY "WeddingGuestId", ("ArchivedAt" IS NULL) DESC, "Id"
+                ) ri
+                WHERE g."ReceptionInvitationId" IS NULL
+                  AND ri."WeddingGuestId" = g."PartyId";
                 """);
 
             // Drop every FK referencing inviteme.parties (handles legacy renamed constraint names across migration history)

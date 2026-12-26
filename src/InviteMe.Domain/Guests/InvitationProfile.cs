@@ -46,10 +46,9 @@ public static class InvitationProfile
 
     public static string DisplayName(IEnumerable<Guest> members, string? partyName = null)
     {
-        if (!string.IsNullOrWhiteSpace(partyName))
-            return partyName.Trim();
         var active = ActiveMembers(members);
-        if (active.Length == 0) return "";
+        if (active.Length == 0)
+            return string.IsNullOrWhiteSpace(partyName) ? "" : partyName.Trim();
         var label = string.Join(" & ", active.Select(m => m.FullName).Order(StringComparer.Ordinal));
         return label.Length <= 150 ? label : $"Nhóm {active.Length} khách";
     }
