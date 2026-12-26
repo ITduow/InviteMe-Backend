@@ -121,10 +121,12 @@ public enum RsvpWriteMode { Create, Replace, Upsert }
 
 /// <summary>Wedding RSVP rules. RsvpDeadline is set by wedding setup and shown read-only here.</summary>
 public sealed record RsvpSettingsDto(Guid WeddingId, int PlusOneLimit, int Version, DateTimeOffset? RsvpDeadline,
-    string RsvpCheckInPolicy = WeddingRsvpSettings.CheckInRequired, bool AllowWalkIns = false, Guid? ReceptionId = null);
+    string RsvpCheckInPolicy = WeddingRsvpSettings.CheckInRequired, bool AllowWalkIns = false, Guid? ReceptionId = null,
+    int AutoApproveExtraLimit = 0, bool AllowExtraSlotRequests = true);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record SaveRsvpSettings(int ExpectedVersion, int PlusOneLimit, string? RsvpCheckInPolicy = null, bool? AllowWalkIns = null);
+public sealed record SaveRsvpSettings(int ExpectedVersion, int PlusOneLimit, string? RsvpCheckInPolicy = null, bool? AllowWalkIns = null,
+    int? AutoApproveExtraLimit = null);
 
 /// <summary>Lock or unlock RSVP changes for some guests and/or every guest of a planning group.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -178,6 +180,8 @@ public sealed class SaveRsvpSettingsValidator : AbstractValidator<SaveRsvpSettin
     {
         RuleFor(x => x.ExpectedVersion).GreaterThanOrEqualTo(0);
         RuleFor(x => x.PlusOneLimit).InclusiveBetween(0, WeddingRsvpSettings.MaxPlusOneLimit);
+        RuleFor(x => x.AutoApproveExtraLimit).InclusiveBetween(0, WeddingRsvpSettings.MaxPlusOneLimit)
+            .When(x => x.AutoApproveExtraLimit.HasValue);
         RuleFor(x => x.RsvpCheckInPolicy).Must(x => x is null or WeddingRsvpSettings.CheckInRequired or WeddingRsvpSettings.CheckInOptional)
             .WithMessage("RSVP check-in policy must be REQUIRED or OPTIONAL.");
     }

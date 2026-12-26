@@ -29,7 +29,8 @@ public sealed record AdminUserRoleInput(string Role);
 
 public sealed record AdminWeddingDto(Guid Id, Guid OwnerUserId, string OwnerEmail, string Title, string Slug,
     string Status, int? Capacity, DateTimeOffset CreatedAt);
-public sealed record AdminWeddingAnnouncementDto(string Status, string TemplateKey, DateTimeOffset? PublishedAt, DateTimeOffset? UpdatedAt, int Version);
+public sealed record AdminWeddingAnnouncementDto(string Status, string TemplateKey, DateTimeOffset? PublishedAt, DateTimeOffset? UpdatedAt, int Version,
+    bool AdminLocked = false, string? AdminLockReason = null, DateTimeOffset? AdminLockedAt = null);
 public sealed record AdminWeddingDetailDto(AdminWeddingDto Wedding, WeddingPlanDto Plan, string WebsiteStatus,
     int ActiveGuests, int EmailInvitationsSent, int SmsInvitationsSent, int FailedInvitationJobs, int PendingInvitationJobs,
     AdminWeddingAnnouncementDto? Announcement = null);
@@ -86,6 +87,7 @@ public static class AdminPermissionCatalog
     public const string UsersView = "ADMIN_USERS_VIEW";
     public const string UsersManage = "ADMIN_USERS_MANAGE";
     public const string WeddingsView = "ADMIN_WEDDINGS_VIEW";
+    public const string WeddingsManage = "ADMIN_WEDDINGS_MANAGE";
     public const string TemplatesView = "ADMIN_TEMPLATES_VIEW";
     public const string TemplatesManage = "ADMIN_TEMPLATES_MANAGE";
     public const string MusicView = "ADMIN_MUSIC_VIEW";
@@ -101,6 +103,7 @@ public static class AdminPermissionCatalog
         (UsersView, "View accounts", "Search and inspect user accounts."),
         (UsersManage, "Manage accounts", "Suspend or reactivate accounts and assign platform roles."),
         (WeddingsView, "View weddings", "Search platform weddings and their status."),
+        (WeddingsManage, "Manage weddings", "Moderate published wedding announcements and lock or unlock them for policy violations."),
         (TemplatesView, "View templates", "View invitation and wedding page templates."),
         (TemplatesManage, "Manage templates", "Create, update, publish and hide templates."),
         (MusicView, "View music", "View the music library."),
@@ -112,6 +115,6 @@ public static class AdminPermissionCatalog
     ];
 
     public static readonly string[] RequiredAdminPermissions =
-        [DashboardView, UsersView, UsersManage, WeddingsView, TemplatesView, TemplatesManage, MusicView, MusicManage, AuditView, RbacView, RbacManage, PlansManage];
+        [DashboardView, UsersView, UsersManage, WeddingsView, WeddingsManage, TemplatesView, TemplatesManage, MusicView, MusicManage, AuditView, RbacView, RbacManage, PlansManage];
 }
 

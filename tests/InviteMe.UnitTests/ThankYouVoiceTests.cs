@@ -80,14 +80,26 @@ public class ThankYouVoiceTests
 
     [Theory]
     [InlineData("Chị", "Hoa", "Chị Hoa", "chị", "chúng em")]
-    [InlineData(null, "Chị Hoa", "Chị Hoa", "chị", "chúng em")]
-    [InlineData("", "Anh Minh", "Anh Minh", "anh", "chúng em")]
-    [InlineData(null, "Bác Hùng", "Bác Hùng", "bác", "chúng cháu")]
-    [InlineData(null, "Cô chú Bảy", "Cô chú Bảy", "cô chú", "chúng cháu")]
+    [InlineData("Anh", "Minh", "Anh Minh", "anh", "chúng em")]
+    [InlineData("Bác", "Hùng", "Bác Hùng", "bác", "chúng cháu")]
+    [InlineData("Cô chú", "Bảy", "Cô chú Bảy", "cô chú", "chúng cháu")]
     [InlineData("Em", "Huy", "Em Huy", "em", "anh chị")]
-    [InlineData(null, "Em Huy", "Em Huy", "em", "anh chị")]
-    public void VoiceInfersHonorificFromNameAndHandlesSisterBrotherYounger(string? honorific, string name, string expectedName, string guest, string couple) =>
+    public void VoiceRespectsExplicitHonorificForSisterBrotherElderAndYounger(string? honorific, string name, string expectedName, string guest, string couple) =>
         Assert.Equal(new ThankYouVoice(expectedName, guest, couple), ThankYouVoices.For(InvitationWording.Defaults(), name, honorific));
+
+    [Theory]
+    [InlineData(null, "Anh Thư")]
+    [InlineData("", "Anh Đào")]
+    [InlineData("   ", "Anh Minh")]
+    [InlineData(null, "Chị Hoa")]
+    public void VoiceDoesNotGuessHonorificFromGuestNameWhenHonorificIsEmpty(string? honorific, string name)
+    {
+        var voice = ThankYouVoices.For(InvitationWording.Defaults(), name, honorific);
+        Assert.Equal(new ThankYouVoice(name, "bạn", "chúng mình"), voice);
+
+        var rendered = ThankYouContent.Render("Cảm ơn {{GuestPronoun}} đã gửi lời chúc đến {{CouplePronoun}}.", voice);
+        Assert.DoesNotContain("Cảm ơn anh", rendered, StringComparison.OrdinalIgnoreCase);
+    }
 
     [Fact]
     public void RenderAdaptsFixedChúngMìnhAndBạnForChịInBothEmailAndSms()

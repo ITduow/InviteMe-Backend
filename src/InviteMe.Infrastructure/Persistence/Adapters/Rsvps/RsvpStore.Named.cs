@@ -121,9 +121,10 @@ public sealed partial class RsvpStore
             foreach (var member in members) member.AttendanceStatus = targets[member.Id];
             if (additions > 0)
             {
+                var ownAllowanceUsed = Math.Min(invitation.AdditionalGuestAllowance, additions);
                 invitation.AdditionalGuestAllowance = Math.Max(0, invitation.AdditionalGuestAllowance - additions);
                 if (actor is null && approved is null)
-                    invitation.AutoApprovedExtraCount += additions;
+                    invitation.AutoApprovedExtraCount += Math.Max(0, additions - ownAllowanceUsed);
                 invitation.Version++;
                 db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "reception_invitations", invitation.Id, "RSVP_EXTRA_GUESTS_ADDED", actor,
                     metadata: JsonSerializer.Serialize(new { addedGuests = additions, autoApproved = actor is null && approved is null }, SnapshotJson)));

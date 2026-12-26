@@ -2832,6 +2832,11 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<bool>("AllowWalkIns")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("AutoApproveExtraLimit")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
+
                     b.Property<bool>("AutoRemindersEnabled")
                         .HasColumnType("boolean");
 
@@ -2857,7 +2862,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.ToTable("reception_rsvp_policies", "inviteme", t =>
                         {
-                            t.HasCheckConstraint("ck_reception_rsvp_policy", "\"PlusOneLimit\" BETWEEN 0 AND 20 AND \"RsvpCheckInPolicy\" IN ('REQUIRED','OPTIONAL')");
+                            t.HasCheckConstraint("ck_reception_rsvp_policy", "\"PlusOneLimit\" BETWEEN 0 AND 20 AND \"AutoApproveExtraLimit\" BETWEEN 0 AND 20 AND \"RsvpCheckInPolicy\" IN ('REQUIRED','OPTIONAL')");
                         });
                 });
 
@@ -3201,6 +3206,12 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(false)
                         .HasColumnName("allow_walk_ins");
 
+                    b.Property<int>("AutoApproveExtraLimit")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("auto_approve_extra_limit");
+
                     b.Property<bool>("AutoRemindersEnabled")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
@@ -3234,6 +3245,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.ToTable("wedding_rsvp_settings", "inviteme", t =>
                         {
+                            t.HasCheckConstraint("ck_planning_rsvp_settings_auto_approve_extra", "auto_approve_extra_limit BETWEEN 0 AND 20");
+
                             t.HasCheckConstraint("ck_planning_rsvp_settings_checkin_policy", "rsvp_check_in_policy IN ('REQUIRED','OPTIONAL')");
 
                             t.HasCheckConstraint("ck_planning_rsvp_settings_plus_one", "plus_one_limit BETWEEN 0 AND 20");
@@ -4019,6 +4032,19 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("WeddingId")
                         .HasColumnType("uuid")
                         .HasColumnName("wedding_id");
+
+                    b.Property<string>("AdminLockReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("admin_lock_reason");
+
+                    b.Property<DateTimeOffset?>("AdminLockedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("admin_locked_at");
+
+                    b.Property<Guid?>("AdminLockedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("admin_locked_by");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone")

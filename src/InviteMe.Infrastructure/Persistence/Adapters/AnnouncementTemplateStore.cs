@@ -43,6 +43,18 @@ public sealed class AnnouncementTemplateStore(InviteMeDbContext db, TimeProvider
             AnnouncementTemplateRules.ParseConfig(row.ConfigJson))).ToArray();
     }
 
+    public async Task<AnnouncementTemplateDto?> GetByKeyAsync(string key, CancellationToken ct)
+    {
+        var normalized = (key ?? "").Trim().ToLowerInvariant();
+        if (normalized.Length == 0) return null;
+        var row = await db.AnnouncementTemplates.AsNoTracking()
+            .SingleOrDefaultAsync(x => x.Key == normalized, ct);
+        if (row is null) return null;
+        return new AnnouncementTemplateDto(
+            row.Key, row.Name, row.Tagline, row.Badge, row.SortOrder,
+            AnnouncementTemplateRules.ParseConfig(row.ConfigJson));
+    }
+
     public async Task<bool> IsSelectableForWeddingAsync(string key, string? currentWeddingTemplateKey, CancellationToken ct)
     {
         if (string.Equals(key, currentWeddingTemplateKey, StringComparison.Ordinal))

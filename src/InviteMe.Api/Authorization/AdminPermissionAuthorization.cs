@@ -37,6 +37,7 @@ internal static class AdminPolicyNames
     public const string UsersView = "Admin.Users.View";
     public const string UsersManage = "Admin.Users.Manage";
     public const string WeddingsView = "Admin.Weddings.View";
+    public const string WeddingsManage = "Admin.Weddings.Manage";
     public const string TemplatesView = "Admin.Templates.View";
     public const string TemplatesManage = "Admin.Templates.Manage";
     public const string MusicView = "Admin.Music.View";

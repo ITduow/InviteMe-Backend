@@ -254,12 +254,15 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         if (db.CurrentReceptionId is { } receptionId)
         {
             var policy = await db.Set<ReceptionRsvpPolicy>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.ReceptionId == receptionId, ct);
+            var allowExtra = await AllowExtraSlotRequestsAsync(weddingId, ct);
             return new(weddingId, policy?.PlusOneLimit ?? 0, policy?.Version ?? 0, await Deadline(weddingId, ct),
-                policy?.RsvpCheckInPolicy ?? WeddingRsvpSettings.CheckInRequired, policy?.AllowWalkIns ?? false, receptionId);
+                policy?.RsvpCheckInPolicy ?? WeddingRsvpSettings.CheckInRequired, policy?.AllowWalkIns ?? false, receptionId,
+                policy?.AutoApproveExtraLimit ?? 0, allowExtra);
         }
         var settings = await db.Set<WeddingRsvpSettings>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         return new(weddingId, settings?.PlusOneLimit ?? 0, settings?.Version ?? 0, await Deadline(weddingId, ct),
-            settings?.RsvpCheckInPolicy ?? WeddingRsvpSettings.CheckInRequired, settings?.AllowWalkIns ?? false);
+            settings?.RsvpCheckInPolicy ?? WeddingRsvpSettings.CheckInRequired, settings?.AllowWalkIns ?? false,
+            AutoApproveExtraLimit: settings?.AutoApproveExtraLimit ?? 0, AllowExtraSlotRequests: true);
     }
 
     public async Task<RsvpDashboardData> DashboardAsync(Guid weddingId, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope, CancellationToken ct)
@@ -388,12 +391,11 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         if (additions > 0)
         {
             await db.RequirePreparationAsync(wedding.Id, ct, db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue);
-            var extraAllowed = await db.Set<WeddingReception>().Where(r => r.Id == db.CurrentReceptionId && r.WeddingId == wedding.Id)
-                .Select(r => (bool?)r.AllowExtraSlotRequests).SingleOrDefaultAsync(ct) ?? true;
-            var policyPlusOneLimit = await PolicyPlusOneLimitAsync(wedding.Id, ct);
+            var extraAllowed = await AllowExtraSlotRequestsAsync(wedding.Id, ct);
+            var policyAutoApproveLimit = await PolicyAutoApproveExtraLimitAsync(wedding.Id, ct);
             var queue = actor is null && RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-                additions, guest.AdditionalGuestAllowance, policyPlusOneLimit, guest.AutoApprovedExtraCount,
-                requestedPeople, GuestPlanningLimits.MaxPartyPlacesPerReception);
+                additions, guest.AdditionalGuestAllowance, policyAutoApproveLimit, guest.AutoApprovedExtraCount,
+                requestedPeople, GuestPlanningLimits.MaxPartyPlacesPerReception, allowExtraSlotRequests: extraAllowed);
             if (requestedPeople > GuestPlanningLimits.MaxPartyPlacesPerReception && actor is not null)
                 throw Rule("PARTY_SIZE_LIMIT", GuestPlanningLimits.PartyPlacesLimitMessage);
             if (!queue)
@@ -625,7 +627,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                 await db.ReceptionHasStartedAsync(weddingId, ct) &&
                 (policy.CheckInPolicyLocked || await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId && x.ExceptionReason != DemoMarkers.CheckIn, ct)))
                 throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
-            policy.Update(input.PlusOneLimit, scopedNextPolicy, scopedNextWalkIns);
+            policy.Update(input.PlusOneLimit, scopedNextPolicy, scopedNextWalkIns, input.AutoApproveExtraLimit);
             if (oldScopedPolicy == WeddingRsvpSettings.CheckInOptional && scopedNextPolicy == WeddingRsvpSettings.CheckInRequired)
             {
                 await db.Set<GuestCheckIn>()
@@ -650,7 +652,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                  (((x.EntityType == "guest_check_ins" || x.EntityType == "planning_check_ins") && x.Action == "GUEST_CHECKED_IN") ||
                   ((x.EntityType == "reception_invitations" || x.EntityType == "planning_guests") && (x.Action == "GUEST_WALK_IN" || x.Action == "INVITED_COMPANIONS_ADDED"))), ct)))
             throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
-        settings.Update(input.PlusOneLimit, nextPolicy, nextWalkIns);
+        settings.Update(input.PlusOneLimit, nextPolicy, nextWalkIns, input.AutoApproveExtraLimit);
         if (oldPolicy == WeddingRsvpSettings.CheckInOptional && nextPolicy == WeddingRsvpSettings.CheckInRequired)
         {
             await db.Set<GuestCheckIn>()
@@ -661,7 +663,8 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_rsvp_settings", weddingId, "CHECKIN_POLICY_CHANGED", actor, null,
                 JsonSerializer.Serialize(new { oldPolicy, newPolicy = nextPolicy, oldWalkIns, newWalkIns = nextWalkIns }, SnapshotJson)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return new(weddingId, settings.PlusOneLimit, settings.Version, await Deadline(weddingId, ct), settings.RsvpCheckInPolicy, settings.AllowWalkIns);
+        return new(weddingId, settings.PlusOneLimit, settings.Version, await Deadline(weddingId, ct), settings.RsvpCheckInPolicy, settings.AllowWalkIns,
+            AutoApproveExtraLimit: settings.AutoApproveExtraLimit, AllowExtraSlotRequests: true);
     }
 
     // ---------- helpers ----------
@@ -706,9 +709,10 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var status = rsvp?.Status ?? Pending;
         var members = await db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId == guest.Id && p.ArchivedAt == null)
             .OrderBy(p => p.InvitationOrder).ThenBy(p => p.Id).ToListAsync(ct);
-        var policyPlusOneLimit = await PolicyPlusOneLimitAsync(guest.WeddingId, ct);
+        var extraAllowed = await AllowExtraSlotRequestsAsync(guest.WeddingId, ct);
+        var policyAutoApproveLimit = await PolicyAutoApproveExtraLimitAsync(guest.WeddingId, ct);
         var autoApproveRemaining = RsvpAutoApprovalPolicy.RemainingAllowance(
-            guest.AdditionalGuestAllowance, policyPlusOneLimit, guest.AutoApprovedExtraCount);
+            guest.AdditionalGuestAllowance, policyAutoApproveLimit, guest.AutoApprovedExtraCount, allowExtraSlotRequests: extraAllowed);
         var threshold = members.Count + guest.AdditionalGuestAllowance;
         var over = rsvp?.OverThreshold(threshold) ?? false;
         var answered = rsvp is not null && status is Attending or Declined;
@@ -727,15 +731,23 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             autoApproveRemaining);
     }
 
-    private async Task<int> PolicyPlusOneLimitAsync(Guid weddingId, CancellationToken ct)
+    private async Task<bool> AllowExtraSlotRequestsAsync(Guid weddingId, CancellationToken ct)
+    {
+        if (db.CurrentReceptionId is not { } receptionId) return true;
+        return await db.Set<WeddingReception>().AsNoTracking()
+            .Where(r => r.Id == receptionId && r.WeddingId == weddingId)
+            .Select(r => (bool?)r.AllowExtraSlotRequests).SingleOrDefaultAsync(ct) ?? true;
+    }
+
+    private async Task<int> PolicyAutoApproveExtraLimitAsync(Guid weddingId, CancellationToken ct)
     {
         if (db.CurrentReceptionId is { } receptionId)
             return await db.Set<ReceptionRsvpPolicy>().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && x.ReceptionId == receptionId)
-                .Select(x => (int?)x.PlusOneLimit).SingleOrDefaultAsync(ct) ?? 0;
+                .Select(x => (int?)x.AutoApproveExtraLimit).SingleOrDefaultAsync(ct) ?? 0;
         return await db.Set<WeddingRsvpSettings>().AsNoTracking()
             .Where(x => x.WeddingId == weddingId)
-            .Select(x => (int?)x.PlusOneLimit).SingleOrDefaultAsync(ct) ?? 0;
+            .Select(x => (int?)x.AutoApproveExtraLimit).SingleOrDefaultAsync(ct) ?? 0;
     }
 
     // Public receipts describe what was received, or politely that a change could not be applied; never who decided or why.

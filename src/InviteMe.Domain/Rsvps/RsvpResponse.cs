@@ -141,6 +141,7 @@ public sealed class WeddingRsvpSettings
     public const string CheckInRequired = "REQUIRED", CheckInOptional = "OPTIONAL";
     public Guid WeddingId { get; private set; }
     public int PlusOneLimit { get; private set; }
+    public int AutoApproveExtraLimit { get; private set; }
     public int Version { get; private set; }
     /// <summary>Guest05: send the automatic reminders 3 days and 1 day before the RSVP deadline (on by default).</summary>
     public bool AutoRemindersEnabled { get; private set; } = true;
@@ -148,11 +149,14 @@ public sealed class WeddingRsvpSettings
     public bool AllowWalkIns { get; private set; }
     public static WeddingRsvpSettings Create(Guid weddingId) => new() { WeddingId = weddingId };
     public void SetAutoReminders(bool enabled) => AutoRemindersEnabled = enabled;
-    public void Update(int plusOneLimit, string rsvpCheckInPolicy, bool allowWalkIns)
+    public void Update(int plusOneLimit, string rsvpCheckInPolicy, bool allowWalkIns, int? autoApproveExtraLimit = null)
     {
         if (plusOneLimit is < 0 or > MaxPlusOneLimit) throw new ArgumentOutOfRangeException(nameof(plusOneLimit));
+        var nextAutoApprove = autoApproveExtraLimit ?? AutoApproveExtraLimit;
+        if (nextAutoApprove is < 0 or > MaxPlusOneLimit) throw new ArgumentOutOfRangeException(nameof(autoApproveExtraLimit));
         if (rsvpCheckInPolicy is not (CheckInRequired or CheckInOptional)) throw new ArgumentOutOfRangeException(nameof(rsvpCheckInPolicy));
         PlusOneLimit = plusOneLimit;
+        AutoApproveExtraLimit = nextAutoApprove;
         RsvpCheckInPolicy = rsvpCheckInPolicy;
         AllowWalkIns = allowWalkIns;
         Version++;
@@ -169,25 +173,32 @@ public static class RsvpAutoApprovalPolicy
 {
     /// <summary>
     /// Remaining companion slots that can be auto-approved for one invitation:
-    /// the greater of the invitation's own unnamed allowance and the reception/wedding plus-one limit minus already auto-approved extras.
+    /// when the reception disables extra slot requests, only the invitation's own pre-allocated allowance applies;
+    /// otherwise the greater of the invitation's own allowance and the reception's explicit auto-approve limit minus already auto-approved extras.
     /// </summary>
-    public static int RemainingAllowance(int invitationAllowance, int policyPlusOneLimit, int alreadyAutoApprovedCount)
+    public static int RemainingAllowance(
+        int invitationAllowance,
+        int policyAutoApproveLimit,
+        int alreadyAutoApprovedCount,
+        bool allowExtraSlotRequests = true)
     {
         var ownAllowance = Math.Max(0, invitationAllowance);
-        var policyRemaining = Math.Max(0, Math.Max(0, policyPlusOneLimit) - Math.Max(0, alreadyAutoApprovedCount));
+        if (!allowExtraSlotRequests) return ownAllowance;
+        var policyRemaining = Math.Max(0, Math.Max(0, policyAutoApproveLimit) - Math.Max(0, alreadyAutoApprovedCount));
         return Math.Max(ownAllowance, policyRemaining);
     }
 
     public static bool ShouldQueueExtraCompanions(
         int additions,
         int invitationAllowance,
-        int policyPlusOneLimit,
+        int policyAutoApproveLimit,
         int alreadyAutoApprovedCount,
         int requestedPeople,
-        int maxPartyPlacesPerReception)
+        int maxPartyPlacesPerReception,
+        bool allowExtraSlotRequests = true)
     {
         if (additions <= 0) return false;
         if (requestedPeople > maxPartyPlacesPerReception) return true;
-        return additions > RemainingAllowance(invitationAllowance, policyPlusOneLimit, alreadyAutoApprovedCount);
+        return additions > RemainingAllowance(invitationAllowance, policyAutoApproveLimit, alreadyAutoApprovedCount, allowExtraSlotRequests);
     }
 }

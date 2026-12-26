@@ -67,6 +67,12 @@ public sealed class WeddingAnnouncementStore(InviteMeDbContext db, TimeProvider 
         if (currentVersion != expectedVersion)
             throw new ApplicationProblemException(ProblemKind.Conflict, "CONCURRENCY_CONFLICT",
                 "Thông báo hỷ đã thay đổi ở nơi khác. Vui lòng tải lại trước khi xuất bản.");
+        if (row is { IsAdminLocked: true })
+        {
+            var reasonDetail = string.IsNullOrWhiteSpace(row.AdminLockReason) ? "" : $": {row.AdminLockReason}";
+            throw new ApplicationProblemException(ProblemKind.Forbidden, "ANNOUNCEMENT_ADMIN_LOCKED",
+                $"Trang thông báo hỷ đang bị quản trị viên tạm khóa{reasonDetail}. Vui lòng chỉnh sửa nội dung và liên hệ hỗ trợ để được mở khóa.");
+        }
 
         var now = clock.GetUtcNow();
         if (row is null)
@@ -120,10 +126,29 @@ public sealed class WeddingAnnouncementStore(InviteMeDbContext db, TimeProvider 
             throw new ApplicationProblemException(ProblemKind.Conflict, "ANNOUNCEMENT_NOT_PUBLISHED",
                 "Thông báo hỷ hiện không ở trạng thái công khai.");
 
-        row.Unpublish(clock.GetUtcNow());
+        row.ForceUnpublishByAdmin(adminId, reason, clock.GetUtcNow());
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_announcements", weddingId,
             "WEDDING_ANNOUNCEMENT_ADMIN_UNPUBLISHED", adminId,
             metadata: JsonSerializer.Serialize(new { row.Version, reason })));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return (await GetAsync(weddingId, ct))!;
+    }
+
+    public async Task<StoredAnnouncement> UnlockByAdminAsync(Guid weddingId, Guid adminId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWeddingAsync(weddingId, ct);
+        var row = await db.WeddingAnnouncements.SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct)
+            ?? throw new ApplicationProblemException(ProblemKind.NotFound, "ANNOUNCEMENT_NOT_FOUND", "Đám cưới này chưa tạo thông báo hỷ.");
+        if (!row.IsAdminLocked)
+            throw new ApplicationProblemException(ProblemKind.Conflict, "ANNOUNCEMENT_NOT_LOCKED",
+                "Thông báo hỷ hiện không bị khóa kiểm duyệt.");
+
+        row.UnlockByAdmin(clock.GetUtcNow());
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_announcements", weddingId,
+            "WEDDING_ANNOUNCEMENT_ADMIN_UNLOCKED", adminId,
+            metadata: JsonSerializer.Serialize(new { row.Version })));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return (await GetAsync(weddingId, ct))!;
@@ -176,7 +201,10 @@ public sealed class WeddingAnnouncementStore(InviteMeDbContext db, TimeProvider 
             row?.PublishedSnapshotJson,
             row?.Version ?? 0,
             row?.PublishedAt,
-            row?.UpdatedAt);
+            row?.UpdatedAt,
+            row?.IsAdminLocked ?? false,
+            row?.AdminLockReason,
+            row?.AdminLockedAt);
     }
 
     private static string ExtractCoupleNames(string? settingsJson, string fallbackTitle)

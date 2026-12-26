@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Billing;
@@ -44,7 +45,11 @@ public sealed record AnnouncementDto(
     bool HasUnpublishedChanges,
     bool WebsitePublished,
     DateTimeOffset? PublishedAt,
-    DateTimeOffset? UpdatedAt);
+    DateTimeOffset? UpdatedAt,
+    AnnouncementTemplateDto? Template = null,
+    bool AdminLocked = false,
+    string? AdminLockReason = null,
+    DateTimeOffset? AdminLockedAt = null);
 
 public sealed record PublicAnnouncementDto(
     string Slug,
@@ -53,7 +58,8 @@ public sealed record PublicAnnouncementDto(
     AnnouncementContent Content,
     bool BrandingBadge,
     bool WebsitePublished,
-    DateTimeOffset? PublishedAt);
+    DateTimeOffset? PublishedAt,
+    AnnouncementTemplateDto? Template = null);
 
 public sealed record SaveAnnouncementInput(string TemplateKey, AnnouncementContent Content, int ExpectedVersion);
 public sealed record AnnouncementVersionInput(int ExpectedVersion);
@@ -74,7 +80,10 @@ public sealed record StoredAnnouncement(
     string? PublishedSnapshotJson,
     int Version,
     DateTimeOffset? PublishedAt,
-    DateTimeOffset? UpdatedAt);
+    DateTimeOffset? UpdatedAt,
+    bool AdminLocked = false,
+    string? AdminLockReason = null,
+    DateTimeOffset? AdminLockedAt = null);
 
 public interface IWeddingAnnouncementStore
 {
@@ -86,6 +95,8 @@ public interface IWeddingAnnouncementStore
         string templateKey, string draftJson, string snapshotJson, CancellationToken ct);
     Task<StoredAnnouncement> UnpublishAsync(Guid weddingId, Guid actorId, int expectedVersion, CancellationToken ct);
     Task<StoredAnnouncement> ForceUnpublishByAdminAsync(Guid weddingId, Guid adminId, string reason, CancellationToken ct) =>
+        throw new NotSupportedException();
+    Task<StoredAnnouncement> UnlockByAdminAsync(Guid weddingId, Guid adminId, CancellationToken ct) =>
         throw new NotSupportedException();
 }
 
@@ -269,6 +280,23 @@ public static class AnnouncementRules
 
     public static string Serialize(AnnouncementContent content) => JsonSerializer.Serialize(content, Json);
 
+    public static bool SnapshotsEqual(string? publishedSnapshotJson, string templateKey, AnnouncementContent content)
+    {
+        if (string.IsNullOrWhiteSpace(publishedSnapshotJson)) return false;
+        try
+        {
+            // PostgreSQL jsonb reorders object keys and inserts whitespace, so compare structurally instead of raw strings.
+            var publishedNode = JsonNode.Parse(publishedSnapshotJson);
+            var currentJson = JsonSerializer.Serialize(new { templateKey, content }, Json);
+            var currentNode = JsonNode.Parse(currentJson);
+            return JsonNode.DeepEquals(publishedNode, currentNode);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     private static string NormalizeSingleLine(string? value) =>
         Regex.Replace((value ?? "").Trim(), @"[\r\n]+", " ");
 
@@ -304,7 +332,7 @@ public sealed class WeddingAnnouncementHandler(
     {
         await RequireReadAsync(weddingId, ct);
         var row = await store.GetAsync(weddingId, ct) ?? throw MissingWedding();
-        return ToDto(row);
+        return await ToDtoAsync(row, ct);
     }
 
     public async Task<AnnouncementDto> SaveAsync(Guid weddingId, SaveAnnouncementInput input, CancellationToken ct)
@@ -316,7 +344,7 @@ public sealed class WeddingAnnouncementHandler(
         var (templateKey, content) = await ValidateTemplateAndContentAsync(input.TemplateKey, input.Content, existing.TemplateKey, ct);
         var saved = await store.SaveDraftAsync(weddingId, actor, input.ExpectedVersion, templateKey,
             AnnouncementRules.Serialize(content), ct);
-        return ToDto(saved);
+        return await ToDtoAsync(saved, ct);
     }
 
     public async Task<AnnouncementDto> PublishAsync(Guid weddingId, int expectedVersion, CancellationToken ct)
@@ -325,12 +353,18 @@ public sealed class WeddingAnnouncementHandler(
         if (expectedVersion < 0)
             throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_VERSION", "ExpectedVersion must be non-negative.");
         var currentRow = await store.GetAsync(weddingId, ct) ?? throw MissingWedding();
+        if (currentRow.AdminLocked)
+        {
+            var reasonDetail = string.IsNullOrWhiteSpace(currentRow.AdminLockReason) ? "" : $": {currentRow.AdminLockReason}";
+            throw new ApplicationProblemException(ProblemKind.Forbidden, "ANNOUNCEMENT_ADMIN_LOCKED",
+                $"Trang thông báo hỷ đang bị quản trị viên tạm khóa{reasonDetail}. Vui lòng chỉnh sửa nội dung và liên hệ hỗ trợ để được mở khóa.");
+        }
         var content = AnnouncementRules.ParseOrDefault(currentRow.DraftJson, currentRow);
         var (templateKey, normalized) = await ValidateTemplateAndContentAsync(currentRow.TemplateKey, content, currentRow.TemplateKey, ct);
         var serialized = AnnouncementRules.Serialize(normalized);
         var snapshot = JsonSerializer.Serialize(new PublishedSnapshot(templateKey, normalized), AnnouncementRules.Json);
         var published = await store.PublishAsync(weddingId, actor, expectedVersion, templateKey, serialized, snapshot, ct);
-        return ToDto(published);
+        return await ToDtoAsync(published, ct);
     }
 
     public async Task<AnnouncementDto> AdminForceUnpublishAsync(Guid weddingId, Guid adminId, string? reason, CancellationToken ct)
@@ -340,7 +374,13 @@ public sealed class WeddingAnnouncementHandler(
             throw new ApplicationProblemException(ProblemKind.BadRequest, "ADMIN_REASON_INVALID",
                 "Vui lòng nhập lý do tạm ẩn từ 5 đến 300 ký tự.");
         var unpublished = await store.ForceUnpublishByAdminAsync(weddingId, adminId, trimmed, ct);
-        return ToDto(unpublished);
+        return await ToDtoAsync(unpublished, ct);
+    }
+
+    public async Task<AnnouncementDto> AdminUnlockAsync(Guid weddingId, Guid adminId, CancellationToken ct)
+    {
+        var unlocked = await store.UnlockByAdminAsync(weddingId, adminId, ct);
+        return await ToDtoAsync(unlocked, ct);
     }
 
     private async Task<(string TemplateKey, AnnouncementContent Content)> ValidateTemplateAndContentAsync(
@@ -362,7 +402,7 @@ public sealed class WeddingAnnouncementHandler(
         if (expectedVersion < 0)
             throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_VERSION", "ExpectedVersion must be non-negative.");
         var unpublished = await store.UnpublishAsync(weddingId, actor, expectedVersion, ct);
-        return ToDto(unpublished);
+        return await ToDtoAsync(unpublished, ct);
     }
 
     public async Task<GeneratedAnnouncementCopyDto> GenerateCopyAsync(Guid weddingId, GenerateAnnouncementCopyInput input, CancellationToken ct)
@@ -399,6 +439,7 @@ public sealed class WeddingAnnouncementHandler(
     {
         var (row, snapshot) = await RequirePublishedPublicAsync(slug, ct);
         var brandingBadge = await plans.BrandingBadgeForSlugAsync(row.Slug, ct);
+        var template = templateStore is null ? null : await templateStore.GetByKeyAsync(snapshot.TemplateKey, ct);
         return new PublicAnnouncementDto(
             row.Slug,
             row.WeddingTitle,
@@ -406,7 +447,8 @@ public sealed class WeddingAnnouncementHandler(
             snapshot.Content,
             brandingBadge,
             row.WebsitePublished,
-            row.PublishedAt);
+            row.PublishedAt,
+            template);
     }
 
     public async Task<IReadOnlyList<StoryWishDto>> ListPublicWishesAsync(string slug, string? visitorKey, CancellationToken ct)
@@ -448,14 +490,14 @@ public sealed class WeddingAnnouncementHandler(
         return (row, snapshot);
     }
 
-    private AnnouncementDto ToDto(StoredAnnouncement row)
+    private async Task<AnnouncementDto> ToDtoAsync(StoredAnnouncement row, CancellationToken ct)
     {
         var content = AnnouncementRules.ParseOrDefault(row.DraftJson, row);
         var publicUrl = $"{links.FrontendUrl.TrimEnd('/')}/wedding/{row.Slug}/announcement";
         var qrSvg = qr.RenderSvg(publicUrl);
-        var currentSnapshot = JsonSerializer.Serialize(new PublishedSnapshot(row.TemplateKey, content), AnnouncementRules.Json);
         var hasUnpublishedChanges = row.Status != AnnouncementPublicationStatus.PUBLISHED ||
-            !string.Equals(row.PublishedSnapshotJson, currentSnapshot, StringComparison.Ordinal);
+            !AnnouncementRules.SnapshotsEqual(row.PublishedSnapshotJson, row.TemplateKey, content);
+        var template = templateStore is null ? null : await templateStore.GetByKeyAsync(row.TemplateKey, ct);
         return new AnnouncementDto(
             row.WeddingId,
             row.Slug,
@@ -468,7 +510,11 @@ public sealed class WeddingAnnouncementHandler(
             hasUnpublishedChanges,
             row.WebsitePublished,
             row.PublishedAt,
-            row.UpdatedAt);
+            row.UpdatedAt,
+            template,
+            row.AdminLocked,
+            row.AdminLockReason,
+            row.AdminLockedAt);
     }
 
     private async Task<Guid> RequireReadAsync(Guid weddingId, CancellationToken ct)

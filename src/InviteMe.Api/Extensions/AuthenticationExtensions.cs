@@ -131,6 +131,7 @@ internal static class AuthenticationExtensions
             options.AddPolicy(AdminPolicyNames.UsersView, policy => policy.AddRequirements(new AdminPermissionRequirement(AdminPermissionCatalog.UsersView)));
             options.AddPolicy(AdminPolicyNames.UsersManage, policy => policy.AddRequirements(new AdminPermissionRequirement(AdminPermissionCatalog.UsersManage)));
             options.AddPolicy(AdminPolicyNames.WeddingsView, policy => policy.AddRequirements(new AdminPermissionRequirement(AdminPermissionCatalog.WeddingsView)));
+            options.AddPolicy(AdminPolicyNames.WeddingsManage, policy => policy.AddRequirements(new AdminPermissionRequirement(AdminPermissionCatalog.WeddingsManage)));
             options.AddPolicy(AdminPolicyNames.TemplatesView, policy => policy.AddRequirements(new AdminPermissionRequirement(AdminPermissionCatalog.TemplatesView)));
             options.AddPolicy(AdminPolicyNames.TemplatesManage, policy => policy.AddRequirements(new AdminPermissionRequirement(AdminPermissionCatalog.TemplatesManage)));
             options.AddPolicy(AdminPolicyNames.MusicView, policy => policy.AddRequirements(new AdminPermissionRequirement(AdminPermissionCatalog.MusicView)));

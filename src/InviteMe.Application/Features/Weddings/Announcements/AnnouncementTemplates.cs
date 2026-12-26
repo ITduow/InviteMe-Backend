@@ -67,6 +67,7 @@ public interface IAnnouncementTemplateStore
     Task<IReadOnlyList<AdminAnnouncementTemplateDto>> ListAdminAsync(CancellationToken ct);
     Task<AdminAnnouncementTemplateDto?> GetAdminAsync(Guid id, CancellationToken ct);
     Task<IReadOnlyList<AnnouncementTemplateDto>> ListPublicAsync(CancellationToken ct);
+    Task<AnnouncementTemplateDto?> GetByKeyAsync(string key, CancellationToken ct) => Task.FromResult<AnnouncementTemplateDto?>(null);
     Task<bool> IsSelectableForWeddingAsync(string key, string? currentWeddingTemplateKey, CancellationToken ct);
     Task<AdminAnnouncementTemplateDto> CreateAsync(CreateAnnouncementTemplateInput input, Guid actorId, CancellationToken ct);
     Task<AdminAnnouncementTemplateDto> UpdateAsync(Guid id, UpdateAnnouncementTemplateInput input, Guid actorId, CancellationToken ct);

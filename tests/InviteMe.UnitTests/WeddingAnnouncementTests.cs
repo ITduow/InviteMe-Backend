@@ -87,6 +87,46 @@ public sealed class WeddingAnnouncementTests
     }
 
     [Fact]
+    public void DomainForceUnpublishLocksAndBlocksRepublishUntilAdminUnlocks()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var adminId = Guid.NewGuid();
+        var entity = WeddingAnnouncement.Create(Guid.NewGuid(), "classic-red", "{}", now);
+        entity.Publish("{}", now.AddMinutes(1));
+
+        entity.ForceUnpublishByAdmin(adminId, "Spam content", now.AddMinutes(2));
+        Assert.Equal(AnnouncementPublicationStatus.UNPUBLISHED, entity.Status);
+        Assert.True(entity.IsAdminLocked);
+        Assert.Equal(adminId, entity.AdminLockedBy);
+        Assert.Equal("Spam content", entity.AdminLockReason);
+        Assert.Throws<InvalidOperationException>(() => entity.Publish("{}", now.AddMinutes(3)));
+
+        entity.UnlockByAdmin(now.AddMinutes(4));
+        Assert.False(entity.IsAdminLocked);
+        Assert.Null(entity.AdminLockReason);
+        entity.Publish("{}", now.AddMinutes(5));
+        Assert.Equal(AnnouncementPublicationStatus.PUBLISHED, entity.Status);
+    }
+
+    [Fact]
+    public void SnapshotsEqualIgnoresPostgresJsonbReorderingAndDetectsContentOrTemplateEdits()
+    {
+        var content = new AnnouncementContent(
+            Headline: "Hỷ tín",
+            CoupleNames: "Minh & Lan",
+            Message: "Chúng mình xin gửi lời báo hỷ chân thành đến mọi người.",
+            GalleryImageUrls: ["/media/1.jpg", "/media/2.jpg"]);
+        var reorderedJsonb =
+            """{"content": {"message": "Chúng mình xin gửi lời báo hỷ chân thành đến mọi người.", "headline": "Hỷ tín", "fontPreset": "default", "photoFrame": "default", "allowWishes": true, "coupleNames": "Minh & Lan", "photoCaption": null, "ambientEffect": true, "coverImageUrl": null, "showFamilyInfo": false, "showWebsiteLink": false, "brideFamilyLabel": null, "ceremonyDateText": null, "galleryImageUrls": ["/media/1.jpg", "/media/2.jpg"], "groomFamilyLabel": null, "showCeremonyDate": true}, "templateKey": "classic-red"}""";
+
+        Assert.True(AnnouncementRules.SnapshotsEqual(reorderedJsonb, "classic-red", content));
+        Assert.False(AnnouncementRules.SnapshotsEqual(reorderedJsonb, "elegant-ivory", content));
+        Assert.False(AnnouncementRules.SnapshotsEqual(reorderedJsonb, "classic-red", content with { Headline = "Hỷ tín mới" }));
+        Assert.False(AnnouncementRules.SnapshotsEqual(reorderedJsonb, "classic-red", content with { GalleryImageUrls = ["/media/2.jpg", "/media/1.jpg"] }));
+        Assert.False(AnnouncementRules.SnapshotsEqual(null, "classic-red", content));
+    }
+
+    [Fact]
     public void NormalizeAndValidateSupportsNewTemplatesFontFrameAndFamilyFields()
     {
         var (template, content) = AnnouncementRules.NormalizeAndValidate("botanical-sage", new AnnouncementContent(

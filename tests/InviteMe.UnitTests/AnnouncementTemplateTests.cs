@@ -126,22 +126,167 @@ public sealed class AnnouncementTemplateTests
         Assert.Equal("Nội dung chứa quảng cáo không phù hợp", store.LastReason);
     }
 
-    private sealed class FakeAnnouncementStore(Guid weddingId) : IWeddingAnnouncementStore
+    [Fact]
+    public async Task PublishedAnnouncementWithPostgresJsonbReorderedSnapshotHasNoUnpublishedChanges()
+    {
+        var weddingId = Guid.NewGuid();
+        var ownerId = Guid.NewGuid();
+        var content = new AnnouncementContent(
+            Headline: "Trân trọng báo tin vui",
+            CoupleNames: "Minh Anh & Quốc Bảo",
+            Message: "Chúng mình rất hạnh phúc được chia sẻ tin vui ngày thành hôn đến những người thân thương.",
+            CeremonyDateText: "Chủ Nhật, 20 tháng 12 năm 2026",
+            CoverImageUrl: "/media/weddings/cover.jpg",
+            GalleryImageUrls: ["/media/weddings/1.jpg", "/media/weddings/2.jpg"],
+            ShowCeremonyDate: true,
+            AllowWishes: true,
+            ShowWebsiteLink: false,
+            FontPreset: "classic",
+            PhotoFrame: "arch",
+            PhotoCaption: "Save the date",
+            ShowFamilyInfo: false,
+            GroomFamilyLabel: null,
+            BrideFamilyLabel: null,
+            AmbientEffect: true);
+        var draftJson = AnnouncementRules.Serialize(content);
+        // Simulate PostgreSQL jsonb formatting: spaces after ':' and ',', and keys sorted by length then ASCII
+        var postgresJsonbSnapshot =
+            """{"content": {"message": "Chúng mình rất hạnh phúc được chia sẻ tin vui ngày thành hôn đến những người thân thương.", "headline": "Trân trọng báo tin vui", "fontPreset": "classic", "photoFrame": "arch", "allowWishes": true, "coupleNames": "Minh Anh & Quốc Bảo", "photoCaption": "Save the date", "ambientEffect": true, "coverImageUrl": "/media/weddings/cover.jpg", "showFamilyInfo": false, "showWebsiteLink": false, "brideFamilyLabel": null, "ceremonyDateText": "Chủ Nhật, 20 tháng 12 năm 2026", "galleryImageUrls": ["/media/weddings/1.jpg", "/media/weddings/2.jpg"], "groomFamilyLabel": null, "showCeremonyDate": true}, "templateKey": "classic-red"}""";
+
+        var store = new FakeAnnouncementStore(weddingId, draftJson, postgresJsonbSnapshot);
+        var handler = new WeddingAnnouncementHandler(
+            store, new FakeOwnerAccess(weddingId, ownerId), new FakeUser(ownerId), new FakePlans(),
+            new FakeWishes(), new FakeAi(), new FakeQr(), new InvitationMessagingLinks("http://localhost:3000", "http://localhost:5043"));
+
+        var dto = await handler.GetAsync(weddingId, default);
+        Assert.Equal("PUBLISHED", dto.Status);
+        Assert.False(dto.HasUnpublishedChanges);
+    }
+
+    [Fact]
+    public async Task OwnerCannotRepublishAnnouncementAfterAdminForceUnpublishUntilAdminUnlocks()
+    {
+        var weddingId = Guid.NewGuid();
+        var ownerId = Guid.NewGuid();
+        var adminId = Guid.NewGuid();
+        var store = new FakeAnnouncementStore(weddingId);
+        var adminHandler = new WeddingAnnouncementHandler(
+            store, new FakeAccess(), new FakeUser(adminId), new FakePlans(),
+            new FakeWishes(), new FakeAi(), new FakeQr(), new InvitationMessagingLinks("http://localhost:3000", "http://localhost:5043"));
+        var ownerHandler = new WeddingAnnouncementHandler(
+            store, new FakeOwnerAccess(weddingId, ownerId), new FakeUser(ownerId), new FakePlans(),
+            new FakeWishes(), new FakeAi(), new FakeQr(), new InvitationMessagingLinks("http://localhost:3000", "http://localhost:5043"));
+
+        var locked = await adminHandler.AdminForceUnpublishAsync(weddingId, adminId, "Chứa nội dung quảng cáo vi phạm", default);
+        Assert.Equal("UNPUBLISHED", locked.Status);
+        Assert.True(locked.AdminLocked);
+        Assert.Equal("Chứa nội dung quảng cáo vi phạm", locked.AdminLockReason);
+
+        // Owner cannot immediately republish while admin lock is active
+        var blocked = await Assert.ThrowsAsync<ApplicationProblemException>(() =>
+            ownerHandler.PublishAsync(weddingId, locked.Version, default));
+        Assert.Equal(ProblemKind.Forbidden, blocked.Kind);
+        Assert.Equal("ANNOUNCEMENT_ADMIN_LOCKED", blocked.Code);
+
+        // Owner can still edit draft to fix violating content while locked
+        var edited = await ownerHandler.SaveAsync(weddingId, new SaveAnnouncementInput(
+            "classic-red",
+            new AnnouncementContent("Trân trọng báo tin vui", "Minh & Lan", "Chúng mình xin gửi lời báo hỷ chân thành đến người thân."),
+            locked.Version), default);
+        Assert.True(edited.AdminLocked);
+
+        // Admin unlocks -> owner can now republish
+        var unlocked = await adminHandler.AdminUnlockAsync(weddingId, adminId, default);
+        Assert.False(unlocked.AdminLocked);
+        Assert.Null(unlocked.AdminLockReason);
+
+        var republished = await ownerHandler.PublishAsync(weddingId, unlocked.Version, default);
+        Assert.Equal("PUBLISHED", republished.Status);
+        Assert.False(republished.AdminLocked);
+    }
+
+    [Fact]
+    public async Task ArchivedCustomTemplateIsReturnedWithHostAndPublicAnnouncement()
+    {
+        var weddingId = Guid.NewGuid();
+        var ownerId = Guid.NewGuid();
+        var archivedTemplate = new AnnouncementTemplateDto(
+            "rose-custom", "Nhung Hồng Tự Tạo", "Ngọt ngào", "Đã lưu trữ", 10,
+            ValidConfig() with { BgCanvas = "#881133" });
+        var content = new AnnouncementContent("Trân trọng báo tin vui", "Minh & Lan", "Chúng mình xin gửi lời báo hỷ chân thành đến người thân.");
+        var snapshotJson = System.Text.Json.JsonSerializer.Serialize(new { templateKey = "rose-custom", content }, AnnouncementRules.Json);
+        var store = new FakeAnnouncementStore(weddingId, AnnouncementRules.Serialize(content), snapshotJson, templateKey: "rose-custom");
+        var templateStore = new FakeArchivedTemplateStore(archivedTemplate);
+
+        var handler = new WeddingAnnouncementHandler(
+            store, new FakeOwnerAccess(weddingId, ownerId), new FakeUser(ownerId), new FakePlans(),
+            new FakeWishes(), new FakeAi(), new FakeQr(), new InvitationMessagingLinks("http://localhost:3000", "http://localhost:5043"),
+            templateStore);
+
+        Assert.Empty(await templateStore.ListPublicAsync(default));
+
+        var hostDto = await handler.GetAsync(weddingId, default);
+        Assert.Equal("rose-custom", hostDto.TemplateKey);
+        Assert.NotNull(hostDto.Template);
+        Assert.Equal("#881133", hostDto.Template!.Config.BgCanvas);
+
+        var publicDto = await handler.GetPublicAsync("demo-slug", default);
+        Assert.Equal("rose-custom", publicDto.TemplateKey);
+        Assert.NotNull(publicDto.Template);
+        Assert.Equal("#881133", publicDto.Template!.Config.BgCanvas);
+    }
+
+    private sealed class FakeAnnouncementStore(Guid weddingId, string? draftJson = null, string? publishedSnapshotJson = "{}", string templateKey = "classic-red") : IWeddingAnnouncementStore
     {
         public string? LastReason { get; private set; }
         private StoredAnnouncement row = new(weddingId, "demo-slug", "Demo", "A & B", null, null, false,
-            AnnouncementPublicationStatus.PUBLISHED, "classic-red", null, "{}", 2, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
+            AnnouncementPublicationStatus.PUBLISHED, templateKey, draftJson, publishedSnapshotJson, 2, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow);
         public Task<StoredAnnouncement?> GetAsync(Guid id, CancellationToken ct) => Task.FromResult<StoredAnnouncement?>(row);
         public Task<StoredAnnouncement?> GetBySlugAsync(string slug, CancellationToken ct) => Task.FromResult<StoredAnnouncement?>(row);
-        public Task<StoredAnnouncement> SaveDraftAsync(Guid id, Guid actorId, int expectedVersion, string templateKey, string draftJson, CancellationToken ct) => throw new NotImplementedException();
-        public Task<StoredAnnouncement> PublishAsync(Guid id, Guid actorId, int expectedVersion, string templateKey, string draftJson, string snapshotJson, CancellationToken ct) => throw new NotImplementedException();
+        public Task<StoredAnnouncement> SaveDraftAsync(Guid id, Guid actorId, int expectedVersion, string key, string nextDraftJson, CancellationToken ct)
+        {
+            row = row with { TemplateKey = key, DraftJson = nextDraftJson, Version = row.Version + 1 };
+            return Task.FromResult(row);
+        }
+        public Task<StoredAnnouncement> PublishAsync(Guid id, Guid actorId, int expectedVersion, string key, string nextDraftJson, string snapshotJson, CancellationToken ct)
+        {
+            row = row with { Status = AnnouncementPublicationStatus.PUBLISHED, TemplateKey = key, DraftJson = nextDraftJson, PublishedSnapshotJson = snapshotJson, Version = row.Version + 1 };
+            return Task.FromResult(row);
+        }
         public Task<StoredAnnouncement> UnpublishAsync(Guid id, Guid actorId, int expectedVersion, CancellationToken ct) => throw new NotImplementedException();
         public Task<StoredAnnouncement> ForceUnpublishByAdminAsync(Guid id, Guid adminId, string reason, CancellationToken ct)
         {
             LastReason = reason;
-            row = row with { Status = AnnouncementPublicationStatus.UNPUBLISHED, Version = row.Version + 1 };
+            row = row with { Status = AnnouncementPublicationStatus.UNPUBLISHED, Version = row.Version + 1, AdminLocked = true, AdminLockReason = reason, AdminLockedAt = DateTimeOffset.UtcNow };
             return Task.FromResult(row);
         }
+        public Task<StoredAnnouncement> UnlockByAdminAsync(Guid id, Guid adminId, CancellationToken ct)
+        {
+            row = row with { Version = row.Version + 1, AdminLocked = false, AdminLockReason = null, AdminLockedAt = null };
+            return Task.FromResult(row);
+        }
+    }
+
+    private sealed class FakeArchivedTemplateStore(AnnouncementTemplateDto archived) : IAnnouncementTemplateStore
+    {
+        public Task<IReadOnlyList<AdminAnnouncementTemplateDto>> ListAdminAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<AdminAnnouncementTemplateDto>>([]);
+        public Task<AdminAnnouncementTemplateDto?> GetAdminAsync(Guid id, CancellationToken ct) => Task.FromResult<AdminAnnouncementTemplateDto?>(null);
+        public Task<IReadOnlyList<AnnouncementTemplateDto>> ListPublicAsync(CancellationToken ct) => Task.FromResult<IReadOnlyList<AnnouncementTemplateDto>>([]);
+        public Task<AnnouncementTemplateDto?> GetByKeyAsync(string key, CancellationToken ct) =>
+            Task.FromResult<AnnouncementTemplateDto?>(string.Equals(key, archived.Key, StringComparison.Ordinal) ? archived : null);
+        public Task<bool> IsSelectableForWeddingAsync(string key, string? currentWeddingTemplateKey, CancellationToken ct) =>
+            Task.FromResult(string.Equals(key, currentWeddingTemplateKey, StringComparison.Ordinal));
+        public Task<AdminAnnouncementTemplateDto> CreateAsync(CreateAnnouncementTemplateInput input, Guid actorId, CancellationToken ct) => throw new NotImplementedException();
+        public Task<AdminAnnouncementTemplateDto> UpdateAsync(Guid id, UpdateAnnouncementTemplateInput input, Guid actorId, CancellationToken ct) => throw new NotImplementedException();
+        public Task<AdminAnnouncementTemplateDto> PublishAsync(Guid id, int expectedVersion, Guid actorId, CancellationToken ct) => throw new NotImplementedException();
+        public Task<AdminAnnouncementTemplateDto> ArchiveAsync(Guid id, int expectedVersion, bool archive, Guid actorId, CancellationToken ct) => throw new NotImplementedException();
+        public Task DeleteAsync(Guid id, int expectedVersion, Guid actorId, CancellationToken ct) => throw new NotImplementedException();
+    }
+
+    private sealed class FakeOwnerAccess(Guid weddingId, Guid ownerId) : IWeddingAccessReader
+    {
+        public Task<WeddingAccess?> FindAsync(Guid w, Guid u, CancellationToken ct) =>
+            Task.FromResult<WeddingAccess?>(w == weddingId && u == ownerId ? new WeddingAccess(ownerId, true, new HashSet<WeddingPermission>()) : null);
     }
 
     private sealed class FakeAccess : IWeddingAccessReader
