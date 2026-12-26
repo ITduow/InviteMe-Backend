@@ -130,6 +130,7 @@ app.MapPrintDesigns();
 app.MapPrintTemplates();
 app.MapMusicTracks();
 app.MapWeddingWebsite();
+app.MapWeddingAnnouncements();
 app.MapPlans();
 app.MapWeddingMedia();
 app.MapGuestAccess();
