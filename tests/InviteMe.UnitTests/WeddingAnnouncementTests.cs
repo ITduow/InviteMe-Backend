@@ -1,6 +1,7 @@
 using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Weddings.Announcements;
 using InviteMe.Domain.Weddings;
+using Microsoft.EntityFrameworkCore;
 
 namespace InviteMe.UnitTests;
 
@@ -124,6 +125,27 @@ public sealed class WeddingAnnouncementTests
         Assert.False(AnnouncementRules.SnapshotsEqual(reorderedJsonb, "classic-red", content with { Headline = "Hỷ tín mới" }));
         Assert.False(AnnouncementRules.SnapshotsEqual(reorderedJsonb, "classic-red", content with { GalleryImageUrls = ["/media/2.jpg", "/media/1.jpg"] }));
         Assert.False(AnnouncementRules.SnapshotsEqual(null, "classic-red", content));
+    }
+
+    [Fact]
+    public void CustomTemplateKeyUpToSixtyCharactersMatchesDatabaseConfigurationAndValidation()
+    {
+        var key60 = new string('a', 55) + "-2026";
+        Assert.Equal(60, key60.Length);
+        var (normalizedKey, _) = AnnouncementRules.NormalizeAndValidate(
+            key60,
+            new AnnouncementContent("Trân trọng báo tin vui", "Minh & Lan", "Chúng mình xin gửi lời báo hỷ chân thành đến mọi người."),
+            allowCustomTemplateKey: true);
+        Assert.Equal(key60, normalizedKey);
+
+        var options = new Microsoft.EntityFrameworkCore.DbContextOptionsBuilder<InviteMe.Infrastructure.Persistence.InviteMeDbContext>()
+            .UseNpgsql("Host=localhost;Database=inviteme_unit_schema_check;Username=u;Password=p")
+            .Options;
+        using var db = new InviteMe.Infrastructure.Persistence.InviteMeDbContext(options);
+        var maxLength = db.Model.FindEntityType(typeof(WeddingAnnouncement))!
+            .FindProperty(nameof(WeddingAnnouncement.TemplateKey))!
+            .GetMaxLength();
+        Assert.Equal(60, maxLength);
     }
 
     [Fact]

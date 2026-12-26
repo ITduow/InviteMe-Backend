@@ -728,7 +728,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             members.Select(p => new RsvpParticipantDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus, p.Id)).ToList(),
             locked, deadline, pendingRequest, rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId, response,
             useRequest || rejected ? latest!.RequestedAt : rsvp?.UpdatedAt, Address(receipt), rsvp?.MaybePartySize ?? 0, phase, rejected,
-            autoApproveRemaining);
+            autoApproveRemaining, extraAllowed);
     }
 
     private async Task<bool> AllowExtraSlotRequestsAsync(Guid weddingId, CancellationToken ct)

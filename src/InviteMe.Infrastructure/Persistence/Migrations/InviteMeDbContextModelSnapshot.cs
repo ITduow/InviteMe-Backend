@@ -4071,8 +4071,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("TemplateKey")
                         .IsRequired()
-                        .HasMaxLength(40)
-                        .HasColumnType("character varying(40)")
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)")
                         .HasColumnName("template_key");
 
                     b.Property<DateTimeOffset>("UpdatedAt")
