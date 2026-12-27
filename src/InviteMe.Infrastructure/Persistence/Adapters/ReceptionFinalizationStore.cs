@@ -44,8 +44,8 @@ public sealed partial class ReceptionManagementStore
         var existingSlots = invitationIds.Length == 0
             ? new Dictionary<Guid, int>()
             : await db.Set<Guest>().AsNoTracking()
-                .Where(p => p.WeddingId == weddingId && p.ArchivedAt == null && p.ReceptionInvitationId.HasValue && invitationIds.Contains(p.ReceptionInvitationId.Value))
-                .GroupBy(p => p.ReceptionInvitationId!.Value)
+                .Where(p => p.WeddingId == weddingId && p.ArchivedAt == null && invitationIds.Contains(p.ReceptionInvitationId))
+                .GroupBy(p => p.ReceptionInvitationId)
                 .ToDictionaryAsync(g => g.Key, g => g.Count(), ct);
 
         var extraPlaces = 0;
@@ -102,27 +102,19 @@ public sealed partial class ReceptionManagementStore
         var names = await FinalizerNames([row], ct);
         var finalizerName = row.FinalizedBy is { } uid ? names.GetValueOrDefault(uid) : null;
 
-        var invitations = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+        var invitations = await db.Set<ReceptionInvitation>().Include(g => g.Members).IgnoreQueryFilters().AsNoTracking()
             .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == receptionId)
-            .Select(g => new { g.Id, g.PartyId })
             .ToListAsync(ct);
         var invitationIds = invitations.Select(i => i.Id).ToArray();
-        var partyIds = invitations.Select(i => i.PartyId).Distinct().ToArray();
-
-        var partyGroups = partyIds.Length == 0
-            ? new Dictionary<Guid, GuestGroupKind>()
-            : await db.Set<Party>().IgnoreQueryFilters().AsNoTracking()
-                .Where(p => p.WeddingId == weddingId && p.ArchivedAt == null && partyIds.Contains(p.Id))
-                .ToDictionaryAsync(p => p.Id, p => p.Group, ct);
         var invitationGroup = invitations.ToDictionary(
             i => i.Id,
-            i => partyGroups.GetValueOrDefault(i.PartyId, GuestGroupKind.OTHER));
+            i => InvitationProfile.SharedGroup(i.Members));
 
         var slots = invitationIds.Length == 0
             ? []
             : await db.Set<Guest>().AsNoTracking()
-                .Where(p => p.WeddingId == weddingId && p.ArchivedAt == null && p.ReceptionInvitationId.HasValue && invitationIds.Contains(p.ReceptionInvitationId.Value))
-                .Select(p => new { p.Id, InvitationId = p.ReceptionInvitationId!.Value, ParticipantId = (Guid?)p.Id,
+                .Where(p => p.WeddingId == weddingId && p.ArchivedAt == null && invitationIds.Contains(p.ReceptionInvitationId))
+                .Select(p => new { p.Id, InvitationId = p.ReceptionInvitationId, ParticipantId = (Guid?)p.Id,
                     Role = db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.PersonGuestId == p.Id && c.GuestId == p.ReceptionInvitationId && c.Kind == CheckInKind.WalkIn) ? "WALK_IN" : "MEMBER", p.AttendanceStatus })
                 .ToListAsync(ct);
 

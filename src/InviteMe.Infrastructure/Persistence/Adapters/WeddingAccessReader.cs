@@ -98,33 +98,19 @@ public sealed class WeddingAccessReader(InviteMeDbContext db) : IWeddingAccessRe
     {
         if (db.CurrentReceptionId is { } scopedReceptionId)
         {
-            var scopedInvitationGroup = await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            var scopedInv = await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().Include(x => x.Members).IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && x.Id == guestId && EF.Property<Guid?>(x, "ReceptionId") == scopedReceptionId)
-                .Select(x => (InviteMe.Domain.Guests.GuestGroupKind?)x.Party!.Group)
                 .SingleOrDefaultAsync(cancellationToken);
-            if (scopedInvitationGroup.HasValue)
-                return scopedInvitationGroup;
-
-            return await db.Set<InviteMe.Domain.Guests.Party>().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ReceptionId == scopedReceptionId)
-                .Select(x => (InviteMe.Domain.Guests.GuestGroupKind?)x.Group)
-                .SingleOrDefaultAsync(cancellationToken);
+            return scopedInv?.Group;
         }
 
         if (db.ReceptionContext?.IsRestrictedCoHost == true)
             return null;
 
-        var fromInvitation = await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+        var inv = await db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().Include(x => x.Members).IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && x.Id == guestId)
-            .Select(x => (InviteMe.Domain.Guests.GuestGroupKind?)x.Party!.Group)
             .SingleOrDefaultAsync(cancellationToken);
-        if (fromInvitation.HasValue)
-            return fromInvitation;
-
-        return await db.Set<InviteMe.Domain.Guests.Party>().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.Id == guestId)
-            .Select(x => (InviteMe.Domain.Guests.GuestGroupKind?)x.Group)
-            .SingleOrDefaultAsync(cancellationToken);
+        return inv?.Group;
     }
 
     internal IQueryable<WeddingAccessRow> BuildQuery(Guid weddingId, Guid userId)

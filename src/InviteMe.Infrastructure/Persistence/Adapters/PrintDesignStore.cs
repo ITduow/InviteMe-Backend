@@ -53,15 +53,15 @@ public sealed class PrintDesignStore(InviteMeDbContext db, IWeddingEntitlements 
         IReadOnlyList<Guid> reprints = [];
         if (includeGuests)
         {
-            var invitations = await db.Set<ReceptionInvitation>().AsNoTracking().Include(x => x.Party)
-                .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Party!.ArchivedAt == null &&
+            var invitations = await db.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null &&
                             EF.Property<Guid?>(x, "ReceptionId") == receptionId &&
-                            (groups == null || x.Party!.Members.All(p => p.ArchivedAt != null || groups.Contains(p.Group))))
-                .OrderBy(x => x.Party!.RecipientName).ThenBy(x => x.Id).Take(MaxPreviewGuests).ToListAsync(ct);
-            guests = invitations.Select(x =>
+                            (groups == null || x.Members.All(p => p.ArchivedAt != null || groups.Contains(p.Group))))
+                .ToListAsync(ct);
+            guests = invitations.OrderBy(x => x.RecipientName).ThenBy(x => x.Id).Take(MaxPreviewGuests).Select(x =>
             {
-                var wording = InvitationWording.Render(presets, new WordingRecipient(x.Id, x.Party!.RecipientName, x.Party.Honorific));
-                return new PrintPreviewGuestDto(x.Id, x.Party.RecipientName, x.Party.Honorific, wording.RecipientLabel, wording.Content);
+                var wording = InvitationWording.Render(presets, new WordingRecipient(x.Id, x.RecipientName, x.Honorific));
+                return new PrintPreviewGuestDto(x.Id, x.RecipientName, x.Honorific, wording.RecipientLabel, wording.Content);
             }).ToList();
             reprints = await ReprintIds(weddingId, receptionId, rows.FirstOrDefault(r => r.IsActive), groups, ct);
         }
@@ -243,12 +243,12 @@ public sealed class PrintDesignStore(InviteMeDbContext db, IWeddingEntitlements 
         GuestGroupKind[]? groups, CancellationToken ct)
     {
         var printed = await (from record in db.Set<PrintedCardRecord>().AsNoTracking()
-                             join invitation in db.Set<ReceptionInvitation>().AsNoTracking() on record.ReceptionInvitationId equals invitation.Id
+                             join invitation in db.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking() on record.ReceptionInvitationId equals invitation.Id
                              where record.WeddingId == weddingId && record.ReceptionId == receptionId && invitation.ArchivedAt == null &&
-                                   (groups == null || invitation.Party!.Members.All(p => p.ArchivedAt != null || groups.Contains(p.Group)))
-                             select new { Record = record, invitation.InvitationToken, invitation.Party!.RecipientName, invitation.Party.Honorific }).ToListAsync(ct);
-        return printed.Where(x => x.Record.RecipientName != x.RecipientName || x.Record.Honorific != x.Honorific ||
-                x.InvitationToken is null || PublicTokenPersistence.Digest(x.InvitationToken) != x.Record.TokenDigest ||
+                                   (groups == null || invitation.Members.All(p => p.ArchivedAt != null || groups.Contains(p.Group)))
+                             select new { Record = record, Invitation = invitation }).ToListAsync(ct);
+        return printed.Where(x => x.Record.RecipientName != x.Invitation.RecipientName || x.Record.Honorific != x.Invitation.Honorific ||
+                x.Invitation.InvitationToken is null || PublicTokenPersistence.Digest(x.Invitation.InvitationToken) != x.Record.TokenDigest ||
                 active is not null && (active.Id != x.Record.DesignId || active.FinalizedVersion != x.Record.DesignVersion))
             .Select(x => x.Record.ReceptionInvitationId).ToList();
     }

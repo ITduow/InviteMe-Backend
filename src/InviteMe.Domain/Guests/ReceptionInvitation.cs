@@ -28,16 +28,14 @@ public sealed class ReceptionInvitation
 {
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }
-    public Guid PartyId { get; set; }
-    public Party? Party { get; set; }
-    private Party Profile => Party ??= new Party { Id = PartyId == Guid.Empty ? Guid.NewGuid() : PartyId, WeddingId = WeddingId };
-    [NotMapped] public string RecipientName { get => Profile.RecipientName; set => Profile.RecipientName = value; }
-    [NotMapped] public string? Honorific { get => Profile.Honorific; set => Profile.Honorific = value; }
-    [NotMapped] public string Side { get => Profile.Side; set => Profile.Side = value; }
-    [NotMapped] public GuestGroupKind? Group { get => Profile.Group; set => Profile.Group = value ?? GuestGroupKind.OTHER; }
-    [NotMapped] public string? Phone => PartyContacts.FirstPhone(Members);
-    [NotMapped] public string? Email => PartyContacts.FirstEmail(Members);
-    [NotMapped] public string? Note { get => Profile.Note; set => Profile.Note = value; }
+    public string? PartyName { get; set; }
+    [NotMapped] public string RecipientName => InvitationProfile.DisplayName(Members, PartyName);
+    [NotMapped] public string? Honorific => InvitationProfile.FirstHonorific(Members);
+    [NotMapped] public string Side => InvitationProfile.SharedSide(Members);
+    [NotMapped] public GuestGroupKind? Group => InvitationProfile.SharedGroup(Members);
+    [NotMapped] public string? Phone => InvitationProfile.FirstPhone(Members);
+    [NotMapped] public string? Email => InvitationProfile.FirstEmail(Members);
+    [NotMapped] public string? Note => InvitationProfile.SingleNote(Members);
     public List<Guest> Members { get; set; } = [];
     public int AdditionalGuestAllowance { get; set; }
     /// <summary>Total guest-added companions already auto-approved under the reception's plus-one limit.</summary>
@@ -58,4 +56,6 @@ public sealed class ReceptionInvitation
     public Guid? HandDeliveredBy { get; set; }
     public int Version { get; set; } = 1;
     public DateTimeOffset? ArchivedAt { get; set; }
+    public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 }

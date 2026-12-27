@@ -233,13 +233,11 @@ public sealed class DemoRsvpJobTests
             }
 
             var groomInvEntities = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
-                .Include(x => x.Party)
                 .Where(x => x.WeddingId == wedding.Id)
                 .ToListAsync();
             foreach (var inv in groomInvEntities)
             {
                 inv.InvitationToken = null;
-                inv.Party!.InvitationToken = null;
             }
             await db.SaveChangesAsync();
             db.ChangeTracker.Clear();
@@ -307,9 +305,9 @@ public sealed class DemoRsvpJobTests
             Assert.Equal(11, allGifts.Count);
             var invToParty = (await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
                     .Where(x => x.WeddingId == wedding.Id)
-                    .Select(x => new { x.Id, x.PartyId })
+                    .Select(x => new { x.Id })
                     .ToListAsync())
-                .ToDictionary(x => x.Id, x => x.PartyId);
+                .ToDictionary(x => x.Id, x => x.Id);
             var giftedParties = allGifts.Select(g => invToParty[g.GuestId!.Value]).ToList();
             Assert.Equal(giftedParties.Distinct().Count(), giftedParties.Count);
 

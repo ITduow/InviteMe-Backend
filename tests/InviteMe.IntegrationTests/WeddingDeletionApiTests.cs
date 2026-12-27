@@ -153,7 +153,7 @@ public sealed class WeddingDeletionApiTests
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         await Ok(await owner.SendCheckedImportAsync(import));
-        var an = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id && x.Party!.RecipientName.StartsWith("An"));
+        var an = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id && x.Members.Any(m => m.FullName.StartsWith("An")));
         await Ok(await guest.PostAsJsonAsync($"/api/rsvp/{an.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 2, "Không ăn cay")));
         var plan = (await (await Ok(await owner.PatchAsJsonAsync(root + "/guest-planning/seating-plan",
             new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 10)))).Content.ReadFromJsonAsync<PlanningSeatingDto>())!;

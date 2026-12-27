@@ -100,11 +100,9 @@ public sealed class PrintedInvitationCardStore(
             ? p.Document.GiftRoles.Select(role => p.Gifts.First(gift => gift.Role == role)).ToArray() : [];
 
         var baseQuery = db.Set<ReceptionInvitation>()
-            .Include(x => x.Party).ThenInclude(p => p!.Members)
-
+            .Include(x => x.Members)
             .Where(x => x.WeddingId == weddingId &&
                         x.ArchivedAt == null &&
-                        x.Party!.ArchivedAt == null &&
                         EF.Property<Guid?>(x, "ReceptionId") == receptionId);
 
         List<ReceptionInvitation> candidates;
@@ -114,7 +112,7 @@ public sealed class PrintedInvitationCardStore(
             candidates = await baseQuery.Where(x => requestedIds.Contains(x.Id)).ToListAsync(ct);
             if (candidates.Count != requestedIds.Length)
                 throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this reception.");
-            if (groupScope is not null && candidates.Any(x => !x.Party!.Members.All(person => person.ArchivedAt != null || groupScope.Contains(person.Group))))
+            if (groupScope is not null && candidates.Any(x => !x.Members.All(person => person.ArchivedAt != null || groupScope.Contains(person.Group))))
                 throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Wedding permission is required for this guest group.");
         }
         else if (groupScope is not null)
@@ -126,7 +124,7 @@ public sealed class PrintedInvitationCardStore(
             else
             {
                 var allowedGroups = groupScope.ToArray();
-                candidates = await baseQuery.Where(x => x.Party!.Members.All(person => person.ArchivedAt != null || allowedGroups.Contains(person.Group))).ToListAsync(ct);
+                candidates = await baseQuery.Where(x => x.Members.All(person => person.ArchivedAt != null || allowedGroups.Contains(person.Group))).ToListAsync(ct);
             }
         }
         else
@@ -135,26 +133,21 @@ public sealed class PrintedInvitationCardStore(
         }
 
         if (input.Group is { } groupFilter)
-            candidates = candidates.Where(x => x.Party!.Group == groupFilter).ToList();
+            candidates = candidates.Where(x => x.Group == groupFilter).ToList();
 
         var sentPgIds = new HashSet<Guid>();
-        var sentPartyIds = new HashSet<Guid>();
         if (candidates.Count > 0)
         {
             var pgIds = candidates.Select(g => g.Id).ToArray();
-            var partyIds = candidates.Select(g => g.PartyId).Distinct().ToArray();
-            var sentJobs = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
+            sentPgIds = (await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
                 .Where(j => j.WeddingId == weddingId &&
-                    ((j.ReceptionInvitationId != null && pgIds.Contains(j.ReceptionInvitationId.Value)) ||
-                     (j.PartyId != null && partyIds.Contains(j.PartyId.Value))) &&
+                    j.ReceptionInvitationId != null && pgIds.Contains(j.ReceptionInvitationId.Value) &&
                     (j.SentAt != null || j.ProviderAcceptedAt != null || j.Status == "SENT" || j.Status == "DELIVERED"))
-                .Select(j => new { j.ReceptionInvitationId, j.PartyId })
-                .ToListAsync(ct);
-            sentPgIds = sentJobs.Where(j => j.ReceptionInvitationId.HasValue).Select(j => j.ReceptionInvitationId!.Value).ToHashSet();
-            sentPartyIds = sentJobs.Where(j => j.PartyId.HasValue).Select(j => j.PartyId!.Value).ToHashSet();
+                .Select(j => j.ReceptionInvitationId!.Value)
+                .Distinct().ToListAsync(ct)).ToHashSet();
         }
 
-        bool IsOnlineSent(ReceptionInvitation g) => sentPgIds.Contains(g.Id) || sentPartyIds.Contains(g.PartyId);
+        bool IsOnlineSent(ReceptionInvitation g) => sentPgIds.Contains(g.Id);
 
         candidates = input.DeliveryFilter switch
         {
@@ -170,7 +163,7 @@ public sealed class PrintedInvitationCardStore(
         };
 
         var ordered = candidates
-            .OrderBy(g => g.Party!.RecipientName)
+            .OrderBy(g => g.RecipientName)
             .ThenBy(g => g.Id)
             .ToList();
 
@@ -183,7 +176,7 @@ public sealed class PrintedInvitationCardStore(
         }
 
         var existingDigests = ordered
-            .SelectMany(g => new[] { g.InvitationToken, g.Party!.InvitationToken })
+            .Select(g => g.InvitationToken)
             .Where(t => !string.IsNullOrWhiteSpace(t))
             .Select(t => PublicTokenPersistence.Digest(t!))
             .Distinct()
@@ -231,11 +224,8 @@ public sealed class PrintedInvitationCardStore(
         var cards = new List<PrintedInvitationCardDto>(ordered.Count);
         foreach (var g in ordered)
         {
-            var party = g.Party!;
             if (IsMissingOrRetired(g.InvitationToken))
                 g.InvitationToken = await AllocateFreshTokenAsync();
-            if (db.ReceptionContext?.Enabled != true && IsMissingOrRetired(party.InvitationToken))
-                party.InvitationToken = await AllocateFreshTokenAsync();
 
             if (input.MarkAsExported)
             {
@@ -249,7 +239,7 @@ public sealed class PrintedInvitationCardStore(
                 if (!printedRecords.TryGetValue(g.Id, out var record))
                     db.Add(record = new PrintedCardRecord { ReceptionInvitationId = g.Id, WeddingId = weddingId, ReceptionId = receptionId });
                 (record.DesignId, record.DesignVersion) = (printable.Row.Id, printable.Row.FinalizedVersion);
-                (record.RecipientName, record.Honorific) = (party.RecipientName, party.Honorific);
+                (record.RecipientName, record.Honorific) = (g.RecipientName, g.Honorific);
                 (record.TokenDigest, record.ExportedAt) = (PublicTokenPersistence.Digest(g.InvitationToken!), exportNow);
             }
 
@@ -257,12 +247,12 @@ public sealed class PrintedInvitationCardStore(
             var qrSvg = qrCodeRenderer.RenderSvg(invitationUrl);
             var renderedWording = InvitationWording.Render(
                 resolvedSnapshot.WordingPresets,
-                new WordingRecipient(g.Id, party.RecipientName, party.Honorific));
+                new WordingRecipient(g.Id, g.RecipientName, g.Honorific));
             cards.Add(new PrintedInvitationCardDto(
                 GuestId: g.Id,
-                Honorific: party.Honorific,
-                RecipientName: party.RecipientName,
-                Group: party.Group,
+                Honorific: g.Honorific,
+                RecipientName: g.RecipientName,
+                Group: g.Group ?? GuestGroupKind.OTHER,
                 ExpectedPeople: g.Members.Count(p => p.ArchivedAt == null),
                 OnlineSent: IsOnlineSent(g),
                 HandDeliveredAt: g.HandDeliveredAt,
@@ -425,17 +415,16 @@ public sealed class PrintedInvitationCardStore(
 
         var ids = input.GuestIds.Distinct().ToArray();
         var loaded = await db.Set<ReceptionInvitation>()
-            .Include(x => x.Party).ThenInclude(p => p!.Members)
+            .Include(x => x.Members)
             .Where(x => x.WeddingId == weddingId &&
                         x.ArchivedAt == null &&
-                        x.Party!.ArchivedAt == null &&
                         EF.Property<Guid?>(x, "ReceptionId") == receptionId &&
                         ids.Contains(x.Id))
             .ToListAsync(ct);
 
         if (loaded.Count != ids.Length)
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this reception.");
-        if (groupScope is not null && loaded.Any(x => !x.Party!.Members.All(person => person.ArchivedAt != null || groupScope.Contains(person.Group))))
+        if (groupScope is not null && loaded.Any(x => !x.Members.All(person => person.ArchivedAt != null || groupScope.Contains(person.Group))))
             throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Wedding permission is required for this guest group.");
 
         // PostgreSQL timestamps preserve microsecond resolution; normalize ticks so API round trips compare equal.
@@ -493,10 +482,9 @@ public sealed class PrintedInvitationCardStore(
             throw Missing("RECEPTION_NOT_FOUND");
 
         var baseQuery = db.Set<ReceptionInvitation>().AsNoTracking()
-            .Include(x => x.Party).ThenInclude(p => p!.Members)
+            .Include(x => x.Members)
             .Where(x => x.WeddingId == weddingId &&
                         x.ArchivedAt == null &&
-                        x.Party!.ArchivedAt == null &&
                         EF.Property<Guid?>(x, "ReceptionId") == receptionId);
 
         List<ReceptionInvitation> items;
@@ -506,7 +494,7 @@ public sealed class PrintedInvitationCardStore(
             else
             {
                 var allowed = groupScope.ToArray();
-                items = await baseQuery.Where(x => x.Party!.Members.All(person => person.ArchivedAt != null || allowed.Contains(person.Group))).ToListAsync(ct);
+                items = await baseQuery.Where(x => x.Members.All(person => person.ArchivedAt != null || allowed.Contains(person.Group))).ToListAsync(ct);
             }
         }
         else
@@ -515,20 +503,17 @@ public sealed class PrintedInvitationCardStore(
         }
 
         var sentPgIds = new HashSet<Guid>();
-        var sentPartyIds = new HashSet<Guid>();
         if (items.Count > 0)
         {
             var pgIds = items.Select(g => g.Id).ToArray();
-            var partyIds = items.Select(g => g.PartyId).Distinct().ToArray();
             var sentJobs = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
                 .Where(j => j.WeddingId == weddingId &&
-                    ((j.ReceptionInvitationId != null && pgIds.Contains(j.ReceptionInvitationId.Value)) ||
-                     (j.PartyId != null && partyIds.Contains(j.PartyId.Value))) &&
+                    j.ReceptionInvitationId != null && pgIds.Contains(j.ReceptionInvitationId.Value) &&
                     (j.SentAt != null || j.ProviderAcceptedAt != null || j.Status == "SENT" || j.Status == "DELIVERED"))
-                .Select(j => new { j.ReceptionInvitationId, j.PartyId })
+                .Select(j => j.ReceptionInvitationId!.Value)
+                .Distinct()
                 .ToListAsync(ct);
-            sentPgIds = sentJobs.Where(j => j.ReceptionInvitationId.HasValue).Select(j => j.ReceptionInvitationId!.Value).ToHashSet();
-            sentPartyIds = sentJobs.Where(j => j.PartyId.HasValue).Select(j => j.PartyId!.Value).ToHashSet();
+            sentPgIds = sentJobs.ToHashSet();
         }
 
         int onlineSent = 0, linkShared = 0, onlineTotal = 0, printedExported = 0, handDelivered = 0, bothDelivered = 0, notSentAny = 0;
@@ -536,7 +521,7 @@ public sealed class PrintedInvitationCardStore(
 
         foreach (var item in items)
         {
-            var isOnlineJob = sentPgIds.Contains(item.Id) || sentPartyIds.Contains(item.PartyId);
+            var isOnlineJob = sentPgIds.Contains(item.Id);
             var isLink = item.LinkSharedAt != null;
             var isOnline = isOnlineJob || isLink;
             var isExported = item.PrintedExportedAt != null;
@@ -586,17 +571,16 @@ public sealed class PrintedInvitationCardStore(
 
         var ids = input.GuestIds.Distinct().ToArray();
         var loaded = await db.Set<ReceptionInvitation>()
-            .Include(x => x.Party).ThenInclude(p => p!.Members)
+            .Include(x => x.Members)
             .Where(x => x.WeddingId == weddingId &&
                         x.ArchivedAt == null &&
-                        x.Party!.ArchivedAt == null &&
                         EF.Property<Guid?>(x, "ReceptionId") == receptionId &&
                         ids.Contains(x.Id))
             .ToListAsync(ct);
 
         if (loaded.Count != ids.Length)
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this reception.");
-        if (groupScope is not null && loaded.Any(x => !x.Party!.Members.All(person => person.ArchivedAt != null || groupScope.Contains(person.Group))))
+        if (groupScope is not null && loaded.Any(x => !x.Members.All(person => person.ArchivedAt != null || groupScope.Contains(person.Group))))
             throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Wedding permission is required for this guest group.");
 
         var normalized = InvitationDeliveryPreference.Normalize(input.Preference);
@@ -643,17 +627,16 @@ public sealed class PrintedInvitationCardStore(
 
         var ids = input.GuestIds.Distinct().ToArray();
         var loaded = await db.Set<ReceptionInvitation>()
-            .Include(x => x.Party).ThenInclude(p => p!.Members)
+            .Include(x => x.Members)
             .Where(x => x.WeddingId == weddingId &&
                         x.ArchivedAt == null &&
-                        x.Party!.ArchivedAt == null &&
                         EF.Property<Guid?>(x, "ReceptionId") == receptionId &&
                         ids.Contains(x.Id))
             .ToListAsync(ct);
 
         if (loaded.Count != ids.Length)
             throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "One or more selected guests are unavailable in this reception.");
-        if (groupScope is not null && loaded.Any(x => !x.Party!.Members.All(person => person.ArchivedAt != null || groupScope.Contains(person.Group))))
+        if (groupScope is not null && loaded.Any(x => !x.Members.All(person => person.ArchivedAt != null || groupScope.Contains(person.Group))))
             throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Wedding permission is required for this guest group.");
 
         var rawNow = clock.GetUtcNow().ToUniversalTime();

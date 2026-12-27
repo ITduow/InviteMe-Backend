@@ -262,7 +262,7 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
             var invAfter = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
                 .Where(g => new[] { ma.Id, mb.Id, ha.Id, hb.Id, fam1.Id, fam2.Id }.Contains(g.Id))
                 .ToListAsync();
-            Assert.Equal(6, invAfter.Select(g => g.PartyId).Distinct().Count());
+            Assert.Equal(6, invAfter.Select(g => g.Id).Distinct().Count());
             Assert.All(invAfter, g => Assert.Null(g.ThankYouIdentityId));
         });
 

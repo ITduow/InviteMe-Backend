@@ -15,10 +15,8 @@ public sealed class SeatingArrangementApiTests
         using var owner=await CoHostPermissionTests.SignIn(factory,"arrange-owner");
         var wedding=await CoHostPermissionTests.CreateWedding(db,owner,"arrange-existing");
         var guests=await PlanningTestData.Guests(db,wedding.Id,"PENDING","A","B");
-        guests[0].Side="BRIDE"; guests[1].Side="MUTUAL";
-        guests[0].Group=GuestGroupKind.RELATIVES;guests[1].Group=GuestGroupKind.FRIENDS;
-        // The party copies side and group from its people whenever one of them changes.
-        foreach(var guest in guests)foreach(var member in guest.Members){member.Side=guest.Side;member.Group=guest.Group!.Value;}
+        guests[0].Members[0].Side="BRIDE"; guests[1].Members[0].Side="MUTUAL";
+        guests[0].Members[0].Group=GuestGroupKind.RELATIVES; guests[1].Members[0].Group=GuestGroupKind.FRIENDS;
         PlanningTestData.AddNamedMembers(db, guests[0], 3, "PENDING");
         PlanningTestData.AddNamedMembers(db, guests[1], 2, "PENDING");
         await db.SaveChangesAsync();
@@ -41,7 +39,7 @@ public sealed class SeatingArrangementApiTests
         Assert.Equal(1,await db.Set<SeatAssignment>().CountAsync());
         var input=new ArrangeSeating(preview.SourceVersion,preview.SourceFingerprint,preview.AlgorithmVersion);
         Assert.Equal(HttpStatusCode.Conflict,(await owner.PostAsJsonAsync(url+"/arrange-apply",input with{SourceFingerprint="wrong"})).StatusCode);
-        guests[0].Note="Changed without seating version increment";await db.SaveChangesAsync();
+        guests[0].Members[0].Note="Changed without seating version increment";await db.SaveChangesAsync();
         Assert.Equal(HttpStatusCode.Conflict,(await owner.PostAsJsonAsync(url+"/arrange-apply",input)).StatusCode);
         preview=await Preview();input=new(preview.SourceVersion,preview.SourceFingerprint,preview.AlgorithmVersion);
         await db.Database.ExecuteSqlRawAsync("""
@@ -72,7 +70,7 @@ public sealed class SeatingArrangementApiTests
         async Task<ReceptionInvitation[]> AddGuests(string side, GuestGroupKind group, params string[] names)
         {
             var guests = await PlanningTestData.Guests(db, wedding.Id, "PENDING", names);
-            foreach (var guest in guests) { guest.Side = side; guest.Group = group; foreach (var member in guest.Members) { member.Side = side; member.Group = group; } }
+            foreach (var guest in guests) foreach (var member in guest.Members) { member.Side = side; member.Group = group; }
             await db.SaveChangesAsync();
             return guests;
         }

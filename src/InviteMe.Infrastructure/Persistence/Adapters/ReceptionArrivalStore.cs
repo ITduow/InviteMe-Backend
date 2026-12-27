@@ -418,7 +418,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
     private async Task<string> NumberedName(ReceptionArrivalRecord row, CancellationToken ct)
     {
         var invitations = db.Set<ReceptionInvitation>().AsNoTracking().Where(g => g.WeddingId == row.WeddingId && g.ArchivedAt == null);
-        var names = await invitations.Select(g => g.Party!.RecipientName).ToListAsync(ct);
+        var names = (await invitations.Include(g => g.Members).ToListAsync(ct)).Select(g => g.RecipientName).ToList();
         names.AddRange(await (from person in db.Set<Guest>().AsNoTracking()
                               join invitation in invitations on person.ReceptionInvitationId equals (Guid?)invitation.Id
                               where person.ArchivedAt == null

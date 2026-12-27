@@ -163,8 +163,8 @@ public sealed class Sprint5ImportAndCopyTests
                     [new(2, "CREATE_SEPARATE"), new(3, "CREATE_SEPARATE")]));
             Assert.Equal((2, 4), (cleanResultB.CreatedGuestCount, cleanResultB.CreatedPlaceCount));
 
-            var partiesA = await db.Set<Party>().AsNoTracking().Where(p => p.WeddingId == wedding.Id && p.ReceptionId == recA.Id).Select(p => p.Id).ToListAsync();
-            var partiesB = await db.Set<Party>().AsNoTracking().Where(p => p.WeddingId == wedding.Id && p.ReceptionId == recB.Id).Select(p => p.Id).ToListAsync();
+            var partiesA = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(p => p.WeddingId == wedding.Id && EF.Property<Guid?>(p, "ReceptionId") == recA.Id).Select(p => p.Id).ToListAsync();
+            var partiesB = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(p => p.WeddingId == wedding.Id && EF.Property<Guid?>(p, "ReceptionId") == recB.Id).Select(p => p.Id).ToListAsync();
             Assert.Equal(2, partiesA.Count);
             Assert.Equal(2, partiesB.Count);
             Assert.Empty(partiesA.Intersect(partiesB));
@@ -563,21 +563,22 @@ public sealed class Sprint5ImportAndCopyTests
             Assert.NotEqual(ma.Id, copiedInvId);
             Assert.NotEqual(mb.Id, copiedInvId);
 
-            var copiedInv = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
-                .Include(g => g.Party)
+            var copiedInvEntry = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
                 .Include(g => g.Members)
                 .AsNoTracking()
-                .SingleAsync(g => g.Id == copiedInvId);
-            Assert.NotEqual(ma.PartyId, copiedInv.PartyId);
-            Assert.Equal(recB.Id, copiedInv.Party!.ReceptionId);
-            Assert.Null(copiedInv.Party.InvitationToken);
+                .Where(g => g.Id == copiedInvId)
+                .Select(g => new { Invitation = g, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") })
+                .SingleAsync();
+            var copiedInv = copiedInvEntry.Invitation;
+            Assert.NotEqual(ma.Id, copiedInv.Id);
+            Assert.Equal(recB.Id, copiedInvEntry.ReceptionId);
             Assert.False(string.IsNullOrWhiteSpace(copiedInv.InvitationToken));
             Assert.NotEqual(
                 await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == ma.Id).Select(g => g.InvitationToken).SingleAsync(),
                 copiedInv.InvitationToken);
 
-            var sourceGuestIds = await db.Set<Guest>().AsNoTracking().Where(g => g.PartyId == ma.PartyId).Select(g => g.Id).ToListAsync();
-            var copiedGuestIds = await db.Set<Guest>().AsNoTracking().Where(g => g.PartyId == copiedInv.PartyId).Select(g => g.Id).ToListAsync();
+            var sourceGuestIds = await db.Set<Guest>().AsNoTracking().Where(g => g.ReceptionInvitationId == ma.Id).Select(g => g.Id).ToListAsync();
+            var copiedGuestIds = await db.Set<Guest>().AsNoTracking().Where(g => g.ReceptionInvitationId == copiedInv.Id).Select(g => g.Id).ToListAsync();
             Assert.Equal(3, copiedGuestIds.Count);
             Assert.Empty(sourceGuestIds.Intersect(copiedGuestIds));
 
@@ -587,7 +588,7 @@ public sealed class Sprint5ImportAndCopyTests
             Assert.Equal(0, copiedGifts.GetArrayLength());
 
             // 4. Mutating source MA in RecA does NOT affect copied record in RecB
-            var maPath = $"{basePath}/receptions/{recA.Id}/guest-planning/wedding-guests/{ma.PartyId}";
+            var maPath = $"{basePath}/receptions/{recA.Id}/guest-planning/wedding-guests/{ma.Id}";
             var maDetail = await Read<WeddingGuestRowDto>(await owner.GetAsync(maPath));
             Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(
                 maPath,
@@ -602,7 +603,7 @@ public sealed class Sprint5ImportAndCopyTests
                     "Đổi ghi chú A",
                     maSlot.Id))).StatusCode);
 
-            var copiedAfterSourceEdit = await db.Set<Party>().Include(p => p.Members).AsNoTracking().SingleAsync(p => p.Id == copiedInv.PartyId);
+            var copiedAfterSourceEdit = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(p => p.Members).AsNoTracking().SingleAsync(p => p.Id == copiedInv.Id);
             Assert.Equal("Bé An & Chị Lan & Nguyễn Văn Minh", copiedAfterSourceEdit.RecipientName);
             Assert.Equal("0901234567", PartyContacts.FirstPhone(copiedAfterSourceEdit.Members));
 
@@ -632,6 +633,88 @@ public sealed class Sprint5ImportAndCopyTests
             Assert.Equal(
                 HttpStatusCode.NotFound,
                 (await restrictedCohost.PostAsJsonAsync($"{copyPathB}/preview", new CopyGuestsRequest(recA.Id))).StatusCode);
+        });
+
+    [PostgreSqlFact]
+    public Task CopyChain_AToBToC_And_PresetIdentity_ShareThankYouIdentityIdWithoutOverwriting() =>
+        SchemaV2MigrationTests.InDatabase(async db =>
+        {
+            await db.Database.MigrateAsync();
+            await using var factory = new DatabaseApiFactory(
+                db.Database.GetConnectionString()!,
+                additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
+            using var owner = await CoHostPermissionTests.SignIn(factory, "s5-copy-tyid");
+            var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "s5-copy-tyid-wedding");
+            var basePath = $"/api/weddings/{wedding.Id}";
+
+            var free = await db.Plans.SingleAsync(p => p.Code == Plan.Free);
+            free.Update(free.Name, 0, PlanLimits.Unlimited.ToJson(), Plan.Active);
+            db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
+            await db.SaveChangesAsync();
+
+            var recA = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
+                $"{basePath}/receptions", new CreateReception("Tiệc A", MaxCapacity: 50, DefaultPartySlots: 1)));
+            var recB = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
+                $"{basePath}/receptions", new CreateReception("Tiệc B", MaxCapacity: 50, DefaultPartySlots: 1)));
+            var recC = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
+                $"{basePath}/receptions", new CreateReception("Tiệc C", MaxCapacity: 50, DefaultPartySlots: 1)));
+
+            // Create guest A (no ThankYouIdentityId initially)
+            PlanningGuestDto createdA;
+            using (var req = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{recA.Id}/guest-planning/guests")
+            { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn A", "Anh", ExpectedPeople: 1, Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0901112222", Email: "a@example.test")) })
+            {
+                req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+                createdA = await Read<PlanningGuestDto>(await owner.SendAsync(req));
+            }
+
+            // Create guest X with a pre-existing ThankYouIdentityId
+            var presetId = Guid.NewGuid();
+            PlanningGuestDto createdX;
+            using (var req = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{recA.Id}/guest-planning/guests")
+            { Content = JsonContent.Create(new CreatePlanningGuest("Trần Thị X", "Chị", ExpectedPeople: 1, Side: "BRIDE", Group: GuestGroupKind.FAMILY, Phone: "0903334444", Email: "x@example.test")) })
+            {
+                req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+                createdX = await Read<PlanningGuestDto>(await owner.SendAsync(req));
+            }
+            var invXEntity = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(i => i.Id == createdX.Id);
+            invXEntity.ThankYouIdentityId = presetId;
+            await db.SaveChangesAsync();
+
+            // Copy A & X from A -> B
+            using (var req = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{recB.Id}/guest-planning/copy")
+            { Content = JsonContent.Create(new CopyGuestsRequest(recA.Id, PartyIds: [createdA.PartyId!.Value, createdX.PartyId!.Value])) })
+            {
+                req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+                var resAB = await Read<CopyGuestsResultDto>(await owner.SendAsync(req));
+                Assert.Equal(2, resAB.CreatedPartyCount);
+            }
+
+            var invA = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == createdA.Id);
+            var invX = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == createdX.Id);
+            var invBList = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                .Where(i => EF.Property<Guid?>(i, "ReceptionId") == recB.Id).ToListAsync();
+            Assert.Equal(2, invBList.Count);
+            Assert.NotNull(invA.ThankYouIdentityId);
+            Assert.Equal(presetId, invX.ThankYouIdentityId); // Never overwritten!
+            Assert.Contains(invBList, i => i.ThankYouIdentityId == invA.ThankYouIdentityId);
+            Assert.Contains(invBList, i => i.ThankYouIdentityId == presetId);
+
+            // Copy B -> C (chain A -> B -> C)
+            var invBA = invBList.Single(i => i.ThankYouIdentityId == invA.ThankYouIdentityId);
+            using (var req = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{recC.Id}/guest-planning/copy")
+            { Content = JsonContent.Create(new CopyGuestsRequest(recB.Id, PartyIds: [invBA.Id])) })
+            {
+                req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+                var resBC = await Read<CopyGuestsResultDto>(await owner.SendAsync(req));
+                Assert.Equal(1, resBC.CreatedPartyCount);
+            }
+
+            var invC = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                .SingleAsync(i => EF.Property<Guid?>(i, "ReceptionId") == recC.Id);
+            var invBAAfter = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == invBA.Id);
+            Assert.Equal(invA.ThankYouIdentityId, invBAAfter.ThankYouIdentityId);
+            Assert.Equal(invA.ThankYouIdentityId, invC.ThankYouIdentityId);
         });
 
     private static async Task<PlanningImportResult> CommitImport(HttpClient client, string importPath, PlanningImport body)

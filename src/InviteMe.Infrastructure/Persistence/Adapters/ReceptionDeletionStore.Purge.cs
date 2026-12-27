@@ -18,9 +18,9 @@ public sealed partial class ReceptionDeletionStore
     {
         var w = op.WeddingId; var r = op.ReceptionId;
         await Owned<ReceptionArrivalRecord>(w, r).ExecuteDeleteAsync(ct);
-        var guests = await Owned<ReceptionInvitation>(w, r).Include(g => g.Party).AsNoTracking().ToListAsync(ct);
-        var ids = guests.Select(g => g.Id).ToArray(); var names = guests.ToDictionary(g => g.Id, g => g.Party!.RecipientName);
-        var participants = await db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId.HasValue && ids.Contains(p.ReceptionInvitationId.Value)).ToListAsync(ct);
+        var guests = await Owned<ReceptionInvitation>(w, r).Include(g => g.Members).AsNoTracking().ToListAsync(ct);
+        var ids = guests.Select(g => g.Id).ToArray(); var names = guests.ToDictionary(g => g.Id, g => g.RecipientName);
+        var participants = await db.Set<Guest>().AsNoTracking().Where(p => ids.Contains(p.ReceptionInvitationId)).ToListAsync(ct);
         var personIds = participants.Select(p => p.Id).ToArray();
         var placeIds = personIds;
         var tableIds = await Owned<SeatingTable>(w, r).Select(t => t.Id).ToListAsync(ct);
@@ -51,7 +51,7 @@ public sealed partial class ReceptionDeletionStore
                 var retired = await db.Set<RetiredGiftReference>().FindAsync([code], ct);
                 if (retired is not null && (retired.WeddingId != w || retired.SourceGuestId != guest.Id)) throw PlanningPersistence.Conflict("GIFT_REFERENCE_CONFLICT");
                 if (retired is null) db.Add(new RetiredGiftReference { Code = code, WeddingId = w, SourceGuestId = guest.Id,
-                    GiverNameSnapshot = guest.Party!.RecipientName, RetiredAt = clock.GetUtcNow() });
+                    GiverNameSnapshot = guest.RecipientName, RetiredAt = clock.GetUtcNow() });
             }
         }
         var gifts = await db.Set<Gift>().Where(g => g.WeddingId == w &&
@@ -75,7 +75,7 @@ public sealed partial class ReceptionDeletionStore
             {
                 var source = gift.GuestId is { } gid && ids.Contains(gid)
                     ? gid
-                    : participants.First(p => p.Id == gift.ParticipantId).ReceptionInvitationId!.Value;
+                    : participants.First(p => p.Id == gift.ParticipantId).ReceptionInvitationId;
                 gift.RetireRecipient(names[source]);
             }
         }
@@ -86,59 +86,12 @@ public sealed partial class ReceptionDeletionStore
         var thanks = await db.ThankYouSendJobs.Where(j => j.WeddingId == w && j.GuestId.HasValue && ids.Contains(j.GuestId.Value)).ToListAsync(ct);
         foreach (var job in thanks) { job.CancelForReceptionDeletion(); job.RetireRecipient(names[job.GuestId!.Value]); }
 
-        // If a party's only invitation(s) were already archived before purging this reception, archive the party itself
-        // so removing the reception does not resurrect an archived guest as an active unallocated party.
-        var archivedPartyIds = guests.Where(g => g.ArchivedAt != null).Select(g => g.PartyId).Distinct().ToArray();
-        if (archivedPartyIds.Length > 0)
-        {
-            var otherInvitations = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                .Where(g => g.WeddingId == w && archivedPartyIds.Contains(g.PartyId) && !ids.Contains(g.Id))
-                .Select(g => new { g.PartyId, g.ArchivedAt })
-                .ToListAsync(ct);
-            var partiesToArchive = archivedPartyIds
-                .Where(pid => otherInvitations.Where(x => x.PartyId == pid).All(x => x.ArchivedAt != null))
-                .ToArray();
-            if (partiesToArchive.Length > 0)
-            {
-                var partyRows = await db.Set<Party>().Where(p => p.WeddingId == w && partiesToArchive.Contains(p.Id) && p.ArchivedAt == null).ToListAsync(ct);
-                var now = clock.GetUtcNow();
-                foreach (var party in partyRows)
-                {
-                    if (party.InvitationToken is { } pToken)
-                    {
-                        var digest = PublicTokenPersistence.Digest(pToken);
-                        if (!await db.Set<RevokedInvitationToken>().AnyAsync(t => t.TokenDigest == digest, ct))
-                            db.Add(new RevokedInvitationToken { TokenDigest = digest, SourceReceptionId = r, RevokedAt = now });
-                        party.InvitationToken = null;
-                    }
-                    party.ArchivedAt = now;
-                    party.UpdatedAt = now;
-                    party.Version++;
-                }
-            }
-        }
-
         var membersWithGrants = await db.WeddingMembers.Where(m => m.WeddingId == w && m.ReceptionGrantsJson != null).ToListAsync(ct);
         foreach (var member in membersWithGrants)
             member.ReceptionGrantsJson = CoHostReceptionGrants.WithoutReception(member.ReceptionGrantsJson, r);
         var invitesWithGrants = await db.Set<CoHostInvitation>().Where(i => i.WeddingId == w && i.ReceptionGrantsJson != null && (i.Status == "PENDING" || i.Status == "SENT")).ToListAsync(ct);
         foreach (var invite in invitesWithGrants)
             invite.ReceptionGrantsJson = CoHostReceptionGrants.WithoutReception(invite.ReceptionGrantsJson, r);
-
-        var receptionParties = await db.Set<Party>()
-            .Where(p => p.WeddingId == w && p.ReceptionId == r)
-            .Select(p => new { p.Id, p.InvitationToken })
-            .ToListAsync(ct);
-        var receptionPartyIds = receptionParties.Select(p => p.Id).ToArray();
-        foreach (var p in receptionParties)
-        {
-            if (p.InvitationToken is { } pTok)
-            {
-                var digest = PublicTokenPersistence.Digest(pTok);
-                if (!await db.Set<RevokedInvitationToken>().AnyAsync(t => t.TokenDigest == digest, ct))
-                    db.Add(new RevokedInvitationToken { TokenDigest = digest, SourceReceptionId = r, RevokedAt = clock.GetUtcNow() });
-            }
-        }
 
         await db.SaveChangesAsync(ct);
 
@@ -156,17 +109,9 @@ public sealed partial class ReceptionDeletionStore
         await Owned<InvitationDraft>(w, r).ExecuteDeleteAsync(ct);
         await Owned<InvitationWordingSettings>(w, r).ExecuteDeleteAsync(ct);
         await Owned<GuestImportTask>(w, r).ExecuteDeleteAsync(ct);
-        if (receptionPartyIds.Length > 0)
-        {
-            await db.InvitationSendJobs.IgnoreQueryFilters().Where(j => j.WeddingId == w && j.PartyId.HasValue && receptionPartyIds.Contains(j.PartyId.Value)).ExecuteDeleteAsync(ct);
-            await db.Set<GuestImportTask>().IgnoreQueryFilters().Where(t => t.WeddingId == w && t.PartyId.HasValue && receptionPartyIds.Contains(t.PartyId.Value)).ExecuteDeleteAsync(ct);
-        }
+        if (ids.Length > 0)
+            await db.Set<Guest>().Where(g => g.WeddingId == w && ids.Contains(g.ReceptionInvitationId)).ExecuteDeleteAsync(ct);
         await Owned<ReceptionInvitation>(w, r).ExecuteDeleteAsync(ct);
-        if (receptionPartyIds.Length > 0)
-        {
-            await db.Set<Guest>().Where(g => g.WeddingId == w && receptionPartyIds.Contains(g.PartyId)).ExecuteDeleteAsync(ct);
-            await db.Set<Party>().Where(p => p.WeddingId == w && receptionPartyIds.Contains(p.Id)).ExecuteDeleteAsync(ct);
-        }
         await Owned<IdempotencyReceipt>(w, r).ExecuteDeleteAsync(ct);
         await Owned<SeatingTable>(w, r).ExecuteDeleteAsync(ct);
         await Owned<SeatingPlan>(w, r).ExecuteDeleteAsync(ct);

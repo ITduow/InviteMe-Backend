@@ -145,7 +145,7 @@ public sealed class CheckInCapacityRuleTests
         await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(desk.Seating, new ChangePlanningSeating(plan.Version, "MOVE_PLACES", TableId: plan.Tables[0].Id, PlaceIds: [refusingIds[0], early[0]])));
 
         // A trial check-in before the start does not decide the rule for the day.
-        var guest = (await desk.Db.Set<Guest>().AsNoTracking().SingleAsync(g => g.Id == early[0])).ReceptionInvitationId!.Value;
+        var guest = (await desk.Db.Set<Guest>().AsNoTracking().SingleAsync(g => g.Id == early[0])).ReceptionInvitationId;
         await Read<CheckInResultDto>(await desk.Staff.PostAsJsonAsync(desk.Planning + "/check-ins", new CheckInGuests(null, guest, [early[0]])));
         async Task<RsvpSettingsDto> Settings() => (await desk.Owner.GetFromJsonAsync<RsvpSettingsDto>(desk.Root + "/rsvp-settings"))!;
         async Task<HttpResponseMessage> Save(string policy) => await desk.Owner.PutAsJsonAsync(desk.Root + "/rsvp-settings", new SaveRsvpSettings((await Settings()).Version, 0, policy, false));

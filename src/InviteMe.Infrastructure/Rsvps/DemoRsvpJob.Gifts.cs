@@ -165,19 +165,20 @@ public sealed partial class DemoRsvpJob
 
             await RequireActiveReceptionAsync(db, weddingId, receptionId, ct);
 
-            var guests = await db.Set<ReceptionInvitation>().Include(x => x.Party).AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Party!.ArchivedAt == null)
+            var guests = await db.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
                 .OrderBy(x => x.Id)
                 .ToListAsync(ct);
             if (guests.Count == 0)
                 throw Problem("DEMO_GUESTS_INVALID", "Import guests into this reception first.");
 
-            var partyIds = guests.Select(x => x.PartyId).Distinct().ToArray();
+            var guestIds = guests.Select(x => x.Id).Distinct().ToArray();
+            var identityIds = guests.Where(x => x.ThankYouIdentityId.HasValue).Select(x => x.ThankYouIdentityId!.Value).Distinct().ToArray();
             var siblingPairs = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && partyIds.Contains(x.PartyId))
-                .Select(x => new { x.Id, x.PartyId })
+                .Where(x => x.WeddingId == weddingId && (guestIds.Contains(x.Id) || (x.ThankYouIdentityId.HasValue && identityIds.Contains(x.ThankYouIdentityId.Value))))
+                .Select(x => new { x.Id, IdentityKey = x.ThankYouIdentityId ?? x.Id })
                 .ToListAsync(ct);
-            var partyByGuestId = siblingPairs.ToDictionary(x => x.Id, x => x.PartyId);
+            var partyByGuestId = siblingPairs.ToDictionary(x => x.Id, x => x.IdentityKey);
             var siblingGuestIds = partyByGuestId.Keys.ToArray();
 
             var giftRows = siblingGuestIds.Length == 0
@@ -206,7 +207,7 @@ public sealed partial class DemoRsvpJob
             var skippedCount = 0;
             foreach (var guest in guests)
             {
-                if (realGiftPartyIds.Contains(guest.PartyId))
+                if (realGiftPartyIds.Contains(guest.ThankYouIdentityId ?? guest.Id))
                 {
                     skippedCount++;
                     continue;
@@ -241,10 +242,11 @@ public sealed partial class DemoRsvpJob
                 if (!giftSlots.Contains(i))
                     continue;
                 var guest = eligible[i];
-                var amount = input.GiftAmounts?.GetValueOrDefault(guest.Party?.Group ?? GuestGroupKind.OTHER, input.DefaultGiftAmount)
+                var amount = input.GiftAmounts?.GetValueOrDefault(guest.Group ?? GuestGroupKind.OTHER, input.DefaultGiftAmount)
                     ?? input.DefaultGiftAmount;
-                var alreadyGifted = !seenRunPartyIds.Add(guest.PartyId);
-                manifest.Add(new(guest.Id, guest.PartyId, amount, AlreadyGifted: alreadyGifted));
+                var identityKey = guest.ThankYouIdentityId ?? guest.Id;
+                var alreadyGifted = !seenRunPartyIds.Add(identityKey);
+                manifest.Add(new(guest.Id, identityKey, amount, AlreadyGifted: alreadyGifted));
             }
 
             var status = new DemoGiftProgress(
@@ -309,7 +311,7 @@ public sealed partial class DemoRsvpJob
                         await EnsureActiveTargetAsync(db, run.WeddingId, run.ReceptionId, run.Actor, guest.Id, itemCt);
 
                         var siblingIds = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                            .Where(x => x.WeddingId == run.WeddingId && x.PartyId == guest.PartyId)
+                            .Where(x => x.WeddingId == run.WeddingId && (x.Id == guest.Id || x.ThankYouIdentityId == guest.PartyId))
                             .Select(x => x.Id)
                             .ToArrayAsync(itemCt);
                         var siblingGiftMessages = await db.Set<Gift>().AsNoTracking()

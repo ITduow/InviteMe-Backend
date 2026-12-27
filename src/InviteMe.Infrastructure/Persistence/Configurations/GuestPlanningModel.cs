@@ -6,37 +6,10 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace InviteMe.Infrastructure.Persistence.Configurations;
 
 public sealed class GuestPlanningModel :
-    IEntityTypeConfiguration<Party>,
     IEntityTypeConfiguration<IdempotencyReceipt>,
     IEntityTypeConfiguration<ReceptionInvitation>,
     IEntityTypeConfiguration<Guest>
 {
-    public void Configure(EntityTypeBuilder<Party> weddingGuests)
-    {
-        weddingGuests.ToTable("parties", t =>
-            t.HasCheckConstraint("ck_wedding_guest_side", "\"Side\" IN ('BRIDE','GROOM','MUTUAL','UNSPECIFIED')"));
-        weddingGuests.HasKey(x => x.Id);
-        weddingGuests.HasAlternateKey(x => new { x.WeddingId, x.Id });
-        weddingGuests.Property(x => x.ReceptionId).HasColumnName("reception_id").IsRequired(false);
-        weddingGuests.Property(x => x.Name).HasMaxLength(150);
-        weddingGuests.Property(x => x.RecipientName).HasMaxLength(150).IsRequired();
-        weddingGuests.Property(x => x.Honorific).HasMaxLength(50);
-        weddingGuests.Property(x => x.Note).HasMaxLength(2000);
-        weddingGuests.Property(x => x.InvitationToken).HasMaxLength(64);
-        weddingGuests.HasIndex(x => x.InvitationToken).IsUnique().HasFilter("\"InvitationToken\" IS NOT NULL");
-        weddingGuests.Property(x => x.Side).HasMaxLength(16).IsRequired();
-        weddingGuests.Property(x => x.Group).HasConversion<string>().HasMaxLength(16).IsRequired();
-        weddingGuests.Property(x => x.Version).IsConcurrencyToken();
-        weddingGuests.HasIndex(x => new { x.WeddingId, x.RecipientName });
-        weddingGuests.HasIndex(x => new { x.WeddingId, x.ReceptionId, x.Group }).HasDatabaseName("ix_parties_wedding_reception_group");
-        weddingGuests.HasIndex(x => new { x.WeddingId, x.ReceptionId, x.RecipientName }).HasDatabaseName("ix_parties_wedding_reception_name");
-        weddingGuests.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);
-        weddingGuests.HasOne<WeddingReception>().WithMany()
-            .HasForeignKey(x => new { x.WeddingId, x.ReceptionId })
-            .HasPrincipalKey(x => new { x.WeddingId, x.Id })
-            .OnDelete(DeleteBehavior.Restrict);
-    }
-
     public void Configure(EntityTypeBuilder<IdempotencyReceipt> imports)
     {
         imports.ToTable("idempotency_receipts"); imports.HasKey(x => x.Id);
@@ -51,6 +24,8 @@ public sealed class GuestPlanningModel :
             t.HasCheckConstraint("ck_reception_invitations_delivery_preference",
                 "delivery_preference IN ('UNASSIGNED','ONLINE','PRINTED','BOTH')"));
         guests.HasKey(x => x.Id);
+        guests.HasAlternateKey(x => new { x.WeddingId, x.Id });
+        guests.Property(x => x.PartyName).HasColumnName("party_name").HasMaxLength(150);
         guests.Property(x => x.InvitationToken).HasMaxLength(64);
         guests.Property(x => x.GiftTransferCode).HasMaxLength(10);
         guests.Property(x => x.ThankYouIdentityId).HasColumnName("thank_you_identity_id");
@@ -81,18 +56,17 @@ public sealed class GuestPlanningModel :
             .HasDatabaseName("uq_reception_invitations_gift_transfer_code");
         guests.HasIndex(x => x.InvitationToken).IsUnique().HasFilter("\"InvitationToken\" IS NOT NULL");
         guests.Property(x => x.Version).IsConcurrencyToken();
+        guests.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql("NOW()");
+        guests.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql("NOW()");
         guests.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);
-        guests.Property(x => x.PartyId).HasColumnName("WeddingGuestId");
-        guests.HasOne(x => x.Party).WithMany().HasForeignKey(x => new { x.WeddingId, x.PartyId }).HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
         guests.Navigation(x => x.Members).AutoInclude();
-        guests.Navigation(x => x.Party).AutoInclude();
     }
 
     public void Configure(EntityTypeBuilder<Guest> people)
     {
         people.ToTable("guests", t => t.HasCheckConstraint("ck_person_name", "length(trim(\"FullName\")) > 0"));
         people.HasKey(x => x.Id);
-        people.HasAlternateKey(x => new { x.WeddingId, x.PartyId, x.Id });
+        people.HasAlternateKey(x => new { x.WeddingId, x.ReceptionInvitationId, x.Id });
         people.Property(x => x.FullName).HasMaxLength(150).IsRequired();
         people.Property(x => x.Honorific).HasMaxLength(50);
         people.Property(x => x.Phone).HasMaxLength(30);
@@ -101,11 +75,12 @@ public sealed class GuestPlanningModel :
         people.Property(x => x.Group).HasConversion<string>().HasMaxLength(16).IsRequired();
         people.Property(x => x.Note).HasMaxLength(2000);
         people.Property(x => x.Version).IsConcurrencyToken();
-        people.HasOne<Party>().WithMany(p => p.Members).HasForeignKey(x => new { x.WeddingId, x.PartyId }).HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
+        people.HasOne<ReceptionInvitation>().WithMany(i => i.Members)
+            .HasForeignKey(x => new { x.WeddingId, x.ReceptionInvitationId })
+            .HasPrincipalKey(x => new { x.WeddingId, x.Id })
+            .OnDelete(DeleteBehavior.Restrict);
         people.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
-        people.HasIndex(x => new { x.WeddingId, x.PartyId });
-        people.HasOne<ReceptionInvitation>().WithMany(i => i.Members).HasForeignKey(x => x.ReceptionInvitationId)
-            .OnDelete(DeleteBehavior.SetNull);
+        people.HasIndex(x => new { x.WeddingId, x.ReceptionInvitationId });
         people.Property(x => x.AttendanceStatus).HasMaxLength(16).IsRequired();
         people.Property(x => x.DietaryNote).HasMaxLength(200);
     }

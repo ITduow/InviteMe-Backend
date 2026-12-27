@@ -165,25 +165,11 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             .SingleOrDefaultAsync(ct) ?? generated;
     }
 
-    private async Task<string> EnsurePartyTokenAsync(Guid weddingId, Guid partyId, string? currentToken, CancellationToken ct)
-    {
-        if (currentToken is { Length: 64 }) return currentToken;
-        var generated = InviteMe.Infrastructure.Authentication.InvitationToken.Generate();
-        var updated = await db.Set<Party>()
-            .Where(x => x.Id == partyId && x.WeddingId == weddingId && x.InvitationToken == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.InvitationToken, generated), ct);
-        if (updated > 0) return generated;
-        return await db.Set<Party>().AsNoTracking()
-            .Where(x => x.Id == partyId && x.WeddingId == weddingId)
-            .Select(x => x.InvitationToken)
-            .SingleOrDefaultAsync(ct) ?? generated;
-    }
-
     private sealed class MemberTarget
     {
-        public Guid MemberId, InvitationId, PartyId;
+        public Guid MemberId, InvitationId;
         public required string Name;
-        public string? Honorific, PartyHonorific, Email, Phone, Token;
+        public string? Honorific, Email, Phone, Token;
         public GuestGroupKind Group;
         public GuestGroupKind[] Groups = [];
         public Guid? ReceptionId;
@@ -198,11 +184,11 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
 
     private IQueryable<MemberTarget> MemberTargets(Guid weddingId) =>
         from i in db.Set<ReceptionInvitation>().AsNoTracking()
-        join m in db.Set<Guest>().AsNoTracking() on (Guid?)i.Id equals m.ReceptionInvitationId
-        where i.WeddingId == weddingId && i.ArchivedAt == null && i.Party!.ArchivedAt == null
-           && m.WeddingId == weddingId && m.PartyId == i.PartyId && m.ArchivedAt == null
-        select new MemberTarget { MemberId = m.Id, InvitationId = i.Id, PartyId = i.PartyId, ReceptionId = EF.Property<Guid?>(i, "ReceptionId"), Name = m.FullName,
-            Honorific = m.Honorific, PartyHonorific = i.Party!.Honorific, Email = m.Email, Phone = m.Phone, Token = i.InvitationToken, Group = m.Group, Groups = i.Party!.Members.Where(p => p.ArchivedAt == null).Select(p => p.Group).ToArray() };
+        join m in db.Set<Guest>().AsNoTracking() on i.Id equals m.ReceptionInvitationId
+        where i.WeddingId == weddingId && i.ArchivedAt == null
+           && m.WeddingId == weddingId && m.ArchivedAt == null
+        select new MemberTarget { MemberId = m.Id, InvitationId = i.Id, ReceptionId = EF.Property<Guid?>(i, "ReceptionId"), Name = m.FullName,
+            Honorific = m.Honorific, Email = m.Email, Phone = m.Phone, Token = i.InvitationToken, Group = m.Group, Groups = i.Members.Where(p => p.ArchivedAt == null).Select(p => p.Group).ToArray() };
 
     public async Task<InvitationRecipient?> FindRecipientAsync(Guid weddingId, Guid guestId, CancellationToken ct)
     {
@@ -210,51 +196,33 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         var member = await MemberTargets(weddingId).FirstOrDefaultAsync(x => x.MemberId == guestId, ct);
         if (member is not null)
         {
-            var voice = voices(member.ReceptionId, member.Name, ThankYouVoices.ResolveHonorific(member.Honorific, member.PartyHonorific));
+            var voice = voices(member.ReceptionId, member.Name, member.Honorific);
             return new(member.MemberId, voice.Name, member.Email, member.Phone,
                 await EnsureInvitationTokenAsync(weddingId, member.InvitationId, member.Token, ct), "", member.Group, member.Groups) { Voice = voice };
         }
-        var aPlusEnabled = db.ReceptionContext?.Enabled == true;
-        var guestMatch = await db.Set<ReceptionInvitation>().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.Party!.ArchivedAt == null)
+        var guestMatch = await db.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.Id == guestId)
             .Select(x => new
             {
                 x.Id,
                 x.ArchivedAt,
                 x.InvitationToken,
-                PartyToken = x.Party!.InvitationToken,
-                x.Party.RecipientName, x.Party.Honorific, ReceptionId = EF.Property<Guid?>(x, "ReceptionId"),
-                Email = x.Party.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
-                Phone = x.Party.Members.Where(m => m.ArchivedAt == null && m.Phone != null && m.Phone != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Phone).FirstOrDefault(),
-                x.Party.Group, Groups = x.Party.Members.Where(p => p.ArchivedAt == null).Select(p => p.Group).ToArray()
+                x.PartyName,
+                ReceptionId = EF.Property<Guid?>(x, "ReceptionId"),
+                Members = x.Members.Where(m => m.ArchivedAt == null).ToList()
             })
             .SingleOrDefaultAsync(ct);
         if (guestMatch is not null)
         {
             if (guestMatch.ArchivedAt is not null) return null;
-            var resolvedToken = aPlusEnabled
-                ? await EnsureInvitationTokenAsync(weddingId, guestMatch.Id, guestMatch.InvitationToken, ct)
-                : guestMatch.InvitationToken ?? guestMatch.PartyToken;
-            var voice = voices(guestMatch.ReceptionId, guestMatch.RecipientName, guestMatch.Honorific);
-            return new InvitationRecipient(guestMatch.Id, voice.Name, guestMatch.Email, guestMatch.Phone, resolvedToken, "", guestMatch.Group, guestMatch.Groups) { Voice = voice };
-        }
-        if (!db.CurrentReceptionId.HasValue && !aPlusEnabled)
-        {
-            var party = await db.Set<Party>().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null
-                    && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.PartyId == x.Id && ri.ArchivedAt == null
-                        && (EF.Property<Guid?>(ri, "ReceptionId") == null
-                            || db.Set<InviteMe.Domain.Weddings.WeddingReception>().Any(r =>
-                                r.Id == EF.Property<Guid?>(ri, "ReceptionId") && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE))))
-                .Select(x => new { x.Id, x.RecipientName, x.Honorific,
-                    Email = x.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
-                    Phone = x.Members.Where(m => m.ArchivedAt == null && m.Phone != null && m.Phone != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Phone).FirstOrDefault(),
-                    x.InvitationToken, x.Group, Groups = x.Members.Where(p => p.ArchivedAt == null).Select(p => p.Group).ToArray() })
-                .SingleOrDefaultAsync(ct);
-            if (party is null) return null;
-            var token = await EnsurePartyTokenAsync(weddingId, party.Id, party.InvitationToken, ct);
-            var voice = voices(null, party.RecipientName, party.Honorific);
-            return new InvitationRecipient(party.Id, voice.Name, party.Email, party.Phone, token, "", party.Group, party.Groups) { Voice = voice };
+            var resolvedToken = await EnsureInvitationTokenAsync(weddingId, guestMatch.Id, guestMatch.InvitationToken, ct);
+            var rep = InvitationProfile.RecipientForChannel(guestMatch.Members);
+            var recipientName = rep?.FullName ?? InvitationProfile.DisplayName(guestMatch.Members, guestMatch.PartyName);
+            var honorific = rep?.Honorific ?? InvitationProfile.FirstHonorific(guestMatch.Members);
+            var group = InvitationProfile.SharedGroup(guestMatch.Members);
+            var groups = guestMatch.Members.Select(p => p.Group).ToArray();
+            var voice = voices(guestMatch.ReceptionId, recipientName, honorific);
+            return new InvitationRecipient(guestMatch.Id, voice.Name, rep?.Email ?? InvitationProfile.FirstEmail(guestMatch.Members), rep?.Phone ?? InvitationProfile.FirstPhone(guestMatch.Members), resolvedToken, "", group, groups) { Voice = voice };
         }
         return null;
     }
@@ -262,65 +230,39 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
     public async Task<IReadOnlyList<InvitationRecipient>> FindRecipientsAsync(Guid weddingId,
         IReadOnlyList<Guid> guestIds, CancellationToken ct)
     {
-        var aPlusEnabled = db.ReceptionContext?.Enabled == true;
         var voices = await VoicesAsync(weddingId, ct);
         var people = await MemberTargets(weddingId).Where(m => guestIds.Contains(m.MemberId)).ToListAsync(ct);
         var individual = new List<InvitationRecipient>();
         foreach (var m in people.DistinctBy(m => m.MemberId))
         {
-            var voice = voices(m.ReceptionId, m.Name, ThankYouVoices.ResolveHonorific(m.Honorific, m.PartyHonorific));
+            var voice = voices(m.ReceptionId, m.Name, m.Honorific);
             individual.Add(new(m.MemberId, voice.Name, m.Email, m.Phone,
                 await EnsureInvitationTokenAsync(weddingId, m.InvitationId, m.Token, ct), "", m.Group, m.Groups) { Voice = voice });
         }
         var ids = guestIds.Except(individual.Select(m => m.Id)).ToArray();
         if (ids.Length == 0) return individual;
-        var guestRows = await db.Set<ReceptionInvitation>().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Party!.ArchivedAt == null && ids.Contains(x.Id))
+        var guestRows = await db.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking()
+            .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && ids.Contains(x.Id))
             .Select(x => new
             {
                 x.Id,
                 x.InvitationToken,
-                PartyToken = x.Party!.InvitationToken,
-                x.Party.RecipientName, x.Party.Honorific, ReceptionId = EF.Property<Guid?>(x, "ReceptionId"),
-                Email = x.Party.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
-                Phone = x.Party.Members.Where(m => m.ArchivedAt == null && m.Phone != null && m.Phone != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Phone).FirstOrDefault(),
-                x.Party.Group, Groups = x.Party.Members.Where(p => p.ArchivedAt == null).Select(p => p.Group).ToArray()
+                x.PartyName,
+                ReceptionId = EF.Property<Guid?>(x, "ReceptionId"),
+                Members = x.Members.Where(m => m.ArchivedAt == null).ToList()
             })
             .ToListAsync(ct);
         var guests = new List<InvitationRecipient>(guestRows.Count);
         foreach (var row in guestRows)
         {
-            var tok = aPlusEnabled
-                ? await EnsureInvitationTokenAsync(weddingId, row.Id, row.InvitationToken, ct)
-                : row.InvitationToken ?? row.PartyToken;
-            var voice = voices(row.ReceptionId, row.RecipientName, row.Honorific);
-            guests.Add(new InvitationRecipient(row.Id, voice.Name, row.Email, row.Phone, tok, "", row.Group, row.Groups) { Voice = voice });
-        }
-        if (!db.CurrentReceptionId.HasValue && !aPlusEnabled)
-        {
-            var matchedIds = guests.Select(g => g.Id).ToHashSet();
-            var missingIds = ids.Where(id => !matchedIds.Contains(id)
-                && !db.Set<ReceptionInvitation>().Any(ri => ri.WeddingId == weddingId && ri.Id == id)).ToArray();
-            if (missingIds.Length > 0)
-            {
-                var parties = await db.Set<Party>().AsNoTracking()
-                    .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && missingIds.Contains(x.Id)
-                        && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.PartyId == x.Id && ri.ArchivedAt == null
-                            && (EF.Property<Guid?>(ri, "ReceptionId") == null
-                                || db.Set<InviteMe.Domain.Weddings.WeddingReception>().Any(r =>
-                                    r.Id == EF.Property<Guid?>(ri, "ReceptionId") && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE))))
-                    .Select(x => new { x.Id, x.RecipientName, x.Honorific,
-                        Email = x.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
-                        Phone = x.Members.Where(m => m.ArchivedAt == null && m.Phone != null && m.Phone != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Phone).FirstOrDefault(),
-                        x.InvitationToken, x.Group, Groups = x.Members.Where(p => p.ArchivedAt == null).Select(p => p.Group).ToArray() })
-                    .ToListAsync(ct);
-                foreach (var party in parties)
-                {
-                    var token = await EnsurePartyTokenAsync(weddingId, party.Id, party.InvitationToken, ct);
-                    var voice = voices(null, party.RecipientName, party.Honorific);
-                    guests.Add(new InvitationRecipient(party.Id, voice.Name, party.Email, party.Phone, token, "", party.Group, party.Groups) { Voice = voice });
-                }
-            }
+            var tok = await EnsureInvitationTokenAsync(weddingId, row.Id, row.InvitationToken, ct);
+            var rep = InvitationProfile.RecipientForChannel(row.Members);
+            var recipientName = rep?.FullName ?? InvitationProfile.DisplayName(row.Members, row.PartyName);
+            var honorific = rep?.Honorific ?? InvitationProfile.FirstHonorific(row.Members);
+            var group = InvitationProfile.SharedGroup(row.Members);
+            var groups = row.Members.Select(p => p.Group).ToArray();
+            var voice = voices(row.ReceptionId, recipientName, honorific);
+            guests.Add(new InvitationRecipient(row.Id, voice.Name, rep?.Email ?? InvitationProfile.FirstEmail(row.Members), rep?.Phone ?? InvitationProfile.FirstPhone(row.Members), tok, "", group, groups) { Voice = voice });
         }
         return guests.Concat(individual).ToArray();
     }
@@ -368,67 +310,20 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
 
         var scopedGroups = groupScope?.ToArray();
         var voices = await VoicesAsync(weddingId, ct);
-        var targets = new List<(Guid? ReceptionInvitationId, Guid? PartyId, Guid TargetId, ThankYouVoice Voice, string? Email, string? Phone, string? InvitationToken)>();
+        var targets = new List<(Guid ReceptionInvitationId, Guid TargetId, ThankYouVoice Voice, string? Email, string? Phone, string? InvitationToken)>();
         var requestedIds = input.GuestIds?.Distinct().ToArray() ?? [];
         var query = MemberTargets(weddingId);
-        if (scopedGroups != null) query = query.Where(m => scopedGroups.Contains(m.Group) && !db.Set<Guest>().Any(person => person.PartyId == m.PartyId && person.ArchivedAt == null && !scopedGroups.Contains(person.Group)));
+        if (scopedGroups != null) query = query.Where(m => scopedGroups.Contains(m.Group) && !db.Set<Guest>().Any(person => person.ReceptionInvitationId == m.InvitationId && person.ArchivedAt == null && !scopedGroups.Contains(person.Group)));
         if (input.Group is { } group) query = query.Where(m => m.Group == group);
         else query = query.Where(m => requestedIds.Contains(m.MemberId) || requestedIds.Contains(m.InvitationId));
         var members = await query.OrderBy(m => m.MemberId).Take(MessageRecipientLimits.Maximum + 1).ToListAsync(ct);
-        var coveredPartyIds = members.Select(m => m.PartyId).ToHashSet();
         var matchedTargetIds = members.SelectMany(m => new[] { m.InvitationId, m.MemberId }).ToHashSet();
-        var aPlusEnabled = db.ReceptionContext?.Enabled == true;
         var tokens = new Dictionary<Guid, string?>();
         foreach (var member in members)
         {
             if (!tokens.TryGetValue(member.InvitationId, out var token))
-                tokens[member.InvitationId] = token = aPlusEnabled
-                    ? await EnsureInvitationTokenAsync(weddingId, member.InvitationId, member.Token, ct)
-                    : member.Token;
-            targets.Add((member.InvitationId, null, member.MemberId, voices(member.ReceptionId, member.Name, ThankYouVoices.ResolveHonorific(member.Honorific, member.PartyHonorific)), member.Email, member.Phone, token));
-        }
-
-        if (!db.CurrentReceptionId.HasValue && !aPlusEnabled)
-        {
-            var weddingDesignPublished = await db.WeddingSettings.AsNoTracking().AnyAsync(s =>
-                s.WeddingId == weddingId && s.InvitationDesignStatus == InviteMe.Domain.Weddings.InvitationPublicationStatus.PUBLISHED &&
-                s.InvitationPublishedSnapshotJson != null, ct);
-            var partyQuery = db.Set<Party>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null
-                && !coveredPartyIds.Contains(x.Id)
-                && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri => ri.PartyId == x.Id && ri.ArchivedAt == null
-                    && (EF.Property<Guid?>(ri, "ReceptionId") == null
-                        || db.Set<InviteMe.Domain.Weddings.WeddingReception>().Any(r =>
-                            r.Id == EF.Property<Guid?>(ri, "ReceptionId") && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE
-                            && (weddingDesignPublished || db.Set<ReceptionInvitationDesign>().Any(d =>
-                                d.WeddingId == weddingId && d.ReceptionId == r.Id &&
-                                d.Status == InviteMe.Domain.Weddings.InvitationPublicationStatus.PUBLISHED &&
-                                d.PublishedSnapshotJson != null))))));
-            if (scopedGroups is not null)
-                partyQuery = partyQuery.Where(x => x.Members.All(person => person.ArchivedAt != null || scopedGroups.Contains(person.Group)));
-            if (input.Group is { } pGroup)
-            {
-                partyQuery = partyQuery.Where(x => x.Group == pGroup);
-                var parties = await partyQuery.Include(x => x.Members).OrderBy(x => x.Id).Take(MessageRecipientLimits.Maximum + 1).ToListAsync(ct);
-                foreach (var p in parties)
-                {
-                    var token = await EnsurePartyTokenAsync(weddingId, p.Id, p.InvitationToken, ct);
-                    targets.Add(((Guid?)null, (Guid?)p.Id, p.Id, voices(null, p.RecipientName, p.Honorific), PartyContacts.FirstEmail(p.Members), PartyContacts.FirstPhone(p.Members), token));
-                }
-            }
-            else
-            {
-                var remainingIds = input.GuestIds!.Distinct().Where(id => !matchedTargetIds.Contains(id)).ToArray();
-                if (remainingIds.Length > 0)
-                {
-                    partyQuery = partyQuery.Where(x => remainingIds.Contains(x.Id));
-                    var parties = await partyQuery.Include(x => x.Members).OrderBy(x => x.Id).Take(MessageRecipientLimits.Maximum + 1).ToListAsync(ct);
-                    foreach (var p in parties)
-                    {
-                        var token = await EnsurePartyTokenAsync(weddingId, p.Id, p.InvitationToken, ct);
-                        targets.Add(((Guid?)null, (Guid?)p.Id, p.Id, voices(null, p.RecipientName, p.Honorific), PartyContacts.FirstEmail(p.Members), PartyContacts.FirstPhone(p.Members), token));
-                    }
-                }
-            }
+                tokens[member.InvitationId] = token = await EnsureInvitationTokenAsync(weddingId, member.InvitationId, member.Token, ct);
+            targets.Add((member.InvitationId, member.MemberId, voices(member.ReceptionId, member.Name, member.Honorific), member.Email, member.Phone, token));
         }
 
         if (targets.Count == 0)
@@ -447,7 +342,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             Target = t, Channel = channel,
             Address = channel == "EMAIL" ? t.Email?.Trim() : string.IsNullOrWhiteSpace(t.Phone) ? null : NormalizeSmsPhone(t.Phone)
         })).Where(d => !string.IsNullOrWhiteSpace(d.Address))
-          .DistinctBy(d => (d.Target.ReceptionInvitationId, d.Target.PartyId, d.Channel, d.Address!.ToUpperInvariant())).ToArray();
+          .DistinctBy(d => (d.Target.ReceptionInvitationId, d.Channel, d.Address!.ToUpperInvariant())).ToArray();
         if (deliveries.Length == 0 || targets.Any(t => requestedIds.Contains(t.TargetId) &&
             channels.All(c => string.IsNullOrWhiteSpace(c == "EMAIL" ? t.Email : t.Phone))))
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "INVITATION_CONTACT_REQUIRED", "Missing contact for the requested channel.");
@@ -507,23 +402,14 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                 db.InvitationSendJobs.Add(new InvitationSendJob
                 {
                     Id = jobId, BatchId = batch.Id, WeddingId = weddingId,
-                    ReceptionInvitationId = guest.ReceptionInvitationId, PartyId = guest.PartyId,
-                MemberId = guest.ReceptionInvitationId.HasValue ? guest.TargetId : null,
+                    ReceptionInvitationId = guest.ReceptionInvitationId,
+                    MemberId = guest.TargetId,
                     Channel = channel, Recipient = recipientValue,
                     Subject = InvitationMessageTemplate.PersonalizeSubject(ThankYouPronouns.Address(subject, guest.Voice), guest.Voice.Name, weddingContext.CoupleNames),
                     Content = rendered, RsvpLink = rsvp, QrLink = channel == "EMAIL" ? qr : "",
                     EmailHtmlContent = email?.Html, EmailPlainTextContent = email?.PlainText,
                     Status = "PENDING", NextAttemptAt = createdAt, CreatedAt = createdAt
                 });
-                if (!db.CurrentReceptionId.HasValue && guest.PartyId.HasValue)
-                {
-                    db.Set<InviteMe.Domain.Weddings.InvitationDeliveryConsumption>().Add(new()
-                    {
-                        JobId = jobId, WeddingId = weddingId, ReceptionId = Guid.Empty,
-                        Channel = channel, CreatedAt = createdAt, ProviderStatus = "PENDING",
-                        RecipientCorrelation = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(recipientValue)))
-                    });
-                }
         }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "invitation_send_batches", batch.Id, "INVITATIONS_QUEUED", actorId,
             metadata: JsonSerializer.Serialize(new { guestCount = targets.Count, channelCount = channels.Length, channels })));
@@ -546,11 +432,10 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         if (scopedIds is not null)
         {
             jobsQuery = jobsQuery.Where(x =>
-                (x.ReceptionInvitationId != null && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(g => g.Id == x.ReceptionInvitationId && g.Party!.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group))))
-                || (x.PartyId != null && db.Set<Party>().Any(p => p.Id == x.PartyId && p.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group)))));
+                x.ReceptionInvitationId != null && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(g => g.Id == x.ReceptionInvitationId && g.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group))));
         }
         var jobs = await jobsQuery.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id)
-            .Select(x => new InvitationSendJobDto(x.Id, (x.MemberId ?? x.ReceptionInvitationId ?? x.PartyId)!.Value, x.Channel, x.Recipient, x.Status,
+            .Select(x => new InvitationSendJobDto(x.Id, (x.MemberId ?? x.ReceptionInvitationId)!.Value, x.Channel, x.Recipient, x.Status,
                 x.AttemptCount, x.SentAt, x.LastErrorCode, x.ProviderAcceptedAt, x.DeliveredAt)).ToListAsync(ct);
         var sent = jobs.Count(x => x.Status is "SENT" or "DELIVERED");
         var accepted = jobs.Count(x => x.Status == "ACCEPTED");
@@ -586,8 +471,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         if (scopedIds is not null)
         {
             jobsQuery = jobsQuery.Where(x =>
-                (x.ReceptionInvitationId != null && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(g => g.Id == x.ReceptionInvitationId && g.Party!.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group))))
-                || (x.PartyId != null && db.Set<Party>().Any(p => p.Id == x.PartyId && p.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group)))));
+                x.ReceptionInvitationId != null && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(g => g.Id == x.ReceptionInvitationId && g.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group))));
         }
         var jobsByBatch = (await jobsQuery
             .Select(x => new { x.BatchId, x.Status })
@@ -627,33 +511,18 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "INVITATION_BATCH_NOT_FOUND", "Invitation batch not found.");
         var scopedIds = groupScope?.ToArray();
         var rows = await (from job in db.InvitationSendJobs
-                          where job.BatchId == batch.Id && job.Status == "FAILED" && (
-                              (job.ReceptionInvitationId != null && db.Set<ReceptionInvitation>().Any(g =>
-                                  g.Id == job.ReceptionInvitationId && g.ArchivedAt == null && g.Party!.ArchivedAt == null
-                                  && (scopedIds == null || g.Party.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group))))) ||
-                              (job.PartyId != null && db.Set<Party>().Any(p =>
-                                  p.Id == job.PartyId && p.ArchivedAt == null
-                                  && (scopedIds == null || p.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group)))
-                                  && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(ri =>
-                                      ri.PartyId == p.Id && ri.ArchivedAt == null
-                                      && (EF.Property<Guid?>(ri, "ReceptionId") == null
-                                          || db.Set<InviteMe.Domain.Weddings.WeddingReception>().Any(r =>
-                                              r.Id == EF.Property<Guid?>(ri, "ReceptionId") && r.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE))))))
+                          where job.BatchId == batch.Id && job.Status == "FAILED"
+                              && job.ReceptionInvitationId != null && db.Set<ReceptionInvitation>().Any(g =>
+                                  g.Id == job.ReceptionInvitationId && g.ArchivedAt == null
+                                  && (scopedIds == null || g.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group))))
                           select job).ToListAsync(ct);
         var invIds = rows.Where(r => r.ReceptionInvitationId.HasValue).Select(r => r.ReceptionInvitationId!.Value).Distinct().ToArray();
-        var partyIds = rows.Where(r => r.PartyId.HasValue).Select(r => r.PartyId!.Value).Distinct().ToArray();
         var invContacts = invIds.Length == 0
             ? []
             : await db.Set<ReceptionInvitation>().AsNoTracking().Where(g => invIds.Contains(g.Id))
                 .Select(g => new { g.Id,
-                    Email = g.Party!.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
-                    Phone = g.Party!.Members.Where(m => m.ArchivedAt == null && m.Phone != null && m.Phone != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Phone).FirstOrDefault() }).ToDictionaryAsync(x => x.Id, ct);
-        var partyContacts = partyIds.Length == 0
-            ? []
-            : await db.Set<Party>().AsNoTracking().Where(p => partyIds.Contains(p.Id))
-                .Select(p => new { p.Id,
-                    Email = p.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
-                    Phone = p.Members.Where(m => m.ArchivedAt == null && m.Phone != null && m.Phone != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Phone).FirstOrDefault() }).ToDictionaryAsync(x => x.Id, ct);
+                    Email = g.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
+                    Phone = g.Members.Where(m => m.ArchivedAt == null && m.Phone != null && m.Phone != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Phone).FirstOrDefault() }).ToDictionaryAsync(x => x.Id, ct);
         var memberIds = rows.Where(x => x.MemberId.HasValue).Select(x => x.MemberId!.Value).ToArray();
         var memberContacts = await MemberTargets(weddingId).Where(m => memberIds.Contains(m.MemberId))
             .ToDictionaryAsync(m => (m.MemberId, m.InvitationId), ct);
@@ -662,9 +531,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         {
             var (email, phone) = row.ReceptionInvitationId is { } rid && invContacts.TryGetValue(rid, out var ic)
                 ? (ic.Email, ic.Phone)
-                : row.PartyId is { } pid && partyContacts.TryGetValue(pid, out var pc)
-                    ? (pc.Email, pc.Phone)
-                    : (null, null);
+                : (null, null);
             if (row.MemberId is { } memberId)
             {
                 if (row.ReceptionInvitationId is not { } invitationId ||
@@ -699,9 +566,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
 
     public async Task RecordTestSendAsync(Guid weddingId, Guid guestId, Guid actorId, CancellationToken ct)
     {
-        var entityType = !db.CurrentReceptionId.HasValue && await db.Set<Party>().AnyAsync(p => p.Id == guestId && p.WeddingId == weddingId, ct)
-            ? "parties" : "reception_invitations";
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, entityType, guestId, "INVITATION_TEST_SENT", actorId,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guestId, "INVITATION_TEST_SENT", actorId,
             metadata: JsonSerializer.Serialize(new { channel = "EMAIL" })));
         await db.SaveChangesAsync(ct);
     }
@@ -722,8 +587,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             SELECT job.* FROM inviteme.invitation_send_jobs AS job
             JOIN inviteme.weddings AS wedding ON wedding.id = job.wedding_id
             WHERE wedding.status <> 'ARCHIVED'
-              AND (job.reception_invitation_id IS NULL OR EXISTS (SELECT 1 FROM inviteme.reception_invitations ri JOIN inviteme.parties rp ON rp."Id" = ri."WeddingGuestId" WHERE ri."Id" = job.reception_invitation_id AND ri."ArchivedAt" IS NULL AND rp."ArchivedAt" IS NULL))
-              AND (job.party_id IS NULL OR EXISTS (SELECT 1 FROM inviteme.parties p WHERE p."Id" = job.party_id AND p."ArchivedAt" IS NULL AND EXISTS (SELECT 1 FROM inviteme.reception_invitations ri WHERE ri."WeddingGuestId" = p."Id" AND ri."ArchivedAt" IS NULL AND (ri.reception_id IS NULL OR EXISTS (SELECT 1 FROM inviteme.wedding_receptions r WHERE r."Id" = ri.reception_id AND r."WeddingId" = job.wedding_id AND r."Status" = 'ACTIVE')))))
+              AND (job.reception_invitation_id IS NULL OR EXISTS (SELECT 1 FROM inviteme.reception_invitations ri WHERE ri."Id" = job.reception_invitation_id AND ri."ArchivedAt" IS NULL))
               AND (job.reception_id IS NULL OR ({db.ReceptionContext != null && db.ReceptionContext.Enabled} AND EXISTS (SELECT 1 FROM inviteme.wedding_receptions r WHERE r."Id" = job.reception_id AND r."WeddingId" = job.wedding_id AND r."Status" = 'ACTIVE')))
               AND (job.reception_id IS NULL OR (NOT EXISTS (SELECT 1 FROM inviteme.reception_dispatches d WHERE d."JobId"=job.id AND d."Kind"='INVITATION' AND d."Resolution"='UNCERTAIN' AND d."ResolvedAt" IS NULL)
                   AND (job.status <> 'SENDING' OR EXISTS (SELECT 1 FROM inviteme.reception_dispatches d WHERE d."JobId"=job.id AND d."Kind"='INVITATION' AND d."LeaseId"=job.lease_id AND d."AdmittedAt" IS NULL))))
@@ -755,9 +619,9 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         if (candidate?.MemberId is { } id)
         {
             var current = await (from m in db.Set<Guest>()
-                join i in db.Set<ReceptionInvitation>().IgnoreQueryFilters() on m.ReceptionInvitationId equals (Guid?)i.Id
+                join i in db.Set<ReceptionInvitation>().IgnoreQueryFilters() on m.ReceptionInvitationId equals i.Id
                 where i.WeddingId == candidate.WeddingId && i.Id == candidate.ReceptionInvitationId
-                    && i.ArchivedAt == null && i.Party!.ArchivedAt == null && m.PartyId == i.PartyId && m.Id == id && m.ArchivedAt == null
+                    && i.ArchivedAt == null && m.Id == id && m.ArchivedAt == null
                 select new { m.Email, m.Phone, i.InvitationToken }).SingleOrDefaultAsync(ct);
             if (current?.InvitationToken is not { } token || !candidate.RsvpLink.EndsWith("/" + token, StringComparison.Ordinal)) return false;
             var destination = candidate.Channel == "EMAIL" ? current.Email?.Trim() : string.IsNullOrWhiteSpace(current.Phone) ? null : NormalizeSmsPhone(current.Phone);

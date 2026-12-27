@@ -162,10 +162,9 @@ public sealed partial class DemoRsvpJob
             await plans.RequireFeatureAsync(weddingId, PlanFeature.Checkin, ct);
 
             var guests = await db.Set<ReceptionInvitation>()
-                .Include(x => x.Party)
                 .Include(x => x.Members)
                 .AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Party!.ArchivedAt == null)
+                .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
                 .OrderBy(x => x.Id)
                 .ToListAsync(ct);
             if (guests.Count == 0 || guests.All(x => x.Members.All(s => s.ArchivedAt != null)))

@@ -254,27 +254,27 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             : allReceptions.Where(r => baseAccess.AllowsReception(r.Id)).ToList();
 
         var viewableIds = viewableReceptions.Select(r => r.Id).ToArray();
-        var invitations = viewableIds.Length == 0
+        var rawInvitations = viewableIds.Length == 0
             ? []
-            : await (from inv in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                     join party in db.Set<Party>().AsNoTracking() on inv.PartyId equals party.Id
-                     where inv.WeddingId == weddingId && inv.ArchivedAt == null && party.ArchivedAt == null &&
-                           EF.Property<Guid?>(inv, "ReceptionId") != null &&
-                           viewableIds.Contains(EF.Property<Guid?>(inv, "ReceptionId")!.Value)
-                     select new
-                     {
-                         inv.Id,
-                         inv.PartyId,
-                         PartyGroup = party.Group,
-                         ReceptionId = EF.Property<Guid?>(inv, "ReceptionId")!.Value
-                     }).ToListAsync(ct);
+            : await db.Set<ReceptionInvitation>().Include(inv => inv.Members).IgnoreQueryFilters().AsNoTracking()
+                .Where(inv => inv.WeddingId == weddingId && inv.ArchivedAt == null &&
+                              EF.Property<Guid?>(inv, "ReceptionId") != null &&
+                              viewableIds.Contains(EF.Property<Guid?>(inv, "ReceptionId")!.Value))
+                .ToListAsync(ct);
+        var invitations = rawInvitations.Select(inv => new
+        {
+            inv.Id,
+            PartyId = inv.Id,
+            PartyGroup = InvitationProfile.SharedGroup(inv.Members),
+            ReceptionId = db.Entry(inv).Property<Guid?>("ReceptionId").CurrentValue!.Value
+        }).ToList();
 
         var invIds = invitations.Select(i => i.Id).ToArray();
         var slots = invIds.Length == 0
             ? []
             : await db.Set<Guest>().AsNoTracking()
-                .Where(p => p.ReceptionInvitationId.HasValue && invIds.Contains(p.ReceptionInvitationId.Value) && p.ArchivedAt == null)
-                .Select(p => new { p.Id, InvitationId = p.ReceptionInvitationId!.Value, p.AttendanceStatus })
+                .Where(p => invIds.Contains(p.ReceptionInvitationId) && p.ArchivedAt == null)
+                .Select(p => new { p.Id, InvitationId = p.ReceptionInvitationId, p.AttendanceStatus })
                 .ToListAsync(ct);
         // People the counter added while receiving are shown as checked in, not as invited.
         var addedAtCounter = await GuestCapacity.AddedWhileReceiving(db, weddingId).ToHashSetAsync(ct);
@@ -472,24 +472,22 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             return new(false, [], widgets.IsPublished, 0, 0, 0, 0, "", "", "");
 
         var activeInvs = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-            .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && g.Party!.ArchivedAt == null &&
+            .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null &&
                         EF.Property<Guid?>(g, "ReceptionId") == current.Id)
-            .Select(g => new { g.Id, g.PartyId, g.InvitationToken, g.HandDeliveredAt })
+            .Select(g => new { g.Id, g.InvitationToken, g.HandDeliveredAt })
             .ToListAsync(ct);
 
         var activeElectronicCount = activeInvs.Count(g => !string.IsNullOrWhiteSpace(g.InvitationToken));
         var handDeliveredCount = activeInvs.Count(g => g.HandDeliveredAt != null);
 
         var invIds = activeInvs.Select(g => g.Id).ToArray();
-        var partyIds = activeInvs.Select(g => g.PartyId).Distinct().ToArray();
         int sentOnlineCount = 0;
         int queuedJobsCount = 0;
         if (invIds.Length > 0)
         {
             var jobs = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
                 .Where(j => j.WeddingId == weddingId &&
-                            ((j.ReceptionInvitationId != null && invIds.Contains(j.ReceptionInvitationId.Value)) ||
-                             (j.PartyId != null && partyIds.Contains(j.PartyId.Value))))
+                            j.ReceptionInvitationId != null && invIds.Contains(j.ReceptionInvitationId.Value))
                 .Select(j => new { j.Status, j.SentAt, j.ProviderAcceptedAt })
                 .ToListAsync(ct);
             sentOnlineCount = jobs.Count(j => j.SentAt != null || j.ProviderAcceptedAt != null || j.Status is "SENT" or "DELIVERED");

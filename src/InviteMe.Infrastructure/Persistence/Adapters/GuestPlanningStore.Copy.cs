@@ -16,7 +16,6 @@ namespace InviteMe.Infrastructure.Persistence.Adapters;
 public sealed partial class GuestPlanningStore
 {
     private sealed record PreparedCopyItem(
-        Party SourceParty,
         ReceptionInvitation SourceInvitation,
         int SourceExpectedPeople,
         int TargetExpectedPeople,
@@ -69,12 +68,10 @@ public sealed partial class GuestPlanningStore
                 "Nhóm khách đích đã chọn nằm ngoài phạm vi nhóm bạn được phân quyền tại tiệc đích.");
 
         var sourceQuery = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-            .Include(g => g.Party)
-
+            .Include(g => g.Members)
             .Where(g => g.WeddingId == weddingId
                 && g.ArchivedAt == null
-                && EF.Property<Guid?>(g, "ReceptionId") == input.SourceReceptionId
-                && g.Party!.ArchivedAt == null);
+                && EF.Property<Guid?>(g, "ReceptionId") == input.SourceReceptionId);
 
         if (sourceGroupScope is not null)
         {
@@ -83,7 +80,7 @@ public sealed partial class GuestPlanningStore
             else
             {
                 var allowedSourceGroups = sourceGroupScope.ToArray();
-                sourceQuery = sourceQuery.Where(g => g.Party!.Members.All(person => person.ArchivedAt != null || allowedSourceGroups.Contains(person.Group)));
+                sourceQuery = sourceQuery.Where(g => g.Members.All(person => person.ArchivedAt != null || allowedSourceGroups.Contains(person.Group)));
             }
         }
 
@@ -92,32 +89,21 @@ public sealed partial class GuestPlanningStore
             : null;
 
         if (requestedPartyIds is not null)
-            sourceQuery = sourceQuery.Where(g => requestedPartyIds.Contains(g.PartyId));
+            sourceQuery = sourceQuery.Where(g => requestedPartyIds.Contains(g.Id));
 
         var sourceInvitations = await sourceQuery
-            .OrderBy(g => g.Party!.RecipientName)
+            .OrderBy(g => g.PartyName ?? g.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault())
             .ThenBy(g => g.Id)
             .ToListAsync(ct);
 
         if (requestedPartyIds is not null && sourceInvitations.Count != requestedPartyIds.Length)
             throw Missing("GUEST_NOT_FOUND");
 
-        var sourcePartyIds = sourceInvitations.Select(g => g.PartyId).Distinct().ToArray();
-        var membersByParty = new Dictionary<Guid, List<Guest>>();
-        if (sourcePartyIds.Length > 0)
-        {
-            var members = await db.Set<Guest>().AsNoTracking()
-                .Where(m => m.WeddingId == weddingId && m.ArchivedAt == null && sourcePartyIds.Contains(m.PartyId))
-                .OrderBy(m => m.Id)
-                .ToListAsync(ct);
-            membersByParty = members.GroupBy(m => m.PartyId).ToDictionary(g => g.Key, g => g.ToList());
-        }
-
         var targetActiveQuery = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Include(g => g.Members)
             .Where(g => g.WeddingId == weddingId
                 && g.ArchivedAt == null
-                && EF.Property<Guid?>(g, "ReceptionId") == targetReceptionId
-                && g.Party!.ArchivedAt == null);
+                && EF.Property<Guid?>(g, "ReceptionId") == targetReceptionId);
         if (targetGroupScope is not null)
         {
             if (targetGroupScope.Count == 0)
@@ -125,32 +111,32 @@ public sealed partial class GuestPlanningStore
             else
             {
                 var allowedTargetGroups = targetGroupScope.ToArray();
-                targetActiveQuery = targetActiveQuery.Where(g => g.Party!.Members.All(person => person.ArchivedAt != null || allowedTargetGroups.Contains(person.Group)));
+                targetActiveQuery = targetActiveQuery.Where(g => g.Members.All(person => person.ArchivedAt != null || allowedTargetGroups.Contains(person.Group)));
             }
         }
 
-        var targetExisting = await targetActiveQuery
+        var targetExistingRows = await targetActiveQuery.ToListAsync(ct);
+        var targetExisting = targetExistingRows
             .Select(g => new
             {
                 GuestId = g.Id,
-                g.PartyId,
-                g.Party!.RecipientName,
-                Phone = g.Party.Members.Where(m => m.ArchivedAt == null && m.Phone != null && m.Phone != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Phone).FirstOrDefault(),
-                Email = g.Party.Members.Where(m => m.ArchivedAt == null && m.Email != null && m.Email != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Email).FirstOrDefault(),
-                g.Party.Group
+                PartyId = g.Id,
+                g.RecipientName,
+                Phone = InvitationProfile.FirstPhone(g.Members),
+                Email = InvitationProfile.FirstEmail(g.Members),
+                Group = InvitationProfile.SharedGroup(g.Members)
             })
-            .ToListAsync(ct);
+            .ToList();
 
         var defaultTargetSlots = Math.Max(1, targetReception.DefaultPartySlots);
         var prepared = new List<PreparedCopyItem>(sourceInvitations.Count);
 
         foreach (var inv in sourceInvitations)
         {
-            var party = inv.Party!;
-            var companions = (membersByParty.GetValueOrDefault(party.Id) ?? []).Where(p => p.ReceptionInvitationId == inv.Id)
-                .OrderBy(p => p.InvitationOrder).ToArray();
+            var companions = InvitationProfile.ActiveMembers(inv.Members);
             var sourceSlots = Math.Max(1, companions.Length + inv.AdditionalGuestAllowance);
-            var effectiveGroup = input.TargetGroupOverride ?? party.Group;
+            var sourceGroup = InvitationProfile.SharedGroup(companions);
+            var effectiveGroup = input.TargetGroupOverride ?? sourceGroup;
             var phone = input.CopyContacts ? Optional(PartyContacts.FirstPhone(companions)) : null;
             var email = input.CopyContacts ? Optional(PartyContacts.FirstEmail(companions)) : null;
 
@@ -172,7 +158,7 @@ public sealed partial class GuestPlanningStore
                 errorMessage = GuestPlanningLimits.PartyPlacesLimitMessage;
             }
 
-            var nameKey = PlanningImportMatching.NameKey(party.RecipientName);
+            var nameKey = PlanningImportMatching.NameKey(inv.RecipientName);
             var phoneKey = PlanningImportMatching.PhoneKey(phone);
             var emailKey = PlanningImportMatching.EmailKey(email);
             var reasons = new List<string>();
@@ -234,12 +220,12 @@ public sealed partial class GuestPlanningStore
                         : "NEW";
 
             var previewRow = new CopyGuestPreviewRowDto(
-                party.Id,
                 inv.Id,
-                party.RecipientName,
-                party.Honorific,
-                party.Side,
-                party.Group,
+                inv.Id,
+                inv.RecipientName,
+                inv.Honorific,
+                inv.Side,
+                InvitationProfile.SharedGroup(companions),
                 effectiveGroup,
                 phone,
                 email,
@@ -253,7 +239,6 @@ public sealed partial class GuestPlanningStore
                 errorMessage);
 
             prepared.Add(new PreparedCopyItem(
-                party,
                 inv,
                 sourceSlots,
                 targetPlaces,
@@ -286,7 +271,7 @@ public sealed partial class GuestPlanningStore
         var proposedPlaces = items.Sum(item =>
         {
             if (item.PreviewRow.Status == "ERROR") return 0;
-            var action = decisionByParty.TryGetValue(item.SourceParty.Id, out var dec) ? dec : null;
+            var action = decisionByParty.TryGetValue(item.SourceInvitation.Id, out var dec) ? dec : null;
             return action == "SKIP" ? 0 : Math.Max(1, item.CopiedCompanions.Count);
         });
 
@@ -353,7 +338,7 @@ public sealed partial class GuestPlanningStore
 
         foreach (var item in items)
         {
-            var explicitAction = decisionByParty.TryGetValue(item.SourceParty.Id, out var dec) ? dec : null;
+            var explicitAction = decisionByParty.TryGetValue(item.SourceInvitation.Id, out var dec) ? dec : null;
             if (explicitAction == "SKIP")
             {
                 skippedCount++;
@@ -364,7 +349,7 @@ public sealed partial class GuestPlanningStore
                     item.PreviewRow.ErrorMessage ?? "Nhóm khách được chọn không hợp lệ để sao chép.");
             if (item.PreviewRow.Status == "NEED_DECISION" && explicitAction != "CREATE_SEPARATE")
                 throw Rule("COPY_DECISION_REQUIRED",
-                    $"Nhóm \"{item.SourceParty.RecipientName}\" trùng với hồ sơ đã có trong {targetReception.Name}. Hãy chọn Bỏ qua hoặc Vẫn tạo riêng.");
+                    $"Nhóm \"{item.SourceInvitation.RecipientName}\" trùng với hồ sơ đã có trong {targetReception.Name}. Hãy chọn Bỏ qua hoặc Vẫn tạo riêng.");
             toCreate.Add(item);
         }
 
@@ -392,26 +377,30 @@ public sealed partial class GuestPlanningStore
         var createdIds = new List<Guid>(toCreate.Count);
         foreach (var item in toCreate)
         {
-            var newParty = new Party
+            var sharedThankYouIdentityId = item.SourceInvitation.ThankYouIdentityId ?? Guid.NewGuid();
+            if (item.SourceInvitation.ThankYouIdentityId is null)
             {
-                Id = Guid.NewGuid(),
-                WeddingId = weddingId,
-                ReceptionId = targetReceptionId,
-                RecipientName = PlanningText.Clean(item.SourceParty.RecipientName),
-                Honorific = Optional(item.SourceParty.Honorific),
-                Side = string.IsNullOrWhiteSpace(item.SourceParty.Side) ? "UNSPECIFIED" : item.SourceParty.Side,
-                Group = item.EffectiveTargetGroup,
-                Note = Optional(item.SourceParty.Note),
-                InvitationToken = null
-            };
-            db.Add(newParty);
+                var updated = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
+                    .Where(i => i.Id == item.SourceInvitation.Id && i.ThankYouIdentityId == null)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(i => i.ThankYouIdentityId, sharedThankYouIdentityId)
+                        .SetProperty(i => i.Version, i => i.Version + 1), ct);
+                if (updated == 0)
+                {
+                    sharedThankYouIdentityId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                        .Where(i => i.Id == item.SourceInvitation.Id)
+                        .Select(i => i.ThankYouIdentityId)
+                        .SingleAsync(ct) ?? sharedThankYouIdentityId;
+                }
+            }
 
+            var newInvitationId = Guid.NewGuid();
             var newCompanions = item.CopiedCompanions
                 .Select(c => new Guest
                 {
                     Id = Guid.NewGuid(),
                     WeddingId = weddingId,
-                    PartyId = newParty.Id,
+                    ReceptionInvitationId = newInvitationId,
                     FullName = PlanningText.Clean(c.FullName),
                     Honorific = c.Honorific, Side = c.Side, Group = input.TargetGroupOverride ?? c.Group, Note = c.Note,
                     Phone = input.CopyContacts ? Optional(c.Phone) : null,
@@ -423,10 +412,10 @@ public sealed partial class GuestPlanningStore
 
             var newInvitation = new ReceptionInvitation
             {
-                Id = Guid.NewGuid(),
+                Id = newInvitationId,
                 WeddingId = weddingId,
-                PartyId = newParty.Id,
-                Party = newParty,
+                PartyName = item.SourceInvitation.PartyName,
+                ThankYouIdentityId = sharedThankYouIdentityId,
                 InvitationToken = InvitationToken.Generate(),
                 GiftTransferCode = null,
                 HandDeliveredAt = null
@@ -446,7 +435,7 @@ public sealed partial class GuestPlanningStore
                 metadata: JsonSerializer.Serialize(new
                 {
                     sourceReceptionId = sourceReception.Id,
-                    sourcePartyId = item.SourceParty.Id,
+                    sourcePartyId = item.SourceInvitation.Id,
                     sourceInvitationId = item.SourceInvitation.Id,
                     targetReceptionId = targetReception.Id,
                     expectedPeople = item.TargetExpectedPeople,

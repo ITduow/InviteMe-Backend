@@ -350,13 +350,10 @@ public sealed class PrintedInvitationCardApiTests
             bride.Id,
             new("Dung Phạm", "Cô", 2, "BRIDE", GuestGroupKind.FRIENDS, "0902000004", Email: "dung@example.test"));
 
-        // Clear BOTH ReceptionInvitation.InvitationToken and Party.InvitationToken on tokenlessGuest to verify lazy token generation
+        // Clear ReceptionInvitation.InvitationToken on tokenlessGuest to verify lazy token generation
         await db.Set<ReceptionInvitation>()
             .IgnoreQueryFilters()
             .Where(x => x.Id == tokenlessGuest.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.InvitationToken, (string?)null));
-        await db.Set<Party>()
-            .Where(x => x.Id == tokenlessGuest.PartyId)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.InvitationToken, (string?)null));
 
         // Seed online SENT job for onlineGuest and HandDeliveredAt for handGuest
@@ -518,23 +515,24 @@ public sealed class PrintedInvitationCardApiTests
         // 5. Over 500 matching cards on unpaginated export returns 422 TOO_MANY_PRINT_CARDS
         for (var i = 0; i < 498; i++)
         {
-            var extraParty = new Party
-            {
-                Id = Guid.NewGuid(),
-                WeddingId = wedding.Id,
-                RecipientName = $"Khách Phụ {i:D3}",
-                Side = "GROOM",
-                Group = GuestGroupKind.OTHER
-            };
             var extraInv = new ReceptionInvitation
             {
                 Id = Guid.NewGuid(),
                 WeddingId = wedding.Id,
-                PartyId = extraParty.Id,
-                Party = extraParty
+                PartyName = $"Khách Phụ {i:D3}"
             };
-            db.Add(extraParty);
+            var extraGuest = new Guest
+            {
+                Id = Guid.NewGuid(),
+                WeddingId = wedding.Id,
+                ReceptionInvitationId = extraInv.Id,
+                InvitationOrder = 1,
+                FullName = $"Khách Phụ {i:D3}",
+                Side = "GROOM",
+                Group = GuestGroupKind.OTHER
+            };
             db.Add(extraInv);
+            db.Add(extraGuest);
             db.Entry(extraInv).Property("ReceptionId").CurrentValue = groom.Id;
         }
         await db.SaveChangesAsync();
@@ -1010,13 +1008,10 @@ public sealed class PrintedInvitationCardApiTests
         var friendGuest = await CreateGuest(groom.Id, "Phạm Hoàng Bình", "Bạn", GuestGroupKind.FRIENDS, "0907000002");
         var brideGuest = await CreateGuest(bride.Id, "Trần Thị Cúc", "Bác", GuestGroupKind.RELATIVES, "0907000003");
 
-        // Clear elderGuest tokens so we can prove design-preview never mints tokens or writes export audit logs.
+        // Clear elderGuest token so we can prove design-preview never mints tokens or writes export audit logs.
         await db.Set<ReceptionInvitation>()
             .IgnoreQueryFilters()
             .Where(x => x.Id == elderGuest.Id)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.InvitationToken, (string?)null));
-        await db.Set<Party>()
-            .Where(x => x.Id == elderGuest.PartyId)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.InvitationToken, (string?)null));
 
         static string ReadDesignTitle(JsonElement doc) =>

@@ -291,7 +291,7 @@ public sealed class GiftApiTests
             new RecordGift(Gift.Transfer, 200_000, GiverName: "Lại ảnh cũ", ProofId: proof.Id), "owner-book-3"));
         // A sealed envelope in the gift box: only who gave it, here Lan's companion; the couple counts the money later.
         var invitation = await db.Set<ReceptionInvitation>().SingleAsync(i => i.Id == guests["Lan"].Id);
-        var hoa = new Guest { Id = Guid.NewGuid(), WeddingId = w, PartyId = invitation.PartyId, FullName = "Chị Hoa" };
+        var hoa = new Guest { Id = Guid.NewGuid(), WeddingId = w, ReceptionInvitationId = invitation.Id, FullName = "Chị Hoa" };
         db.Add(hoa);
         hoa.ReceptionInvitationId = invitation.Id; hoa.InvitationOrder = 99;
         await db.SaveChangesAsync();

@@ -544,7 +544,7 @@ public sealed class RsvpApiTests
         var fillerInvitation = await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == filler.GuestId);
         foreach (var member in fillerInvitation.Members) member.AttendanceStatus = "ATTENDING";
         db.AddRange(Enumerable.Range(2, 147).Select(position => new Guest { Id = Guid.NewGuid(), WeddingId = w,
-            PartyId = fillerInvitation.PartyId, ReceptionInvitationId = fillerInvitation.Id, InvitationOrder = position,
+            ReceptionInvitationId = fillerInvitation.Id, InvitationOrder = position,
             FullName = $"Filler {position}", AttendanceStatus = "ATTENDING" }));
         await db.SaveChangesAsync();
         using var ca = factory.CreateHttpsClient(); using var cb = factory.CreateHttpsClient();

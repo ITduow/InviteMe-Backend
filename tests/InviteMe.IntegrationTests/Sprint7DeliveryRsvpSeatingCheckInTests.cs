@@ -134,9 +134,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
             Assert.Equal(64, tokenMB.Length);
             Assert.NotEqual(tokenMA, tokenMB);
 
-            // Zero Party.InvitationToken minted for A+ guests
-            Assert.All(await db.Set<Party>().AsNoTracking().Where(p => p.WeddingId == wedding.Id).ToListAsync(),
-                p => Assert.Null(p.InvitationToken));
+            // Option B removed Party.InvitationToken completely; tokens live only on ReceptionInvitation.
 
             // Unscoped /invitation-messages/send rejected with 422 RECEPTION_SCOPE_REQUIRED
             var unscopedRes = await owner.PutAsJsonAsync($"{basePath}/invitation-messages/draft",
@@ -230,8 +228,6 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
                 new ExportPrintedInvitationCards([mb.Id])));
             Assert.EndsWith($"/invite/{tokenMA}", Assert.Single(printA.Cards).InvitationUrl);
             Assert.EndsWith($"/invite/{tokenMB}", Assert.Single(printB.Cards).InvitationUrl);
-            Assert.All(await db.Set<Party>().AsNoTracking().Where(p => p.WeddingId == wedding.Id).ToListAsync(),
-                p => Assert.Null(p.InvitationToken));
 
             // Revoke MA's token -> old MA returns 404 everywhere, new MA returns 200, MB remains 200!
             using var anon = CreateAnonClient(factory);
@@ -264,7 +260,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
         var household = await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning",
             new CreatePlanningGuest("An", "Anh", 3, Email: "an.family@example.test", Companions: ["Mai", "Nam"],
                 MemberDetails: [new("Mai", "Chị", "0901122334", "mai.family@example.test"), new("Nam", Email:"an.family@example.test")]));
-        var members = await db.Set<Guest>().AsNoTracking().Where(m=>m.PartyId==household.PartyId).ToListAsync();
+        var members = await db.Set<Guest>().AsNoTracking().Where(m=>m.ReceptionInvitationId==household.Id).ToListAsync();
         Assert.Equal(3, members.Count);
         var mai = members.Single(m=>m.FullName=="Mai");
         var preview = await ReadAsync<InvitationPreviewDto>(await owner.PostAsync($"{msgPathA}/preview/{mai.Id}", null));
@@ -387,7 +383,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
 
             // Dashboard, quota, and active slots match before approval (2 + 1 + 2 = 5 allocated slots)
             Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
-            Assert.Equal(5, await db.Set<Guest>().CountAsync(s => s.WeddingId == wedding.Id && s.ArchivedAt == null && s.ReceptionInvitationId != null));
+            Assert.Equal(5, await db.Set<Guest>().CountAsync(s => s.WeddingId == wedding.Id && s.ArchivedAt == null));
             var dashBefore = (await owner.GetFromJsonAsync<RsvpDashboardDto>($"{basePath}/receptions/{rec.Id}/rsvps/dashboard"))!;
             Assert.Equal(3, dashBefore.People.Expected);
 
@@ -396,7 +392,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
                 $"{basePath}/receptions/{rec.Id}/rsvps/requests/{submit4Dto.PendingRequest.Id}/approve", null));
             Assert.Equal(4, approved4.PartySize);
             Assert.Equal(7, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
-            Assert.Equal(7, await db.Set<Guest>().CountAsync(s => s.WeddingId == wedding.Id && s.ArchivedAt == null && s.ReceptionInvitationId != null));
+            Assert.Equal(7, await db.Set<Guest>().CountAsync(s => s.WeddingId == wedding.Id && s.ArchivedAt == null));
             var dashAfter = (await owner.GetFromJsonAsync<RsvpDashboardDto>($"{basePath}/receptions/{rec.Id}/rsvps/dashboard"))!;
             Assert.Equal(5, dashAfter.People.Expected);
 
@@ -466,7 +462,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
                 new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 1, Phone: "0901234567"));
 
             var tokenMA = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == ma.Id).Select(g => g.InvitationToken!).SingleAsync();
-            var hungGuestId = await db.Set<Guest>().AsNoTracking().Where(g => g.PartyId == mb.PartyId && g.FullName == "Lê Văn Hùng").Select(g => g.Id).SingleAsync();
+            var hungGuestId = await db.Set<Guest>().AsNoTracking().Where(g => g.ReceptionInvitationId == mb.Id && g.FullName == "Lê Văn Hùng").Select(g => g.Id).SingleAsync();
 
             using var anon = CreateAnonClient(factory);
             var hubA = await ReadAsync<RsvpHubDto>(await anon.GetAsync($"/api/rsvp/{tokenMA}/hub"));

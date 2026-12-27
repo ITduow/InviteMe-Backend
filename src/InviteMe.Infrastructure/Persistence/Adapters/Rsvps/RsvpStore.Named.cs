@@ -42,25 +42,24 @@ public sealed partial class RsvpStore
                 var member = id.HasValue ? members.Find(p => p.Id == id) : null;
                 if (member is null && id is { } rosterId)
                     member = await db.Set<Guest>().SingleOrDefaultAsync(p => p.Id == rosterId && p.WeddingId == wedding.Id &&
-                        p.PartyId == invitation.PartyId && p.ArchivedAt == null && p.ReceptionInvitationId == null, ct)
+                        p.ReceptionInvitationId == invitation.Id && p.ArchivedAt == null, ct)
                         ?? throw Rule("RSVP_INVALID_PARTICIPANT", "Người tham dự không thuộc lời mời này.");
-                if (entry.Decision == Declined && (member is null || member.ReceptionInvitationId is null))
+                if (entry.Decision == Declined && member is null)
                 {
-                    answers.Add(entry with { ParticipantId = null, FullName = member?.FullName ?? Normalize(entry.FullName) });
+                    answers.Add(entry with { ParticipantId = null, FullName = Normalize(entry.FullName) });
                     continue;
                 }
                 if (member is null)
                 {
                     if (!PlanningText.Valid(entry.FullName, 150, required: true))
                         throw Rule("RSVP_COMPANION_NAME_REQUIRED", "Vui lòng nhập tên người đi cùng.");
-                    member = new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyId = invitation.PartyId,
-                        Side = invitation.Party!.Side, Group = invitation.Party.Group, FullName = PlanningText.Clean(entry.FullName) };
+                    member = new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, ReceptionInvitationId = invitation.Id,
+                        Side = invitation.Side, Group = invitation.Group ?? GuestGroupKind.OTHER, FullName = PlanningText.Clean(entry.FullName) };
                     db.Add(member);
                 }
                 if (!claimed.Add(member.Id)) throw Rule("RSVP_INVALID_PARTICIPANT", "Mỗi người chỉ được phản hồi một lần.");
-                if (member.ReceptionInvitationId is null)
+                if (member.InvitationOrder == 0)
                 {
-                    member.ReceptionInvitationId = invitation.Id;
                     member.InvitationOrder = ++orders;
                     members.Add(member);
                 }
