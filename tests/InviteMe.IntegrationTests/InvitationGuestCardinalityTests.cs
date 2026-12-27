@@ -27,15 +27,16 @@ public sealed class InvitationGuestCardinalityTests
             create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             var invitation = await Read<PlanningGuestDto>(await owner.SendAsync(create));
             var original = await db.Set<Guest>().AsNoTracking().SingleAsync(p => p.ReceptionInvitationId == invitation.Id);
-            var party = planning + $"/wedding-guests/{original.PartyId}";
+            var party = planning + $"/wedding-guests/{original.ReceptionInvitationId}";
             await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(party + "/receptions", new SetWeddingGuestReceptions([])));
-            await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(party + "/member-reception",
-                new ToggleMemberReception(original.Id.ToString(), reception.Id, Invited: true)));
-            var history = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(i => i.PartyId == original.PartyId).ToListAsync();
-            var archived = Assert.Single(history, i => i.ArchivedAt != null);
-            var active = Assert.Single(history, i => i.ArchivedAt == null);
-            Assert.Equal(invitation.Id, archived.Id);
-            Assert.NotEqual(archived.Id, active.Id);
+            var archived = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == invitation.Id);
+            Assert.NotNull(archived.ArchivedAt);
+            Assert.Equal(invitation.Id, (await db.Set<Guest>().AsNoTracking().SingleAsync(p => p.Id == original.Id)).ReceptionInvitationId);
+            // Under consolidated ReceptionInvitation model (Option B), re-inviting an archived invitation is done via Restore.
+            var restored = await owner.PostAsync(planning + $"/guests/{invitation.Id}/restore?expectedVersion={archived.Version}", null);
+            Assert.True(restored.IsSuccessStatusCode, await restored.Content.ReadAsStringAsync());
+            var active = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == invitation.Id);
+            Assert.Null(active.ArchivedAt);
             Assert.Equal(active.Id, (await db.Set<Guest>().AsNoTracking().SingleAsync(p => p.Id == original.Id)).ReceptionInvitationId);
         });
 

@@ -177,7 +177,7 @@ public sealed partial class DemoRsvpJob(
                         _ = await db.Weddings.FromSqlInterpolated($"SELECT * FROM inviteme.weddings WHERE id={weddingId} FOR UPDATE")
                             .SingleOrDefaultAsync(ct);
 
-                        var invitations = await db.Set<ReceptionInvitation>().Include(x => x.Party)
+                        var invitations = await db.Set<ReceptionInvitation>().Include(x => x.Members)
                             .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
                             .ToListAsync(ct);
                         var invIds = invitations.Select(x => x.Id).ToArray();
@@ -210,7 +210,7 @@ public sealed partial class DemoRsvpJob(
                                     && c.ExceptionReason == DemoMarkers.CheckIn)
                                 .ExecuteDeleteAsync(ct);
 
-                            var demoMembers = await db.Set<Guest>().Where(p => p.ReceptionInvitationId.HasValue && demoInvIds.Contains(p.ReceptionInvitationId.Value) && p.ArchivedAt == null).ToListAsync(ct);
+                            var demoMembers = await db.Set<Guest>().Where(p => demoInvIds.Contains(p.ReceptionInvitationId) && p.ArchivedAt == null).ToListAsync(ct);
                             foreach (var member in demoMembers)
                             {
                                 member.AttendanceStatus = "PENDING";
@@ -290,11 +290,11 @@ public sealed partial class DemoRsvpJob(
             if (reception is null || reception.Status != WeddingReceptionStatus.ACTIVE)
                 throw Problem("DEMO_RECEPTION_INVALID", "An active reception is required.");
 
-            var guests = await db.Set<ReceptionInvitation>().Include(x => x.Party).AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null && x.Party!.ArchivedAt == null)
+            var guests = await db.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking()
+                .Where(x => x.WeddingId == weddingId && x.ArchivedAt == null)
                 .OrderBy(x => x.Id)
                 .ToListAsync(ct);
-            if (guests.Count == 0 || guests.All(x => string.IsNullOrWhiteSpace(x.InvitationToken ?? x.Party?.InvitationToken)))
+            if (guests.Count == 0 || guests.All(x => string.IsNullOrWhiteSpace(x.InvitationToken)))
                 throw Problem("DEMO_GUESTS_INVALID", "Import guests with valid invitation tokens first.");
 
             var settings = await rsvps.SettingsAsync(weddingId, ct);
@@ -327,7 +327,7 @@ public sealed partial class DemoRsvpJob(
 
             foreach (var guest in guests)
             {
-                var token = guest.InvitationToken ?? guest.Party?.InvitationToken;
+                var token = guest.InvitationToken;
                 if (string.IsNullOrWhiteSpace(token)
                     || guest.ExpectedPeople < 1
                     || lockedIds.Contains(guest.Id)
@@ -393,7 +393,7 @@ public sealed partial class DemoRsvpJob(
                     };
                     manifest.Add(new(
                         guest.Id,
-                        (guest.InvitationToken ?? guest.Party!.InvitationToken)!,
+                        guest.InvitationToken!,
                         decision,
                         partySize,
                         decision == RsvpResponse.Attending && i % 10 == 0 ? DemoMarkers.DietaryNote : null,
@@ -412,7 +412,7 @@ public sealed partial class DemoRsvpJob(
                     var existing = responses[guest.Id];
                     manifest.Add(new(
                         guest.Id,
-                        (guest.InvitationToken ?? guest.Party!.InvitationToken)!,
+                        guest.InvitationToken!,
                         existing.Status,
                         existing.Status == RsvpResponse.Declined ? 0 : Math.Max(1, existing.ConfirmedPartySize),
                         null,
@@ -708,7 +708,7 @@ public sealed partial class DemoRsvpJob(
         if (!await (from g in db.Set<ReceptionInvitation>()
                     join w in db.Weddings on g.WeddingId equals w.Id
                     join r in db.Set<WeddingReception>() on w.Id equals r.WeddingId
-                    where g.Id == guestId && g.ArchivedAt == null && g.Party!.ArchivedAt == null && w.Id == weddingId
+                    where g.Id == guestId && g.ArchivedAt == null && w.Id == weddingId
                         && w.OwnerUserId == actor && w.Status != "DELETING" && r.Id == receptionId
                         && r.Status == WeddingReceptionStatus.ACTIVE
                     select g.Id).AnyAsync(ct))

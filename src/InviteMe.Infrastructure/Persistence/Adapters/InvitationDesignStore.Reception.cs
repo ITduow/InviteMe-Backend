@@ -287,20 +287,20 @@ public sealed partial class InvitationDesignStore
                 .SingleOrDefaultAsync(d => d.WeddingId == weddingId && d.ReceptionId == rid, ct);
         }
 
-        Party? party = null;
+        ReceptionInvitation? invitation = null;
         string? invitationToken = null;
         if (guestId is { } gid)
         {
             var invQuery = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                .Include(i => i.Party).ThenInclude(p => p!.Members)
-                .Where(i => i.WeddingId == weddingId && i.Id == gid && i.ArchivedAt == null && i.Party!.ArchivedAt == null);
+                .Include(i => i.Members)
+                .Where(i => i.WeddingId == weddingId && i.Id == gid && i.ArchivedAt == null);
             if (effectiveRecId.HasValue)
                 invQuery = invQuery.Where(i => EF.Property<Guid?>(i, "ReceptionId") == effectiveRecId.Value);
             var inv = await invQuery.SingleOrDefaultAsync(ct)
                 ?? throw Missing("GUEST_NOT_FOUND");
-            if (guestGroupScope is not null && !inv.Party!.Members.All(person => person.ArchivedAt != null || guestGroupScope.Contains(person.Group)))
+            if (guestGroupScope is not null && !inv.Members.All(person => person.ArchivedAt != null || guestGroupScope.Contains(person.Group)))
                 throw new ApplicationProblemException(ProblemKind.Forbidden, "WEDDING_ACCESS_DENIED", "Không có quyền xem nhóm khách này.");
-            party = inv.Party;
+            invitation = inv;
             invitationToken = inv.InvitationToken;
         }
 
@@ -325,7 +325,7 @@ public sealed partial class InvitationDesignStore
             weddingState.WebsiteJson,
             reception,
             presets,
-            party,
+            invitation,
             invitationToken,
             weddingState.SettingsJson);
 
@@ -373,7 +373,7 @@ public sealed partial class InvitationDesignStore
         string? websiteJson,
         WeddingReception? reception,
         IReadOnlyList<WordingPreset>? wordingPresets,
-        Party? party,
+        ReceptionInvitation? party,
         string? invitationToken,
         string? settingsJson = null)
     {
@@ -512,7 +512,6 @@ public sealed partial class InvitationDesignStore
     {
         if (db.ReceptionContext is not { Enabled: true }) return null;
         var row = await (from guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-            join wg in db.Set<Party>().AsNoTracking() on guest.PartyId equals wg.Id
             join reception in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(guest, "ReceptionId") equals reception.Id
             join wedding in db.Weddings.AsNoTracking() on guest.WeddingId equals wedding.Id
             join owner in db.Users.AsNoTracking() on wedding.OwnerUserId equals owner.Id
@@ -520,14 +519,14 @@ public sealed partial class InvitationDesignStore
             from invitation in invs.DefaultIfEmpty()
             join ws in db.WeddingSettings.AsNoTracking() on wedding.Id equals ws.WeddingId into wss
             from settings in wss.DefaultIfEmpty()
-            where guest.InvitationToken == token && guest.ArchivedAt == null && wg.ArchivedAt == null &&
+            where guest.InvitationToken == token && guest.ArchivedAt == null &&
                 reception.WeddingId == wedding.Id && reception.Status == WeddingReceptionStatus.ACTIVE &&
                 owner.Status == "ACTIVE" && (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED")
             select new
             {
                 guest.Id,
-                wg.RecipientName,
-                wg.Honorific,
+                RecipientName = guest.PartyName ?? guest.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault() ?? "",
+                Honorific = guest.Members.Where(m => m.ArchivedAt == null && m.Honorific != null && m.Honorific != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Honorific).FirstOrDefault(),
                 wedding.Title,
                 WebsiteJson = settings == null ? null : (settings.WebsitePublishedJson ?? settings.WebsiteDraftJson),
                 SettingsJson = settings == null ? null : settings.SettingsJson,

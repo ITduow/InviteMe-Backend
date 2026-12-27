@@ -114,7 +114,7 @@ public sealed class ThankYouMessageApiTests
             Enumerable.Range(1, 179).Select(index => $"Bulk guest {index}").ToArray());
         foreach (var guest in extra)
         {
-            var member = await db.Set<Guest>().FirstOrDefaultAsync(m => m.PartyId == guest.PartyId);
+            var member = await db.Set<Guest>().FirstOrDefaultAsync(m => m.ReceptionInvitationId == guest.Id);
             if (member is not null) member.Email = $"bulk-{guest.Id:N}@example.test";
             guest.InvitationToken = Convert.ToHexString(global::System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant();
         }
@@ -165,7 +165,7 @@ public sealed class ThankYouMessageApiTests
         reception.Configure(DateTimeOffset.UtcNow.AddHours(-2), DateTimeOffset.UtcNow.AddHours(3), "Asia/Ho_Chi_Minh", "Sảnh A", null, null, null, DateTimeOffset.UtcNow);
         db.Set<InviteMe.Domain.Weddings.WeddingReception>().Add(reception);
         var duplicateGuest = (await PlanningTestData.Guests(db, f.WeddingId, "PENDING", "Personalized Guest"))[0];
-        var dupMember = await db.Set<Guest>().FirstOrDefaultAsync(m => m.PartyId == duplicateGuest.PartyId);
+        var dupMember = await db.Set<Guest>().FirstOrDefaultAsync(m => m.ReceptionInvitationId == duplicateGuest.Id);
         if (dupMember is not null)
         {
             dupMember.Email = "guest@example.test";
@@ -251,8 +251,8 @@ public sealed class ThankYouMessageApiTests
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task EmailSmsAndPublicLetterUseTheGuestsHonorific() => WithApi(async (db, f) =>
     {
-        var party = await db.Set<ReceptionInvitation>().Where(x => x.Id == f.GuestId).Select(x => x.Party!).SingleAsync();
-        party.Honorific = "Bác"; await db.SaveChangesAsync();
+        var member = await db.Set<Guest>().Where(x => x.ReceptionInvitationId == f.GuestId).OrderBy(x => x.InvitationOrder).FirstAsync();
+        member.Honorific = "Bác"; await db.SaveChangesAsync();
         var templateRoot = $"/api/weddings/{f.WeddingId}/ai/thank-you-templates";
         var template = Assert.Single(await Read<IReadOnlyList<ThankYouTemplateDto>>(await f.Owner.PostAsJsonAsync(
             templateRoot + "/generate-options", new GenerateThankYouTemplateOptions([f.GuestId]))));

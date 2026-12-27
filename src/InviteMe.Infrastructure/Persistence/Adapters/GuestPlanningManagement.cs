@@ -17,19 +17,20 @@ public sealed partial class GuestPlanningStore
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null)
         => (await ListWeddingGuestsAsync(weddingId, 1, int.MaxValue, null, null, null, null, null, ct, groupScope, receptionScope)).Items.SingleOrDefault(p => p.Id == partyId) ?? throw Missing("GUEST_NOT_FOUND");
 
-    private Task<bool> AllMembersInScope(Guid partyId, GuestGroupKind[] allowed, CancellationToken ct) =>
-        db.Set<Guest>().Where(g => g.PartyId == partyId && g.ArchivedAt == null).AllAsync(g => allowed.Contains(g.Group), ct);
+    private Task<bool> AllMembersInScope(Guid invitationId, GuestGroupKind[] allowed, CancellationToken ct) =>
+        db.Set<Guest>().Where(g => g.ReceptionInvitationId == invitationId && g.ArchivedAt == null).AllAsync(g => allowed.Contains(g.Group), ct);
 
-    private async Task VerifyPartyScope(Party party, IReadOnlySet<GuestGroupKind>? groupScope, IReadOnlySet<Guid>? receptionScope, CancellationToken ct)
+    private async Task VerifyPartyScope(ReceptionInvitation inv, IReadOnlySet<GuestGroupKind>? groupScope, IReadOnlySet<Guid>? receptionScope, CancellationToken ct)
     {
-        if (db.CurrentReceptionId.HasValue && party.ReceptionId != db.CurrentReceptionId)
+        var invReceptionId = db.Entry(inv).Property<Guid?>("ReceptionId").CurrentValue;
+        if (db.CurrentReceptionId.HasValue && invReceptionId != db.CurrentReceptionId)
             throw Missing("GUEST_NOT_FOUND");
         if (receptionScope is not null)
         {
-            if (!party.ReceptionId.HasValue || !receptionScope.Contains(party.ReceptionId.Value))
+            if (!invReceptionId.HasValue || !receptionScope.Contains(invReceptionId.Value))
                 throw Missing("GUEST_NOT_FOUND");
         }
-        if (groupScope is not null && (groupScope.Count == 0 || !await AllMembersInScope(party.Id, groupScope.ToArray(), ct)))
+        if (groupScope is not null && (groupScope.Count == 0 || !await AllMembersInScope(inv.Id, groupScope.ToArray(), ct)))
             throw Missing("GUEST_NOT_FOUND");
     }
 
@@ -38,14 +39,14 @@ public sealed partial class GuestPlanningStore
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
-        var party = await db.Set<Party>().SingleOrDefaultAsync(p => p.Id == partyId && p.WeddingId == weddingId && p.ArchivedAt == null, ct)
+        var party = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleOrDefaultAsync(p => p.Id == partyId && p.WeddingId == weddingId && p.ArchivedAt == null, ct)
             ?? throw Missing("GUEST_NOT_FOUND");
         await VerifyPartyScope(party, groupScope, receptionScope, ct);
         if (party.Version != input.ExpectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
-        party.Name = string.IsNullOrWhiteSpace(input.Name) ? null : PlanningText.Clean(input.Name);
+        party.PartyName = string.IsNullOrWhiteSpace(input.Name) ? null : PlanningText.Clean(input.Name);
         party.Version++;
         party.UpdatedAt = DateTimeOffset.UtcNow;
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "parties", partyId, "PARTY_RENAMED", actorId));
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", partyId, "PARTY_RENAMED", actorId));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         return await PartyRow(weddingId, partyId, ct, groupScope, receptionScope);
@@ -56,26 +57,27 @@ public sealed partial class GuestPlanningStore
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
-        var party = await db.Set<Party>().SingleOrDefaultAsync(p => p.Id == partyId && p.WeddingId == weddingId && p.ArchivedAt == null, ct) ?? throw Missing("GUEST_NOT_FOUND");
+        var party = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleOrDefaultAsync(p => p.Id == partyId && p.WeddingId == weddingId && p.ArchivedAt == null, ct) ?? throw Missing("GUEST_NOT_FOUND");
         await VerifyPartyScope(party, groupScope, receptionScope, ct);
         if (groupScope is not null && !groupScope.Contains(input.Group))
             throw Missing("GROUP_NOT_FOUND");
         if (party.Version != input.ExpectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
+        var invReceptionId = db.Entry(party).Property<Guid?>("ReceptionId").CurrentValue;
         Guest? member = null;
         if (input.MemberId is { } memberId)
         {
-            member = await db.Set<Guest>().SingleOrDefaultAsync(g => g.Id == memberId && g.PartyId == partyId
+            member = await db.Set<Guest>().SingleOrDefaultAsync(g => g.Id == memberId && g.ReceptionInvitationId == partyId
                 && g.WeddingId == weddingId && g.ArchivedAt == null, ct) ?? throw Missing("PARTICIPANT_NOT_FOUND");
             var name = PlanningText.Clean(input.RecipientName!);
             var title = Optional(input.Honorific);
             if (name != member.FullName || title != member.Honorific)
                 await GuestLifecyclePersistence.RequirePartyNameEdit(db, weddingId, partyId, ct);
             if (member.FullName != name || member.Email != Optional(input.Email) || member.Phone != Optional(input.Phone))
-                await EnsureLocalDuplicateConfirmedAsync(weddingId, party.ReceptionId ?? db.CurrentReceptionId, name,
+                await EnsureLocalDuplicateConfirmedAsync(weddingId, invReceptionId ?? db.CurrentReceptionId, name,
                     input.Phone, input.Email, partyId, input.ConfirmDuplicate, groupScope, ct);
             if (member.Side != input.Side && await (from seat in db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters()
                 join slot in db.Set<Guest>() on seat.PersonGuestId equals (Guid?)slot.Id
-                where slot.PartyId == partyId && slot.WeddingId == weddingId && slot.Id == memberId select seat).AnyAsync(ct))
+                where slot.ReceptionInvitationId == partyId && slot.WeddingId == weddingId && slot.Id == memberId select seat).AnyAsync(ct))
                 throw Rule("SEATED_SIDE_LOCKED", "Gỡ chỗ đã xếp của khách trước khi đổi phía.");
             member.Side = input.Side;
             member.Group = input.Group;
@@ -89,7 +91,7 @@ public sealed partial class GuestPlanningStore
         else throw Rule("MEMBER_REQUIRED", "Chọn thành viên cần chỉnh sửa.");
         party.Version++;
         party.UpdatedAt = DateTimeOffset.UtcNow;
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "parties", partyId, "PARTY_UPDATED", actorId,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", partyId, "PARTY_UPDATED", actorId,
             metadata: JsonSerializer.Serialize(new { input.MemberId })));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return await PartyRow(weddingId, partyId, ct, groupScope, receptionScope);
@@ -100,16 +102,18 @@ public sealed partial class GuestPlanningStore
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
-        var party = await db.Set<Party>().SingleOrDefaultAsync(p => p.Id == partyId && p.WeddingId == weddingId && p.ArchivedAt == null, ct) ?? throw Missing("GUEST_NOT_FOUND");
+        var party = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleOrDefaultAsync(p => p.Id == partyId && p.WeddingId == weddingId && p.ArchivedAt == null, ct) ?? throw Missing("GUEST_NOT_FOUND");
         await VerifyPartyScope(party, groupScope, receptionScope, ct);
         if (party.Version != expectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
-        if (!await db.Set<Guest>().AnyAsync(g => g.WeddingId == weddingId && g.PartyId == partyId && g.Id != memberId && g.ArchivedAt == null, ct))
+        if (!await db.Set<Guest>().AnyAsync(g => g.WeddingId == weddingId && g.ReceptionInvitationId == partyId && g.Id != memberId && g.ArchivedAt == null, ct))
             throw Rule("PARTY_LAST_MEMBER", "Hãy lưu trữ nhóm nếu không còn người nào được mời.");
-        if (await db.Set<Guest>().AnyAsync(p => p.Id == memberId && p.ReceptionInvitationId != null &&
-            db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(i => i.Id == p.ReceptionInvitationId && i.ArchivedAt == null), ct))
-            throw Rule("MEMBER_HAS_SLOTS", "Thành viên đang được gắn suất. Hãy bỏ chọn người này ở các tiệc trước khi xóa khỏi nhóm.");
-        var person = await db.Set<Guest>().SingleOrDefaultAsync(g => g.Id == memberId && g.PartyId == partyId && g.WeddingId == weddingId && g.ArchivedAt == null, ct) ?? throw Missing("PARTICIPANT_NOT_FOUND");
-        person.ArchivedAt = DateTimeOffset.UtcNow; person.Version++; party.Version++;
+        var person = await db.Set<Guest>().SingleOrDefaultAsync(g => g.Id == memberId && g.ReceptionInvitationId == partyId && g.WeddingId == weddingId, ct) ?? throw Missing("PARTICIPANT_NOT_FOUND");
+        if (person.ArchivedAt is not null) return;
+        if (person.AttendanceStatus != "PENDING"
+            || await GuestLifecyclePersistence.Phase(db, party, ct) == "CLOSED"
+            || await db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.PersonGuestId == memberId, ct))
+            throw Rule("MEMBER_HAS_SLOTS", "Thành viên đang có suất hoặc đã phản hồi. Hãy bỏ mời người này khỏi tiệc trước khi xóa khỏi nhóm.");
+        person.ArchivedAt = DateTimeOffset.UtcNow; person.Version++; party.Version++; party.UpdatedAt = DateTimeOffset.UtcNow;
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guests", memberId, "PARTY_MEMBER_ARCHIVED", actorId));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }

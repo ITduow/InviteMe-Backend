@@ -28,8 +28,8 @@ public sealed class PlanningImportPreviewApiTests
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "import-companion-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "import-companion");
-        var party = new Party { Id = Guid.NewGuid(), WeddingId = wedding.Id, RecipientName = "Trần Minh Đức" };
-        var companion = new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyId = party.Id, FullName = "Lê Quang Huy" };
+        var party = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyName = "Trần Minh Đức" };
+        var companion = new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, ReceptionInvitationId = party.Id, FullName = "Lê Quang Huy" };
         db.AddRange(party, companion);
         await db.SaveChangesAsync();
 
@@ -103,7 +103,7 @@ public sealed class PlanningImportPreviewApiTests
         // Preview becomes stale when another writer changes active guest data.
         var stale = await Check(input);
         var changedInvitation = first.Items[0].GuestId;
-        await db.Set<Party>().Where(p => db.Set<ReceptionInvitation>().Any(g => g.Id == changedInvitation && g.PartyId == p.Id))
+        await db.Set<Guest>().Where(p => p.ReceptionInvitationId == changedInvitation)
             .ExecuteUpdateAsync(x => x.SetProperty(g => g.Note, "Đã đổi"));
         var staleResponse = await Send(Commit(input, stale), Guid.NewGuid()); Assert.Equal(HttpStatusCode.Conflict, staleResponse.StatusCode);
         Assert.Contains("PREVIEW_STALE", await staleResponse.Content.ReadAsStringAsync());
@@ -186,12 +186,10 @@ public sealed class PlanningImportPreviewApiTests
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "import-rollback-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "import-rollback");
-        var old = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, RecipientName = "Archived", AdditionalGuestAllowance = 1, ArchivedAt = DateTimeOffset.UtcNow };
-        var bad = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, RecipientName = "Old", AdditionalGuestAllowance = 1 };
-        // Archive the group as well: archiving one reception invitation no longer retires shared identity.
-        old.Party!.ArchivedAt = old.ArchivedAt;
+        var old = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyName = "Archived", AdditionalGuestAllowance = 1, ArchivedAt = DateTimeOffset.UtcNow };
+        var bad = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyName = "Old", AdditionalGuestAllowance = 1 };
         db.AddRange(old, bad);
-        db.Add(new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyId = bad.PartyId, ReceptionInvitationId = bad.Id, InvitationOrder = 1, FullName = "Old", Phone = "invalid old" });
+        db.Add(new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, ReceptionInvitationId = bad.Id, InvitationOrder = 1, FullName = "Old", Phone = "invalid old" });
         await db.SaveChangesAsync();
         var existingSlots = await db.Set<Guest>().IgnoreQueryFilters().Select(s => s.Id).OrderBy(id => id).ToArrayAsync();
         var store = new GuestPlanningStore(db, new TestQuota(db, 100), new EphemeralDataProtectionProvider());

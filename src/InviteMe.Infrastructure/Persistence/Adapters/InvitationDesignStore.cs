@@ -429,104 +429,18 @@ public sealed partial class InvitationDesignStore(
         var frontendBase = (linkOptions?.FrontendUrl ?? "http://localhost:3000").TrimEnd('/');
         var rsvpUrl = $"{frontendBase}/invite/{token}/rsvp";
 
-        // Support unified wedding-level Party.InvitationToken:
-        var wgRow = await (from wg in db.Set<Party>().AsNoTracking()
-            join wedding in db.Weddings on wg.WeddingId equals wedding.Id
-            join owner in db.Users on wedding.OwnerUserId equals owner.Id
-            join settings in db.WeddingSettings on wedding.Id equals settings.WeddingId
-            where wg.InvitationToken == token && wg.ArchivedAt == null && owner.Status == "ACTIVE" &&
-                (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED")
-            select new
-            {
-                wg.Id,
-                wg.WeddingId,
-                wg.RecipientName,
-                wg.Honorific,
-                wedding.Title,
-                settings.WebsitePublishedJson,
-                settings.WebsiteDraftJson,
-                settings.SettingsJson,
-                settings.RsvpDeadline,
-                settings.MainEventAt,
-                settings.VenueName,
-                settings.VenueAddress,
-                settings.Timezone,
-                settings.InvitationDesignStatus,
-                settings.InvitationPublishedSnapshotJson
-            }).SingleOrDefaultAsync(ct);
-
-        if (wgRow is not null)
-        {
-            string? snapshotJson = wgRow.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED
-                ? wgRow.InvitationPublishedSnapshotJson
-                : null;
-            WeddingReception? primaryRec = await (from pg in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                join r in db.Set<WeddingReception>().AsNoTracking() on EF.Property<Guid?>(pg, "ReceptionId") equals r.Id
-                where pg.PartyId == wgRow.Id && pg.ArchivedAt == null && r.Status == WeddingReceptionStatus.ACTIVE
-                orderby r.StartsAt == null, r.StartsAt, r.CreatedAt, r.Id
-                select r).FirstOrDefaultAsync(ct);
-
-            if (snapshotJson is null && primaryRec is not null)
-            {
-                var inv = await db.Set<ReceptionInvitationDesign>().AsNoTracking()
-                    .SingleOrDefaultAsync(x => x.WeddingId == wgRow.WeddingId && x.ReceptionId == primaryRec.Id, ct);
-                snapshotJson = EffectiveReceptionSnapshotJson(
-                    inv?.DesignMode,
-                    inv?.Status,
-                    inv?.PublishedSnapshotJson,
-                    inv?.SharedPublishedSnapshotJson,
-                    inv?.PinnedSharedVersion,
-                    null);
-            }
-            if (snapshotJson is not null)
-            {
-                var wgSnapshot = JsonSerializer.Deserialize<JsonElement>(snapshotJson);
-                var wgPresets = wgSnapshot.GetProperty("wording").Deserialize<WordingPreset[]>()!;
-                var wgWording = InvitationWording.Render(wgPresets, new(wgRow.Id, wgRow.RecipientName, wgRow.Honorific));
-                var (groom, bride, couple) = InvitationDynamicResolver.ExtractCoupleNames(
-                    wgRow.Title, wgRow.WebsitePublishedJson ?? wgRow.WebsiteDraftJson, settingsJson: wgRow.SettingsJson);
-                var ctx = new InvitationBindingContext(
-                    IsIllustrativeSample: false,
-                    BrideName: bride,
-                    GroomName: groom,
-                    CoupleNames: couple,
-                    ReceptionId: primaryRec?.Id,
-                    ReceptionName: primaryRec?.Name,
-                    InvitationTitle: primaryRec?.EffectiveInvitationTitle,
-                    StartsAt: primaryRec?.StartsAt ?? wgRow.MainEventAt,
-                    WelcomeAt: primaryRec?.WelcomeAt,
-                    Timezone: primaryRec?.Timezone ?? wgRow.Timezone ?? "Asia/Ho_Chi_Minh",
-                    VenueName: primaryRec?.VenueName ?? wgRow.VenueName,
-                    VenueAddress: primaryRec?.VenueAddress ?? wgRow.VenueAddress,
-                    MapUrl: primaryRec?.MapUrl,
-                    RsvpDeadline: primaryRec is null ? wgRow.RsvpDeadline : primaryRec.RsvpDeadline,
-                    Honorific: wgRow.Honorific,
-                    RecipientName: wgRow.RecipientName,
-                    RecipientLabel: wgWording.RecipientLabel,
-                    WordingContent: wgWording.Content,
-                    RsvpUrl: rsvpUrl);
-                var resolvedDoc = InvitationDynamicResolver.ResolveDocument(wgSnapshot.GetProperty("document"), ctx);
-                return new(resolvedDoc, wgWording.Content,
-                    Music: InvitationMusicPersistence.Published(wgSnapshot),
-                    RecipientLabel: wgWording.RecipientLabel,
-                    BindingContext: ctx);
-            }
-        }
-
-        // Keep the legacy NULL-reception token path unchanged.
-        var row = await (from guest in db.Set<ReceptionInvitation>().AsNoTracking()
-            join wg in db.Set<Party>().AsNoTracking() on guest.PartyId equals wg.Id
+        var row = await (from guest in db.Set<ReceptionInvitation>().Include(g => g.Members).AsNoTracking()
             join wedding in db.Weddings on guest.WeddingId equals wedding.Id
             join owner in db.Users on wedding.OwnerUserId equals owner.Id
             join settings in db.WeddingSettings on wedding.Id equals settings.WeddingId
-            where guest.InvitationToken == token && guest.ArchivedAt == null && wg.ArchivedAt == null && owner.Status == "ACTIVE" &&
+            where guest.InvitationToken == token && guest.ArchivedAt == null && owner.Status == "ACTIVE" &&
                 (wedding.Status == "DRAFT" || wedding.Status == "PUBLISHED") &&
                 settings.InvitationDesignStatus == InvitationPublicationStatus.PUBLISHED
             select new
             {
                 guest.Id,
-                wg.RecipientName,
-                wg.Honorific,
+                RecipientName = guest.PartyName ?? guest.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault() ?? "",
+                Honorific = guest.Members.Where(m => m.ArchivedAt == null && m.Honorific != null && m.Honorific != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Honorific).FirstOrDefault(),
                 wedding.Title,
                 settings.WebsitePublishedJson,
                 settings.WebsiteDraftJson,

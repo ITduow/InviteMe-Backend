@@ -81,7 +81,6 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
     {
         ApplyReceptionOwnership();
         NormalizeInvitationOwnership();
-        RefreshPartySummaries(false, default).GetAwaiter().GetResult();
         var retired = CandidateTokenDigests();
         if (retired.Length > 0 && Set<RevokedInvitationToken>().Any(t => retired.Contains(t.TokenDigest))) throw RetiredTokenError();
         return base.SaveChanges(acceptAllChangesOnSuccess);
@@ -90,106 +89,28 @@ public sealed class InviteMeDbContext(DbContextOptions<InviteMeDbContext> option
     {
         ApplyReceptionOwnership();
         NormalizeInvitationOwnership();
-        await RefreshPartySummaries(true, cancellationToken);
         var retired = CandidateTokenDigests();
         if (retired.Length > 0 && await Set<RevokedInvitationToken>().AnyAsync(t => retired.Contains(t.TokenDigest), cancellationToken)) throw RetiredTokenError();
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
-    // Rebuild summaries for the whole changed roster in two batched queries, including
-    // additions and removals not yet visible in the database. Never pick a contact on ties.
-    private async Task RefreshPartySummaries(bool asyncQuery, CancellationToken ct)
-    {
-        var edits = ChangeTracker.Entries<Guest>().Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToArray();
-        if (edits.Length == 0) return;
-        var ids = edits.Select(e => e.Entity.PartyId).Distinct().ToArray();
-        var newIds = ChangeTracker.Entries<Party>().Where(e => e.State == EntityState.Added).Select(e => e.Entity.Id).ToHashSet();
-        var existing = ids.Where(id => !newIds.Contains(id)).ToArray();
-        if (existing.Length > 0)
-        {
-            var groups = Set<Party>().Where(p => existing.Contains(p.Id));
-            var persons = Set<Guest>().Where(g => existing.Contains(g.PartyId) && g.ArchivedAt == null);
-            if (asyncQuery) { await groups.LoadAsync(ct); await persons.LoadAsync(ct); }
-            else { groups.Load(); persons.Load(); }
-        }
-        var roster = Set<Guest>().Local.Where(g => g.ArchivedAt == null).ToLookup(g => g.PartyId);
-        var changed = ids.ToHashSet();
-        foreach (var party in Set<Party>().Local.Where(p => changed.Contains(p.Id)))
-        {
-            var members = roster[party.Id].Where(g => g.WeddingId == party.WeddingId).ToArray();
-            if (members.Length == 0) continue;
-            var label = string.Join(" & ", members.Select(m => m.FullName).Order(StringComparer.Ordinal));
-            party.RecipientName = label.Length <= 150 ? label : $"Nhóm {members.Length} khách";
-            party.Honorific = members.Length == 1 ? members[0].Honorific : null;
-            party.Side = members.All(m => m.Side == members[0].Side) ? members[0].Side : "UNSPECIFIED";
-            party.Group = members.All(m => m.Group == members[0].Group) ? members[0].Group : GuestGroupKind.OTHER;
-            party.Note = members.Length == 1 ? members[0].Note : null;
-        }
-    }
 
     private void NormalizeInvitationOwnership()
     {
-        foreach (var entry in ChangeTracker.Entries<ReceptionInvitation>().Where(e => e.State == EntityState.Added).ToArray())
-        {
-            var invitation = entry.Entity;
-            var invReceptionId = entry.Property<Guid?>("ReceptionId").CurrentValue ?? CurrentReceptionId;
-            if (invitation.Party is { } party)
-            {
-                party.WeddingId = invitation.WeddingId;
-                if (Entry(party).State is EntityState.Added or EntityState.Detached && party.ReceptionId is null)
-                    party.ReceptionId = invReceptionId;
-                invitation.PartyId = party.Id;
-                if (Entry(party).State == EntityState.Detached) Add(party);
-            }
-        }
-        foreach (var entry in ChangeTracker.Entries<Party>().Where(e => e.State == EntityState.Added).ToArray())
-        {
-            var party = entry.Entity;
-            if (party.ReceptionId is null && CurrentReceptionId.HasValue)
-                party.ReceptionId = CurrentReceptionId;
-            if (!ChangeTracker.Entries<Guest>().Any(g => g.Entity.PartyId == party.Id) && !string.IsNullOrWhiteSpace(party.RecipientName))
-            {
-                var invitation = Set<ReceptionInvitation>().Local.FirstOrDefault(i => i.PartyId == party.Id);
-                Add(new Guest { Id = Guid.NewGuid(), WeddingId = party.WeddingId, PartyId = party.Id,
-                    ReceptionInvitationId = invitation?.Id, InvitationOrder = invitation is null ? 0 : 1,
-                    Side = party.Side, Group = party.Group, Note = party.Note, FullName = party.RecipientName, Honorific = party.Honorific });
-            }
-        }
-        ChangeTracker.DetectChanges();
-        foreach (var entry in ChangeTracker.Entries<ReceptionInvitation>().Where(e => e.State is EntityState.Added or EntityState.Modified).ToArray())
-        {
-            var invitation = entry.Entity;
-            var invReceptionId = entry.Property<Guid?>("ReceptionId").CurrentValue;
-            var linkedParty = invitation.Party
-                ?? Set<Party>().Local.FirstOrDefault(p => p.Id == invitation.PartyId);
-            if (linkedParty is not null && linkedParty.ReceptionId != invReceptionId)
-            {
-                if (Entry(linkedParty).State == EntityState.Added && linkedParty.ReceptionId is null)
-                    linkedParty.ReceptionId = invReceptionId;
-                else
-                    throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
-                        InviteMe.Application.Common.Errors.ProblemKind.BusinessRule,
-                        "CROSS_RECEPTION_PARTY_FORBIDDEN",
-                        "Nhóm khách của từng buổi tiệc là độc lập; không thể dùng chung nhóm khách giữa hai tiệc khác nhau.");
-            }
-        }
         foreach (var entry in ChangeTracker.Entries<Guest>().Where(e => e.State == EntityState.Added ||
                      e.State == EntityState.Modified && e.Property(x => x.ReceptionInvitationId).IsModified).ToArray())
         {
             var person = entry.Entity;
-            if (person.ReceptionInvitationId is not { } invitationId) continue;
-            var invitation = Set<ReceptionInvitation>().Local.FirstOrDefault(i => i.Id == invitationId)
-                ?? Set<ReceptionInvitation>().IgnoreQueryFilters().IgnoreAutoIncludes().Single(i => i.Id == invitationId);
-            if (person.WeddingId != invitation.WeddingId || person.PartyId != invitation.PartyId)
-                throw new InvalidOperationException("Invitation member must belong to the same wedding and party.");
+            var invitation = Set<ReceptionInvitation>().Local.FirstOrDefault(i => i.Id == person.ReceptionInvitationId)
+                ?? Set<ReceptionInvitation>().IgnoreQueryFilters().IgnoreAutoIncludes().Single(i => i.Id == person.ReceptionInvitationId);
+            if (person.WeddingId != invitation.WeddingId)
+                throw new InvalidOperationException("Invitation member must belong to the same wedding.");
         }
     }
 
     private string[] CandidateTokenDigests() => ChangeTracker.Entries<ReceptionInvitation>()
         .Where(e => e.Entity.InvitationToken != null && (e.State == EntityState.Added || e.Property(x => x.InvitationToken).IsModified))
         .Select(e => RevokedInvitationToken.Digest(e.Entity.InvitationToken!))
-        .Concat(ChangeTracker.Entries<Party>().Where(e => e.Entity.InvitationToken != null
-            && (e.State == EntityState.Added || e.Property(x => x.InvitationToken).IsModified))
-            .Select(e => RevokedInvitationToken.Digest(e.Entity.InvitationToken!))).Distinct().ToArray();
+        .Distinct().ToArray();
     private static InviteMe.Application.Common.Errors.ApplicationProblemException RetiredTokenError() => new(
         InviteMe.Application.Common.Errors.ProblemKind.Conflict, "INVITATION_TOKEN_RETIRED", "A permanently retired invitation token cannot be reused.");
     private void ApplyReceptionOwnership()

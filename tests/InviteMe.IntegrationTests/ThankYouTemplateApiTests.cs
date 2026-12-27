@@ -144,7 +144,7 @@ public sealed class ThankYouTemplateApiTests
         Assert.DoesNotContain("chúng mình", draft.Content, StringComparison.OrdinalIgnoreCase);
 
         var guests = await PlanningTestData.Guests(db, f.WeddingId, "PENDING", "Nguyễn Văn Hùng", "Lan");
-        guests[0].Honorific = "Bác"; await db.SaveChangesAsync();
+        guests[0].Members[0].Honorific = "Bác"; await db.SaveChangesAsync();
         var path = f.Root + "/" + draft.Id;
         async Task<ThankYouPreviewDto> Preview(Guid guestId, string? content = null) => await Read<ThankYouPreviewDto>(
             await f.Owner.PostAsJsonAsync(path + "/preview", new PreviewThankYouTemplate(guestId, Content: content)));

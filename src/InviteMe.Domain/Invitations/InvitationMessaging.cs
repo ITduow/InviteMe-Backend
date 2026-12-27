@@ -34,7 +34,6 @@ public sealed class InvitationSendJob
     public Guid WeddingId { get; set; }
     public Guid? ReceptionInvitationId { get; set; }
     public Guid? MemberId { get; set; }
-    public Guid? PartyId { get; set; }
     public string Channel { get; set; } = "";
     public string Recipient { get; set; } = "";
     public string Subject { get; set; } = "";

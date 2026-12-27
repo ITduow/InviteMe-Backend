@@ -44,7 +44,7 @@ public sealed class RestoredSeatingMigrationTests
 
         await migrator.MigrateAsync();
         Assert.Equal(2, await db.Set<SeatingTable>().CountAsync(x => x.WeddingId == wedding && x.Group == GuestGroupKind.OTHER));
-        Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding && x.Party!.Group == GuestGroupKind.OTHER));
+        Assert.Equal(2, (await db.Set<ReceptionInvitation>().Include(x => x.Members).Where(x => x.WeddingId == wedding).ToListAsync()).Count(x => x.Group == GuestGroupKind.OTHER));
         Assert.Equal(2, await db.Set<SeatAssignment>().CountAsync());
         Assert.Equal(6, (await db.Set<SeatingTable>().SingleAsync(x => x.Id == tableA)).Capacity);
         Assert.Equal(4, (await db.Set<SeatingPlan>().SingleAsync()).Version);

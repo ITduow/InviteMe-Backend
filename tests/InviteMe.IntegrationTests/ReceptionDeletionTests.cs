@@ -435,9 +435,8 @@ public sealed class ReceptionDeletionTests
         await RecordAttendance(owner, w.Id, a.Id, ga.Id);
         await RecordAttendance(owner, w.Id, b.Id, gb.Id);
         // Purging a reception must also remove its archived guests, whose query filter hides them.
-        var gaEntity = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == ga.Id);
         var retiredGuest = new Guest { Id = Guid.NewGuid(), ReceptionInvitationId = ga.Id, WeddingId = w.Id,
-            PartyId = gaEntity.PartyId, InvitationOrder = 2, FullName = "Retired guest", ArchivedAt = DateTimeOffset.UtcNow };
+            InvitationOrder = 2, FullName = "Retired guest", ArchivedAt = DateTimeOffset.UtcNow };
         db.Add(retiredGuest);
         await db.SaveChangesAsync();
         var operation = await Delete(owner, w.Id, a.Id, "rollback-key");
@@ -496,13 +495,13 @@ public sealed class ReceptionDeletionTests
         foreach (var tuple in new[] { (groom.Id, 20), (bride.Id, 14), (joint.Id, 10) })
             for (var i = 0; i < tuple.Item2; i++)
             {
-                var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, PartyId = Guid.NewGuid(), RecipientName = $"Synthetic {tuple.Id}-{i}",
+                var guest = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, PartyName = $"Synthetic {tuple.Id}-{i}",
                     InvitationToken = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Guid.NewGuid().ToByteArray())).ToLowerInvariant() };
-                guest.Members.AddRange(Enumerable.Range(1, 10).Select(order => new Guest { Id = Guid.NewGuid(), WeddingId = w, PartyId = guest.PartyId,
+                guest.Members.AddRange(Enumerable.Range(1, 10).Select(order => new Guest { Id = Guid.NewGuid(), WeddingId = w,
                     ReceptionInvitationId = guest.Id, InvitationOrder = order, FullName = $"Synthetic {tuple.Id}-{i}-{order}" }));
                 db.Add(guest); db.Entry(guest).Property("ReceptionId").CurrentValue = tuple.Id;
             }
-        var legacy = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, RecipientName = "Archived legacy retained", AdditionalGuestAllowance = 1, ArchivedAt = now, InvitationToken = new string('d', 64), Version = 7 }; db.Add(legacy);
+        var legacy = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, PartyName = "Archived legacy retained", AdditionalGuestAllowance = 1, ArchivedAt = now, InvitationToken = new string('d', 64), Version = 7 }; db.Add(legacy);
         await db.SaveChangesAsync();
         var keep = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().FirstAsync(g => EF.Property<Guid?>(g, "ReceptionId") == groom.Id);
         var token = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == target.Id).Select(g => g.InvitationToken).SingleAsync();
@@ -587,7 +586,7 @@ public sealed class ReceptionDeletionTests
         Assert.Equal("Immutable SMS thank-you letter", (await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.Id == smsHistory.Id)).LetterSnapshot);
         Assert.Equal("DELIVERED", (await db.Set<ReceptionDispatchReceipt>().AsNoTracking().SingleAsync(j => j.JobId == smsHistory.Id)).Status);
         var recreated = await Reception(owner, w, "BRIDE"); Assert.NotEqual(bride.Id, recreated.Id);
-        var reused = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, RecipientName = "Forced token reuse", AdditionalGuestAllowance = 1, InvitationToken = token };
+        var reused = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = w, PartyName = "Forced token reuse", AdditionalGuestAllowance = 1, InvitationToken = token };
         db.Add(reused); db.Entry(reused).Property("ReceptionId").CurrentValue = recreated.Id;
         await Assert.ThrowsAsync<InviteMe.Application.Common.Errors.ApplicationProblemException>(() => db.SaveChangesAsync()); db.Entry(reused).State = EntityState.Detached;
     });

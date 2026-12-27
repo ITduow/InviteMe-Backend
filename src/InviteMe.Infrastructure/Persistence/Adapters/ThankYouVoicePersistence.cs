@@ -14,24 +14,12 @@ internal static class ThankYouVoicePersistence
     public static async Task<IReadOnlyDictionary<Guid, ThankYouVoice>> LoadAsync(InviteMeDbContext db, Guid weddingId,
         IReadOnlyCollection<Guid> guestIds, CancellationToken ct)
     {
-        var guests = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+        var guests = await db.Set<ReceptionInvitation>().Include(x => x.Members).IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && guestIds.Contains(x.Id))
-            .Select(x => new
-            {
-                x.Id,
-                ReceptionId = EF.Property<Guid?>(x, "ReceptionId"),
-                x.Party!.RecipientName,
-                Honorific = x.Party.Honorific != null && x.Party.Honorific != ""
-                    ? x.Party.Honorific
-                    : x.Party.Members
-                        .Where(m => m.ArchivedAt == null && m.Honorific != null && m.Honorific != "")
-                        .OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id)
-                        .Select(m => m.Honorific)
-                        .FirstOrDefault()
-            })
             .ToListAsync(ct);
         var presets = await PresetsAsync(db, weddingId, ct);
-        return guests.ToDictionary(x => x.Id, x => ThankYouVoices.For(presets(x.ReceptionId), x.RecipientName, x.Honorific));
+        return guests.ToDictionary(x => x.Id, x => ThankYouVoices.For(
+            presets(db.Entry(x).Property<Guid?>("ReceptionId").CurrentValue), x.RecipientName, x.Honorific));
     }
 
     public static async Task<Func<Guid?, IReadOnlyList<WordingPreset>>> PresetsAsync(InviteMeDbContext db, Guid weddingId, CancellationToken ct)

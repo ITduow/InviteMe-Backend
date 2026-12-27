@@ -358,11 +358,7 @@ public sealed class DemoRealDataPrecedenceTests
                     new SetReceptionRsvp(reception.Version, reception.RsvpOpensAt, null, Locked: true)),
                 HttpStatusCode.OK);
 
-            var partyAId = guestA.PartyId
-                ?? await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                    .Where(g => g.Id == guestA.Id)
-                    .Select(g => g.PartyId)
-                    .SingleAsync();
+            var partyAId = guestA.PartyId ?? guestA.Id;
 
             await Read<WeddingGuestRowDto>(
                 await owner.PutAsJsonAsync(
