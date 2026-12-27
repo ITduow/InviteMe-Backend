@@ -132,7 +132,7 @@ public sealed class PlanningSeatingHandler(IPlanningSeatingStore store, IWedding
         await validation.ValidateAsync(input, ct);
         var result = await store.ChangeScopedAsync(weddingId, input, ct, groupScope);
         await changes.PublishAsync(weddingId, new("PlanningSeatingChanged", weddingId, result.Version), ct);
-        if (input.Action is "ADD_RESERVE_TABLE" or "OPEN_RESERVE_TABLE")
+        if (input.Action is "ADD_RESERVE_TABLE" or "OPEN_RESERVE_TABLE" or "DELETE_TABLE")
             await changes.PublishAsync(weddingId, new("ReceptionArrivalChanged", weddingId, result.Version), ct);
         return result;
     }

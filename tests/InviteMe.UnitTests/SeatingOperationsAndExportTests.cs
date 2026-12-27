@@ -102,6 +102,10 @@ public sealed class SeatingOperationsAndExportTests
         changes.Types.Clear();
         await fullHandler.ChangeAsync(weddingId, new ChangePlanningSeating(2, "OPEN_RESERVE_TABLE", TableId: tableId), CancellationToken.None);
         Assert.Equal(["PlanningSeatingChanged", "ReceptionArrivalChanged"], changes.Types);
+
+        changes.Types.Clear();
+        await fullHandler.ChangeAsync(weddingId, new ChangePlanningSeating(3, "DELETE_TABLE", TableId: tableId), CancellationToken.None);
+        Assert.Equal(["PlanningSeatingChanged", "ReceptionArrivalChanged"], changes.Types);
     }
 
     private sealed class StubPlanningSeatingStore : IPlanningSeatingStore
