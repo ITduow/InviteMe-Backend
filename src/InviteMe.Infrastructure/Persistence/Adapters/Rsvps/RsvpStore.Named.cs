@@ -40,10 +40,6 @@ public sealed partial class RsvpStore
             {
                 var id = entry.GuestId ?? entry.ParticipantId;
                 var member = id.HasValue ? members.Find(p => p.Id == id) : null;
-                if (member is null && id is { } rosterId)
-                    member = await db.Set<Guest>().SingleOrDefaultAsync(p => p.Id == rosterId && p.WeddingId == wedding.Id &&
-                        p.ReceptionInvitationId == invitation.Id && p.ArchivedAt == null, ct)
-                        ?? throw Rule("RSVP_INVALID_PARTICIPANT", "Người tham dự không thuộc lời mời này.");
                 if (entry.Decision == Declined && member is null)
                 {
                     answers.Add(entry with { ParticipantId = null, FullName = Normalize(entry.FullName) });
@@ -53,16 +49,13 @@ public sealed partial class RsvpStore
                 {
                     if (!PlanningText.Valid(entry.FullName, 150, required: true))
                         throw Rule("RSVP_COMPANION_NAME_REQUIRED", "Vui lòng nhập tên người đi cùng.");
-                    member = new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, ReceptionInvitationId = invitation.Id,
+                    member = new Guest { Id = entry.GuestId ?? Guid.NewGuid(), WeddingId = wedding.Id, ReceptionInvitationId = invitation.Id,
                         Side = invitation.Side, Group = invitation.Group ?? GuestGroupKind.OTHER, FullName = PlanningText.Clean(entry.FullName) };
                     db.Add(member);
                 }
                 if (!claimed.Add(member.Id)) throw Rule("RSVP_INVALID_PARTICIPANT", "Mỗi người chỉ được phản hồi một lần.");
-                if (member.InvitationOrder == 0)
-                {
-                    member.InvitationOrder = ++orders;
-                    members.Add(member);
-                }
+                if (member.InvitationOrder == 0) member.InvitationOrder = ++orders;
+                if (!members.Contains(member)) members.Add(member);
                 if (allowIdentityEdits && Normalize(entry.FullName) is { } corrected && member.FullName != corrected)
                 {
                     member.FullName = corrected;
@@ -94,6 +87,10 @@ public sealed partial class RsvpStore
         }
         if (checkedIn.Any(id => targets.GetValueOrDefault(id) != Attending))
             throw Rule("RSVP_ALREADY_CHECKED_IN", "Khách đã check-in. Hãy hủy check-in trước khi đổi trạng thái tham dự.");
+
+        // Marked "Không đến" at the desk, but now says yes: expected again.
+        foreach (var member in members.Where(p => p.SeatReleasedAt is not null && targets[p.Id] == Attending && original.GetValueOrDefault(p.Id) != Attending))
+            member.SeatReleasedAt = null;
 
         // While receiving, someone who now says yes takes one of the places left over, like any other late arrival.
         if (actor is not null && await db.ReceptionHasStartedAsync(wedding.Id, ct, db.Entry(invitation).Property<Guid?>("ReceptionId").CurrentValue))

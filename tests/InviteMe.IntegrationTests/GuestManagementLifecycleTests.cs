@@ -306,7 +306,8 @@ public sealed class GuestManagementLifecycleTests
             new UpdateParty(brideRow.Version, chosen.FullName, "Chú", brideRow.Side, brideRow.Group, chosen.Phone, chosen.Email, brideRow.Note, Guid.Parse(chosen.Key))));
         Assert.Equal("Chú", brideRow.Members.Single(m => m.Key == chosen.Key).Honorific);
         Assert.Null(brideRow.Members.Single(m => m.Key == linh.Id.ToString()).Honorific);
-        Assert.Equal("Chú", brideRow.Honorific);
+        // Two people share this invitation: one person's honorific must not stand in front of both names.
+        Assert.Null(brideRow.Honorific);
         await Problem("RECEPTION_CLOSED", await owner.PutAsJsonAsync(brideRoot + "/member-reception",
             new ToggleMemberReception(linh.Id.ToString(), bride.Id, false)));
         await Problem("MEMBER_HAS_SLOTS", await owner.DeleteAsync(brideRoot + $"/members/{linh.Id}?expectedVersion={brideRow.Version}"));

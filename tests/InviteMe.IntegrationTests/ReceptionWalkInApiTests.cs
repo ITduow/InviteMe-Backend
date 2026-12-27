@@ -45,7 +45,7 @@ public sealed class ReceptionWalkInApiTests
         await Problem(HttpStatusCode.BadRequest, "VALIDATION_FAILED", await owner.PostAsJsonAsync(path + "/walk-ins", stranger));
         var key = Guid.NewGuid().ToString();
         var dung = await Read<WalkInResultDto>(await Send(owner, path, key, stranger));
-        Assert.Equal((true, false, "Phạm Thị Dung"), (dung.NewGuest, dung.OverCapacity, dung.RecipientName));
+        Assert.Equal((true, false, "Phạm Thị Dung & Bé Na"), (dung.NewGuest, dung.OverCapacity, dung.RecipientName));
         Assert.Equal(new[] { "Phạm Thị Dung", "Bé Na" }, dung.Places.Select(x => x.PersonName));
         Assert.All(dung.Places, x => Assert.Equal((CheckInOutcome.CheckedIn, CheckInKind.WalkIn), (x.Result, x.Kind)));
 

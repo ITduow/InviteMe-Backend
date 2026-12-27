@@ -11,7 +11,7 @@ public sealed record PlanningTableDto(Guid Id, string Name, int Capacity, Invite
 public sealed record PlanningArrivalSeatDto(Guid ArrivalId, Guid TableId, int SeatNumber, string GuestName);
 public sealed record PlanningAssignmentDto(Guid PlaceId, Guid TableId, int SeatNumber);
 public sealed record PlanningSeatingPlace(Guid Id, Guid GuestId, int Position, PlanningPersonDto? Person,
-    bool IsDeclined = false, bool IsCheckedIn = false);
+    bool IsDeclined = false, bool IsCheckedIn = false, bool SeatReleased = false);
 public sealed record PlanningSeatingDto(Guid WeddingId, int Version, IReadOnlyList<PlanningTableDto> Tables,
     IReadOnlyList<PlanningGuestDto> Guests, IReadOnlyList<PlanningSeatingPlace> Places, IReadOnlyList<PlanningAssignmentDto> Assignments, int BrideTablesPerRow = 2, int GroomTablesPerRow = 2, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<PlanningArrivalSeatDto>? ArrivalSeats = null, int? MaxCapacity = null);
 public sealed record ChangePlanningSeating(int ExpectedVersion, string Action, Guid? TableId = null,

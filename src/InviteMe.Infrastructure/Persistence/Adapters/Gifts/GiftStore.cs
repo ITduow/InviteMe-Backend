@@ -738,8 +738,9 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         var guest = await db.Set<ReceptionInvitation>().Include(g => g.Members).IgnoreQueryFilters().AsNoTracking()
             .Where(g => g.GiftTransferCode == code)
+            .Select(g => new { Invitation = g, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") })
             .SingleOrDefaultAsync(ct);
-        if (guest is not null) return (guest.WeddingId, guest.Id, db.Entry(guest).Property<Guid?>("ReceptionId").CurrentValue, guest.RecipientName);
+        if (guest is not null) return (guest.Invitation.WeddingId, guest.Invitation.Id, guest.ReceptionId, guest.Invitation.RecipientName);
         var retired = await db.Set<RetiredGiftReference>().AsNoTracking().SingleOrDefaultAsync(r => r.Code == code, ct);
         return retired is null ? null : (retired.WeddingId, null, null, retired.GiverNameSnapshot);
     }

@@ -260,13 +260,14 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                 .Where(inv => inv.WeddingId == weddingId && inv.ArchivedAt == null &&
                               EF.Property<Guid?>(inv, "ReceptionId") != null &&
                               viewableIds.Contains(EF.Property<Guid?>(inv, "ReceptionId")!.Value))
+                .Select(inv => new { Invitation = inv, ReceptionId = EF.Property<Guid?>(inv, "ReceptionId")!.Value })
                 .ToListAsync(ct);
-        var invitations = rawInvitations.Select(inv => new
+        var invitations = rawInvitations.Select(row => new
         {
-            inv.Id,
-            PartyId = inv.Id,
-            PartyGroup = InvitationProfile.SharedGroup(inv.Members),
-            ReceptionId = db.Entry(inv).Property<Guid?>("ReceptionId").CurrentValue!.Value
+            row.Invitation.Id,
+            PartyId = row.Invitation.Id,
+            PartyGroup = InvitationProfile.SharedGroup(row.Invitation.Members),
+            row.ReceptionId
         }).ToList();
 
         var invIds = invitations.Select(i => i.Id).ToArray();

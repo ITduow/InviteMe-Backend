@@ -388,7 +388,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             if (input.Action == "DELETE_TABLE")
             {
                 var hasArrivals = await db.Set<ReceptionArrivalRecord>()
-                    .AnyAsync(a => a.WeddingId == weddingId && a.DeletedAt == null && a.TableId == table!.Id, ct);
+                    .AnyAsync(a => a.WeddingId == weddingId && a.DeletedAt == null && a.Status != ReceptionArrivalRecord.Official && a.TableId == table!.Id, ct);
                 if (table!.IsReserve)
                 {
                     if (await assigned.AnyAsync(ct) || hasArrivals)
@@ -407,6 +407,9 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                     // Remove seats, not guests/places: they return to the unassigned queue.
                     db.RemoveRange(await assigned.ToListAsync(ct));
                 }
+                // Checked-in people sit by the seating map; their counter record only remembers the first table and must not hold this one.
+                await db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().Where(a => a.WeddingId == weddingId && a.TableId == table.Id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(a => a.TableId, (Guid?)null).SetProperty(a => a.SeatNumbers, Array.Empty<int>()), ct);
                 db.Remove(table);
                 if (ReadCanvas(plan) is { } canvas && canvas.Tables.Remove(table.Id.ToString()))
                     plan.CanvasLayout = JsonSerializer.SerializeToDocument(canvas);
@@ -483,42 +486,21 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                         .Where(c => c.PersonGuestId.HasValue && allSeatPlaceIds.Contains(c.PersonGuestId.Value))
                         .Select(c => c.PersonGuestId!.Value)
                         .ToHashSetAsync(ct);
-                movingAssignments = sourceAssignments.Where(a => checkedInSet.Contains(a.PlaceId)).ToList();
-                toUnassign.AddRange(sourceAssignments.Where(a => !checkedInSet.Contains(a.PlaceId)));
-                if (movingAssignments.Count == 0 && sourceArrivals.Count == 0)
+                if (!sourceAssignments.Any(a => checkedInSet.Contains(a.PlaceId)) && sourceArrivals.Count == 0)
                     throw Rule("MERGE_SOURCE_EMPTY", "Bàn nguồn chưa có khách đã check-in để gộp.");
+                // Whoever has not said no keeps a chair, also while still on the way; only people who declined give theirs up.
+                var declinedSet = await db.Set<Guest>().AsNoTracking()
+                    .Where(g => allSeatPlaceIds.Contains(g.Id) && g.AttendanceStatus == RsvpResponse.Declined)
+                    .Select(g => g.Id).ToHashSetAsync(ct);
+                declinedSet.ExceptWith(checkedInSet);
+                movingAssignments = sourceAssignments.Where(a => !declinedSet.Contains(a.PlaceId)).ToList();
+                toUnassign.AddRange(sourceAssignments.Concat(targetAssignments).Where(a => declinedSet.Contains(a.PlaceId)));
+                targetAssignments = targetAssignments.Except(toUnassign).ToList();
 
                 var needed = movingAssignments.Count + sourceArrivals.Sum(a => a.PeopleCount);
-                var targetCheckedInCount = targetAssignments.Count(a => checkedInSet.Contains(a.PlaceId));
-                var targetArrivalCount = targetArrivals.Sum(a => a.SeatNumbers.Length);
-                if (targetCheckedInCount + targetArrivalCount + needed > targetTable.Capacity)
-                    throw Rule("TABLE_FULL", "Bàn đích không đủ ghế cho toàn bộ khách đã đến của cả hai bàn.");
-
-                var currentTargetOccupied = targetAssignments.Count + targetArrivalCount;
-                var shortfall = Math.Max(0, currentTargetOccupied + needed - targetTable.Capacity);
+                var shortfall = targetAssignments.Count + targetArrivals.Sum(a => a.SeatNumbers.Length) + needed - targetTable.Capacity;
                 if (shortfall > 0)
-                {
-                    var absentTarget = targetAssignments.Where(a => !checkedInSet.Contains(a.PlaceId)).ToArray();
-                    var absentIds = absentTarget.Select(a => a.PlaceId).ToArray();
-                    var statuses = await db.Set<Guest>().AsNoTracking()
-                        .Where(g => absentIds.Contains(g.Id))
-                        .Select(g => new { g.Id, g.AttendanceStatus })
-                        .ToDictionaryAsync(x => x.Id, x => x.AttendanceStatus, ct);
-                    int EvictPriority(SeatAssignment a) => statuses.GetValueOrDefault(a.PlaceId) switch
-                    {
-                        RsvpResponse.Declined => 0,
-                        "PENDING" or "MAYBE" => 1,
-                        _ => 2
-                    };
-                    var evicted = absentTarget
-                        .OrderBy(EvictPriority)
-                        .ThenByDescending(a => a.SeatNumber)
-                        .Take(shortfall)
-                        .ToArray();
-                    toUnassign.AddRange(evicted);
-                    var evictedIds = evicted.Select(a => a.PlaceId).ToHashSet();
-                    targetAssignments = targetAssignments.Where(a => !evictedIds.Contains(a.PlaceId)).ToList();
-                }
+                    throw Rule("TABLE_FULL", $"Bàn đích còn thiếu {shortfall} ghế cho khách của cả hai bàn, tính cả người chưa tới. Ai chắc chắn không đến, hãy đánh dấu Không đến ở trang đón khách rồi gộp lại.");
             }
             else
             {
@@ -825,7 +807,8 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                     person.InvitationOrder,
                     new PlanningPersonDto(person.Id, person.FullName, "MEMBER", person.AttendanceStatus),
                     person.AttendanceStatus == RsvpResponse.Declined,
-                    checkedInKeys.Contains((person.Id, invitation.Id)))))
+                    checkedInKeys.Contains((person.Id, invitation.Id)),
+                    person.SeatReleasedAt != null)))
             .ToList();
         var visiblePlaceIds = scopeIds is null && !db.CurrentReceptionId.HasValue ? null : places.Select(p => p.Id).ToHashSet();
         var rawAssignments = await (from a in db.Set<SeatAssignment>().AsNoTracking()

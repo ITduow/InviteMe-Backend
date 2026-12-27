@@ -81,7 +81,7 @@ public sealed partial class GuestPlanningStore
             var hasPartyDiff = decision.SelectedFields is { Count: > 0 } && decision.SelectedFields.Any(field => field switch
             {
                 "recipientName" => !string.IsNullOrWhiteSpace(effectiveValues.RecipientName) && PlanningText.Clean(effectiveValues.RecipientName) != party.RecipientName,
-                "honorific" => Optional(effectiveValues.Honorific) != party.Honorific,
+                "honorific" => Optional(effectiveValues.Honorific) != InvitationProfile.FirstHonorific(party.Members),
                 "phone" => PlanningImportMatching.PhoneKey(effectiveValues.Phone) != PlanningImportMatching.PhoneKey(PartyContacts.UniquePhone(party.Members)),
                 "email" => PlanningImportMatching.EmailKey(effectiveValues.Email) != PlanningImportMatching.EmailKey(PartyContacts.UniqueEmail(party.Members)),
                 "note" => Optional(effectiveValues.Note) != party.Note,
@@ -191,7 +191,7 @@ public sealed partial class GuestPlanningStore
             if (plan.SelectedFields is { Count: > 0 } && plan.UpdateValues is { } values && appliedPartyUpdates.Add(plan.Party.Id))
             {
                 var setName = plan.SelectedFields.Contains("recipientName") && !string.IsNullOrWhiteSpace(values.RecipientName) && PlanningText.Clean(values.RecipientName) != plan.Party.RecipientName;
-                var setHonorific = plan.SelectedFields.Contains("honorific") && Optional(values.Honorific) != plan.Party.Honorific;
+                var setHonorific = plan.SelectedFields.Contains("honorific") && Optional(values.Honorific) != InvitationProfile.FirstHonorific(plan.Party.Members);
                 var setPhone = plan.SelectedFields.Contains("phone") && Optional(values.Phone) != PartyContacts.UniquePhone(plan.Party.Members);
                 var setEmail = plan.SelectedFields.Contains("email") && Optional(values.Email) != PartyContacts.UniqueEmail(plan.Party.Members);
                 var setNote = plan.SelectedFields.Contains("note") && Optional(values.Note) != plan.Party.Note;

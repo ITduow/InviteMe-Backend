@@ -45,6 +45,30 @@ public sealed class InvitationProfileTests
     }
 
     [Fact]
+    public void TheInvitationIsAddressedByItsPeopleNotByTheSavedGroupLabel()
+    {
+        Guest Person(string name, string? honorific, bool archived = false) => new()
+        { Id = Guid.NewGuid(), InvitationOrder = 1, FullName = name, Honorific = honorific, ArchivedAt = archived ? DateTimeOffset.UtcNow : null };
+        ReceptionInvitation Invitation(params Guest[] members) => new() { PartyName = "Tên cũ", Members = [.. members] };
+
+        var solo = Invitation(Person("An", " Anh "), Person("Đã xóa", "Bác", archived: true));
+        Assert.Equal(("An", "Anh"), (solo.RecipientName, solo.Honorific));
+        // The person invited first is named first, whatever the alphabet says; one honorific never stands in front of several names.
+        Guest Placed(string name, int order, string? honorific = null) { var person = Person(name, honorific); person.InvitationOrder = order; return person; }
+        var group = Invitation(Placed("Bạn Hai", 3), Placed("An", 2, "Anh"), Placed("Hoa", 1, "Chị"));
+        Assert.Equal(("Hoa & An & Bạn Hai", null), (group.RecipientName, group.Honorific));
+        // Two elders are both "Bác": letters and thanks must not fall back to the wording for friends.
+        var elders = Invitation(Placed("Sơn", 1, "Bác"), Placed("Mai", 2, " bác "));
+        Assert.Equal(("Sơn & Mai", "Bác"), (elders.RecipientName, elders.Honorific));
+        Assert.Null(Invitation(Placed("Sơn", 1, "Bác"), Placed("Mai", 2)).Honorific);
+        // Too many names to list: "Bác Nhóm 8 khách" would be nonsense.
+        Assert.Null(Invitation([.. Enumerable.Range(1, 8).Select(i => Placed(new string('A', 20) + i, i, "Bác"))]).Honorific);
+        Assert.Null(Invitation(Person("An", "  ")).Honorific);
+        // Nobody left: the label is all there is.
+        Assert.Equal(("Tên cũ", null), (Invitation().RecipientName, Invitation().Honorific));
+    }
+
+    [Fact]
     public void RecipientForChannel_SkipsArchivedMembers()
     {
         var archived = new Guest

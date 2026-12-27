@@ -9,6 +9,7 @@ using InviteMe.Application.Features.Identity.Accounts;
 using InviteMe.Application.Features.Invitations.Messaging;
 using InviteMe.Application.Features.Rsvps;
 using InviteMe.Application.Features.Weddings.CoHosts;
+using InviteMe.Application.Features.Weddings.Receptions;
 using InviteMe.Application.Ports.Authentication;
 using InviteMe.Domain.Guests;
 using InviteMe.Domain.Invitations;
@@ -280,6 +281,48 @@ public sealed class RsvpReminderApiTests
     // ---------------- helpers ----------------
 
     /// <summary>Etc/GMT zone in which the current UTC time is about 12:00, so tests never hit the 21:00-08:00 pause.</summary>
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task AQueuedReminderIsDroppedWhenTheReceptionStopsTakingAnswers() => WithApi(async (db, factory, sender, owner, ownerId) =>
+    {
+        var now = DateTimeOffset.UtcNow;
+        var w = await Wedding(db, ownerId, "reminder-window", deadline: now.AddDays(5));
+        var root = $"/api/weddings/{w}/receptions";
+        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root, new { name = "Tiệc nhà trai", maxCapacity = 20, timezone = NoonZone() }));
+        root += "/" + rec.Id;
+        using var create = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/guests")
+        { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 1, Email: "an@example.test")) };
+        create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
+        var guest = await Read<PlanningGuestDto>(await owner.SendAsync(create));
+        await InvitationEmailed(db, w, ownerId, guest.Id);
+        var opened = now.AddMinutes(-1);
+        rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(root + "/rsvp-window", new { expectedVersion = rec.Version, opensAt = opened, locked = false }));
+        var path = root + "/rsvps/reminders";
+        Assert.Equal(1, (await Read<RsvpReminderSendResult>(await owner.PostAsJsonAsync(path + "/send", new SendRsvpReminders()))).Queued);
+
+        // Locked for a moment, for example to edit the guests: the reminder waits instead of being used up.
+        async Task<ReceptionDto> Lock(bool locked) => rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(root + "/rsvp-window",
+            new { expectedVersion = rec.Version, opensAt = rec.RsvpOpensAt, locked }));
+        await Lock(true);
+        var run = await RunNow(owner, path, null);
+        Assert.Equal((0, 0, 1), (run.Sent, run.Cancelled, run.Postponed));
+        Assert.Empty(sender.Messages);
+        await Lock(false);
+        run = await RunNow(owner, path, now.AddMinutes(31));
+        Assert.Equal((1, 0), (run.Sent, run.Cancelled));
+        Assert.Single(sender.Messages);
+
+        // Over for good: the next one is dropped.
+        var late = RsvpReminder.Create(w, guest.Id, RsvpReminder.Auto3Days, "an@example.test", now, null, now);
+        db.Add(late);
+        db.Entry(late).Property("ReceptionId").CurrentValue = rec.Id;
+        await db.SaveChangesAsync();
+        await db.Set<WeddingReception>().Where(r => r.Id == rec.Id).ExecuteUpdateAsync(s => s
+            .SetProperty(r => r.StartsAt, now.AddHours(-3)).SetProperty(r => r.EndsAt, now.AddMinutes(-1)));
+        run = await RunNow(owner, path, null);
+        Assert.Equal((0, 1, 0), (run.Sent, run.Cancelled, run.Postponed));
+        Assert.Single(sender.Messages);
+    }, receptions: true);
+
     private static string NoonZone()
     {
         var offset = 12 - DateTime.UtcNow.Hour;
@@ -332,12 +375,13 @@ public sealed class RsvpReminderApiTests
     private static async Task<RsvpReminderRunResult> RunNow(HttpClient owner, string path, DateTimeOffset? at) =>
         await Read<RsvpReminderRunResult>(await owner.PostAsync(path + "/run-now" + (at is { } t ? "?at=" + Uri.EscapeDataString(t.ToString("O")) : ""), null));
 
-    private static Task WithApi(Func<InviteMeDbContext, WebApplicationFactory<Program>, RecordingChannelSender, HttpClient, Guid, Task> test) =>
+    private static Task WithApi(Func<InviteMeDbContext, WebApplicationFactory<Program>, RecordingChannelSender, HttpClient, Guid, Task> test, bool receptions = false) =>
         SchemaV2MigrationTests.InDatabase(async db =>
         {
             await db.Database.MigrateAsync();
             var sender = new RecordingChannelSender();
-            await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+            await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration:
+                new Dictionary<string, string?> { ["MultiReception:Enabled"] = receptions ? "true" : "false" });
             await using var factory = baseFactory.WithWebHostBuilder(builder =>
             {
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>

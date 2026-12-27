@@ -604,7 +604,7 @@ public sealed class Sprint5ImportAndCopyTests
                     maSlot.Id))).StatusCode);
 
             var copiedAfterSourceEdit = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(p => p.Members).AsNoTracking().SingleAsync(p => p.Id == copiedInv.Id);
-            Assert.Equal("Bé An & Chị Lan & Nguyễn Văn Minh", copiedAfterSourceEdit.RecipientName);
+            Assert.Equal("Nguyễn Văn Minh & Chị Lan & Bé An", copiedAfterSourceEdit.RecipientName);
             Assert.Equal("0901234567", PartyContacts.FirstPhone(copiedAfterSourceEdit.Members));
 
             // 5. Security & lifecycle guards: copy to itself (422), copy from other wedding (404), copy to finalized reception (422), forbidden co-host (404/403)

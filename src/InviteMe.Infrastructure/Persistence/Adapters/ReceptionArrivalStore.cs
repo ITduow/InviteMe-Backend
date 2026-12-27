@@ -265,7 +265,8 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         row.LinkedGuestId = guestId; row.OfficialPlaceIds = places; row.Status = ReceptionArrivalRecord.Official;
         row.DecidedBy = actor; row.DecidedAt = clock.GetUtcNow(); row.Version++;
         Audit(row, actor, "ARRIVAL_ADMITTED", overrideReason);
-        if (row.TableId is null && !input.UseExistingPlaces && guestId is { } admittedGuestId && places.Length > 0)
+        if (row.TableId is null && !input.UseExistingPlaces && guestId is { } admittedGuestId && places.Length > 0
+            && await db.Set<SeatingTable>().AnyAsync(t => t.WeddingId == weddingId, ct))
         {
             var receptionName = await CurrentReceptionNameAsync(weddingId, ct);
             await notifier.ReceptionAsync(

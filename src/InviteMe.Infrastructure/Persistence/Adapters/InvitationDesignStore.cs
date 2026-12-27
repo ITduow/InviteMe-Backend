@@ -429,7 +429,7 @@ public sealed partial class InvitationDesignStore(
         var frontendBase = (linkOptions?.FrontendUrl ?? "http://localhost:3000").TrimEnd('/');
         var rsvpUrl = $"{frontendBase}/invite/{token}/rsvp";
 
-        var row = await (from guest in db.Set<ReceptionInvitation>().Include(g => g.Members).AsNoTracking()
+        var row = await (from guest in db.Set<ReceptionInvitation>().Include(g => g.Members).AsNoTracking().AsSplitQuery()
             join wedding in db.Weddings on guest.WeddingId equals wedding.Id
             join owner in db.Users on wedding.OwnerUserId equals owner.Id
             join settings in db.WeddingSettings on wedding.Id equals settings.WeddingId
@@ -439,8 +439,8 @@ public sealed partial class InvitationDesignStore(
             select new
             {
                 guest.Id,
-                RecipientName = guest.PartyName ?? guest.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault() ?? "",
-                Honorific = guest.Members.Where(m => m.ArchivedAt == null && m.Honorific != null && m.Honorific != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Honorific).FirstOrDefault(),
+                RecipientName = InvitationProfile.DisplayName(guest.Members.ToList(), guest.PartyName),
+                Honorific = InvitationProfile.DisplayHonorific(guest.Members.ToList()),
                 wedding.Title,
                 settings.WebsitePublishedJson,
                 settings.WebsiteDraftJson,

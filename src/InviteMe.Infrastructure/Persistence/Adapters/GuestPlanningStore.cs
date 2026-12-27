@@ -225,7 +225,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 (invitationReceptionById.TryGetValue(g.Id, out var recId) && recId == db.CurrentReceptionId.Value);
             var onlineSent = gj.Any(x => x.SentAt != null || x.ProviderAcceptedAt != null || x.Status is "PENDING" or "SENDING");
             var handDelivered = g.HandDeliveredAt != null || (db.ReceptionContext?.Enabled == true && handDeliveredParties.Contains(g.Id));
-            return new ImportGuestSnapshot(g.Id, null, g.RecipientName, g.Honorific, gp.Length + g.AdditionalGuestAllowance,
+            return new ImportGuestSnapshot(g.Id, null, g.RecipientName, InvitationProfile.FirstHonorific(g.Members), gp.Length + g.AdditionalGuestAllowance,
                 g.Side, g.Group ?? GuestGroupKind.OTHER, singlePhone, singleEmail, g.Note, g.Version, sp.Length > 0 || partyIdsWithSeats.Contains(g.Id),
                 onlineSent || handDelivered, rsvp != null,
                 Math.Max(rsvp?.ConfirmedPartySize ?? 0, gp.Count(x => x.AttendanceStatus == "ATTENDING")), gp.Length,
@@ -840,7 +840,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         }
         guest.UpdatedAt = DateTimeOffset.UtcNow;
         guest.Version++;
-        await UpdateSoloMemberAsync(guest, Optional(input.Phone), Optional(input.Email), setPhone: true, setEmail: true, ct: ct);
+        await UpdateSoloMemberAsync(guest, phone: Optional(input.Phone), email: Optional(input.Email), setPhone: true, setEmail: true, ct: ct);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guestId, "GUEST_UPDATED", actorId, metadata:
             JsonSerializer.Serialize(new { previousVersion = input.ExpectedVersion, version = guest.Version, fields = new[] { "recipientName", "honorific", "side", "group", "phone", "email", "note" } })));
         await db.SaveChangesAsync(ct);
@@ -1171,9 +1171,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     }
 
     private IQueryable<PlanningGuestDto> Guests(IQueryable<ReceptionInvitation> source) =>
-        source.Select(g => new PlanningGuestDto(g.Id, g.Version,
-            g.PartyName ?? g.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault() ?? "",
-            g.Members.Where(m => m.ArchivedAt == null && m.Honorific != null && m.Honorific != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Honorific).FirstOrDefault(),
+        source.AsSplitQuery().Select(g => new PlanningGuestDto(g.Id, g.Version,
+            InvitationProfile.DisplayName(g.Members.ToList(), g.PartyName),
+            InvitationProfile.DisplayHonorific(g.Members.ToList()),
             g.Members.Count(p => p.ArchivedAt == null),
             g.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Side).FirstOrDefault() ?? "UNSPECIFIED",
             g.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Group).FirstOrDefault(),
@@ -1299,7 +1299,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             query = query.Where(x => x.Members.Any(m => m.ArchivedAt == null &&
                 (side == null || m.Side == side) && (!group.HasValue || m.Group == group)));
         var count = await query.CountAsync(ct);
-        var items = await Guests(query.OrderBy(x => x.PartyName ?? x.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault()).ThenBy(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize)).ToListAsync(ct);
+        var items = await Guests(query.OrderBy(x => x.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault() ?? x.PartyName).ThenBy(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize)).ToListAsync(ct);
         return new(await PopulateInvitationSentAsync(weddingId, items, ct), page, pageSize, count);
     }
 
@@ -1796,7 +1796,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             {
                 var named = wg.Members.Where(p => p.ArchivedAt == null)
                     .OrderBy(p => p.InvitationOrder).ThenBy(p => p.Id).Take(expected).ToList();
-                var created = AddGuest(weddingId, new CreatePlanningGuest(wg.RecipientName, wg.Honorific, expected, wg.Side, wg.Group ?? GuestGroupKind.OTHER, PartyContacts.FirstPhone(named), wg.Note, PartyContacts.FirstEmail(named)));
+                var created = AddGuest(weddingId, new CreatePlanningGuest(wg.RecipientName, InvitationProfile.FirstHonorific(wg.Members), expected, wg.Side, wg.Group ?? GuestGroupKind.OTHER, PartyContacts.FirstPhone(named), wg.Note, PartyContacts.FirstEmail(named)));
                 created.ThankYouIdentityId = wg.ThankYouIdentityId ?? wg.Id;
                 wg.ThankYouIdentityId ??= wg.Id;
                 db.Entry(created).Property("ReceptionId").CurrentValue = recId;

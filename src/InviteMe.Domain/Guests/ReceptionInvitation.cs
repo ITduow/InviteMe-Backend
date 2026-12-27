@@ -30,7 +30,7 @@ public sealed class ReceptionInvitation
     public Guid WeddingId { get; set; }
     public string? PartyName { get; set; }
     [NotMapped] public string RecipientName => InvitationProfile.DisplayName(Members, PartyName);
-    [NotMapped] public string? Honorific => InvitationProfile.FirstHonorific(Members);
+    [NotMapped] public string? Honorific => InvitationProfile.DisplayHonorific(Members);
     [NotMapped] public string Side => InvitationProfile.SharedSide(Members);
     [NotMapped] public GuestGroupKind? Group => InvitationProfile.SharedGroup(Members);
     [NotMapped] public string? Phone => InvitationProfile.FirstPhone(Members);

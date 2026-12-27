@@ -20,7 +20,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
     public async Task<GuestAccessTarget?> FindAsync(string token, Guid? weddingId, CancellationToken ct)
     {
         if (await PublicTokenPersistence.Retired(db, token, ct)) return null;
-        var row = await (from g in db.Set<ReceptionInvitation>().Include(x => x.Members).IgnoreQueryFilters().AsNoTracking()
+        var row = await (from g in db.Set<ReceptionInvitation>().Include(x => x.Members).IgnoreQueryFilters().AsNoTracking().AsSplitQuery()
             join w in db.Weddings on g.WeddingId equals w.Id
             join owner in db.Users on w.OwnerUserId equals owner.Id
             where g.InvitationToken == token && g.ArchivedAt == null && owner.Status == "ACTIVE" &&
@@ -29,8 +29,8 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             {
                 g.Id,
                 g.WeddingId,
-                RecipientName = g.PartyName ?? g.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault() ?? "",
-                Honorific = g.Members.Where(m => m.ArchivedAt == null && m.Honorific != null && m.Honorific != "").OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.Honorific).FirstOrDefault(),
+                RecipientName = InvitationProfile.DisplayName(g.Members.ToList(), g.PartyName),
+                Honorific = InvitationProfile.DisplayHonorific(g.Members.ToList()),
                 ReceptionId = EF.Property<Guid?>(g, "ReceptionId")
             }).SingleOrDefaultAsync(ct);
         if (row is null) return null;

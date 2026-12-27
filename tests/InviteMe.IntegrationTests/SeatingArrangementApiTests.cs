@@ -39,7 +39,7 @@ public sealed class SeatingArrangementApiTests
         Assert.Equal(1,await db.Set<SeatAssignment>().CountAsync());
         var input=new ArrangeSeating(preview.SourceVersion,preview.SourceFingerprint,preview.AlgorithmVersion);
         Assert.Equal(HttpStatusCode.Conflict,(await owner.PostAsJsonAsync(url+"/arrange-apply",input with{SourceFingerprint="wrong"})).StatusCode);
-        guests[0].Members[0].Note="Changed without seating version increment";await db.SaveChangesAsync();
+        guests[0].Members[0].FullName="Changed without seating version increment";await db.SaveChangesAsync();
         Assert.Equal(HttpStatusCode.Conflict,(await owner.PostAsJsonAsync(url+"/arrange-apply",input)).StatusCode);
         preview=await Preview();input=new(preview.SourceVersion,preview.SourceFingerprint,preview.AlgorithmVersion);
         await db.Database.ExecuteSqlRawAsync("""

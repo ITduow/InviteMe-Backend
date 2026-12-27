@@ -5,7 +5,8 @@ namespace InviteMe.Application.Features.Guests.Planning;
 /// <summary>Comparison keys never modify persisted contact details.</summary>
 public static class PlanningImportMatching
 {
-    public static string NameKey(string? value) => PlanningText.Key(value);
+    /// <summary>The same people make the same key, whoever of them is named first ("An & Bình", "Bình & An").</summary>
+    public static string NameKey(string? value) => string.Join(" & ", PlanningText.Key(value).Split(" & ").Order(StringComparer.Ordinal));
     public static string EmailKey(string? value) => (value ?? "").Trim().ToLowerInvariant();
     public static string PhoneKey(string? value)
     {

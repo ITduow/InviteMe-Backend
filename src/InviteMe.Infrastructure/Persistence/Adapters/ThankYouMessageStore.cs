@@ -135,19 +135,20 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         }
         var count = await query.CountAsync(ct);
         var pagedEntities = await query
-            .OrderBy(g => g.PartyName ?? g.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault())
+            .OrderBy(g => g.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault() ?? g.PartyName)
             .ThenBy(g => g.Id)
             .Skip((page.Page - 1) * page.PageSize).Take(page.PageSize)
+            .Select(g => new { Invitation = g, ReceptionId = EF.Property<Guid?>(g, "ReceptionId") })
             .ToListAsync(ct);
-        var rawRows = pagedEntities.Select(g => new
+        var rawRows = pagedEntities.Select(row => (g: row.Invitation, row.ReceptionId)).Select(row => new
         {
-            PartyId = g.Id,
-            Dto = new InviteMe.Application.Features.Guests.Planning.PlanningGuestDto(g.Id, g.Version, g.RecipientName,
-                g.Honorific,
-                g.Members.Count(p => p.ArchivedAt == null), g.Side, g.Group ?? GuestGroupKind.OTHER,
-                g.Phone, g.Note, g.Email,
-                null, g.ArchivedAt, false, null,
-                db.Entry(g).Property<Guid?>("ReceptionId").CurrentValue, g.ThankYouIdentityId, null, g.Id)
+            PartyId = row.g.Id,
+            Dto = new InviteMe.Application.Features.Guests.Planning.PlanningGuestDto(row.g.Id, row.g.Version, row.g.RecipientName,
+                row.g.Honorific,
+                row.g.Members.Count(p => p.ArchivedAt == null), row.g.Side, row.g.Group ?? GuestGroupKind.OTHER,
+                row.g.Phone, row.g.Note, row.g.Email,
+                null, row.g.ArchivedAt, false, null,
+                row.ReceptionId, row.g.ThankYouIdentityId, null, row.g.Id)
         }).ToList();
         var guestIds = rawRows.Select(x => x.Dto.Id).ToArray();
         var identityIds = rawRows.Where(x => x.Dto.ThankYouIdentityId.HasValue).Select(x => x.Dto.ThankYouIdentityId!.Value).Distinct().ToArray();

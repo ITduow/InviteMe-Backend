@@ -44,14 +44,25 @@ public static class InvitationProfile
             string.IsNullOrWhiteSpace(chosen.Email) ? null : chosen.Email.Trim());
     }
 
+    /// <summary>Everyone on the invitation, the person invited first in front.</summary>
     public static string DisplayName(IEnumerable<Guest> members, string? partyName = null)
     {
         var active = ActiveMembers(members);
         if (active.Length == 0)
             return string.IsNullOrWhiteSpace(partyName) ? "" : partyName.Trim();
-        var label = string.Join(" & ", active.Select(m => m.FullName).Order(StringComparer.Ordinal));
-        return label.Length <= 150 ? label : $"Nhóm {active.Length} khách";
+        return JoinedNames(active) ?? $"Nhóm {active.Length} khách";
     }
+
+    /// <summary>How the whole invitation is addressed: the honorific everyone on it shares, never one person's in front of several names.</summary>
+    public static string? DisplayHonorific(IEnumerable<Guest> members)
+    {
+        var active = ActiveMembers(members);
+        var honorifics = active.Select(m => (m.Honorific ?? "").Trim()).Distinct(StringComparer.CurrentCultureIgnoreCase).ToArray();
+        return honorifics is [{ Length: > 0 } shared] && JoinedNames(active) is not null ? shared : null;
+    }
+
+    private static string? JoinedNames(Guest[] active) =>
+        string.Join(" & ", active.Select(m => m.FullName)) is { Length: <= 150 } names ? names : null;
 
     public static string? FirstHonorific(IEnumerable<Guest> members) =>
         ActiveMembers(members)
