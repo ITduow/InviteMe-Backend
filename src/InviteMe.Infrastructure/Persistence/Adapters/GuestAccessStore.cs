@@ -357,7 +357,8 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                     ctPos?.X,
                     ctPos?.Y,
                     isMine,
-                    isMine ? mySeats! : []);
+                    isMine ? mySeats! : [],
+                    t.IsReserve);
             })
             .ToArray();
 
