@@ -23,6 +23,8 @@ public sealed class SeatingTable
     public int Capacity { get; set; }
     public bool IsReserve { get; set; }
     public DateTimeOffset? ReserveOpenedAt { get; set; }
+    public bool IsExtraEmergency { get; set; }
+    public string? EmergencyReserveReason { get; set; }
     public string? Side { get; set; }
     public int? Row { get; set; }
     public int? Column { get; set; }

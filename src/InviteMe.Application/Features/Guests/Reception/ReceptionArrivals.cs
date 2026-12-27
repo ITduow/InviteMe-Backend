@@ -16,7 +16,7 @@ public sealed record ArrivalDto(Guid Id, string GuestName, int PeopleCount, Date
     Guid RecordedBy, string? Note, Guid? LinkedGuestId, int OfficialCheckedIn, int Version, Guid? DecidedBy, DateTimeOffset? DecidedAt, Guid? TableId = null, int[]? SeatNumbers = null, string[]? MemberNames = null);
 public sealed record ArrivalSummary(int RecordedPeople, int WaitingPeople, int NotAdmittedPeople, int ExceptionPeople,
     int OfficialCheckedIn, int ActualEntered, int WalkInAdmittedPeople = 0);
-public sealed record ArrivalReserveTable(Guid Id, string Name, int Capacity, int Occupied, bool IsOpen);
+public sealed record ArrivalReserveTable(Guid Id, string Name, int Capacity, int Occupied, bool IsOpen, bool IsExtraEmergency = false, string? EmergencyReserveReason = null);
 public sealed record ArrivalMainTable(Guid Id, string Name, int Capacity, int Occupied, string? Side, int DeclinedSeated = 0);
 public sealed record AssignArrivalTable(int ExpectedVersion, Guid TableId, bool ReleaseDeclinedSeats = false);
 public sealed record ArrivalPage(IReadOnlyList<ArrivalDto> Items, int TotalItems, int Page, ArrivalSummary Summary,

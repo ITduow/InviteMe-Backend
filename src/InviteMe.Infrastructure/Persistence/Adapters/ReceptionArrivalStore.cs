@@ -40,7 +40,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
             Exceptions = g.Sum(x => x.Status == ReceptionArrivalRecord.ExceptionEntry ? x.PeopleCount : 0)
         }).SingleOrDefaultAsync(ct);
         var allTables = await db.Set<SeatingTable>().AsNoTracking().Where(t => t.WeddingId == weddingId)
-            .OrderBy(t => t.Name).Select(t => new { t.Id, t.Name, t.Capacity, t.ReserveOpenedAt, t.IsReserve, t.Side }).ToArrayAsync(ct);
+            .OrderBy(t => t.Name).Select(t => new { t.Id, t.Name, t.Capacity, t.ReserveOpenedAt, t.IsReserve, t.Side, t.IsExtraEmergency, t.EmergencyReserveReason }).ToArrayAsync(ct);
         var tables = allTables.Where(t => t.IsReserve).ToArray();
         var mainTableRows = allTables.Where(t => !t.IsReserve).ToArray();
         var allTableIds = allTables.Select(t => t.Id).ToArray();
@@ -100,7 +100,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         return new(rows.Select(Listed).ToArray(), total, page,
             new(summary?.Recorded ?? 0, summary?.Waiting ?? 0, summary?.NotAdmitted ?? 0, summary?.Exceptions ?? 0,
                 officialIds.Count, officialIds.Count + (summary?.Exceptions ?? 0) + (summary?.WalkIns ?? 0), summary?.WalkIns ?? 0),
-            tables.Select(t => new ArrivalReserveTable(t.Id, t.Name, t.Capacity, occupied.GetValueOrDefault(t.Id) + officialSeats.GetValueOrDefault(t.Id), t.ReserveOpenedAt.HasValue)).ToArray(), receiving,
+            tables.Select(t => new ArrivalReserveTable(t.Id, t.Name, t.Capacity, occupied.GetValueOrDefault(t.Id) + officialSeats.GetValueOrDefault(t.Id), t.ReserveOpenedAt.HasValue, t.IsExtraEmergency, t.EmergencyReserveReason)).ToArray(), receiving,
             hall.Max - hall.Kept, confirmed, hall.Kept - confirmed, unanswered, pendingRequests, declinedSeated, mainTables);
     }
 
