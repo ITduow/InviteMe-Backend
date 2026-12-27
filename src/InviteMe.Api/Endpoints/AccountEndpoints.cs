@@ -176,6 +176,41 @@ internal static class AccountEndpoints
             return Results.NoContent();
         }).RequireAuthorization().RequireRateLimiting("auth");
 
+        // Mobile native clients (Flutter) store rotating refresh tokens in device Keychain/Keystore
+        // instead of browser HttpOnly cookies, so they use dedicated JSON token endpoints.
+        var mobile = endpoints.MapGroup("/api/mobile/auth").WithTags("Mobile Accounts");
+
+        mobile.MapPost("/login", async (LoginAccount input, AccountHandler handler, HttpContext context, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(await handler.LoginMobileAsync(input, ct));
+        }).AllowAnonymous().RequireRateLimiting("auth")
+            .Produces<MobileAuthSessionDto>().ProducesValidationProblem().ProducesProblem(401).ProducesProblem(429);
+
+        mobile.MapPost("/google", async (GoogleLogin input, AccountHandler handler, HttpContext context, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(await handler.LoginWithGoogleMobileAsync(input, ct));
+        }).AllowAnonymous().RequireRateLimiting("auth")
+            .Produces<MobileAuthSessionDto>().ProducesValidationProblem().ProducesProblem(401).ProducesProblem(429);
+
+        mobile.MapPost("/refresh", async (RefreshSession input, AccountHandler handler, HttpContext context, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var session = await handler.RefreshAsync(input, ct);
+            return Results.Ok(new MobileRefreshDto(session.AccessToken, session.ExpiresIn, session.RefreshToken, session.RefreshExpiresIn));
+        }).AllowAnonymous().RequireRateLimiting("auth")
+            .Produces<MobileRefreshDto>().ProducesProblem(401).ProducesProblem(429);
+
+        mobile.MapPost("/logout", async ([FromBody] MobileLogoutRequest? input, AccountHandler handler, HttpContext context, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var bearerToken = ExtractBearerToken(context.Request);
+            await handler.LogoutAsync(bearerToken, input?.RefreshToken, ct);
+            return Results.NoContent();
+        }).AllowAnonymous().RequireRateLimiting("auth")
+            .Produces(StatusCodes.Status204NoContent);
+
         return endpoints;
     }
 
