@@ -3252,9 +3252,16 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<int?>("Column")
                         .HasColumnType("integer");
 
+                    b.Property<string>("EmergencyReserveReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
                     b.Property<string>("Group")
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
+
+                    b.Property<bool>("IsExtraEmergency")
+                        .HasColumnType("boolean");
 
                     b.Property<bool>("IsReserve")
                         .HasColumnType("boolean");

@@ -29,6 +29,7 @@ public sealed class PlanningSeatingConfiguration : IEntityTypeConfiguration<Seat
         b.HasIndex(x => new { x.WeddingId, x.Group });
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);
         b.Property(x => x.Group).HasConversion<string>().HasMaxLength(16);
+        b.Property(x => x.EmergencyReserveReason).HasMaxLength(300);
     }
     public void Configure(EntityTypeBuilder<SeatAssignment> b)
     {

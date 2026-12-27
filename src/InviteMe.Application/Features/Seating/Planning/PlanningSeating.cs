@@ -7,7 +7,7 @@ using InviteMe.Domain.Weddings;
 
 namespace InviteMe.Application.Features.Seating.Planning;
 
-public sealed record PlanningTableDto(Guid Id, string Name, int Capacity, InviteMe.Domain.Guests.GuestGroupKind? Group = null, string? Side = null, int? Row = null, int? Column = null, bool IsReserve = false, DateTimeOffset? ReserveOpenedAt = null);
+public sealed record PlanningTableDto(Guid Id, string Name, int Capacity, InviteMe.Domain.Guests.GuestGroupKind? Group = null, string? Side = null, int? Row = null, int? Column = null, bool IsReserve = false, DateTimeOffset? ReserveOpenedAt = null, bool IsExtraEmergency = false, string? EmergencyReserveReason = null);
 public sealed record PlanningArrivalSeatDto(Guid ArrivalId, Guid TableId, int SeatNumber, string GuestName);
 public sealed record PlanningAssignmentDto(Guid PlaceId, Guid TableId, int SeatNumber);
 public sealed record PlanningSeatingPlace(Guid Id, Guid GuestId, int Position, PlanningPersonDto? Person,
@@ -17,7 +17,7 @@ public sealed record PlanningSeatingDto(Guid WeddingId, int Version, IReadOnlyLi
 public sealed record ChangePlanningSeating(int ExpectedVersion, string Action, Guid? TableId = null,
     string? Name = null, int? Capacity = null, IReadOnlyList<Guid>? PlaceIds = null, int? SeatNumber = null,
     int? TableCount = null,
-    Guid? DragToken = null, InviteMe.Domain.Guests.GuestGroupKind? Group = null, int? TargetRow = null, int? TargetColumn = null, int? BrideTablesPerRow = null, int? GroomTablesPerRow = null, string? Side = null, int? Row = null, int? Column = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<Guid>? ReleasePlaceIds = null, Guid? TargetTableId = null, bool ArrivedOnly = false, bool OpenImmediately = false);
+    Guid? DragToken = null, InviteMe.Domain.Guests.GuestGroupKind? Group = null, int? TargetRow = null, int? TargetColumn = null, int? BrideTablesPerRow = null, int? GroomTablesPerRow = null, string? Side = null, int? Row = null, int? Column = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<Guid>? ReleasePlaceIds = null, Guid? TargetTableId = null, bool ArrivedOnly = false, bool OpenImmediately = false, string? Reason = null);
 
 public interface IPlanningSeatingStore
 {
@@ -50,6 +50,7 @@ public sealed class ChangePlanningSeatingValidator : AbstractValidator<ChangePla
         RuleFor(x => x).Must(x => x.TargetTableId is null || x.Action == "MERGE_TABLES");
         RuleFor(x => x).Must(x => !x.ArrivedOnly || x.Action == "MERGE_TABLES");
         RuleFor(x => x).Must(x => !x.OpenImmediately || x.Action == "ADD_RESERVE_TABLE");
+        RuleFor(x => x).Must(x => x.Reason is null || x.Action == "ADD_RESERVE_TABLE");
         RuleFor(x => x).Must(x => x.Side is null || x.Action is "UPDATE_TABLE" or "CREATE_TABLE" or "CREATE_TABLES");
         RuleFor(x => x.Side).Must(x => x is null or "BRIDE" or "GROOM" || (x == "UNSPECIFIED"));
         RuleFor(x => x).Must(x => x.Side != "UNSPECIFIED" || x.Action == "UPDATE_TABLE");
@@ -93,6 +94,7 @@ public sealed class ChangePlanningSeatingValidator : AbstractValidator<ChangePla
         {
             RuleFor(x => x.TableCount).NotNull().InclusiveBetween(1, 10);
             RuleFor(x => x.Capacity).NotNull().Must(x => x is 8 or 10 or 12);
+            RuleFor(x => x.Reason).MaximumLength(300).When(x => x.Reason is not null);
         });
         When(x => x.Action == "CREATE_TABLES", () =>
         {

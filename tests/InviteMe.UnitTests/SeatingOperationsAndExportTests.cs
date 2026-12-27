@@ -50,16 +50,18 @@ public sealed class SeatingOperationsAndExportTests
 
         // ADD_RESERVE_TABLE happy path & boundaries
         Assert.True(validator.Validate(new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 10, TableCount: 1)).IsValid);
-        Assert.True(validator.Validate(new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 12, TableCount: 3, OpenImmediately: true)).IsValid);
+        Assert.True(validator.Validate(new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 12, TableCount: 3, OpenImmediately: true, Reason: "Đã báo quản lý sảnh kê thêm 1 mâm")).IsValid);
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 10, TableCount: 0)).IsValid);
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 10, TableCount: 11)).IsValid);
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 9, TableCount: 1)).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 10, TableCount: 1, Reason: new string('a', 301))).IsValid);
 
         // OPEN_RESERVE_TABLE happy path & invalid cases
         Assert.True(validator.Validate(new ChangePlanningSeating(1, "OPEN_RESERVE_TABLE", TableId: t1)).IsValid);
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "OPEN_RESERVE_TABLE", TableId: null)).IsValid);
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "OPEN_RESERVE_TABLE", TableId: Guid.Empty)).IsValid);
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "OPEN_RESERVE_TABLE", TableId: t1, OpenImmediately: true)).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "OPEN_RESERVE_TABLE", TableId: t1, Reason: "Không dùng ở đây")).IsValid);
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "SET_RESERVE_TABLES", Capacity: 10, TableCount: 1, OpenImmediately: true)).IsValid);
     }
 

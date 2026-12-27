@@ -164,7 +164,7 @@ public sealed partial class ReceptionManagementStore
         var tables = await db.Set<SeatingTable>().IgnoreQueryFilters().AsNoTracking()
             .Where(t => t.WeddingId == weddingId && EF.Property<Guid?>(t, "ReceptionId") == receptionId)
             .OrderBy(t => t.Row).ThenBy(t => t.Column).ThenBy(t => t.Name)
-            .Select(t => new { t.Id, t.Name, t.Side, t.Group, t.Capacity, t.IsReserve, t.ReserveOpenedAt })
+            .Select(t => new { t.Id, t.Name, t.Side, t.Group, t.Capacity, t.IsReserve, t.ReserveOpenedAt, t.IsExtraEmergency, t.EmergencyReserveReason })
             .ToListAsync(ct);
         var tableIds = tables.Select(t => t.Id).ToArray();
         var assignments = tableIds.Length == 0
@@ -315,7 +315,7 @@ public sealed partial class ReceptionManagementStore
             t.Capacity,
             allocatedByTable.GetValueOrDefault(t.Id) + arrivalSeatsByTable.GetValueOrDefault(t.Id),
             checkedInByTable.GetValueOrDefault(t.Id) + arrivalSeatsByTable.GetValueOrDefault(t.Id),
-            t.IsReserve, t.ReserveOpenedAt.HasValue, arrivalSeatsByTable.GetValueOrDefault(t.Id))).ToArray();
+            t.IsReserve, t.ReserveOpenedAt.HasValue, arrivalSeatsByTable.GetValueOrDefault(t.Id), t.IsExtraEmergency, t.EmergencyReserveReason)).ToArray();
 
         // Guest group breakdown
         var checkedInByInvitation = invitedCheckIns
@@ -465,7 +465,10 @@ public sealed partial class ReceptionManagementStore
                 checkedInWithoutSeat,
                 row.MaxCapacity is { } cap ? cap - allocatedSeats : null,
                 allocatedSeats - actualEnteredTotal,
-                tableRows, tables.Count(t => t.IsReserve), tables.Count(t => t.IsReserve && t.ReserveOpenedAt.HasValue)),
+                tableRows,
+                tables.Count(t => t.IsReserve && !t.IsExtraEmergency),
+                tables.Count(t => t.IsReserve && !t.IsExtraEmergency && t.ReserveOpenedAt.HasValue),
+                tables.Count(t => t.IsReserve && t.IsExtraEmergency)),
             guestGroupRows,
             new PostReceptionGiftDto(
                 nonCancelledGifts.Length,

@@ -100,7 +100,9 @@ public sealed record PostReceptionTableRowDto(
     int CheckedIn,
     bool IsReserve = false,
     bool IsOpen = false,
-    int WalkInSeats = 0);
+    int WalkInSeats = 0,
+    bool IsExtraEmergency = false,
+    string? EmergencyReserveReason = null);
 
 public sealed record PostReceptionSeatingDto(
     int ConfiguredTables,
@@ -113,7 +115,8 @@ public sealed record PostReceptionSeatingDto(
     int GapAllocatedVsActualEntered,
     IReadOnlyList<PostReceptionTableRowDto> Tables,
     int ReserveTables = 0,
-    int OpenReserveTables = 0);
+    int OpenReserveTables = 0,
+    int ExtraEmergencyReserveTables = 0);
 
 public sealed record PostReceptionGroupRowDto(
     GuestGroupKind Group,

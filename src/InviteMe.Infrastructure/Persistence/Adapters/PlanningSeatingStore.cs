@@ -255,6 +255,23 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             var started = await db.ReceptionHasStartedAsync(weddingId, ct);
             if (input.OpenImmediately && !started)
                 throw Rule("RECEPTION_NOT_STARTED", "Chỉ có thể mở bàn dự phòng khi tiệc đã bắt đầu đón khách.");
+            var actor = user.UserId ?? throw new InvalidOperationException("Authenticated user required.");
+            string? emergencyReason = null;
+            if (started)
+            {
+                if (allTables.Any(t => t.IsReserve && t.ReserveOpenedAt is null))
+                    throw Rule("RESERVE_TABLES_STILL_AVAILABLE", "Vẫn còn bàn dự phòng đã chốt chưa mở. Hãy mở bàn dự phòng có sẵn trước khi kê thêm bàn phát sinh.");
+                var isOwner = await db.Weddings.AsNoTracking()
+                    .AnyAsync(w => w.Id == weddingId && w.OwnerUserId == actor, ct);
+                if (!isOwner)
+                    throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
+                        InviteMe.Application.Common.Errors.ProblemKind.Forbidden,
+                        "RESERVE_EMERGENCY_OWNER_ONLY",
+                        "Chỉ chủ tiệc mới được kê thêm bàn phát sinh ngoài định mức dự phòng đã chốt với nhà hàng.");
+                emergencyReason = input.Reason?.Trim();
+                if (string.IsNullOrWhiteSpace(emergencyReason))
+                    throw Rule("RESERVE_EMERGENCY_REASON_REQUIRED", "Vui lòng nhập xác nhận đã báo nhà hàng trước khi kê thêm bàn phát sinh.");
+            }
             await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.SeatingTables, count, ct);
             if (allTables.Count + count > 100)
                 throw Rule("TABLE_LIMIT", "Tối đa 100 bàn.");
@@ -263,7 +280,6 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             var columns = ColumnsFor(side);
             var positions = allTables.Where(t => t.Side == side).Select(t => (t.Row, t.Column)).ToHashSet();
             var now = input.OpenImmediately ? clock.GetUtcNow() : (DateTimeOffset?)null;
-            var actor = user.UserId ?? throw new InvalidOperationException("Authenticated user required.");
             var openedNow = new List<SeatingTable>();
             var remaining = count;
             for (var i = 1; remaining > 0; i++)
@@ -287,9 +303,16 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                     Side = side,
                     Row = row,
                     Column = column,
-                    ReserveOpenedAt = now
+                    ReserveOpenedAt = now,
+                    IsExtraEmergency = started,
+                    EmergencyReserveReason = emergencyReason
                 };
                 db.Add(created);
+                if (started)
+                {
+                    db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "seating_tables", created.Id, "RESERVE_TABLE_EMERGENCY_ADDED", actor,
+                        metadata: JsonSerializer.Serialize(new { name = created.Name, capacity = created.Capacity, reason = emergencyReason })));
+                }
                 if (now.HasValue)
                 {
                     db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "seating_tables", created.Id, "RESERVE_TABLE_OPENED", actor));
@@ -772,7 +795,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         var tablesQuery = db.Set<SeatingTable>().AsNoTracking().Where(x => x.WeddingId == weddingId);
         if (scopeIds is not null) tablesQuery = tablesQuery.Where(x => x.Group != null && scopeIds.Contains(x.Group.Value));
         var tables = await tablesQuery.OrderBy(x => x.Name).ThenBy(x => x.Id)
-            .Select(x => new PlanningTableDto(x.Id, x.Name, x.Capacity, x.Group, x.Side, x.Row, x.Column, x.IsReserve, x.ReserveOpenedAt)).ToListAsync(ct);
+            .Select(x => new PlanningTableDto(x.Id, x.Name, x.Capacity, x.Group, x.Side, x.Row, x.Column, x.IsReserve, x.ReserveOpenedAt, x.IsExtraEmergency, x.EmergencyReserveReason)).ToListAsync(ct);
         var guestQuery = db.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking().Where(x => x.WeddingId == weddingId && x.ArchivedAt == null);
         if (scopeIds is not null) guestQuery = guestQuery.Where(x => x.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group)));
         var guestRows = await guestQuery.ToListAsync(ct);
