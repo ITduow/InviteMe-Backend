@@ -52,9 +52,9 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         var scopeIds = groupScope?.ToArray();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
-        if (input.Action is "ADD_RESERVE_TABLE" or "OPEN_RESERVE_TABLE")
+        if (input.Action is "ADD_RESERVE_TABLE" or "OPEN_RESERVE_TABLE" or "DELETE_TABLE")
             await db.RequireActiveReceptionAsync(weddingId, ct);
-        if (input.Action is "SET_RESERVE_TABLES" or "CREATE_TABLE" or "CREATE_TABLES" or "DELETE_TABLE" or "UPDATE_TABLE")
+        if (input.Action is "SET_RESERVE_TABLES" or "CREATE_TABLE" or "CREATE_TABLES" or "UPDATE_TABLE")
             await db.RequirePreparationAsync(weddingId, ct);
         var plan = await db.Set<SeatingPlan>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
         Version(plan?.Version ?? 0, input.ExpectedVersion);
@@ -72,12 +72,17 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         var table = input.TableId is { } id ? tables.SingleOrDefault(x => x.Id == id) ?? throw Missing("TABLE_NOT_FOUND") : null;
         if (table?.IsReserve == true && input.Action == "UPDATE_TABLE")
             throw Rule("RESERVE_TABLE_ARRIVALS_ONLY", "Bàn dự phòng dành cho khách phát sinh. Hãy quản lý cấu hình trong phần dự trù hoặc đón khách.");
-        if (table?.IsReserve == true && input.Action == "DELETE_TABLE")
+        if (input.Action == "DELETE_TABLE")
         {
-            if (scopeIds is not null)
-                throw Rule("SEATING_LAYOUT_REQUIRES_WEDDING_SCOPE", "Chỉ chủ tiệc hoặc quản lý toàn sơ đồ mới được xóa bàn dự phòng.");
-            if (table.ReserveOpenedAt.HasValue)
-                throw Rule("RESERVE_TABLE_ALREADY_OPEN", "Bàn dự phòng đã mở đón khách nên không thể xóa.");
+            if (table?.IsReserve == true)
+            {
+                if (scopeIds is not null)
+                    throw Rule("SEATING_LAYOUT_REQUIRES_WEDDING_SCOPE", "Chỉ chủ tiệc hoặc quản lý toàn sơ đồ mới được xóa bàn dự phòng.");
+            }
+            else
+            {
+                await db.RequirePreparationAsync(weddingId, ct);
+            }
         }
         if (table?.IsReserve == true && input.Action == "MOVE_PLACES" && table.ReserveOpenedAt is null)
             throw Rule("RESERVE_TABLE_CLOSED", "Bàn dự phòng chưa mở. Hãy mở bàn ở quầy đón khách trước khi chuyển khách vào.");
@@ -359,18 +364,28 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                 throw Rule("TABLE_HAS_ASSIGNED_PLACES", "Chuyển các chỗ đang xếp trước khi giảm số ghế.");
             if (input.Action == "DELETE_TABLE")
             {
-                var hasCheckedIn = await (from a in db.Set<SeatAssignment>()
-                                          join c in db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>() on (Guid?)a.PlaceId equals c.PersonGuestId
-                                          where a.TableId == table!.Id
-                                          select a.PlaceId).AnyAsync(ct);
                 var hasArrivals = await db.Set<ReceptionArrivalRecord>()
                     .AnyAsync(a => a.WeddingId == weddingId && a.DeletedAt == null && a.TableId == table!.Id, ct);
-                if (hasCheckedIn || hasArrivals)
-                    throw Rule("TABLE_HAS_CHECKED_IN_GUESTS", "Không thể xóa bàn đang có khách đã check-in hoặc khách tại quầy. Hãy chuyển khách sang bàn khác trước.");
-                // Remove seats, not guests/places: they return to the unassigned queue.
-                db.RemoveRange(await assigned.ToListAsync(ct));
-                db.Remove(table!);
-                if (ReadCanvas(plan) is { } canvas && canvas.Tables.Remove(table!.Id.ToString()))
+                if (table!.IsReserve)
+                {
+                    if (await assigned.AnyAsync(ct) || hasArrivals)
+                        throw Rule("RESERVE_TABLE_NOT_EMPTY", "Bàn dự phòng đang có khách ngồi. Hãy chuyển hết khách sang bàn khác trước khi xóa.");
+                    if (user.UserId is { } actor)
+                        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "seating_tables", table.Id, "RESERVE_TABLE_DELETED", actor));
+                }
+                else
+                {
+                    var hasCheckedIn = await (from a in db.Set<SeatAssignment>()
+                                              join c in db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>() on (Guid?)a.PlaceId equals c.PersonGuestId
+                                              where a.TableId == table.Id
+                                              select a.PlaceId).AnyAsync(ct);
+                    if (hasCheckedIn || hasArrivals)
+                        throw Rule("TABLE_HAS_CHECKED_IN_GUESTS", "Không thể xóa bàn đang có khách đã check-in hoặc khách tại quầy. Hãy chuyển khách sang bàn khác trước.");
+                    // Remove seats, not guests/places: they return to the unassigned queue.
+                    db.RemoveRange(await assigned.ToListAsync(ct));
+                }
+                db.Remove(table);
+                if (ReadCanvas(plan) is { } canvas && canvas.Tables.Remove(table.Id.ToString()))
                     plan.CanvasLayout = JsonSerializer.SerializeToDocument(canvas);
             }
             else { table!.Name = input.Name!.Trim(); table.Capacity = input.Capacity!.Value; if (input.Group.HasValue) table.Group = input.Group; }
