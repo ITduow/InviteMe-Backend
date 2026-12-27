@@ -7,7 +7,8 @@ namespace InviteMe.Application.Features.Seating.Planning;
 public sealed record SeatingRows(int Bride = 2, int Groom = 2);
 public sealed record GenerateSeating(int ExpectedVersion, int TableCapacity = 10, SeatingRows? TablesPerRow = null,
     string? SourceFingerprint = null, string? AlgorithmVersion = null, SeatingGenerationDraft? Draft = null,
-    IReadOnlyList<GuestGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null, string ReceptionMode = "JOINT");
+    IReadOnlyList<GuestGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null, string ReceptionMode = "JOINT",
+    bool? OptimizeForCapacity = null, bool ExcludeDeclined = false);
 public sealed record SeatingDraftTable(string Code, string Name, string Side, int Row, int Column, int Capacity);
 public sealed record SeatingGenerationDraft(IReadOnlyList<SeatingDraftTable>? Tables, IReadOnlyList<GeneratedAssignment>? Assignments);
 public sealed record GeneratedTable(string Code, string Side, int Row, int Column, int Capacity, GuestGroupKind? Group, IReadOnlyList<Guid> GuestIds);
@@ -38,10 +39,10 @@ public static class SeatingPlanner
 
     private sealed record Party(Guid Id, string Side, GuestGroupKind Group, PlanningSeatingPlace[] Places);
 
-    private sealed class PackedTable(string side, GuestGroupKind group)
+    private sealed class PackedTable(string side, GuestGroupKind? group)
     {
-        public string Side { get; } = side;
-        public GuestGroupKind Group { get; } = group;
+        public string Side { get; private set; } = side;
+        public GuestGroupKind? Group { get; private set; } = group;
         public List<Party> Parties { get; } = [];
         public int Used { get; private set; }
 
@@ -49,7 +50,95 @@ public static class SeatingPlanner
         {
             Parties.Add(party);
             Used += party.Places.Length;
+            RecomputeCohort();
         }
+
+        public int PrimaryRank(Dictionary<GuestGroupKind, int> ranks) =>
+            Parties.Count == 0 ? int.MaxValue : Parties.Min(p => ranks[p.Group]);
+
+        private void RecomputeCohort()
+        {
+            if (Parties.Count == 0) return;
+            var distinctGroups = Parties.Select(p => p.Group).Distinct().Take(2).ToArray();
+            Group = distinctGroups.Length == 1 ? distinctGroups[0] : null;
+            var distinctSides = Parties.Select(p => p.Side).Distinct().ToArray();
+            if (distinctSides.Length == 1)
+            {
+                Side = distinctSides[0];
+            }
+            else
+            {
+                var groomSeats = Parties.Where(p => p.Side == "GROOM").Sum(p => p.Places.Length);
+                var brideSeats = Parties.Where(p => p.Side == "BRIDE").Sum(p => p.Places.Length);
+                Side = groomSeats > 0 && brideSeats > 0
+                    ? "MUTUAL"
+                    : groomSeats > 0
+                        ? "GROOM"
+                        : brideSeats > 0
+                            ? "BRIDE"
+                            : "MUTUAL";
+            }
+        }
+    }
+
+    private static bool ConsolidateTables(
+        List<PackedTable> packed,
+        int tableCapacity,
+        int targetTables,
+        Dictionary<GuestGroupKind, int> ranks)
+    {
+        var merged = false;
+        foreach (var sameSideOnly in new[] { true, false })
+        {
+            while (packed.Count > targetTables)
+            {
+                var donors = packed
+                    .OrderBy(t => t.Used)
+                    .ThenByDescending(t => t.PrimaryRank(ranks))
+                    .ThenBy(t => t.Parties[0].Id)
+                    .ToArray();
+                var eliminated = false;
+                foreach (var donor in donors)
+                {
+                    var receivers = packed
+                        .Where(t => !ReferenceEquals(t, donor) && (!sameSideOnly || t.Side == donor.Side))
+                        .ToList();
+                    if (receivers.Count == 0) continue;
+
+                    var trialUsed = receivers.ToDictionary(t => t, t => t.Used);
+                    var plan = new List<(Party Party, PackedTable Target)>(donor.Parties.Count);
+                    var allFit = true;
+
+                    foreach (var party in donor.Parties.OrderByDescending(p => p.Places.Length).ThenBy(p => p.Id))
+                    {
+                        var target = receivers
+                            .Where(t => trialUsed[t] + party.Places.Length <= tableCapacity)
+                            .OrderBy(t => t.Group == party.Group ? 0 : 1)
+                            .ThenBy(t => t.Side == party.Side ? 0 : t.Side is "MUTUAL" or "UNSPECIFIED" ? 1 : 2)
+                            .ThenBy(t => Math.Abs(t.PrimaryRank(ranks) - ranks[party.Group]))
+                            .ThenBy(t => tableCapacity - (trialUsed[t] + party.Places.Length))
+                            .ThenBy(t => t.Parties[0].Id)
+                            .FirstOrDefault();
+                        if (target is null)
+                        {
+                            allFit = false;
+                            break;
+                        }
+                        trialUsed[target] += party.Places.Length;
+                        plan.Add((party, target));
+                    }
+
+                    if (!allFit) continue;
+                    foreach (var (party, target) in plan) target.Add(party);
+                    packed.Remove(donor);
+                    merged = true;
+                    eliminated = true;
+                    break;
+                }
+                if (!eliminated) break;
+            }
+        }
+        return merged;
     }
     private static ApplicationProblemException Invalid(string code, string message) => new(ProblemKind.BusinessRule, code, message);
     private static SeatingRows ResolveRows(GenerateSeating input)
@@ -101,10 +190,13 @@ public static class SeatingPlanner
     {
         var rows = ResolveRows(input);
         if (input.ExpectedVersion != source.Version) throw new ApplicationProblemException(ProblemKind.Conflict, "CONCURRENCY_CONFLICT", "Refresh seating data.");
-        if (source.Tables.Count != 0 || source.Assignments.Count != 0) throw Invalid("SEATING_ALREADY_EXISTS", "Generate only before creating tables.");
-        if (source.Places.Count == 0) throw Invalid("NO_PLACES", "Import guests before generating tables.");
+        if (source.Tables.Any(t => !t.IsReserve) || source.Assignments.Count != 0) throw Invalid("SEATING_ALREADY_EXISTS", "Generate only before creating tables.");
+        var activePlaces = input.ExcludeDeclined
+            ? source.Places.Where(p => !p.IsDeclined).ToArray()
+            : source.Places.ToArray();
+        if (activePlaces.Length == 0) throw Invalid("NO_PLACES", "Import guests before generating tables.");
         var guests = source.Guests.ToDictionary(g => g.Id);
-        var parties = source.Places.GroupBy(place => place.GuestId)
+        var parties = activePlaces.GroupBy(place => place.GuestId)
             .Select(invitation =>
             {
                 var guest = guests[invitation.Key];
@@ -141,6 +233,18 @@ public static class SeatingPlanner
             packed.AddRange(groupTables);
         }
 
+        var shouldConsolidate = input.OptimizeForCapacity ?? (source.MaxCapacity is { } cap && packed.Count * input.TableCapacity > cap);
+        var consolidated = false;
+        if (shouldConsolidate)
+        {
+            var minPossibleTables = (int)Math.Ceiling(activePlaces.Length / (double)input.TableCapacity);
+            var targetTables = source.MaxCapacity is { } maxCap && maxCap > 0
+                ? Math.Max(minPossibleTables, maxCap / input.TableCapacity)
+                : minPossibleTables;
+            if (packed.Count > targetTables)
+                consolidated = ConsolidateTables(packed, input.TableCapacity, targetTables, ranks);
+        }
+
         if (packed.Count > 100) throw Invalid("TABLE_LIMIT", "Maximum 100 tables.");
 
         var single = input.ReceptionMode != "JOINT";
@@ -164,8 +268,8 @@ public static class SeatingPlanner
         // Joint receptions retain independent house slots. Single receptions fill one grid,
         // sorting by relationship first, then host / other house / mutual / unspecified.
         var ordered = single
-            ? packed.OrderBy(t => ranks[t.Group]).ThenBy(t => SideRank(t.Side)).ThenByDescending(t => t.Used)
-            : packed.OrderBy(t => t.Side is "BRIDE" or "GROOM" ? 0 : 1).ThenBy(t => ranks[t.Group]).ThenByDescending(t => t.Used);
+            ? packed.OrderBy(t => t.PrimaryRank(ranks)).ThenBy(t => SideRank(t.Side)).ThenByDescending(t => t.Used)
+            : packed.OrderBy(t => t.Side is "BRIDE" or "GROOM" ? 0 : 1).ThenBy(t => t.PrimaryRank(ranks)).ThenByDescending(t => t.Used);
         foreach (var table in ordered.ThenBy(t => t.Parties[0].Id))
         {
             var slot = slots.First(slot => (single || table.Side is not ("BRIDE" or "GROOM") || slot.Side == table.Side)
@@ -178,8 +282,13 @@ public static class SeatingPlanner
                 .Select((place, index) => new GeneratedAssignment(place.Id, code, index + 1)));
         }
 
+        var warnings = new List<string>();
+        if (!input.ExcludeDeclined)
+            warnings.Add("Initial planning includes all places, including declined guests.");
+        if (consolidated)
+            warnings.Add("Consolidated small groups to fit reception capacity.");
         return new(source.Version, SeatingSnapshot.Fingerprint(source), AlgorithmVersion, "FEASIBLE_NOT_PROVEN",
             new(parties.Length, assignments.Count, tables.Count, tables.Count * input.TableCapacity - assignments.Count),
-            tables, assignments, ["Initial planning includes all places, including declined guests."], priority, input.ReceptionMode);
+            tables, assignments, warnings, priority, input.ReceptionMode);
     }
 }

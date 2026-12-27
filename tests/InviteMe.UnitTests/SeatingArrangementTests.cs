@@ -138,4 +138,133 @@ public sealed class SeatingArrangementTests
         Assert.All(result.Assignments.Where(a => places.Take(4).Any(p => p.Id == a.PlaceId)), a => Assert.Equal(brideTableId, a.TableId));
         Assert.All(result.Assignments.Where(a => places.Skip(4).Any(p => p.Id == a.PlaceId)), a => Assert.Equal(groomTableId, a.TableId));
     }
+
+    [Fact]
+    public void ReleasedDeclinedSeatIsFilledByUnseatedCompanionOnSameTable()
+    {
+        var tableId = Guid.NewGuid();
+        var guestId = Guid.NewGuid();
+        var primary = new PlanningSeatingPlace(Guid.NewGuid(), guestId, 1, new(Guid.NewGuid(), "Nguyễn Văn A", "MEMBER", "ATTENDING"));
+        var declined = new PlanningSeatingPlace(Guid.NewGuid(), guestId, 2, new(Guid.NewGuid(), "Nguyễn Văn B", "MEMBER", "DECLINED"), IsDeclined: true);
+        var companion = new PlanningSeatingPlace(Guid.NewGuid(), guestId, 3, new(Guid.NewGuid(), "Trần Thị C", "MEMBER", "ATTENDING"));
+        var source = new PlanningSeatingDto(
+            Guid.NewGuid(),
+            1,
+            [new PlanningTableDto(tableId, "T01", 2, GuestGroupKind.FRIENDS, "GROOM", 1, 1)],
+            [new PlanningGuestDto(guestId, 1, "Nguyễn Văn A", null, 3, "GROOM", GuestGroupKind.FRIENDS, null, null)],
+            [primary, declined, companion],
+            [
+                new PlanningAssignmentDto(primary.Id, tableId, 1),
+                new PlanningAssignmentDto(declined.Id, tableId, 2)
+            ],
+            CanvasLayout: new(false, new(), new(), null, [], "JOINT"));
+
+        var preview = SeatingArranger.Preview(source, new(1));
+
+        Assert.Equal(declined.Id, Assert.Single(preview.ReleasedAssignments).PlaceId);
+        Assert.Equal(1, preview.PreservedCount);
+        Assert.Equal(1, preview.NewlyAssignedCount);
+        Assert.Empty(preview.Unassigned);
+        var companionSeat = Assert.Single(preview.Assignments, a => a.PlaceId == companion.Id);
+        Assert.Equal(tableId, companionSeat.TableId);
+        Assert.Equal(2, companionSeat.SeatNumber);
+    }
+
+    [Fact]
+    public void AllowCrossGroupFillSeatsWalkInIntoReleasedDeclinedSeatWhileStrictModeKeepsTablePure()
+    {
+        var tableId = Guid.NewGuid();
+        var friendsGuestId = Guid.NewGuid();
+        var walkInGuestId = Guid.NewGuid();
+        var attendingFriend = new PlanningSeatingPlace(Guid.NewGuid(), friendsGuestId, 1, new(Guid.NewGuid(), "Bạn A", "MEMBER", "ATTENDING"));
+        var declinedFriend = new PlanningSeatingPlace(Guid.NewGuid(), friendsGuestId, 2, new(Guid.NewGuid(), "Bạn B", "MEMBER", "DECLINED"), IsDeclined: true);
+        var walkIn = new PlanningSeatingPlace(Guid.NewGuid(), walkInGuestId, 1, new(Guid.NewGuid(), "Khách vãng lai 1", "MEMBER", "ATTENDING"), IsCheckedIn: true);
+
+        var source = new PlanningSeatingDto(
+            Guid.NewGuid(),
+            2,
+            [new PlanningTableDto(tableId, "T01", 2, GuestGroupKind.FRIENDS, "GROOM", 1, 1)],
+            [
+                new PlanningGuestDto(friendsGuestId, 1, "Bạn A", null, 2, "GROOM", GuestGroupKind.FRIENDS, null, null),
+                new PlanningGuestDto(walkInGuestId, 1, "Khách vãng lai 1", null, 1, "UNSPECIFIED", GuestGroupKind.OTHER, null, null)
+            ],
+            [attendingFriend, declinedFriend, walkIn],
+            [
+                new PlanningAssignmentDto(attendingFriend.Id, tableId, 1),
+                new PlanningAssignmentDto(declinedFriend.Id, tableId, 2)
+            ],
+            CanvasLayout: new(false, new(), new(), null, [], "JOINT"));
+
+        var strict = SeatingArranger.Preview(source, new(2, AllowCrossGroupFill: false));
+        Assert.Equal(declinedFriend.Id, Assert.Single(strict.ReleasedAssignments).PlaceId);
+        Assert.Equal(0, strict.NewlyAssignedCount);
+        Assert.Equal(walkInGuestId, Assert.Single(strict.Unassigned).GuestId);
+
+        var flexible = SeatingArranger.Preview(source, new(2, AllowCrossGroupFill: true));
+        Assert.Equal(declinedFriend.Id, Assert.Single(flexible.ReleasedAssignments).PlaceId);
+        Assert.Equal(1, flexible.NewlyAssignedCount);
+        Assert.Empty(flexible.Unassigned);
+        var walkInSeat = Assert.Single(flexible.Assignments, a => a.PlaceId == walkIn.Id);
+        Assert.Equal(tableId, walkInSeat.TableId);
+        Assert.Equal(2, walkInSeat.SeatNumber);
+    }
+
+    [Fact]
+    public void FlexibleArrangeRespectsArrivalSeatsAndUsesOpenReserveOnlyNeverClosedReserve()
+    {
+        var mainId = Guid.NewGuid();
+        var openReserveId = Guid.NewGuid();
+        var closedReserveId = Guid.NewGuid();
+        var seatedGuestId = Guid.NewGuid();
+        var walkInGuestId = Guid.NewGuid();
+        var seatedPlace = new PlanningSeatingPlace(Guid.NewGuid(), seatedGuestId, 1, new(Guid.NewGuid(), "Khách 1", "MEMBER", "ATTENDING"));
+        var walkInPlace = new PlanningSeatingPlace(Guid.NewGuid(), walkInGuestId, 1, new(Guid.NewGuid(), "Vãng lai 1", "MEMBER", "ATTENDING"), IsCheckedIn: true);
+
+        var source = new PlanningSeatingDto(
+            Guid.NewGuid(),
+            3,
+            [
+                new PlanningTableDto(mainId, "T01", 2, GuestGroupKind.FRIENDS, "GROOM", 1, 1),
+                new PlanningTableDto(openReserveId, "DP 01", 2, null, "GROOM", 2, 1, IsReserve: true, ReserveOpenedAt: DateTimeOffset.UtcNow),
+                new PlanningTableDto(closedReserveId, "DP 02", 10, null, "GROOM", 3, 1, IsReserve: true, ReserveOpenedAt: null)
+            ],
+            [
+                new PlanningGuestDto(seatedGuestId, 1, "Khách 1", null, 1, "GROOM", GuestGroupKind.FRIENDS, null, null),
+                new PlanningGuestDto(walkInGuestId, 1, "Vãng lai 1", null, 1, "UNSPECIFIED", GuestGroupKind.OTHER, null, null)
+            ],
+            [seatedPlace, walkInPlace],
+            [new PlanningAssignmentDto(seatedPlace.Id, mainId, 1)],
+            CanvasLayout: new(false, new(), new(), null, [], "JOINT"),
+            ArrivalSeats: [new PlanningArrivalSeatDto(Guid.NewGuid(), mainId, 2, "Khách tạm")]);
+
+        // Main table has seat 1 (seatedPlace) + seat 2 (ArrivalSeat), so it is full -> must fall back to openReserveId
+        var preview = SeatingArranger.Preview(source, new(3, AllowCrossGroupFill: true));
+        Assert.Equal(1, preview.NewlyAssignedCount);
+        var placed = Assert.Single(preview.Assignments, a => a.PlaceId == walkInPlace.Id);
+        Assert.Equal(openReserveId, placed.TableId);
+        Assert.Equal(1, placed.SeatNumber);
+
+        // If the open reserve table is closed, walk-in must stay unassigned (never touch closed reserve tables)
+        var allClosed = source with
+        {
+            Tables = [source.Tables[0], source.Tables[1] with { ReserveOpenedAt = null }, source.Tables[2]]
+        };
+        var blocked = SeatingArranger.Preview(allClosed, new(3, AllowCrossGroupFill: true));
+        Assert.Equal(0, blocked.NewlyAssignedCount);
+        Assert.Equal("NO_TABLE_FITS", Assert.Single(blocked.Unassigned).Code);
+    }
+
+    [Fact]
+    public void MovePlacesValidatorEnforcesReleasePlaceIdsRules()
+    {
+        var validator = new ChangePlanningSeatingValidator();
+        var tableId = Guid.NewGuid();
+        var incoming = Guid.NewGuid();
+        var declined = Guid.NewGuid();
+
+        Assert.True(validator.Validate(new ChangePlanningSeating(1, "MOVE_PLACES", TableId: tableId, PlaceIds: [incoming], ReleasePlaceIds: [declined])).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "MOVE_PLACES", TableId: null, PlaceIds: [incoming], ReleasePlaceIds: [declined])).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "MOVE_PLACES", TableId: tableId, PlaceIds: [incoming], ReleasePlaceIds: [incoming])).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "DELETE_TABLE", TableId: tableId, ReleasePlaceIds: [declined])).IsValid);
+    }
 }

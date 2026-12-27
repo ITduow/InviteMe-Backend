@@ -195,4 +195,81 @@ public sealed class SeatingGenerationTests
         var result = SeatingPlanner.Generate(source, new(0));
         Assert.Equal(new[] { 9, 2 }, result.Assignments.GroupBy(a => a.TableCode).Select(g => g.Count()));
     }
+
+    [Fact]
+    public void GeneratesMainTablesEvenWhenOnlyReserveTablesRemain()
+    {
+        var baseSource = Source((4, GuestGroupKind.FRIENDS), (3, GuestGroupKind.VIP));
+        var onlyReserves = baseSource with
+        {
+            Tables =
+            [
+                new PlanningTableDto(Guid.NewGuid(), "DP 01", 10, null, "GROOM", 1, 1, IsReserve: true),
+                new PlanningTableDto(Guid.NewGuid(), "DP 02", 10, null, "GROOM", 1, 2, IsReserve: true),
+            ]
+        };
+
+        var generated = SeatingPlanner.Generate(onlyReserves, new(0, 10));
+        Assert.Equal(2, generated.Tables.Count);
+        Assert.Equal(7, generated.Assignments.Count);
+
+        var withMainTable = onlyReserves with
+        {
+            Tables = [.. onlyReserves.Tables, new PlanningTableDto(Guid.NewGuid(), "Bàn 1", 10, GuestGroupKind.FRIENDS, "GROOM", 2, 1, IsReserve: false)]
+        };
+        var ex = Assert.Throws<ApplicationProblemException>(() => SeatingPlanner.Generate(withMainTable, new(0, 10)));
+        Assert.Equal("SEATING_ALREADY_EXISTS", ex.Code);
+    }
+
+    [Fact]
+    public void ConsolidatesTablesToFitMaxCapacityWhenStrictGroupsExceedCapacity()
+    {
+        // Reproduce user's exact scenario: 100 guests spread across 20 (Side, Group) buckets (5 guests each).
+        // Strict grouping would create 20 tables = 200 seats, exceeding MaxCapacity = 100.
+        var sides = new[] { "GROOM", "BRIDE", "MUTUAL" };
+        var groups = Enum.GetValues<GuestGroupKind>();
+        var entries = new List<(string Side, GuestGroupKind Group)>();
+        for (var i = 0; i < 20; i++)
+            entries.Add((sides[i % sides.Length], groups[i % groups.Length]));
+
+        var guests = new List<PlanningGuestDto>();
+        var places = new List<PlanningSeatingPlace>();
+        var idx = 1;
+        foreach (var (side, grp) in entries)
+        {
+            for (var k = 0; k < 5; k++)
+            {
+                var gid = Guid.Parse($"00000000-0000-0000-0000-{idx++:000000000000}");
+                guests.Add(new PlanningGuestDto(gid, 1, $"Khách {idx}", null, 1, side, grp, null, null));
+                places.Add(new PlanningSeatingPlace(Guid.NewGuid(), gid, 1, null));
+            }
+        }
+        Assert.Equal(100, places.Count);
+
+        var sourceWith100Cap = new PlanningSeatingDto(Guid.NewGuid(), 0, [], guests, places, [], MaxCapacity: 100);
+        var fitted = SeatingPlanner.Generate(sourceWith100Cap, new(0, TableCapacity: 10));
+
+        // Must consolidate down to exactly 10 tables = 100 seats (never 20 tables = 200 seats!)
+        Assert.Equal(10, fitted.Tables.Count);
+        Assert.Equal(100, fitted.Assignments.Count);
+        Assert.Equal(0, fitted.Summary.EmptySeats);
+
+        // Explicit opt-out (OptimizeForCapacity: false) still produces 20 strict tables.
+        var strict = SeatingPlanner.Generate(sourceWith100Cap, new(0, TableCapacity: 10, OptimizeForCapacity: false));
+        Assert.Equal(20, strict.Tables.Count);
+    }
+
+    [Fact]
+    public void ExcludeDeclinedOmitsDeclinedPlacesFromGeneration()
+    {
+        var baseSource = Source((5, GuestGroupKind.FRIENDS), (5, GuestGroupKind.FRIENDS));
+        var withDeclined = baseSource with
+        {
+            Places = baseSource.Places.Select((p, i) => i >= 5 ? p with { IsDeclined = true } : p).ToArray()
+        };
+
+        var result = SeatingPlanner.Generate(withDeclined, new(0, TableCapacity: 10, ExcludeDeclined: true));
+        Assert.Single(result.Tables);
+        Assert.Equal(5, result.Assignments.Count);
+    }
 }

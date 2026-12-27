@@ -130,6 +130,12 @@ internal static class GuestPlanningEndpoints
         g.MapPost("/seating-plan/generate-preview", (Guid weddingId, GenerateSeating input, PlanningSeatingHandler handler, CancellationToken ct) => handler.GeneratePreviewAsync(weddingId, input, ct));
         g.MapPost("/seating-plan/generate-apply", (Guid weddingId, GenerateSeating input, PlanningSeatingHandler handler, CancellationToken ct) => handler.GenerateApplyAsync(weddingId, input, ct));
         g.MapGet("/seating-plan", (Guid weddingId, PlanningSeatingHandler handler, CancellationToken ct) => handler.GetAsync(weddingId, ct));
+        g.MapGet("/seating-plan/export.xlsx", async (Guid weddingId, PlanningSeatingHandler handler, CancellationToken ct) =>
+        {
+            var file = await handler.ExportExcelAsync(weddingId, ct);
+            return Results.File(file.Content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", file.FileName);
+        }).Produces(StatusCodes.Status200OK, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+          .ProducesProblem(StatusCodes.Status403Forbidden);
         g.MapPatch("/seating-plan", (Guid weddingId, ChangePlanningSeating input, PlanningSeatingHandler handler, CancellationToken ct) => handler.ChangeAsync(weddingId, input, ct));
     }
 }

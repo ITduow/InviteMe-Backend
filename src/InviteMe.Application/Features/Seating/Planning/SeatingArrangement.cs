@@ -3,7 +3,7 @@ using InviteMe.Domain.Guests;
 
 namespace InviteMe.Application.Features.Seating.Planning;
 
-public sealed record ArrangeSeating(int ExpectedVersion, string? SourceFingerprint = null, string? AlgorithmVersion = null);
+public sealed record ArrangeSeating(int ExpectedVersion, string? SourceFingerprint = null, string? AlgorithmVersion = null, bool AllowCrossGroupFill = false);
 public sealed record UnarrangedParty(Guid GuestId, IReadOnlyList<Guid> PlaceIds, string Code);
 public sealed record SeatingArrangementPreview(int SourceVersion, string SourceFingerprint, string AlgorithmVersion,
     IReadOnlyList<PlanningAssignmentDto> Assignments, int NewlyAssignedCount, int PreservedCount,
@@ -35,11 +35,17 @@ public static class SeatingArranger
         var mode = source.CanvasLayout?.ReceptionMode;
         var useSavedGrouping = mode is not null;
         var singleHall = mode is "BRIDE" or "GROOM";
-        var tables = source.Tables.Where(t => !t.IsReserve && t.Side is "BRIDE" or "GROOM" && t.Row.HasValue && t.Column.HasValue)
+        var mainTables = source.Tables.Where(t => !t.IsReserve && t.Side is "BRIDE" or "GROOM" && t.Row.HasValue && t.Column.HasValue)
             .OrderBy(t => t.Row)
             .ThenBy(t => !singleHall && t.Side == "BRIDE" ? source.BrideTablesPerRow - t.Column : t.Column - 1)
             .ThenBy(t => t.Side, StringComparer.Ordinal).ThenBy(t => t.Id).ToArray();
-        var hasBothSides = tables.Any(t => t.Side == "BRIDE") && tables.Any(t => t.Side == "GROOM");
+        var openReserveTables = input.AllowCrossGroupFill
+            ? source.Tables.Where(t => t.IsReserve && t.ReserveOpenedAt.HasValue)
+                .OrderBy(t => t.Name, StringComparer.Ordinal).ThenBy(t => t.Id).ToArray()
+            : [];
+        var tables = mainTables.Concat(openReserveTables).ToArray();
+        var mainCount = mainTables.Length;
+        var hasBothSides = mainTables.Any(t => t.Side == "BRIDE") && mainTables.Any(t => t.Side == "GROOM");
         string Key(Guid placeId) => places.TryGetValue(placeId, out var place) && guests.TryGetValue(place.GuestId, out var guest)
             ? useSavedGrouping
                 ? $"{guest.Side}:{guest.Group}"
@@ -50,8 +56,9 @@ public static class SeatingArranger
                     : guest.Group.ToString()
             : $"unknown:{placeId}";
         var occupiedByTable = preserved.ToLookup(a => a.TableId);
+        var arrivalByTable = (source.ArrivalSeats ?? []).ToLookup(a => a.TableId);
         var originalByTable = source.Assignments.ToLookup(a => a.TableId);
-        var used = tables.Select(t => occupiedByTable[t.Id].Count()).ToArray();
+        var used = tables.Select(t => occupiedByTable[t.Id].Count() + arrivalByTable[t.Id].Count()).ToArray();
         var groups = tables.Select(t => occupiedByTable[t.Id].Select(a => Key(a.PlaceId))
             .GroupBy(key => key).ToDictionary(g => g.Key, g => g.Count())).ToArray();
         // A table emptied by this proposal still carries its original cohort during the search.
@@ -83,7 +90,7 @@ public static class SeatingArranger
             return table.Group is null || table.Group == party.Group;
         }
         int Penalty() => groups.Sum(g => Math.Max(0, g.Count - 1)) + sideMismatches;
-        int[] Candidates(Party party) => Enumerable.Range(0, tables.Length)
+        int[] Candidates(Party party) => Enumerable.Range(0, mainCount)
             .Where(i => (party.PinnedTable is null || tables[i].Id == party.PinnedTable)
                 && tables[i].Capacity - used[i] >= party.Pending.Length
                 && (!useSavedGrouping || MatchesSavedGrouping(i, party)))
@@ -125,13 +132,42 @@ public static class SeatingArranger
             if (!limited) Search(p + 1, seated);
         }
         if (bestPlaced != remaining[0] || bestPenalty > 0) Search(0, 0);
+        if (input.AllowCrossGroupFill && bestPlaced < remaining[0])
+        {
+            // Replay strict pass placements into used/groups, then greedily fill remaining parties
+            // (including walk-ins and cross-group companions) into freed main-table seats first,
+            // falling back to opened reserve tables.
+            for (var p = 0; p < ordered.Length; p++)
+                if (best[p] >= 0) Add(best[p], ordered[p]);
+            for (var p = 0; p < ordered.Length; p++)
+            {
+                if (best[p] >= 0) continue;
+                var party = ordered[p];
+                var candidate = Enumerable.Range(0, tables.Length)
+                    .Where(i => (party.PinnedTable is null || tables[i].Id == party.PinnedTable)
+                        && tables[i].Capacity - used[i] >= party.Pending.Length)
+                    .OrderBy(i => tables[i].IsReserve ? 1 : 0)
+                    .ThenBy(i => SideMismatch(i, party))
+                    .ThenBy(i => groups[i].Count == 0 || groups[i].ContainsKey(party.GroupKey) ? 0 : 1)
+                    .ThenBy(i => groups[i].Count)
+                    .ThenBy(i => tables[i].Capacity - used[i] - party.Pending.Length)
+                    .ThenBy(i => i)
+                    .FirstOrDefault(-1);
+                if (candidate < 0) continue;
+                best[p] = candidate;
+                Add(candidate, party);
+                bestPlaced += party.Pending.Length;
+            }
+        }
         var assignments = preserved.ToList();
         for (var p = 0; p < ordered.Length; p++)
         {
             var party = ordered[p];
             if (best[p] < 0) { rejected.Add(new(party.Id, party.Pending.Select(x => x.Id).ToArray(), "NO_TABLE_FITS")); continue; }
             var table = tables[best[p]];
-            var occupied = assignments.Where(a => a.TableId == table.Id).Select(a => a.SeatNumber).ToHashSet();
+            var occupied = assignments.Where(a => a.TableId == table.Id).Select(a => a.SeatNumber)
+                .Concat(arrivalByTable[table.Id].Select(a => a.SeatNumber))
+                .ToHashSet();
             var seats = Enumerable.Range(1, table.Capacity).Where(n => !occupied.Contains(n)).ToArray();
             assignments.AddRange(party.Pending.Select((place, i) => new PlanningAssignmentDto(place.Id, table.Id, seats[i])));
         }

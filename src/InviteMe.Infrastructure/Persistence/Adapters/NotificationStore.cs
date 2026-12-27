@@ -7,6 +7,7 @@ using InviteMe.Domain.Gifts;
 using InviteMe.Domain.Guests;
 using InviteMe.Domain.Notifications;
 using InviteMe.Domain.Rsvps;
+using InviteMe.Domain.Seating;
 using InviteMe.Domain.Weddings;
 using Microsoft.EntityFrameworkCore;
 
@@ -132,7 +133,7 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
                 .ToDictionaryAsync(t => t.Id, t => t.Status, ct);
 
         var arrivalIds = parsed
-            .Where(x => x.Row.NotificationType == NotificationTypes.ArrivalPendingReview)
+            .Where(x => x.Row.NotificationType is NotificationTypes.ArrivalPendingReview or NotificationTypes.ExceptionArrival)
             .Select(x => ReadGuid(x.Data, "arrivalId"))
             .Where(id => id.HasValue)
             .Select(id => id!.Value)
@@ -144,6 +145,46 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
             : await db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking()
                 .Where(a => arrivalIds.Contains(a.Id))
                 .ToDictionaryAsync(a => a.Id, a => a.Status, ct);
+
+        // Live resolution for CHECKIN_NO_SEAT and EXCEPTION_ARRIVAL: resolved once every referenced place is seated or no longer checked in.
+        var noSeatPlaceIds = parsed
+            .Where(x => x.Row.NotificationType is NotificationTypes.CheckInNoSeat or NotificationTypes.ExceptionArrival)
+            .SelectMany(x => ReadGuidArray(x.Data, "placeIds"))
+            .Distinct()
+            .ToArray();
+        var stillUnseatedCheckedInPlaces = noSeatPlaceIds.Length == 0
+            ? new HashSet<Guid>()
+            : (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
+                .Where(c => noSeatPlaceIds.Contains(c.PlaceId) && !db.Set<SeatAssignment>().IgnoreQueryFilters().Any(s => s.PlaceId == c.PlaceId))
+                .Select(c => c.PlaceId)
+                .Distinct()
+                .ToListAsync(ct)).ToHashSet();
+
+        // Live resolution for CAPACITY_EXCEEDED: check whether any referenced wedding/reception still exceeds max capacity.
+        var capacityTargets = parsed
+            .Where(x => x.Row.NotificationType == NotificationTypes.CapacityExceeded)
+            .Select(x => (x.Row.WeddingId, ReceptionId: ReadGuid(x.Data, "receptionId")))
+            .Distinct()
+            .ToArray();
+        var capacityStillExceeded = new HashSet<(Guid WeddingId, Guid? ReceptionId)>();
+        foreach (var target in capacityTargets)
+        {
+            int? max = target.ReceptionId is { } rid
+                ? await db.Set<WeddingReception>().IgnoreQueryFilters().AsNoTracking()
+                    .Where(r => r.Id == rid && r.WeddingId == target.WeddingId)
+                    .Select(r => r.MaxCapacity).SingleOrDefaultAsync(ct)
+                : await db.Weddings.AsNoTracking().Where(w => w.Id == target.WeddingId).Select(w => w.MaxCapacity).SingleOrDefaultAsync(ct);
+            if (max is not { } limit) continue;
+            var officialEntered = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
+                .CountAsync(c => c.WeddingId == target.WeddingId
+                    && (target.ReceptionId == null || EF.Property<Guid?>(c, "ReceptionId") == target.ReceptionId), ct);
+            var walkInEntered = await db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking()
+                .Where(a => a.WeddingId == target.WeddingId && a.DeletedAt == null
+                    && (target.ReceptionId == null || a.ReceptionId == target.ReceptionId)
+                    && (a.Status == ReceptionArrivalRecord.WalkInAdmitted || a.Status == ReceptionArrivalRecord.ExceptionEntry))
+                .SumAsync(a => (int?)a.PeopleCount, ct) ?? 0;
+            if (officialEntered + walkInEntered > limit) capacityStillExceeded.Add(target);
+        }
 
         // Permission check for CanAct per wedding.
         var grantsByWedding = new Dictionary<Guid, WeddingAccess?>();
@@ -174,6 +215,17 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
                     ReadGuid(d, "arrivalId") is { } arrId && arrivalMap.TryGetValue(arrId, out var ars)
                         ? (ars == ReceptionArrivalRecord.Waiting ? NotificationBusinessStatuses.Pending : NotificationBusinessStatuses.Resolved)
                         : null,
+                NotificationTypes.CheckInNoSeat => ResolveNoSeatStatus(d, stillUnseatedCheckedInPlaces),
+                NotificationTypes.ExceptionArrival =>
+                    ReadGuid(d, "arrivalId") is { } exArrId && arrivalMap.TryGetValue(exArrId, out var exStatus)
+                        ? (exStatus == ReceptionArrivalRecord.Waiting ? NotificationBusinessStatuses.Pending : NotificationBusinessStatuses.Resolved)
+                        : ReadGuidArray(d, "placeIds").Count > 0
+                            ? ResolveNoSeatStatus(d, stillUnseatedCheckedInPlaces)
+                            : NotificationBusinessStatuses.Resolved,
+                NotificationTypes.CapacityExceeded =>
+                    capacityStillExceeded.Contains((r.WeddingId, ReadGuid(d, "receptionId")))
+                        ? NotificationBusinessStatuses.Pending
+                        : NotificationBusinessStatuses.Resolved,
                 _ => null
             };
 
@@ -185,6 +237,10 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
                 NotificationTypes.GiftClaimed or NotificationTypes.GiftDeskPending or NotificationTypes.GiftItemDeclared or NotificationTypes.GiftUnmatched =>
                     isOwner || (grants?.IsWeddingWide(userId, WeddingPermission.GIFT_EDIT) ?? false),
                 NotificationTypes.ArrivalPendingReview => isOwner || (grants?.IsWeddingWide(userId, WeddingPermission.CHECKIN_MANAGE) ?? false),
+                NotificationTypes.CheckInNoSeat => isOwner || (grants?.IsWeddingWide(userId, WeddingPermission.SEATING_EDIT) ?? false),
+                NotificationTypes.CapacityExceeded or NotificationTypes.ExceptionArrival => isOwner
+                    || (grants?.IsWeddingWide(userId, WeddingPermission.SEATING_EDIT) ?? false)
+                    || (grants?.IsWeddingWide(userId, WeddingPermission.CHECKIN_MANAGE) ?? false),
                 _ => false
             };
 
@@ -243,6 +299,24 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
     {
         if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty(property, out var value)) return null;
         return value.ValueKind == JsonValueKind.String && Guid.TryParse(value.GetString(), out var guid) ? guid : null;
+    }
+
+    private static IReadOnlyList<Guid> ReadGuidArray(JsonElement data, string property)
+    {
+        if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty(property, out var value) || value.ValueKind != JsonValueKind.Array)
+            return [];
+        var list = new List<Guid>();
+        foreach (var item in value.EnumerateArray())
+            if (item.ValueKind == JsonValueKind.String && Guid.TryParse(item.GetString(), out var guid))
+                list.Add(guid);
+        return list;
+    }
+
+    private static string ResolveNoSeatStatus(JsonElement data, HashSet<Guid> stillUnseated)
+    {
+        var ids = ReadGuidArray(data, "placeIds");
+        if (ids.Count == 0) return NotificationBusinessStatuses.Resolved;
+        return ids.Any(stillUnseated.Contains) ? NotificationBusinessStatuses.Pending : NotificationBusinessStatuses.Resolved;
     }
 
     private static string? ReadString(JsonElement data, string property)
