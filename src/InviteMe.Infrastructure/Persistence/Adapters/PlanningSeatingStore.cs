@@ -1,18 +1,22 @@
 using System.Text.Json;
 using System.Data;
 using InviteMe.Application.Features.Guests.Planning;
+using InviteMe.Application.Features.Notifications;
 using InviteMe.Application.Features.Seating.Planning;
 using InviteMe.Application.Ports.Authentication;
+using InviteMe.Domain.Audit;
 using InviteMe.Domain.CheckIn;
 using InviteMe.Domain.Guests;
 using InviteMe.Domain.Rsvps;
 using InviteMe.Domain.Seating;
+using InviteMe.Domain.Weddings;
+using InviteMe.Infrastructure.Notifications;
 using Microsoft.EntityFrameworkCore;
 using static InviteMe.Infrastructure.Persistence.Adapters.PlanningPersistence;
 
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
-public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLeaseService leases, ICurrentUser user, InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements) : IPlanningSeatingStore
+public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLeaseService leases, ICurrentUser user, InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements, TimeProvider clock, WeddingNotifier notifier) : IPlanningSeatingStore
 {
     public Task<PlanningSeatingDto> GetAsync(Guid weddingId, CancellationToken ct) => GetScopedAsync(weddingId, ct, null);
     public async Task<string?> GetReceptionLabelAsync(Guid weddingId, CancellationToken ct)
@@ -48,6 +52,8 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         var scopeIds = groupScope?.ToArray();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
+        if (input.Action is "ADD_RESERVE_TABLE" or "OPEN_RESERVE_TABLE")
+            await db.RequireActiveReceptionAsync(weddingId, ct);
         if (input.Action is "SET_RESERVE_TABLES" or "CREATE_TABLE" or "CREATE_TABLES" or "DELETE_TABLE" or "UPDATE_TABLE")
             await db.RequirePreparationAsync(weddingId, ct);
         var plan = await db.Set<SeatingPlan>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
@@ -234,6 +240,92 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                     IsReserve = true, Group = null, Side = side, Row = row, Column = column });
                 added--;
             }
+        }
+        else if (input.Action == "ADD_RESERVE_TABLE")
+        {
+            var count = input.TableCount!.Value;
+            var capacity = input.Capacity!.Value;
+            if (db.CurrentReceptionId is null || !allTables.Any(t => !t.IsReserve))
+                throw Rule("RESERVE_REQUIRES_MAIN_TABLES", "Hãy tạo bàn chính cho tiệc trước.");
+            var started = await db.ReceptionHasStartedAsync(weddingId, ct);
+            if (input.OpenImmediately && !started)
+                throw Rule("RECEPTION_NOT_STARTED", "Chỉ có thể mở bàn dự phòng khi tiệc đã bắt đầu đón khách.");
+            await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.SeatingTables, count, ct);
+            if (allTables.Count + count > 100)
+                throw Rule("TABLE_LIMIT", "Tối đa 100 bàn.");
+            var names = allTables.Select(t => t.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var side = receptionMode == "BRIDE" ? "BRIDE" : "GROOM";
+            var columns = ColumnsFor(side);
+            var positions = allTables.Where(t => t.Side == side).Select(t => (t.Row, t.Column)).ToHashSet();
+            var now = input.OpenImmediately ? clock.GetUtcNow() : (DateTimeOffset?)null;
+            var actor = user.UserId ?? throw new InvalidOperationException("Authenticated user required.");
+            var openedNow = new List<SeatingTable>();
+            var remaining = count;
+            for (var i = 1; remaining > 0; i++)
+            {
+                var name = $"DP {i:00}";
+                if (!names.Add(name)) continue;
+                var cell = Enumerable.Range(0, 100 * columns).FirstOrDefault(index =>
+                    !positions.Contains((index / columns + 1, index % columns + 1)), -1);
+                if (cell < 0) throw Rule("INVALID_TABLE_SLOT", "Không còn vị trí cho bàn dự phòng.");
+                var row = cell / columns + 1;
+                var column = cell % columns + 1;
+                positions.Add((row, column));
+                var created = new SeatingTable
+                {
+                    Id = Guid.NewGuid(),
+                    WeddingId = weddingId,
+                    Name = name,
+                    Capacity = capacity,
+                    IsReserve = true,
+                    Group = null,
+                    Side = side,
+                    Row = row,
+                    Column = column,
+                    ReserveOpenedAt = now
+                };
+                db.Add(created);
+                if (now.HasValue)
+                {
+                    db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "seating_tables", created.Id, "RESERVE_TABLE_OPENED", actor));
+                    openedNow.Add(created);
+                }
+                remaining--;
+            }
+            if (openedNow.Count > 0)
+            {
+                var receptionName = await GetReceptionLabelAsync(weddingId, ct);
+                var actorName = await db.Users.AsNoTracking().Where(u => u.Id == actor).Select(u => u.FullName).SingleOrDefaultAsync(ct);
+                foreach (var created in openedNow)
+                {
+                    var opened = ReceptionNotifications.ForReserveTableOpened(
+                        db.CurrentReceptionId, receptionName, created.Id, created.Name, created.Capacity, actorName);
+                    await notifier.ReceptionAsync(
+                        weddingId, opened.Type, opened.Data,
+                        [WeddingPermission.CHECKIN_MANAGE, WeddingPermission.SEATING_EDIT],
+                        excludeActorId: actor, ct);
+                }
+            }
+        }
+        else if (input.Action == "OPEN_RESERVE_TABLE")
+        {
+            if (db.CurrentReceptionId is null || !await db.ReceptionHasStartedAsync(weddingId, ct))
+                throw Rule("RECEPTION_NOT_STARTED", "Chỉ có thể mở bàn dự phòng khi tiệc đã bắt đầu đón khách.");
+            if (table is null || !table.IsReserve)
+                throw Rule("NOT_RESERVE_TABLE", "Chỉ có thể mở bàn dự phòng.");
+            if (table.ReserveOpenedAt.HasValue)
+                return await Snapshot(weddingId, ct, groupScope);
+            var actor = user.UserId ?? throw new InvalidOperationException("Authenticated user required.");
+            table.ReserveOpenedAt = clock.GetUtcNow();
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "seating_tables", table.Id, "RESERVE_TABLE_OPENED", actor));
+            var receptionName = await GetReceptionLabelAsync(weddingId, ct);
+            var actorName = await db.Users.AsNoTracking().Where(u => u.Id == actor).Select(u => u.FullName).SingleOrDefaultAsync(ct);
+            var opened = ReceptionNotifications.ForReserveTableOpened(
+                db.CurrentReceptionId, receptionName, table.Id, table.Name, table.Capacity, actorName);
+            await notifier.ReceptionAsync(
+                weddingId, opened.Type, opened.Data,
+                [WeddingPermission.CHECKIN_MANAGE, WeddingPermission.SEATING_EDIT],
+                excludeActorId: actor, ct);
         }
         else if (input.Action == "CREATE_TABLES")
         {
