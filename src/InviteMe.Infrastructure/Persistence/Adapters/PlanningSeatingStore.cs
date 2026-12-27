@@ -15,6 +15,24 @@ namespace InviteMe.Infrastructure.Persistence.Adapters;
 public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLeaseService leases, ICurrentUser user, InviteMe.Application.Features.Billing.IWeddingEntitlements entitlements) : IPlanningSeatingStore
 {
     public Task<PlanningSeatingDto> GetAsync(Guid weddingId, CancellationToken ct) => GetScopedAsync(weddingId, ct, null);
+    public async Task<string?> GetReceptionLabelAsync(Guid weddingId, CancellationToken ct)
+    {
+        if (db.CurrentReceptionId is { } rid)
+        {
+            var reception = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
+                .Where(r => r.Id == rid && r.WeddingId == weddingId)
+                .Select(r => new { r.Name, r.VenueName })
+                .SingleOrDefaultAsync(ct);
+            if (reception is not null)
+                return string.IsNullOrWhiteSpace(reception.VenueName)
+                    ? reception.Name
+                    : $"{reception.Name} — {reception.VenueName}";
+        }
+        return await db.Weddings.AsNoTracking()
+            .Where(w => w.Id == weddingId)
+            .Select(w => w.Title)
+            .SingleOrDefaultAsync(ct);
+    }
     public async Task<PlanningSeatingDto> GetScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope)
     {
         // All collections must describe the same committed version, even during another host's drag/drop.
@@ -123,6 +141,10 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             "MOVE_PLACES" => input.ReleasePlaceIds is { Count: > 0 } rel
                 ? input.PlaceIds!.Concat(rel).Distinct().ToArray()
                 : input.PlaceIds,
+            "SWAP_PLACES" => input.PlaceIds,
+            "MERGE_TABLES" => await db.Set<SeatAssignment>()
+                .Where(x => x.TableId == input.TableId || (input.ArrivedOnly && x.TableId == input.TargetTableId))
+                .Select(x => x.PlaceId).ToArrayAsync(ct),
             "UPDATE_TABLE" or "DELETE_TABLE" => await db.Set<SeatAssignment>().Where(x => x.TableId == input.TableId)
                 .Select(x => x.PlaceId).ToArrayAsync(ct),
             _ => []
@@ -260,6 +282,154 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                     plan.CanvasLayout = JsonSerializer.SerializeToDocument(canvas);
             }
             else { table!.Name = input.Name!.Trim(); table.Capacity = input.Capacity!.Value; if (input.Group.HasValue) table.Group = input.Group; }
+        }
+        else if (input.Action == "SWAP_PLACES")
+        {
+            var ids = input.PlaceIds!;
+            var membersInfo = await namedMembers.Where(p => ids.Contains(p.Id)).ToListAsync(ct);
+            if (membersInfo.Count != 2) throw Missing("PLACE_NOT_FOUND");
+            var pair = await db.Set<SeatAssignment>().Where(x => ids.Contains(x.PlaceId)).ToListAsync(ct);
+            if (pair.Count != 2)
+                throw Rule("SWAP_REQUIRES_SEATED", "Cả hai khách cần đang có ghế trên sơ đồ để đổi chỗ.");
+            var first = pair.Single(a => a.PlaceId == ids[0]);
+            var second = pair.Single(a => a.PlaceId == ids[1]);
+            var tableA = tables.SingleOrDefault(t => t.Id == first.TableId) ?? throw Missing("TABLE_NOT_FOUND");
+            var tableB = tables.SingleOrDefault(t => t.Id == second.TableId) ?? throw Missing("TABLE_NOT_FOUND");
+            if ((tableA.IsReserve && tableA.ReserveOpenedAt is null) || (tableB.IsReserve && tableB.ReserveOpenedAt is null))
+                throw Rule("RESERVE_TABLE_CLOSED", "Bàn dự phòng chưa mở. Hãy mở bàn ở quầy đón khách trước khi đổi chỗ.");
+            if (scopeIds is not null)
+            {
+                var groupA = membersInfo.Single(m => m.Id == ids[0]).Group;
+                var groupB = membersInfo.Single(m => m.Id == ids[1]).Group;
+                if (tableA.Group is null || tableB.Group is null || tableA.Group != groupB || tableB.Group != groupA)
+                    throw Rule("SEATING_CROSS_GROUP_MOVE_DENIED", "Không thể đổi chỗ khách sang bàn thuộc nhóm ngoài phạm vi được giao.");
+            }
+            var destTableA = second.TableId;
+            var destSeatA = second.SeatNumber;
+            var destTableB = first.TableId;
+            var destSeatB = first.SeatNumber;
+            db.RemoveRange(pair);
+            await db.SaveChangesAsync(ct);
+            db.AddRange(
+                new SeatAssignment { PlaceId = ids[0], PersonGuestId = ids[0], TableId = destTableA, SeatNumber = destSeatA },
+                new SeatAssignment { PlaceId = ids[1], PersonGuestId = ids[1], TableId = destTableB, SeatNumber = destSeatB });
+        }
+        else if (input.Action == "MERGE_TABLES")
+        {
+            var sourceTable = table!;
+            var targetTable = tables.SingleOrDefault(x => x.Id == input.TargetTableId) ?? throw Missing("TABLE_NOT_FOUND");
+            if (sourceTable.IsReserve)
+                throw Rule("MERGE_MAIN_TABLE_ONLY", "Không thể gộp từ bàn dự phòng sang bàn khác.");
+            if (targetTable.IsReserve && targetTable.ReserveOpenedAt is null)
+                throw Rule("RESERVE_TABLE_CLOSED", "Bàn dự phòng chưa mở. Hãy mở bàn ở quầy đón khách trước khi gộp khách vào.");
+            if (scopeIds is not null)
+            {
+                var targetOutsideGroup = await (from assignment in db.Set<SeatAssignment>()
+                                                join person in db.Set<Guest>() on assignment.PersonGuestId equals (Guid?)person.Id
+                                                where assignment.TableId == targetTable.Id && person.Group != targetTable.Group
+                                                select assignment.PlaceId).AnyAsync(ct);
+                if (targetOutsideGroup || (sourceTable.Group != targetTable.Group))
+                    throw Rule("SEATING_CROSS_GROUP_MOVE_DENIED", "Co-host chỉ được gộp các bàn trong cùng nhóm được giao.");
+            }
+            var sourceAssignments = await db.Set<SeatAssignment>().Where(a => a.TableId == sourceTable.Id)
+                .OrderBy(a => a.SeatNumber).ToListAsync(ct);
+            var targetAssignments = await db.Set<SeatAssignment>().Where(a => a.TableId == targetTable.Id)
+                .OrderBy(a => a.SeatNumber).ToListAsync(ct);
+            var sourceArrivals = await db.Set<ReceptionArrivalRecord>()
+                .Where(a => a.WeddingId == weddingId && a.DeletedAt == null && a.Status != ReceptionArrivalRecord.Official && a.TableId == sourceTable.Id)
+                .OrderBy(a => a.ArrivedAt).ToListAsync(ct);
+            var targetArrivals = await db.Set<ReceptionArrivalRecord>()
+                .Where(a => a.WeddingId == weddingId && a.DeletedAt == null && a.Status != ReceptionArrivalRecord.Official && a.TableId == targetTable.Id)
+                .ToListAsync(ct);
+
+            List<SeatAssignment> movingAssignments;
+            var toUnassign = new List<SeatAssignment>();
+            if (input.ArrivedOnly)
+            {
+                var allSeatPlaceIds = sourceAssignments.Concat(targetAssignments).Select(a => a.PlaceId).ToArray();
+                var checkedInSet = allSeatPlaceIds.Length == 0
+                    ? []
+                    : await db.Set<GuestCheckIn>().AsNoTracking()
+                        .Where(c => c.PersonGuestId.HasValue && allSeatPlaceIds.Contains(c.PersonGuestId.Value))
+                        .Select(c => c.PersonGuestId!.Value)
+                        .ToHashSetAsync(ct);
+                movingAssignments = sourceAssignments.Where(a => checkedInSet.Contains(a.PlaceId)).ToList();
+                toUnassign.AddRange(sourceAssignments.Where(a => !checkedInSet.Contains(a.PlaceId)));
+                if (movingAssignments.Count == 0 && sourceArrivals.Count == 0)
+                    throw Rule("MERGE_SOURCE_EMPTY", "Bàn nguồn chưa có khách đã check-in để gộp.");
+
+                var needed = movingAssignments.Count + sourceArrivals.Sum(a => a.PeopleCount);
+                var targetCheckedInCount = targetAssignments.Count(a => checkedInSet.Contains(a.PlaceId));
+                var targetArrivalCount = targetArrivals.Sum(a => a.SeatNumbers.Length);
+                if (targetCheckedInCount + targetArrivalCount + needed > targetTable.Capacity)
+                    throw Rule("TABLE_FULL", "Bàn đích không đủ ghế cho toàn bộ khách đã đến của cả hai bàn.");
+
+                var currentTargetOccupied = targetAssignments.Count + targetArrivalCount;
+                var shortfall = Math.Max(0, currentTargetOccupied + needed - targetTable.Capacity);
+                if (shortfall > 0)
+                {
+                    var absentTarget = targetAssignments.Where(a => !checkedInSet.Contains(a.PlaceId)).ToArray();
+                    var absentIds = absentTarget.Select(a => a.PlaceId).ToArray();
+                    var statuses = await db.Set<Guest>().AsNoTracking()
+                        .Where(g => absentIds.Contains(g.Id))
+                        .Select(g => new { g.Id, g.AttendanceStatus })
+                        .ToDictionaryAsync(x => x.Id, x => x.AttendanceStatus, ct);
+                    int EvictPriority(SeatAssignment a) => statuses.GetValueOrDefault(a.PlaceId) switch
+                    {
+                        RsvpResponse.Declined => 0,
+                        "PENDING" or "MAYBE" => 1,
+                        _ => 2
+                    };
+                    var evicted = absentTarget
+                        .OrderBy(EvictPriority)
+                        .ThenByDescending(a => a.SeatNumber)
+                        .Take(shortfall)
+                        .ToArray();
+                    toUnassign.AddRange(evicted);
+                    var evictedIds = evicted.Select(a => a.PlaceId).ToHashSet();
+                    targetAssignments = targetAssignments.Where(a => !evictedIds.Contains(a.PlaceId)).ToList();
+                }
+            }
+            else
+            {
+                movingAssignments = sourceAssignments;
+                if (movingAssignments.Count == 0 && sourceArrivals.Count == 0)
+                    throw Rule("MERGE_SOURCE_EMPTY", "Bàn nguồn hiện đang trống, không có khách để gộp.");
+            }
+
+            var targetOccupiedSeats = targetAssignments.Select(a => a.SeatNumber)
+                .Concat(targetArrivals.SelectMany(a => a.SeatNumbers))
+                .ToHashSet();
+            var totalNeeded = movingAssignments.Count + sourceArrivals.Sum(a => a.PeopleCount);
+            var freeSeats = Enumerable.Range(1, targetTable.Capacity).Where(n => !targetOccupiedSeats.Contains(n)).ToList();
+            if (freeSeats.Count < totalNeeded)
+                throw Rule("TABLE_FULL", "Bàn đích không đủ ghế trống để gộp khách từ bàn này.");
+
+            db.RemoveRange(movingAssignments);
+            if (toUnassign.Count > 0) db.RemoveRange(toUnassign);
+            await db.SaveChangesAsync(ct);
+
+            var cursor = 0;
+            if (movingAssignments.Count > 0)
+            {
+                db.AddRange(movingAssignments.Select(a => new SeatAssignment
+                {
+                    PlaceId = a.PlaceId,
+                    PersonGuestId = a.PlaceId,
+                    TableId = targetTable.Id,
+                    SeatNumber = freeSeats[cursor++]
+                }));
+            }
+            foreach (var arrival in sourceArrivals)
+            {
+                var count = arrival.PeopleCount;
+                arrival.TableId = targetTable.Id;
+                arrival.SeatNumbers = freeSeats.Skip(cursor).Take(count).ToArray();
+                arrival.Version++;
+                cursor += count;
+            }
+            if (!targetTable.IsReserve && sourceTable.Group != targetTable.Group)
+                targetTable.Group = null;
         }
         else
         {

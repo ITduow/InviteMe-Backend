@@ -7,7 +7,6 @@ public sealed class RestoredSeatingContractTests
     [Theory]
     [InlineData("APPLY_SUGGESTION")]
     [InlineData("MOVE_PARTY")]
-    [InlineData("SWAP_PLACES")]
     [InlineData("SWAP_UNATTENDED")]
     [InlineData("OPERATIONAL_MOVE")]
     [InlineData("AUTO_PLACE_TABLES")]
