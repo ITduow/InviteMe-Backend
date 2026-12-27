@@ -28,6 +28,21 @@ public sealed record AuthSessionDto(
     public int RefreshExpiresIn => IssuedRefresh.ExpiresIn;
 }
 
+public sealed record MobileAuthSessionDto(
+    string AccessToken,
+    int ExpiresIn,
+    string RefreshToken,
+    int RefreshExpiresIn,
+    AccountDto User);
+
+public sealed record MobileRefreshDto(
+    string AccessToken,
+    int ExpiresIn,
+    string RefreshToken,
+    int RefreshExpiresIn);
+
+public sealed record MobileLogoutRequest(string? RefreshToken = null);
+
 public sealed class RegisterAccountValidator : AbstractValidator<RegisterAccount>
 {
     public RegisterAccountValidator()
@@ -248,6 +263,20 @@ public sealed class AccountHandler(
         return MapToSessionDto(issuer.Issue(account), refresh);
     }
 
+    public async Task<MobileAuthSessionDto> LoginMobileAsync(LoginAccount input, CancellationToken ct)
+    {
+        await loginValidation.ValidateAsync(input, ct);
+        var account = await store.LoginAsync(input, ct);
+        var refresh = await refreshTokens.IssueAsync(account.Id, issuer.RefreshLifetime, ct);
+        var token = issuer.Issue(account);
+        return new MobileAuthSessionDto(
+            token.AccessTokenValue,
+            token.ExpiresIn,
+            refresh.Value,
+            refresh.ExpiresIn,
+            MapToDto(account));
+    }
+
     public async Task<AuthSessionDto> AdminLoginAsync(LoginAccount input, CancellationToken ct)
     {
         await loginValidation.ValidateAsync(input, ct);
@@ -277,6 +306,35 @@ public sealed class AccountHandler(
         var account = await store.LoginWithGoogleAsync(payload, ct);
         var refresh = await refreshTokens.IssueAsync(account.Id, issuer.RefreshLifetime, ct);
         return MapToSessionDto(issuer.Issue(account), refresh);
+    }
+
+    public async Task<MobileAuthSessionDto> LoginWithGoogleMobileAsync(GoogleLogin input, CancellationToken ct)
+    {
+        await googleValidation.ValidateAsync(input, ct);
+
+        var payload = await googleValidator.ValidateAsync(input.IdToken, ct)
+            ?? throw new ApplicationProblemException(
+                ProblemKind.Unauthenticated,
+                "INVALID_GOOGLE_TOKEN",
+                "Google authentication token is invalid or expired.");
+
+        if (!payload.EmailVerified || string.IsNullOrWhiteSpace(payload.Email))
+        {
+            throw new ApplicationProblemException(
+                ProblemKind.Unauthenticated,
+                "UNVERIFIED_GOOGLE_EMAIL",
+                "Google email is not verified.");
+        }
+
+        var account = await store.LoginWithGoogleAsync(payload, ct);
+        var refresh = await refreshTokens.IssueAsync(account.Id, issuer.RefreshLifetime, ct);
+        var token = issuer.Issue(account);
+        return new MobileAuthSessionDto(
+            token.AccessTokenValue,
+            token.ExpiresIn,
+            refresh.Value,
+            refresh.ExpiresIn,
+            MapToDto(account));
     }
 
     public async Task<AuthSessionDto> RefreshAsync(RefreshSession input, CancellationToken ct)
