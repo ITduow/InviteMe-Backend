@@ -358,6 +358,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         var places = source.Places.ToDictionary(p => p.Id);
         foreach (var table in await db.Set<SeatingTable>().Where(t => t.WeddingId == weddingId && affectedIds.Contains(t.Id)).ToListAsync(ct))
         {
+            if (table.IsReserve) continue;
             var groups = proposal.Assignments.Where(a => a.TableId == table.Id).Select(a =>
                 places.TryGetValue(a.PlaceId, out var place) && guests.TryGetValue(place.GuestId, out var guest) ? (GuestGroupKind?)guest.Group : null).Distinct().ToArray();
             if (groups.Length > 0 || source.CanvasLayout?.ReceptionMode is null)

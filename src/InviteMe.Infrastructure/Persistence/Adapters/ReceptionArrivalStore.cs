@@ -72,13 +72,16 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
                                      group a by a.TableId into g
                                      select new { Id = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.Id, x => x.Count, ct);
+        var rowTableIds = rows.Where(r => r.TableId.HasValue).Select(r => r.TableId!.Value)
+            .Concat(seats.Select(s => s.TableId))
+            .ToHashSet();
         var mainTables = mainTableRows
             .Select(t => new ArrivalMainTable(
                 t.Id, t.Name, t.Capacity,
                 occupied.GetValueOrDefault(t.Id) + officialSeats.GetValueOrDefault(t.Id),
                 t.Side,
                 declinedByTable.GetValueOrDefault(t.Id)))
-            .Where(t => t.Occupied < t.Capacity || t.DeclinedSeated > 0)
+            .Where(t => t.Occupied < t.Capacity || t.DeclinedSeated > 0 || rowTableIds.Contains(t.Id))
             .OrderByDescending(t => (t.Capacity - t.Occupied) + t.DeclinedSeated)
             .ThenBy(t => t.Name, StringComparer.Ordinal)
             .ToArray();
