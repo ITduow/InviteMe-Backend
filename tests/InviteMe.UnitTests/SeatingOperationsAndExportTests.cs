@@ -1,7 +1,10 @@
 using ClosedXML.Excel;
+using InviteMe.Application.Common.Behaviors;
+using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Features.Guests.Planning;
 using InviteMe.Application.Features.Seating.Planning;
 using InviteMe.Domain.Guests;
+using InviteMe.Domain.Weddings;
 
 namespace InviteMe.UnitTests;
 
@@ -37,6 +40,78 @@ public sealed class SeatingOperationsAndExportTests
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "MERGE_TABLES", TableId: null, TargetTableId: t2)).IsValid);
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "DELETE_TABLE", TableId: t1, TargetTableId: t2)).IsValid);
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "MOVE_PLACES", TableId: t1, PlaceIds: [Guid.NewGuid()], ArrivedOnly: true)).IsValid);
+    }
+
+    [Fact]
+    public void AddAndOpenReserveTableValidatorsEnforceBoundsAndTableId()
+    {
+        var validator = new ChangePlanningSeatingValidator();
+        var t1 = Guid.NewGuid();
+
+        // ADD_RESERVE_TABLE happy path & boundaries
+        Assert.True(validator.Validate(new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 10, TableCount: 1)).IsValid);
+        Assert.True(validator.Validate(new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 12, TableCount: 3, OpenImmediately: true)).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 10, TableCount: 0)).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 10, TableCount: 11)).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 9, TableCount: 1)).IsValid);
+
+        // OPEN_RESERVE_TABLE happy path & invalid cases
+        Assert.True(validator.Validate(new ChangePlanningSeating(1, "OPEN_RESERVE_TABLE", TableId: t1)).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "OPEN_RESERVE_TABLE", TableId: null)).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "OPEN_RESERVE_TABLE", TableId: Guid.Empty)).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "OPEN_RESERVE_TABLE", TableId: t1, OpenImmediately: true)).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "SET_RESERVE_TABLES", Capacity: 10, TableCount: 1, OpenImmediately: true)).IsValid);
+    }
+
+    [Fact]
+    public async Task AddAndOpenReserveTableHandlerRequiresWeddingWideScopeAndPublishesBothEvents()
+    {
+        var weddingId = Guid.NewGuid();
+        var tableId = Guid.NewGuid();
+        var store = new StubPlanningSeatingStore();
+        var changes = new RecordingChanges();
+        var validator = new RequestValidation<ChangePlanningSeating>([new ChangePlanningSeatingValidator()]);
+
+        // Scoped co-host (only FRIENDS group) MUST be blocked with Forbidden
+        var scopedHandler = new PlanningSeatingHandler(
+            store,
+            new GrantedPermissions([WeddingPermission.SEATING_VIEW, WeddingPermission.SEATING_EDIT], GuestGroupKind.FRIENDS),
+            validator,
+            changes,
+            new AllowAllEntitlements());
+
+        var addErr = await Assert.ThrowsAsync<ApplicationProblemException>(() =>
+            scopedHandler.ChangeAsync(weddingId, new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 10, TableCount: 1, OpenImmediately: true), CancellationToken.None));
+        Assert.Equal(ProblemKind.Forbidden, addErr.Kind);
+
+        var openErr = await Assert.ThrowsAsync<ApplicationProblemException>(() =>
+            scopedHandler.ChangeAsync(weddingId, new ChangePlanningSeating(1, "OPEN_RESERVE_TABLE", TableId: tableId), CancellationToken.None));
+        Assert.Equal(ProblemKind.Forbidden, openErr.Kind);
+
+        // Wedding-wide editor succeeds and emits both PlanningSeatingChanged and ReceptionArrivalChanged
+        var fullHandler = new PlanningSeatingHandler(
+            store,
+            new GrantedPermissions([WeddingPermission.SEATING_VIEW, WeddingPermission.SEATING_EDIT]),
+            validator,
+            changes,
+            new AllowAllEntitlements());
+
+        await fullHandler.ChangeAsync(weddingId, new ChangePlanningSeating(1, "ADD_RESERVE_TABLE", Capacity: 10, TableCount: 1, OpenImmediately: true), CancellationToken.None);
+        Assert.Equal(["PlanningSeatingChanged", "ReceptionArrivalChanged"], changes.Types);
+
+        changes.Types.Clear();
+        await fullHandler.ChangeAsync(weddingId, new ChangePlanningSeating(2, "OPEN_RESERVE_TABLE", TableId: tableId), CancellationToken.None);
+        Assert.Equal(["PlanningSeatingChanged", "ReceptionArrivalChanged"], changes.Types);
+    }
+
+    private sealed class StubPlanningSeatingStore : IPlanningSeatingStore
+    {
+        public Task<PlanningSeatingDto> GetAsync(Guid weddingId, CancellationToken ct) =>
+            Task.FromResult(new PlanningSeatingDto(weddingId, 1, [], [], [], []));
+        public Task<PlanningSeatingDto> ArrangeAsync(Guid weddingId, ArrangeSeating input, CancellationToken ct) => GetAsync(weddingId, ct);
+        public Task<PlanningSeatingDto> GenerateAsync(Guid weddingId, GenerateSeating input, CancellationToken ct) => GetAsync(weddingId, ct);
+        public Task<PlanningSeatingDto> ChangeAsync(Guid weddingId, ChangePlanningSeating input, CancellationToken ct) =>
+            Task.FromResult(new PlanningSeatingDto(weddingId, input.ExpectedVersion + 1, [], [], [], []));
     }
 
     [Fact]

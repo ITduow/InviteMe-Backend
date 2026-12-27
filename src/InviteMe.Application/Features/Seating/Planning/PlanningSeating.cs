@@ -17,7 +17,7 @@ public sealed record PlanningSeatingDto(Guid WeddingId, int Version, IReadOnlyLi
 public sealed record ChangePlanningSeating(int ExpectedVersion, string Action, Guid? TableId = null,
     string? Name = null, int? Capacity = null, IReadOnlyList<Guid>? PlaceIds = null, int? SeatNumber = null,
     int? TableCount = null,
-    Guid? DragToken = null, InviteMe.Domain.Guests.GuestGroupKind? Group = null, int? TargetRow = null, int? TargetColumn = null, int? BrideTablesPerRow = null, int? GroomTablesPerRow = null, string? Side = null, int? Row = null, int? Column = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<Guid>? ReleasePlaceIds = null, Guid? TargetTableId = null, bool ArrivedOnly = false);
+    Guid? DragToken = null, InviteMe.Domain.Guests.GuestGroupKind? Group = null, int? TargetRow = null, int? TargetColumn = null, int? BrideTablesPerRow = null, int? GroomTablesPerRow = null, string? Side = null, int? Row = null, int? Column = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<Guid>? ReleasePlaceIds = null, Guid? TargetTableId = null, bool ArrivedOnly = false, bool OpenImmediately = false);
 
 public interface IPlanningSeatingStore
 {
@@ -43,18 +43,19 @@ public sealed class ChangePlanningSeatingValidator : AbstractValidator<ChangePla
             RuleFor(x => x.GroomTablesPerRow).NotNull().InclusiveBetween(1, 4);
         });
         RuleFor(x => x.ExpectedVersion).GreaterThanOrEqualTo(0);
-        RuleFor(x => x.Action).Must(x => x is "CREATE_TABLE" or "CREATE_TABLES" or "UPDATE_TABLE" or "DELETE_TABLE" or "MOVE_PLACES" or "SWAP_PLACES" or "MERGE_TABLES" or "MOVE_TABLE_SLOT" or "UPDATE_LAYOUT" or "UPDATE_CANVAS_LAYOUT" or "SET_RESERVE_TABLES");
+        RuleFor(x => x.Action).Must(x => x is "CREATE_TABLE" or "CREATE_TABLES" or "UPDATE_TABLE" or "DELETE_TABLE" or "MOVE_PLACES" or "SWAP_PLACES" or "MERGE_TABLES" or "MOVE_TABLE_SLOT" or "UPDATE_LAYOUT" or "UPDATE_CANVAS_LAYOUT" or "SET_RESERVE_TABLES" or "ADD_RESERVE_TABLE" or "OPEN_RESERVE_TABLE");
         RuleFor(x => x).Must(x => (x.Action == "UPDATE_CANVAS_LAYOUT") == (x.CanvasLayout is not null));
         RuleFor(x => x.TableId).NotEqual(Guid.Empty).When(x => x.TableId.HasValue);
         RuleFor(x => x.TargetTableId).NotEqual(Guid.Empty).When(x => x.TargetTableId.HasValue);
         RuleFor(x => x).Must(x => x.TargetTableId is null || x.Action == "MERGE_TABLES");
         RuleFor(x => x).Must(x => !x.ArrivedOnly || x.Action == "MERGE_TABLES");
+        RuleFor(x => x).Must(x => !x.OpenImmediately || x.Action == "ADD_RESERVE_TABLE");
         RuleFor(x => x).Must(x => x.Side is null || x.Action is "UPDATE_TABLE" or "CREATE_TABLE" or "CREATE_TABLES");
         RuleFor(x => x.Side).Must(x => x is null or "BRIDE" or "GROOM" || (x == "UNSPECIFIED"));
         RuleFor(x => x).Must(x => x.Side != "UNSPECIFIED" || x.Action == "UPDATE_TABLE");
         RuleFor(x => x).Must(x => x.Side is null or "UNSPECIFIED" ? x.Row is null && x.Column is null : (x.Row is null && x.Column is null) || (x.Row is >= 1 and <= 100 && x.Column is >= 1 and <= 4));
         RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value));
-        RuleFor(x => x).Must(x => x.TableId.HasValue).When(x => x.Action is "UPDATE_TABLE" or "DELETE_TABLE" or "MERGE_TABLES");
+        RuleFor(x => x).Must(x => x.TableId.HasValue).When(x => x.Action is "UPDATE_TABLE" or "DELETE_TABLE" or "MERGE_TABLES" or "OPEN_RESERVE_TABLE");
         When(x => x.Action is "CREATE_TABLE" or "UPDATE_TABLE", () =>
         {
             RuleFor(x => x.Name).NotEmpty().MaximumLength(100);
@@ -86,6 +87,11 @@ public sealed class ChangePlanningSeatingValidator : AbstractValidator<ChangePla
         When(x => x.Action == "SET_RESERVE_TABLES", () =>
         {
             RuleFor(x => x.TableCount).NotNull().InclusiveBetween(0, 100);
+            RuleFor(x => x.Capacity).NotNull().Must(x => x is 8 or 10 or 12);
+        });
+        When(x => x.Action == "ADD_RESERVE_TABLE", () =>
+        {
+            RuleFor(x => x.TableCount).NotNull().InclusiveBetween(1, 10);
             RuleFor(x => x.Capacity).NotNull().Must(x => x is 8 or 10 or 12);
         });
         When(x => x.Action == "CREATE_TABLES", () =>
@@ -120,12 +126,14 @@ public sealed class PlanningSeatingHandler(IPlanningSeatingStore store, IWedding
         if (!viewScope.IsWeddingWide && (editScope.IsWeddingWide || !editScope.GroupIds.IsSubsetOf(viewScope.GroupIds)))
             throw new InviteMe.Application.Common.Errors.ApplicationProblemException(InviteMe.Application.Common.Errors.ProblemKind.Forbidden, "SEATING_SCOPE_MISMATCH", "Seating edit scope must be contained in the assigned view scope.");
         var groupScope = editScope.IsWeddingWide ? null : editScope.GroupIds;
-        if (input.Action == "SET_RESERVE_TABLES") await RequireGenerationAccess(weddingId, ct);
+        if (input.Action is "SET_RESERVE_TABLES" or "ADD_RESERVE_TABLE" or "OPEN_RESERVE_TABLE") await RequireGenerationAccess(weddingId, ct);
         if (groupScope is not null && input.Action is "MOVE_TABLE_SLOT" or "UPDATE_LAYOUT" or "UPDATE_CANVAS_LAYOUT")
             throw new InviteMe.Application.Common.Errors.ApplicationProblemException(InviteMe.Application.Common.Errors.ProblemKind.Forbidden, "SEATING_SUGGESTION_REQUIRES_WEDDING_SCOPE", "Automatic seating suggestions require wedding-wide seating access.");
         await validation.ValidateAsync(input, ct);
         var result = await store.ChangeScopedAsync(weddingId, input, ct, groupScope);
         await changes.PublishAsync(weddingId, new("PlanningSeatingChanged", weddingId, result.Version), ct);
+        if (input.Action is "ADD_RESERVE_TABLE" or "OPEN_RESERVE_TABLE")
+            await changes.PublishAsync(weddingId, new("ReceptionArrivalChanged", weddingId, result.Version), ct);
         return result;
     }
     private async Task RequireGenerationAccess(Guid weddingId, CancellationToken ct)
