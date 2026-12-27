@@ -22,7 +22,7 @@ public sealed record GuestAccessTarget(Guid GuestId, Guid WeddingId, string Reci
 public sealed record GuestSeatDto(int Position, string? PersonName, string Status, string? Table, int? SeatNumber);
 public sealed record GuestSeatsDto(string RecipientName, string? Honorific, bool Published, IReadOnlyList<GuestSeatDto> Seats);
 public sealed record GuestSeatMapAssignmentDto(int Position, string? PersonName, string Status, Guid? TableId, string? TableName, int? SeatNumber);
-public sealed record GuestSeatingMapTableDto(Guid Id, string Name, int Capacity, string? Side, int? Row, int? Column, string Shape, double? X, double? Y, bool IsMyTable, IReadOnlyList<int> MySeatNumbers);
+public sealed record GuestSeatingMapTableDto(Guid Id, string Name, int Capacity, string? Side, int? Row, int? Column, string Shape, double? X, double? Y, bool IsMyTable, IReadOnlyList<int> MySeatNumbers, bool IsReserve = false);
 public sealed record GuestSeatingMapLayoutDto(bool SplitZones, int BrideTablesPerRow, int GroomTablesPerRow, InviteMe.Domain.Seating.CanvasPoint? Stage,
     IReadOnlyDictionary<string, InviteMe.Domain.Seating.CanvasZone> Zones, IReadOnlyList<InviteMe.Domain.Seating.CanvasObject> Objects, string? ReceptionMode = null);
 public sealed record GuestReceptionSeatingMapDto(Guid? ReceptionId, string ReceptionName, string? VenueName, DateTimeOffset? StartsAt, string Timezone,
