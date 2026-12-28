@@ -212,7 +212,7 @@ public sealed class FourTableGuestModelTests
          new(null, "Nhi", "ATTENDING", nhi.Id),
          new(null, "Linh", "ATTENDING", linh.Id)]);
         var groomResponse = await Read<RsvpDto>(await guest.PostAsJsonAsync(groomTokenPath + $"/receptions/{invitation.Id}", groomReplyInit));
-        Assert.Equal(4, groomResponse.Places.Count);
+        Assert.Equal(3, groomResponse.Places.Count); // Mai was typed but not answered for: not a guest yet
         Assert.Equal("ATTENDING", groomResponse.Participants.Single(p => p.GuestId == nhi.Id).AttendanceStatus);
 
         var brideReplyInit = new SubmitRsvp(0, "ATTENDING", 2, Attendees:
@@ -223,10 +223,10 @@ public sealed class FourTableGuestModelTests
         Assert.Equal(3, brideResponse.Places.Count);
         Assert.Equal("MAYBE", brideResponse.Participants.Single(p => p.GuestId == brideNhi.Id).AttendanceStatus);
 
-        Assert.Equal(4, await db.Set<Guest>().CountAsync(g => g.ReceptionInvitationId == party.Id));
+        Assert.Equal(3, await db.Set<Guest>().CountAsync(g => g.ReceptionInvitationId == party.Id));
         var nhiIds = await db.Set<Guest>().Where(g => g.WeddingId == wedding.Id && g.FullName == "Nhi").Select(g => g.Id).ToArrayAsync();
         Assert.Equal(2, await db.Set<Guest>().CountAsync(s => nhiIds.Contains(s.Id)));
-        Assert.Equal(7, await db.Set<Guest>().CountAsync(s => s.ReceptionInvitationId == party.Id || s.ReceptionInvitationId == brideParty.Id));
+        Assert.Equal(6, await db.Set<Guest>().CountAsync(s => s.ReceptionInvitationId == party.Id || s.ReceptionInvitationId == brideParty.Id));
         // Another person cannot take over a seat: the seat stays with the person who declined, the newcomer waits for the hosts.
         var occupied = await db.Set<Guest>().AsNoTracking().SingleAsync(s => s.Id == linh.Id);
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Family table", Capacity = 10 };
@@ -238,11 +238,15 @@ public sealed class FourTableGuestModelTests
         Guid An() => groomReply.Participants.Single(p => p.FullName == "An").Id;
         var swap = await guest.PutAsJsonAsync(groomTokenPath + $"/receptions/{groomReply.GuestId}",
             new SubmitRsvp(groomReply.Version, "ATTENDING", 2, Attendees:
-            [new(An(), null, "DECLINED"), new(nhi.Id, null, "ATTENDING"), new(occupied.Id, null, "DECLINED"), new(mai.Id, null, "ATTENDING", mai.Id)]));
-        // Under Option B, mai already belongs to the invitation (ReceptionInvitationId is non-nullable at creation),
-        // so marking her ATTENDING updates in-place (200 OK) while still preserving linh's seat assignment.
-        Assert.Equal(HttpStatusCode.OK, swap.StatusCode);
-        var replaced = (await swap.Content.ReadFromJsonAsync<RsvpDto>())!;
+            [new(An(), null, "DECLINED"), new(nhi.Id, null, "ATTENDING"), new(occupied.Id, null, "DECLINED"), new(null, null, "ATTENDING", mai.Id)]));
+        // The two places the hosts allowed are used, so Mai waits for them and is not a guest until they accept.
+        Assert.Equal(HttpStatusCode.Accepted, swap.StatusCode);
+        Assert.False(await db.Set<Guest>().AnyAsync(g => g.Id == mai.Id));
+        var requests = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/rsvps/requests";
+        var waiting = Assert.Single((await owner.GetFromJsonAsync<InviteMe.Application.Common.Models.PagedResult<RsvpRequestDto>>(requests))!.Items);
+        Assert.Contains(waiting.Change.Attendees!, a => a.GuestId == mai.Id && a.FullName == "Mai");
+        Assert.True((await owner.PostAsync($"{requests}/{waiting.Id}/approve", null)).IsSuccessStatusCode);
+        var replaced = (await Read<RsvpHubDto>(await guest.GetAsync(groomTokenPath + "/hub"))).Receptions.Single(r => r.ReceptionId == groom.Id).Rsvp;
         Assert.Equal("ATTENDING", replaced.Participants.Single(p => p.Id == mai.Id).AttendanceStatus);
         Assert.Equal("DECLINED", replaced.Participants.Single(p => p.Id == linh.Id).AttendanceStatus);
         Assert.Equal(linh.Id, (await db.Set<SeatAssignment>().AsNoTracking().SingleAsync(a => a.TableId == table.Id)).PersonGuestId);

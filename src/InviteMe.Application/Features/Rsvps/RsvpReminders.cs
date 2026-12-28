@@ -29,7 +29,7 @@ public sealed record RsvpReminderEnqueue(Guid GuestId, string Kind, string Recip
 /// <summary>A leased reminder plus the current state of its guest and wedding, re-checked right before sending.</summary>
 public sealed record RsvpReminderJob(Guid Id, Guid WeddingId, Guid GuestId, string Kind, string WeddingTitle, bool CanEdit,
     DateTimeOffset? RsvpDeadline, string Timezone, bool AutoEnabled, string RecipientName, string? Email, string? Token,
-    bool Responded, bool Locked, bool Maybe = false, string? Honorific = null);
+    bool Responded, bool Locked, bool Maybe = false, string? Honorific = null, bool Paused = false);
 
 // ---------- API contracts ----------
 
@@ -405,6 +405,8 @@ public sealed class RsvpReminderProcessor(IRsvpReminderStore store, IInvitationC
                     : !autoAllowed ? RsvpReminderRules.AutoDisabled
                     : !RsvpReminderRules.HasEmail(job.Email) || string.IsNullOrEmpty(job.Token) ? RsvpReminderRules.NoEmail : null;
                 if (reason is not null) { await store.CancelAsync(job.Id, lease, reason, ct); cancelled++; continue; }
+                if (job.Paused) // the hosts locked the reception, usually to edit guests: wait, do not use up the reminder
+                { await store.PostponeAsync(job.Id, lease, now.AddMinutes(30), ct); postponed++; continue; }
                 if (!sender.IsAvailable(RsvpReminder.Email)) // e-mail server removed meanwhile: wait, do not use up the reminder
                 { await store.PostponeAsync(job.Id, lease, now.AddMinutes(30), ct); postponed++; continue; }
                 if (!RsvpReminderRules.InSendingHours(now, zone))

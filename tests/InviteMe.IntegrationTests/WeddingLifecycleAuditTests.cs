@@ -41,7 +41,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var b = await Read<PlanningGuestDto>(await Post(owner, Root(bride.Id) + "/guest-planning/guests",
             new CreatePlanningGuest("Same invited family", ExpectedPeople: 4, Phone: "0901234567", Email: "family@example.test").Named()));
         Assert.NotEqual(g.Id, b.Id);
-        Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding.Id));
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wedding.Id));
         Assert.Equal(8, await Usage());
         output.WriteLine("01: Wedding + GROOM/BRIDE/JOINT; same family independently reserves 4+4=8 commercial places.");
 

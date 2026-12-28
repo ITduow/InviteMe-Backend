@@ -59,7 +59,8 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             if (candidate is null || candidate.RequestId == Guid.Empty || !InviteMe.Application.Features.Guests.Planning.PlanningText.Valid(candidate.FullName, 150, required: true))
                 throw new FluentValidation.ValidationException("Họ tên thành viên không hợp lệ (1–150 ký tự, không bắt đầu bằng ký tự công thức).");
         }
-        var existingMemberCount = await db.Set<Guest>().CountAsync(g => g.WeddingId == inv.WeddingId && g.ReceptionInvitationId == inv.Id && g.ArchivedAt == null, ct);
+        var existingMemberCount = await db.Set<Guest>().CountAsync(g => g.WeddingId == inv.WeddingId && g.ReceptionInvitationId == inv.Id && g.ArchivedAt == null, ct)
+            + (await DraftsAsync(inv.WeddingId, inv.Id, ct)).Count;
         var created = new List<CreatedRsvpMemberDto>();
         foreach (var member in input.Members)
         {
@@ -76,14 +77,29 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             if (existingMemberCount >= WeddingRsvpSettings.MaxPartySize)
                 throw Rule("PARTY_MEMBER_LIMIT_REACHED", $"Một nhóm khách tối đa {WeddingRsvpSettings.MaxPartySize} thành viên.");
             existingMemberCount++;
-            var person = new Guest { Id = Guid.NewGuid(), WeddingId = inv.WeddingId, ReceptionInvitationId = inv.Id, Side = inv.Side, Group = inv.Group ?? GuestGroupKind.OTHER, FullName = cleanedName };
-            var dto = new RsvpMemberDto(person.Id, person.FullName);
-            db.Add(person); db.Add(new IdempotencyReceipt { Id = Guid.NewGuid(), WeddingId = inv.WeddingId,
-                Key = member.RequestId, RequestHash = hash, ResultJson = JsonSerializer.Serialize(dto) });
-            created.Add(new(member.RequestId, person.Id, person.FullName));
+            // Only the name is kept: the hosts' limits decide, when the answer is sent, whether this person joins the invitation.
+            var draft = new RsvpDraft(Guid.NewGuid(), cleanedName, inv.Id);
+            db.Add(new IdempotencyReceipt { Id = Guid.NewGuid(), WeddingId = inv.WeddingId,
+                Key = member.RequestId, RequestHash = hash, ResultJson = JsonSerializer.Serialize(draft) });
+            created.Add(new(member.RequestId, draft.Id, draft.FullName));
         }
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return created;
+    }
+
+    // A person typed on the public form who is not a guest yet. The id becomes the Guest id once the answer is accepted.
+    private sealed record RsvpDraft(Guid Id, string FullName, Guid RsvpDraftOf);
+
+    private async Task<IReadOnlyDictionary<Guid, string>> DraftsAsync(Guid weddingId, Guid invitationId, CancellationToken ct)
+    {
+        var marker = $"\"{nameof(RsvpDraft.RsvpDraftOf)}\":\"{invitationId}\"";
+        var drafts = (await db.Set<IdempotencyReceipt>().IgnoreQueryFilters().AsNoTracking()
+            .Where(r => r.WeddingId == weddingId && r.ResultJson.Contains(marker)).Select(r => r.ResultJson).ToListAsync(ct))
+            .Select(json => JsonSerializer.Deserialize<RsvpDraft>(json)!).ToArray();
+        var ids = drafts.Select(d => d.Id).ToArray();
+        // Someone who joined and was removed by the hosts later does not come back as a draft.
+        var joined = await db.Set<Guest>().AsNoTracking().Where(p => ids.Contains(p.Id)).Select(p => p.Id).ToHashSetAsync(ct);
+        return drafts.Where(d => !joined.Contains(d.Id)).ToDictionary(d => d.Id, d => d.FullName);
     }
 
     public async Task<RsvpDto> PublicGetAsync(string token, CancellationToken ct)
@@ -139,8 +155,9 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         if (db.ReceptionContext is { Enabled: true } restoreScope && previousScope is { } prevId)
             restoreScope.Bind(wedding.Id, prevId);
 
-        var known = InvitationProfile.ActiveMembers(scopedRow.Members).OrderBy(g => g.FullName).ToList();
-        var knownCompanions = known.Select(g => new RsvpHubCompanionDto(g.Id, g.FullName, "")).ToList();
+        var drafts = await DraftsAsync(wedding.Id, scopedRow.Id, ct);
+        var knownCompanions = InvitationProfile.ActiveMembers(scopedRow.Members).Select(g => new RsvpHubCompanionDto(g.Id, g.FullName, ""))
+            .Concat(drafts.Select(d => new RsvpHubCompanionDto(d.Key, d.Value, ""))).OrderBy(g => g.FullName).ToList();
 
         return new RsvpHubDto(scopedRow.Id, wedding.Title, scopedRow.RecipientName, scopedRow.Honorific, receptionDtos, knownCompanions);
     }
@@ -168,14 +185,6 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         }
         var guest = await LockGuest(wedding.Id, candidate.Id, ct) ?? throw InvitationUnavailable();
 
-        if (input.Attendees is { Count: > 0 })
-        {
-            var ids = input.Attendees.Where(a => a.GuestId.HasValue).Select(a => a.GuestId!.Value).Distinct().ToArray();
-            var owned = await db.Set<Guest>().CountAsync(p => ids.Contains(p.Id) && p.ReceptionInvitationId == guest.Id
-                && p.WeddingId == wedding.Id && p.ArchivedAt == null, ct);
-            if (owned != ids.Length) throw Rule("RSVP_INVALID_PARTICIPANT", "Member does not belong to this party.");
-        }
-
         input = Canonical(input);
         var result = await Submit(wedding, guest, null, input, mode, null, ct);
         if (input.Note != DemoMarkers.Rsvp &&
@@ -200,11 +209,12 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var query = from r in db.Set<RsvpChangeRequest>().AsNoTracking()
                     join g in db.Set<ReceptionInvitation>() on r.GuestId equals g.Id
                     where r.WeddingId == weddingId && r.Status == status
-                    select new { Request = r, RecipientName = g.PartyName ?? g.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault() ?? "" };
+                    select new { Request = r, Invitation = g };
         var count = await query.CountAsync(ct);
         var rows = await query.OrderBy(x => x.Request.RequestedAt).ThenBy(x => x.Request.Id)
-            .Skip((page.Page - 1) * page.PageSize).Take(page.PageSize).ToListAsync(ct);
-        return new(rows.Select(x => ToDto(x.Request, x.RecipientName)).ToList(), page.Page, page.PageSize, count);
+            .Skip((page.Page - 1) * page.PageSize).Take(page.PageSize)
+            .Select(x => new { x.Request, Members = x.Invitation.Members.ToList(), x.Invitation.PartyName }).ToListAsync(ct);
+        return new(rows.Select(x => ToDto(x.Request, InvitationProfile.DisplayName(x.Members, x.PartyName), x.Members)).ToList(), page.Page, page.PageSize, count);
     }
 
     public async Task<RsvpSettingsDto> SettingsAsync(Guid weddingId, CancellationToken ct)
@@ -339,6 +349,12 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         if (input.Attendees is { } detail && detail.Any(p => p.ParticipantId.HasValue &&
             (!AlreadyNamed(p) || p.GuestId.HasValue && p.ParticipantId != p.GuestId)))
             throw Rule("RSVP_INVALID_PARTICIPANT", "Người tham dự không thuộc lời mời này. Vui lòng tải lại biểu mẫu.");
+        if (input.Attendees is { } listed && listed.Any(p => p.GuestId.HasValue && !AlreadyNamed(p)))
+        {
+            var drafts = await DraftsAsync(wedding.Id, guest.Id, ct);
+            input = input with { Attendees = listed.Select(p => p.GuestId is not { } id || AlreadyNamed(p) ? p
+                : p with { FullName = drafts.GetValueOrDefault(id) ?? throw Rule("RSVP_INVALID_PARTICIPANT", "Người tham dự không thuộc lời mời này. Vui lòng tải lại biểu mẫu.") }).ToArray() };
+        }
         var additions = input.Attendees?.Count(a => a.Decision != Declined && !AlreadyNamed(a)) ?? 0;
         if (input.Attendees?.Any(a => a.Decision != Declined && !AlreadyNamed(a) && a.GuestId is null && string.IsNullOrWhiteSpace(a.FullName)) == true ||
             input.Attendees is null && input.Decision is Attending or RsvpResponse.Maybe && (input.PartySize ?? 1) > members.Count)
@@ -506,7 +522,10 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         RsvpWriteResult result;
         if (approve)
         {
-            var change = ReadChange(request.Payload);
+            var asked = ReadChange(request.Payload);
+            var change = WithoutRemoved(asked, await db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId == guest.Id).ToListAsync(ct));
+            if (asked.Attendees is { Count: > 0 } && change.Attendees is { Count: 0 })
+                throw Rule("REQUEST_PEOPLE_REMOVED", "Những người trong yêu cầu này không còn trong thiệp mời. Hãy từ chối yêu cầu.");
             result = await Submit(wedding, guest, actor, change with { Source = null }, RsvpWriteMode.Upsert, request, ct);
         }
         else
@@ -652,17 +671,10 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var useRequest = latest is not null && !rejected && (latest.Status == RsvpChangeRequest.Pending || rsvp is null || latest.RequestedAt > rsvp.UpdatedAt);
         var appliedResponse = rsvp?.ResponsePayload is { } payload ? ReadChange(payload) : null;
         var response = useRequest ? ReadChange(latest!.Payload) : appliedResponse;
-        var pendingRequest = pending is null ? null : ToDto(pending, guest.RecipientName);
-        if (pendingRequest is { Reason: RsvpChangeRequest.ExtraPeopleReason, Change.Attendees: { } requestedAttendees }
-            && appliedResponse?.Attendees is { } appliedAttendees)
-        {
-            // The stored response contains the active attendees that fit when this request was received.
-            var appliedCount = appliedAttendees.Count(a => a.Decision != Declined);
-            pendingRequest = pendingRequest with
-            {
-                ExtraAttendees = requestedAttendees.Where(a => a.Decision != Declined).Skip(appliedCount).ToArray()
-            };
-        }
+        var everyone = await db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId == guest.Id)
+            .OrderBy(p => p.InvitationOrder).ThenBy(p => p.Id).ToListAsync(ct);
+        var members = everyone.Where(p => p.ArchivedAt == null).ToList();
+        var pendingRequest = pending is null ? null : ToDto(pending, guest.RecipientName, everyone);
         var receipt = rejected ? RsvpMessages.ChangeNotAccepted(latest!.Reason, hasSavedAnswer: rsvp is not null) : useRequest ? latest!.Reason switch
         {
             RsvpChangeRequest.LateReason => "Phản hồi của bạn đã được gửi sau hạn xác nhận. Gia đình đã nhận thông tin và sẽ liên hệ nếu cần điều chỉnh.",
@@ -672,8 +684,6 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var voice = ThankYouVoices.For([], guest.RecipientName, guest.Honorific);
         string? Address(string? text) => text is null ? null : ThankYouPronouns.Address(text, voice);
         var status = rsvp?.Status ?? Pending;
-        var members = await db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId == guest.Id && p.ArchivedAt == null)
-            .OrderBy(p => p.InvitationOrder).ThenBy(p => p.Id).ToListAsync(ct);
         var extraAllowed = await AllowExtraSlotRequestsAsync(guest.WeddingId, ct);
         var policyAutoApproveLimit = await PolicyAutoApproveExtraLimitAsync(guest.WeddingId, ct);
         var autoApproveRemaining = RsvpAutoApprovalPolicy.RemainingAllowance(
@@ -723,9 +733,29 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
     private async Task<int> Threshold(ReceptionInvitation guest, CancellationToken ct) =>
         await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == guest.Id && p.ArchivedAt == null, ct) + guest.AdditionalGuestAllowance;
 
-    private static RsvpRequestDto ToDto(RsvpChangeRequest request, string recipientName) =>
-        new(request.Id, request.GuestId, recipientName, request.Reason, request.Status,
-            ReadChange(request.Payload), request.RequestedAt, request.ResolvedAt);
+    // The form sends no name for people already on the invitation, so theirs is added for the hosts.
+    // members = everyone ever on the invitation, removed people included.
+    private static RsvpRequestDto ToDto(RsvpChangeRequest request, string recipientName, IReadOnlyCollection<Guest> members)
+    {
+        var names = members.ToDictionary(m => m.Id, m => m.FullName);
+        bool Named(RsvpAttendee a) => (a.GuestId ?? a.ParticipantId) is { } id && names.ContainsKey(id);
+        var change = ReadChange(request.Payload);
+        var pending = request.Status == RsvpChangeRequest.Pending;
+        if (pending && WithoutRemoved(change, members) is { Attendees.Count: > 0 } left) change = left;
+        change = change with { Attendees = change.Attendees?.Select(a => Named(a) ? a with { FullName = names[(a.GuestId ?? a.ParticipantId)!.Value] } : a).ToArray() };
+        // Who the hosts decide about: the people asked for who are not on the invitation yet.
+        var extra = pending && request.Reason == RsvpChangeRequest.ExtraPeopleReason
+            ? change.Attendees?.Where(a => a.Decision != Declined && !Named(a)).ToArray() : null;
+        return new(request.Id, request.GuestId, recipientName, request.Reason, request.Status, change, request.RequestedAt, request.ResolvedAt, extra);
+    }
+
+    // The hosts may have removed someone after the guest sent the request: the rest of it still stands.
+    private static SubmitRsvp WithoutRemoved(SubmitRsvp change, IEnumerable<Guest> members)
+    {
+        var removed = members.Where(m => m.ArchivedAt != null).Select(m => m.Id).ToHashSet();
+        return change.Attendees is { } people && people.Any(a => (a.GuestId ?? a.ParticipantId) is { } id && removed.Contains(id))
+            ? Canonical(change with { Attendees = people.Where(a => (a.GuestId ?? a.ParticipantId) is not { } id || !removed.Contains(id)).ToArray() }) : change;
+    }
 
     // Requests stored before 27/10/2026 hold participantIds / plusOnes instead of partySize: read them as a number of people.
     private static SubmitRsvp ReadChange(string payload)

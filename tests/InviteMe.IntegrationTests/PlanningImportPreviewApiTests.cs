@@ -104,7 +104,7 @@ public sealed class PlanningImportPreviewApiTests
         var stale = await Check(input);
         var changedInvitation = first.Items[0].GuestId;
         await db.Set<Guest>().Where(p => p.ReceptionInvitationId == changedInvitation)
-            .ExecuteUpdateAsync(x => x.SetProperty(g => g.Note, "Đã đổi"));
+            .ExecuteUpdateAsync(x => x.SetProperty(g => g.FullName, "Đã đổi"));
         var staleResponse = await Send(Commit(input, stale), Guid.NewGuid()); Assert.Equal(HttpStatusCode.Conflict, staleResponse.StatusCode);
         Assert.Contains("PREVIEW_STALE", await staleResponse.Content.ReadAsStringAsync());
         var invalid = await Check(new([new(17, "An", ExpectedPeople: 13)])); Assert.Null(invalid.PreviewToken); Assert.Contains(invalid.Errors, x => x.RowNumber == 17);

@@ -68,7 +68,7 @@ public static class SeatingArranger
         var parties = new List<Party>();
         foreach (var all in source.Places.GroupBy(p => p.GuestId).OrderBy(g => g.Key))
         {
-            var pending = all.Where(p => !declined.Contains(p.Id) && !fixedPlaces.Contains(p.Id)).OrderBy(p => p.Position).ThenBy(p => p.Id).ToArray();
+            var pending = all.Where(p => !declined.Contains(p.Id) && !fixedPlaces.Contains(p.Id) && (p.IsCheckedIn || !p.SeatReleased)).OrderBy(p => p.Position).ThenBy(p => p.Id).ToArray();
             if (pending.Length == 0) continue;
             var guest = guests[all.Key];
             var pinned = occupiedByParty[all.Key].Select(a => a.TableId).Distinct().ToArray();

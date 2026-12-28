@@ -505,7 +505,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var names = newGuest ? new[] { PlanningText.Clean(input.RecipientName) }.Concat(input.Names ?? []).ToArray() : (input.Names ?? []).ToArray();
         var walkInSide = newGuest ? (string.IsNullOrEmpty(input.Side) ? "UNSPECIFIED" : input.Side) : guest.Side;
         var walkInGroup = newGuest ? GuestGroupKind.OTHER : (guest.Group ?? GuestGroupKind.OTHER);
-        var walkInHonorific = newGuest ? (string.IsNullOrWhiteSpace(input.Honorific) ? null : PlanningText.Clean(input.Honorific)) : guest.Honorific;
+        var walkInHonorific = newGuest ? (string.IsNullOrWhiteSpace(input.Honorific) ? null : PlanningText.Clean(input.Honorific)) : null;
         var hadPriorRealCheckIn = await db.Set<GuestCheckIn>().AsNoTracking()
             .AnyAsync(c => c.WeddingId == weddingId && c.ExceptionReason != DemoMarkers.CheckIn, ct);
         var now = clock.GetUtcNow();
@@ -526,8 +526,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 InvitationOrder = position,
                 AttendanceStatus = Attending
             };
-            db.Add(person);
-            guest.Members.Add(person);
+            db.Add(person); // also puts the person into guest.Members
             var checkInKey = person.Id;
             placeIds.Add(checkInKey);
             db.Add(new GuestCheckIn { Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guest.Id, PlaceId = checkInKey,
@@ -584,7 +583,9 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                             where checkedInPlaceIds.Contains(a.PlaceId)
                             select new { a.PlaceId, t.Name }).ToListAsync(ct);
         var seatedSet = seated.Select(x => x.PlaceId).ToHashSet();
-        var unseated = checkedInPlaceIds.Where(id => !seatedSet.Contains(id)).ToArray();
+        // A reception that does not arrange tables has no chair to look for.
+        var unseated = await db.Set<SeatingTable>().AnyAsync(t => t.WeddingId == weddingId, ct)
+            ? checkedInPlaceIds.Where(id => !seatedSet.Contains(id)).ToArray() : [];
         var tableName = seated.Select(x => x.Name).Distinct(StringComparer.Ordinal).FirstOrDefault();
 
         var expectedPlaces = await (from p in db.Set<Guest>().AsNoTracking()

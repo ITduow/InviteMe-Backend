@@ -92,7 +92,7 @@ public sealed partial class GuestPlanningStore
             sourceQuery = sourceQuery.Where(g => requestedPartyIds.Contains(g.Id));
 
         var sourceInvitations = await sourceQuery
-            .OrderBy(g => g.PartyName ?? g.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault())
+            .OrderBy(g => g.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault() ?? g.PartyName)
             .ThenBy(g => g.Id)
             .ToListAsync(ct);
 

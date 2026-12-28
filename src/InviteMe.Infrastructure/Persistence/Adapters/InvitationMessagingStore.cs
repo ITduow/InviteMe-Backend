@@ -218,7 +218,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             var resolvedToken = await EnsureInvitationTokenAsync(weddingId, guestMatch.Id, guestMatch.InvitationToken, ct);
             var rep = InvitationProfile.RecipientForChannel(guestMatch.Members);
             var recipientName = rep?.FullName ?? InvitationProfile.DisplayName(guestMatch.Members, guestMatch.PartyName);
-            var honorific = rep?.Honorific ?? InvitationProfile.FirstHonorific(guestMatch.Members);
+            var honorific = rep?.Honorific;
             var group = InvitationProfile.SharedGroup(guestMatch.Members);
             var groups = guestMatch.Members.Select(p => p.Group).ToArray();
             var voice = voices(guestMatch.ReceptionId, recipientName, honorific);
@@ -258,7 +258,7 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
             var tok = await EnsureInvitationTokenAsync(weddingId, row.Id, row.InvitationToken, ct);
             var rep = InvitationProfile.RecipientForChannel(row.Members);
             var recipientName = rep?.FullName ?? InvitationProfile.DisplayName(row.Members, row.PartyName);
-            var honorific = rep?.Honorific ?? InvitationProfile.FirstHonorific(row.Members);
+            var honorific = rep?.Honorific;
             var group = InvitationProfile.SharedGroup(row.Members);
             var groups = row.Members.Select(p => p.Group).ToArray();
             var voice = voices(row.ReceptionId, recipientName, honorific);

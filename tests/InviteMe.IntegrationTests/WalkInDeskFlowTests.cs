@@ -98,7 +98,7 @@ public sealed class WalkInDeskFlowTests
         Assert.Equal((reserve[0].Id, 5), (seated.TableId, seated.SeatNumbers!.Distinct().Count()));
         Assert.Equal(HttpStatusCode.Forbidden, (await Seat(desk.Viewer, seated, reserve[1].Id)).StatusCode);
         Assert.False((await Seat(desk.Stranger, seated, reserve[1].Id)).IsSuccessStatusCode);
-        await Refused(await Seat(desk.Staff, seated, plan.Tables.Single(t => !t.IsReserve).Id), null, HttpStatusCode.NotFound);
+        await Refused(await Seat(desk.Staff, seated, plan.Tables.Single(t => !t.IsReserve).Id), "TABLE_FULL"); // five people, four chairs at the main table
 
         // Moving tables frees the old chairs, undoing the check-in frees the new ones.
         seated = await Read<ArrivalDto>(await Seat(desk.Staff, seated, reserve[1].Id));
@@ -253,7 +253,7 @@ public sealed class WalkInDeskFlowTests
     // ---------------- helpers ----------------
 
     internal sealed record DeskContext(InviteMe.Infrastructure.Persistence.InviteMeDbContext Db, Guid WeddingId, Guid ReceptionId,
-        HttpClient Owner, HttpClient Staff, HttpClient Viewer, HttpClient Stranger, HttpClient Anon)
+        HttpClient Owner, HttpClient Staff, HttpClient Viewer, HttpClient Stranger, HttpClient Anon, IServiceProvider Services)
     {
         public string Root => $"/api/weddings/{WeddingId}/receptions/{ReceptionId}";
         public string Planning => Root + "/guest-planning";
@@ -333,7 +333,7 @@ public sealed class WalkInDeskFlowTests
         var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = capacity }));
         free.Update(free.Name, free.Price, Limits(planPlaces).ToJson(), free.Status);
         await db.SaveChangesAsync();
-        await run(new(db, wedding.Id, rec.Id, owner, staff, viewer, stranger, anon));
+        await run(new(db, wedding.Id, rec.Id, owner, staff, viewer, stranger, anon, factory.Services));
     });
 
     internal static async Task<JsonElement> Refused(HttpResponseMessage response, string? code, HttpStatusCode status = HttpStatusCode.UnprocessableEntity)

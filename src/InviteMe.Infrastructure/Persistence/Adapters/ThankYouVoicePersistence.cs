@@ -16,10 +16,11 @@ internal static class ThankYouVoicePersistence
     {
         var guests = await db.Set<ReceptionInvitation>().Include(x => x.Members).IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId && guestIds.Contains(x.Id))
+            .Select(x => new { Invitation = x, ReceptionId = EF.Property<Guid?>(x, "ReceptionId") })
             .ToListAsync(ct);
         var presets = await PresetsAsync(db, weddingId, ct);
-        return guests.ToDictionary(x => x.Id, x => ThankYouVoices.For(
-            presets(db.Entry(x).Property<Guid?>("ReceptionId").CurrentValue), x.RecipientName, x.Honorific));
+        return guests.ToDictionary(x => x.Invitation.Id, x => ThankYouVoices.For(
+            presets(x.ReceptionId), x.Invitation.RecipientName, x.Invitation.Honorific));
     }
 
     public static async Task<Func<Guid?, IReadOnlyList<WordingPreset>>> PresetsAsync(InviteMeDbContext db, Guid weddingId, CancellationToken ct)

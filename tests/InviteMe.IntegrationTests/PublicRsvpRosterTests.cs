@@ -54,7 +54,8 @@ public sealed class PublicRsvpRosterTests
         var hub = await Read<RsvpHubDto>(await guest.GetAsync(groomBasePath + "/hub"));
         Assert.Equal("An", hub.KnownCompanions.Single(p=>p.FullName=="An").FullName);
         Assert.Equal(3, hub.KnownCompanions.Count);
-        Assert.Equal(5, await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == party.Id || p.ReceptionInvitationId == brideParty.Id));
+        // Typed names are not guests until the answer that includes them is accepted.
+        Assert.Equal(2, await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == party.Id || p.ReceptionInvitationId == brideParty.Id));
         var groomPath = groomBasePath + $"/receptions/{created.Id}";
         var brideInvitation = brideInvitationEntity.Id;
         var initialEmpty = await Read<RsvpDto>(await guest.PostAsJsonAsync(brideBasePath + $"/receptions/{brideInvitation}",

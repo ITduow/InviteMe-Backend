@@ -49,6 +49,20 @@ public sealed class SeatingArrangementTests
     }
 
     [Fact]
+    public void APersonMarkedAsNotComingIsNotSeatedAgainUnlessTheyCheckedIn()
+    {
+        var source = Source(1, (3, GuestGroupKind.FAMILY));
+        var preview = SeatingArranger.Preview(source with
+        {
+            Places = [source.Places[0] with { SeatReleased = true }, source.Places[1],
+                source.Places[2] with { SeatReleased = true, IsCheckedIn = true }]
+        }, new(0));
+
+        Assert.Equal(new[] { source.Places[1].Id, source.Places[2].Id }.Order(), preview.Assignments.Select(a => a.PlaceId).Order());
+        Assert.Empty(preview.Unassigned);
+    }
+
+    [Fact]
     public void ExistingTablesFitTwentySixPlacesInWholeRelationshipGroupsDeterministically()
     {
         var source=Source(3,(4,GuestGroupKind.RELATIVES),(3,GuestGroupKind.RELATIVES),(2,GuestGroupKind.RELATIVES),

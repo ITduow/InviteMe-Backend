@@ -22,4 +22,13 @@ public sealed class PlanningImportMatchingTests
         Assert.Equal(PlanningImportMatching.NameKey(" Nguyễn  Văn An "), PlanningImportMatching.NameKey("NGUYỄN VĂN AN"));
         Assert.NotEqual(PlanningImportMatching.NameKey("Hòa"), PlanningImportMatching.NameKey("Hoa"));
     }
+
+    [Fact]
+    public void AGroupIsTheSameGroupWhoeverIsNamedFirst()
+    {
+        Assert.Equal(PlanningImportMatching.NameKey("An & Bình"), PlanningImportMatching.NameKey("bình &  an"));
+        Assert.NotEqual(PlanningImportMatching.NameKey("An & Bình"), PlanningImportMatching.NameKey("An & Chi"));
+        Assert.NotEqual(PlanningImportMatching.NameKey("An & Bình"), PlanningImportMatching.NameKey("An"));
+        Assert.Equal("", PlanningImportMatching.NameKey("  "));
+    }
 }
