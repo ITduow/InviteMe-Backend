@@ -9,8 +9,17 @@ public sealed class PlanningImportMatchingTests
     [InlineData("912345678")]
     [InlineData("+84912345678")]
     [InlineData("84912345678")]
+    [InlineData("0084912345678")]
+    [InlineData("+84 0912 345 678")]
     public void VietnameseContactFormatsShareOneKey(string phone) =>
         Assert.Equal("+84912345678", PlanningImportMatching.PhoneKey(phone));
+
+    [Theory]
+    [InlineData("028 3823 4567")]
+    [InlineData("+842838234567")]
+    [InlineData("00842838234567")]
+    public void VietnameseLandlineFormatsShareOneKey(string phone) =>
+        Assert.Equal("+842838234567", PlanningImportMatching.PhoneKey(phone));
 
     [Fact]
     public void InvalidExistingPhoneDoesNotBreakMatching() =>
