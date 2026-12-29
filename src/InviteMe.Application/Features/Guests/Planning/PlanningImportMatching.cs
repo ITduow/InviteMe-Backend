@@ -12,9 +12,13 @@ public static class PlanningImportMatching
     {
         if (!PlanningText.ValidPhone(value) || string.IsNullOrWhiteSpace(value)) return "";
         var digits = Regex.Replace(value, "[^0-9]", "");
+        if (digits.StartsWith("00")) digits = digits[2..];
+        if (Regex.IsMatch(digits, @"^840[35789][0-9]{8}$")) return "+84" + digits[3..];
         if (Regex.IsMatch(digits, @"^0[35789][0-9]{8}$")) return "+84" + digits[1..];
         if (Regex.IsMatch(digits, @"^84[35789][0-9]{8}$")) return "+" + digits;
         if (Regex.IsMatch(digits, @"^[35789][0-9]{8}$")) return "+84" + digits;
+        if (Regex.IsMatch(digits, @"^02[0-9]{8,9}$")) return "+84" + digits[1..];
+        if (Regex.IsMatch(digits, @"^842[0-9]{8,9}$")) return "+" + digits;
         return value.Trim().StartsWith('+') ? "+" + digits : digits;
     }
 }

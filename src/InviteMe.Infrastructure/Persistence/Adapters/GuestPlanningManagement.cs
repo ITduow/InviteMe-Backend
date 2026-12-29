@@ -82,6 +82,7 @@ public sealed partial class GuestPlanningStore
             member.Side = input.Side;
             member.Group = input.Group;
             member.Note = Optional(input.Note);
+            member.DietaryNote = Optional(input.DietaryNote);
             member.FullName = name;
             member.Honorific = title;
             member.Phone = Optional(input.Phone);

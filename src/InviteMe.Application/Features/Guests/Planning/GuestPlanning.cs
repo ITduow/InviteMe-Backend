@@ -60,8 +60,8 @@ public sealed record CreatePlanningGuest(string RecipientName, string? Honorific
     string? Note = null, string? Email = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ManualGuestInvitations? Invitations = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Companions = null,
-    bool ConfirmDuplicate = false, IReadOnlyList<GuestContactInput>? MemberDetails = null);
-public sealed record GuestContactInput(string FullName, string? Honorific = null, string? Phone = null, string? Email = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null);
+    bool ConfirmDuplicate = false, IReadOnlyList<GuestContactInput>? MemberDetails = null, string? DietaryNote = null);
+public sealed record GuestContactInput(string FullName, string? Honorific = null, string? Phone = null, string? Email = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null, string? DietaryNote = null);
 public sealed record ManualGuestInvitations(IReadOnlyList<string> Companions, IReadOnlyList<ManualReceptionInvitation> Receptions);
 public sealed record ManualReceptionInvitation(Guid ReceptionId, IReadOnlyList<int> CompanionIndexes, int UnnamedPlaces)
 {
@@ -100,7 +100,7 @@ public sealed record WeddingGuestReceptionStatusDto(Guid ReceptionId, string Rec
     bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null, int AdditionalGuestAllowance = 0,
     string DeliveryPreference = "UNASSIGNED", DateTimeOffset? PrintedExportedAt = null, DateTimeOffset? LinkSharedAt = null);
 public sealed record WeddingGuestMemberDto(string Key, string FullName, string Role, IReadOnlyDictionary<Guid, string> StatusByReception,
-    string? Phone = null, string? Email = null, string? Honorific = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null);
+    string? Phone = null, string? Email = null, string? Honorific = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null, string? DietaryNote = null);
 public sealed record WeddingGuestRowDto(Guid Id, int Version, string RecipientName, string? Honorific,
     string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
     int TotalSlots, int TotalConfirmed,
@@ -117,7 +117,7 @@ public sealed record SetWeddingGuestReceptions(IReadOnlyList<PlanningImportRecep
 public sealed record ToggleMemberReception(string MemberKey, Guid ReceptionId, bool Invited, string? AttendanceStatus = null, int? ExpectedVersion = null);
 
 public sealed record RenameParty(int ExpectedVersion, string? Name);
-public sealed record UpdateParty(int ExpectedVersion, string? RecipientName, string? Honorific, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note, Guid? MemberId = null, bool ConfirmDuplicate = false);
+public sealed record UpdateParty(int ExpectedVersion, string? RecipientName, string? Honorific, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note, Guid? MemberId = null, bool ConfirmDuplicate = false, string? DietaryNote = null);
 
 public sealed record CopyGuestDecision(Guid SourcePartyId, string Action);
 public sealed record CopyGuestsRequest(
@@ -809,5 +809,5 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
     }
 }
 
-public sealed record CreatePartyMember(Guid RequestId, string FullName, string? Honorific = null, string? Phone = null, string? Email = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null);
+public sealed record CreatePartyMember(Guid RequestId, string FullName, string? Honorific = null, string? Phone = null, string? Email = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null, string? DietaryNote = null);
 public sealed record PartyMemberDto(Guid Id, Guid PartyId, string FullName);

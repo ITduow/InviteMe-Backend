@@ -421,10 +421,13 @@ public sealed partial class InvitationDesignStore(
                       select d.ReceptionId).AnyAsync(ct);
     }
 
-    public async Task<PublicInvitationDto?> FindPublicAsync(string token, CancellationToken ct)
+    public Task<PublicInvitationDto?> FindPublicAsync(string token, CancellationToken ct) =>
+        FindPublicAsync(token, null, ct);
+
+    public async Task<PublicInvitationDto?> FindPublicAsync(string token, Guid? forGuestId, CancellationToken ct)
     {
         if (await PublicTokenPersistence.Retired(db, token, ct)) return null;
-        if (await FindReceptionPublicAsync(token, ct) is { } scoped) return scoped;
+        if (await FindReceptionPublicAsync(token, forGuestId, ct) is { } scoped) return scoped;
 
         var frontendBase = (linkOptions?.FrontendUrl ?? "http://localhost:3000").TrimEnd('/');
         var rsvpUrl = $"{frontendBase}/invite/{token}/rsvp";
@@ -439,8 +442,8 @@ public sealed partial class InvitationDesignStore(
             select new
             {
                 guest.Id,
-                RecipientName = InvitationProfile.DisplayName(guest.Members.ToList(), guest.PartyName),
-                Honorific = InvitationProfile.DisplayHonorific(guest.Members.ToList()),
+                guest.PartyName,
+                Members = guest.Members.Where(m => m.ArchivedAt == null).ToList(),
                 wedding.Title,
                 settings.WebsitePublishedJson,
                 settings.WebsiteDraftJson,
@@ -454,9 +457,11 @@ public sealed partial class InvitationDesignStore(
             }).SingleOrDefaultAsync(ct);
 
         if (row?.InvitationPublishedSnapshotJson is null) return null;
+        var cover = InvitationProfile.ResolveCoverRecipient(row.Members, row.PartyName, forGuestId);
         var snapshot = JsonSerializer.Deserialize<JsonElement>(row.InvitationPublishedSnapshotJson);
         var presets = snapshot.GetProperty("wording").Deserialize<WordingPreset[]>()!;
-        var wording = InvitationWording.Render(presets, new(row.Id, row.RecipientName, row.Honorific));
+        var displayName = cover.HasCompanions ? $"{cover.RecipientName} & người thân" : cover.RecipientName;
+        var wording = InvitationWording.Render(presets, new(row.Id, displayName, cover.Honorific));
         var (legacyGroom, legacyBride, legacyCouple) = InvitationDynamicResolver.ExtractCoupleNames(
             row.Title, row.WebsitePublishedJson ?? row.WebsiteDraftJson, settingsJson: row.SettingsJson);
         var legacyCtx = new InvitationBindingContext(
@@ -469,8 +474,8 @@ public sealed partial class InvitationDesignStore(
             VenueName: row.VenueName,
             VenueAddress: row.VenueAddress,
             RsvpDeadline: row.RsvpDeadline,
-            Honorific: row.Honorific,
-            RecipientName: row.RecipientName,
+            Honorific: cover.Honorific,
+            RecipientName: displayName,
             RecipientLabel: wording.RecipientLabel,
             WordingContent: wording.Content,
             RsvpUrl: rsvpUrl);
