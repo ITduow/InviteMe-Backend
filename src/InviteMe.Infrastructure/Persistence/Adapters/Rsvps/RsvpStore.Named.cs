@@ -25,6 +25,8 @@ public sealed partial class RsvpStore
         var originalSize = response?.ConfirmedPartySize;
         var first = members.FirstOrDefault();
         var originalDietary = first?.DietaryNote;
+        var originalDietaries = members.ToDictionary(p => p.Id, p => p.DietaryNote);
+        var hasAttendeeDietary = false;
         var targets = members.ToDictionary(p => p.Id, _ => Pending);
         var (confirm, maybe) = Headcount(input);
         var orders = members.Select(p => p.InvitationOrder).DefaultIfEmpty().Max();
@@ -62,6 +64,11 @@ public sealed partial class RsvpStore
                     member.Version++;
                 }
                 targets[member.Id] = entry.Decision;
+                if (entry.DietaryNote is not null)
+                {
+                    hasAttendeeDietary = true;
+                    member.DietaryNote = entry.Decision == Declined ? null : Normalize(entry.DietaryNote);
+                }
                 answers.Add(entry with { ParticipantId = member.Id, GuestId = member.Id, FullName = member.FullName });
             }
             input = input with { Attendees = answers };
@@ -103,14 +110,16 @@ public sealed partial class RsvpStore
         }
 
         first ??= members.FirstOrDefault();
-        if (first is not null && input.DietaryNote is not null) first.DietaryNote = Normalize(input.DietaryNote);
+        if (!hasAttendeeDietary && first is not null && input.DietaryNote is not null) first.DietaryNote = Normalize(input.DietaryNote);
         var note = input.Note is null ? response?.Note : Normalize(input.Note);
         var payload = input.Attendees is null ? null : JsonSerializer.Serialize(input with { ExpectedVersion = 0, Source = null }, SnapshotJson);
         var additions = members.Count - original.Count;
         var changed = originalStatus != status || originalSize != confirm || response?.MaybePartySize != maybe ||
             members.Any(p => original.GetValueOrDefault(p.Id) != targets[p.Id]);
         var otherChanges = !SameResponse(response?.ResponsePayload, payload) || note != response?.Note ||
-            first?.DietaryNote != originalDietary || members.Any(p => originalNames.GetValueOrDefault(p.Id) != p.FullName);
+            first?.DietaryNote != originalDietary ||
+            members.Any(p => originalDietaries.GetValueOrDefault(p.Id) != p.DietaryNote) ||
+            members.Any(p => originalNames.GetValueOrDefault(p.Id) != p.FullName);
         var hostAccepts = actor is not null && status == Attending;
         if (changed || otherChanges || hostAccepts && response?.AcceptedPartySize != confirm)
         {

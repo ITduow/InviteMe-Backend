@@ -19,7 +19,7 @@ public sealed record SubmitRsvp(int ExpectedVersion, string Decision, int? Party
 public sealed record RsvpPersonName(Guid? ParticipantId, string FullName);
 
 /// <summary>One person in the response. Blank names use the existing name or a companion label. IDs belong to this invitation only.</summary>
-public sealed record RsvpAttendee(Guid? ParticipantId, string? FullName, string Decision, Guid? GuestId = null);
+public sealed record RsvpAttendee(Guid? ParticipantId, string? FullName, string Decision, Guid? GuestId = null, string? DietaryNote = null);
 
 /// <summary>
 /// Where an RSVP answer came from. The guest link always records GUEST_LINK; a host entering an answer on the guest's
@@ -31,7 +31,7 @@ public static class RsvpSource
     public static readonly IReadOnlySet<string> HostEntered = new HashSet<string> { Phone, Chat, InPerson, Other };
 }
 
-public sealed record RsvpParticipantDto(Guid Id, string FullName, string Role, string AttendanceStatus, Guid? GuestId = null);
+public sealed record RsvpParticipantDto(Guid Id, string FullName, string Role, string AttendanceStatus, Guid? GuestId = null, string? DietaryNote = null);
 
 public sealed record RsvpHubCompanionDto(Guid GuestId, string FullName, string SourceReceptionType);
 public sealed record RsvpHubReceptionDto(Guid ReceptionInvitationId, Guid ReceptionId, string ReceptionType,
@@ -162,6 +162,8 @@ public sealed class SubmitRsvpValidator : AbstractValidator<SubmitRsvp>
             .WithMessage("Use attendees or legacy people, not both.");
         RuleFor(x => x.Note).MaximumLength(NoteMaxLength);
         RuleFor(x => x.DietaryNote).MaximumLength(DietaryNoteMaxLength);
+        RuleForEach(x => x.Attendees).ChildRules(attendee =>
+            attendee.RuleFor(a => a.DietaryNote).MaximumLength(DietaryNoteMaxLength));
         RuleFor(x => x.People).Must((input, people) => people is null ||
             (input.Decision != RsvpResponse.Declined && people.Count == input.PartySize
              && people.Count <= WeddingRsvpSettings.MaxPartySize

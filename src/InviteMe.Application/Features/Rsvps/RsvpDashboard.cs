@@ -12,7 +12,8 @@ namespace InviteMe.Application.Features.Rsvps;
 // ---------- read model loaded by the store (one wedding) ----------
 
 /// <summary>One person of an invitation: RSVP attendance and optional dietary note.</summary>
-public sealed record RsvpDashboardPerson(Guid GuestId, string Role, string AttendanceStatus, string? DietaryNote, bool HasAssignedSeat = false);
+public sealed record RsvpDashboardPerson(Guid GuestId, string Role, string AttendanceStatus, string? DietaryNote, bool HasAssignedSeat = false, string? FullName = null, Guid? PersonId = null);
+public sealed record RsvpGuestPersonDto(Guid? PersonId, string FullName, string AttendanceStatus, string? DietaryNote, bool HasAssignedSeat);
 public sealed record RsvpDashboardGuest(Guid Id, string RecipientName, string Side, InviteMe.Domain.Guests.GuestGroupKind? Group, string? GroupName,
     string? Phone, string? Email, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, int MaxPeople, bool OverLimit, string? Note,
     DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, bool Locked, bool PendingRequest, IReadOnlyList<RsvpDashboardPerson> People, int RemindersSent = 0, DateTimeOffset? LastRemindedAt = null, string? LastReminderStatus = null);
@@ -55,7 +56,7 @@ public sealed record RsvpDashboardDto(Guid WeddingId, DateTimeOffset GeneratedAt
 public sealed record RsvpGuestRowDto(Guid GuestId, string RecipientName, string Side, InviteMe.Domain.Guests.GuestGroupKind? Group, string? GroupName, string? Phone, string? Email,
     string RsvpStatus, int MaxPeople, int People, int MaybePeople, bool OverLimit, bool NeedsAction, bool PendingRequest, bool Locked,
     string? DietaryNote, string? Note, DateTimeOffset? RespondedAt, DateTimeOffset? UpdatedAt, int RemindersSent, DateTimeOffset? LastRemindedAt,
-    string? LastReminderStatus);
+    string? LastReminderStatus, IReadOnlyList<RsvpGuestPersonDto>? Members = null);
 
 public sealed record RsvpExportFile(byte[] Content, string FileName);
 
@@ -183,7 +184,8 @@ public static class RsvpDashboardMath
     public static RsvpGuestRowDto Row(RsvpDashboardGuest g, bool contacts) =>
         new(g.Id, g.RecipientName, g.Side, g.Group, g.GroupName, contacts ? g.Phone : null, contacts ? g.Email : null, RsvpGuestStatus.Of(g),
             g.MaxPeople, g.People.Count(p => p.AttendanceStatus == "ATTENDING"), g.MaybePartySize, g.OverLimit, RsvpGuestStatus.WaitsForCouple(g),
-            g.PendingRequest, g.Locked, Dietary(g), g.Note, g.SubmittedAt, g.UpdatedAt, g.RemindersSent, g.LastRemindedAt, g.LastReminderStatus);
+            g.PendingRequest, g.Locked, Dietary(g), g.Note, g.SubmittedAt, g.UpdatedAt, g.RemindersSent, g.LastRemindedAt, g.LastReminderStatus,
+            g.People.Select(p => new RsvpGuestPersonDto(p.PersonId, p.FullName ?? "", p.AttendanceStatus, p.DietaryNote, p.HasAssignedSeat)).ToList());
 
     /// <summary>One line per invitation (UTF-8 with BOM so Excel shows Vietnamese). Cells are protected against formula injection.</summary>
     public static byte[] Csv(IEnumerable<RsvpDashboardGuest> guests, bool contacts)
@@ -207,7 +209,15 @@ public static class RsvpDashboardMath
         return [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(sb.ToString())];
     }
 
-    private static string? Dietary(RsvpDashboardGuest g) => g.People.Select(p => p.DietaryNote).FirstOrDefault(note => note != null);
+    private static string? Dietary(RsvpDashboardGuest g)
+    {
+        var notes = g.People
+            .Select(p => p.DietaryNote?.Trim())
+            .Where(note => !string.IsNullOrEmpty(note))
+            .Distinct(StringComparer.CurrentCultureIgnoreCase)
+            .ToList();
+        return notes.Count == 0 ? null : string.Join(", ", notes);
+    }
     private static string Number(int value) => value.ToString(CultureInfo.InvariantCulture);
 
     private static void Line(StringBuilder sb, IEnumerable<string?> cells) =>

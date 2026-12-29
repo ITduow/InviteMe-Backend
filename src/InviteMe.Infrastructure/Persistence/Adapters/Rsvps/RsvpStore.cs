@@ -259,9 +259,12 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                      join g in db.Set<ReceptionInvitation>() on p.ReceptionInvitationId equals g.Id
                      where p.ArchivedAt == null && g.WeddingId == weddingId && g.ArchivedAt == null &&
                            (scopedIds == null || g.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group)))
+                     orderby p.InvitationOrder, p.FullName
                      select new RsvpDashboardPerson(g.Id, "MEMBER", p.AttendanceStatus,
                          p.DietaryNote,
-                         db.Set<SeatAssignment>().Any(a => a.PersonGuestId == p.Id))).ToListAsync(ct))
+                         db.Set<SeatAssignment>().Any(a => a.PersonGuestId == p.Id),
+                         p.FullName,
+                         p.Id)).ToListAsync(ct))
             .ToLookup(x => x.GuestId);
         var locked = (await db.Set<InvitationRsvpLock>().AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         var pending = (await db.Set<RsvpChangeRequest>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Status == RsvpChangeRequest.Pending)
@@ -701,7 +704,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             members.Select(p => new RsvpPlaceDto(p.Id, p.InvitationOrder,
                 RsvpPlaceStatus.Of(answered && p.AttendanceStatus is not (Pending or RsvpResponse.Maybe),
                     p.AttendanceStatus == Attending, p.AttendanceStatus == Declined), p.Id)).ToList(),
-            members.Select(p => new RsvpParticipantDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus, p.Id)).ToList(),
+            members.Select(p => new RsvpParticipantDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus, p.Id, p.DietaryNote)).ToList(),
             locked, deadline, pendingRequest, rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId, response,
             useRequest || rejected ? latest!.RequestedAt : rsvp?.UpdatedAt, Address(receipt), rsvp?.MaybePartySize ?? 0, phase, rejected,
             autoApproveRemaining, extraAllowed);
