@@ -117,6 +117,14 @@ public sealed class ReceptionInvitationApiTests
             var store = worker.ServiceProvider.GetRequiredService<IInvitationMessagingStore>();
             var lease = Guid.NewGuid(); var claimed = await store.ClaimDueAsync(lease, 10, default);
             Assert.Equal(2, claimed.Count); Assert.Contains(claimed, x => x.Subject == InvitationMessageTemplate.PersonalizeSubject("Bride message", "Bride", wedding.Title));
+            Assert.All(claimed, x => Assert.Contains("?for=", x.RsvpLink));
+            // A link replaced after queueing must not be emailed; the current one is.
+            Task Relink(string from, string to) => db.Set<InviteMe.Domain.Guests.ReceptionInvitation>().IgnoreQueryFilters()
+                .Where(x => x.InvitationToken == from).ExecuteUpdateAsync(s => s.SetProperty(x => x.InvitationToken, to));
+            var token = claimed[0].RsvpLink.Split('?')[0].Split('/').Last(); var replaced = new string('f', 64);
+            await Relink(token, replaced);
+            Assert.False(await store.CanDispatchAsync(claimed[0].JobId, lease, default));
+            await Relink(replaced, token);
             foreach (var job in claimed) Assert.True(await store.CanDispatchAsync(job.JobId, lease, default));
             foreach (var job in claimed) await store.MarkSentAsync(job.JobId, lease, "synthetic", default);
         }

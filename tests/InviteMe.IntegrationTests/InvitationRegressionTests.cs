@@ -69,8 +69,8 @@ public sealed class InvitationRegressionTests
         await desk.Db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == pair.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.PartyName, "Nhóm đòi nợ"));
         await desk.Db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == solo.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.PartyName, "Lê Văn Cũ"));
 
-        // Both people are named, and "Anh" of one person is not put in front of the two of them.
-        Assert.Equal(("Nguyễn Văn An & Trần Thị Hoa", "Nguyễn Văn An & Trần Thị Hoa", null), await Public(pair));
+        // Both people are named and the private label never shows. "Anh" belongs to one of them, so only that name carries it.
+        Assert.Equal(("anh Nguyễn Văn An & Trần Thị Hoa", "Nguyễn Văn An & Trần Thị Hoa", null), await Public(pair));
         Assert.Equal(("Nguyễn Văn An & Trần Thị Hoa", null), ((await Listed(pair)).RecipientName, (await Listed(pair)).Honorific));
 
         // When both are "Bác" the invitation says so.
@@ -82,6 +82,70 @@ public sealed class InvitationRegressionTests
         Assert.Equal("Lê Văn Mới", solo.RecipientName);
         Assert.Equal(("bác Lê Văn Mới", "Lê Văn Mới", "Bác"), await Public(solo));
         Assert.Equal(("Lê Văn Mới", "Bác"), ((await Listed(solo)).RecipientName, (await Listed(solo)).Honorific));
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task APersonalInvitationLinkNamesItsReaderFirstAndADamagedOneStillOpens() => Desk("inv-for", 20, 20, async desk =>
+    {
+        var design = $"/api/weddings/{desk.WeddingId}/invitation-design";
+        var draft = await Read<InvitationDesignDto>(await desk.Owner.PutAsJsonAsync(design, new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Card"))));
+        await Read<InvitationDesignDto>(await desk.Owner.PostAsJsonAsync(design + "/publish", new PublishInvitationDesign(draft.Version, 0)));
+        var pair = await desk.Invite("Nguyễn Văn An", "Trần Thị Hoa");
+        var stranger = await desk.Invite("Lê Văn Tám");
+        await desk.Db.Set<Guest>().Where(p => p.FullName == "Nguyễn Văn An").ExecuteUpdateAsync(s => s.SetProperty(p => p.Honorific, "Chú"));
+        await desk.Db.Set<Guest>().Where(p => p.FullName == "Trần Thị Hoa").ExecuteUpdateAsync(s => s.SetProperty(p => p.Honorific, "Cô"));
+        var people = await desk.Db.Set<Guest>().AsNoTracking().ToDictionaryAsync(p => p.FullName, p => p.Id);
+        var link = "/api/guest-invitations/" + pair.InvitationPath!.Split('/').Last();
+        async Task<string?> Opened(string query) => (await Read<PublicInvitationDto>(await desk.Anon.GetAsync(link + query))).RecipientLabel;
+
+        const string everyone = "chú Nguyễn Văn An & cô Trần Thị Hoa";
+        Assert.Equal(everyone, await Opened(""));
+        Assert.Equal("cô Trần Thị Hoa & chú Nguyễn Văn An", await Opened($"?for={people["Trần Thị Hoa"]}"));
+        // A cut-off link, an empty one, and somebody else's id open the same invitation without naming a stranger.
+        foreach (var query in new[] { "?for=", "?for=f77a6b8", "?for=abc", $"?for={people["Lê Văn Tám"]}" })
+            Assert.Equal(everyone, await Opened(query));
+        // The preview the couple sees reads like the invitation.
+        var preview = await Read<WordingPreviewDto>(await desk.Owner.PostAsJsonAsync(
+            $"/api/weddings/{desk.WeddingId}/invitation-wording/preview", new PreviewWording(pair.Id, null)));
+        Assert.Equal((everyone, "chúng cháu"), (preview.RecipientLabel, preview.SenderPronoun));
+        Assert.Equal(HttpStatusCode.NotFound, (await desk.Anon.GetAsync("/api/guest-invitations/" + new string('0', 64) + "?for=abc")).StatusCode);
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task ADietaryNoteTooLongToSaveIsRefusedWithAReason() => Desk("inv-diet", 20, 20, async desk =>
+    {
+        string Note(int length) => new('a', length);
+        async Task<HttpResponseMessage> Create(string name, string? own, string? companion = null)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, desk.Planning + "/guests")
+            {
+                Content = JsonContent.Create(new CreatePlanningGuest(name, ExpectedPeople: companion is null ? 1 : 2, Side: "GROOM",
+                    Companions: companion is null ? [] : ["Người đi cùng"], DietaryNote: own,
+                    MemberDetails: companion is null ? null : [new GuestContactInput("Người đi cùng", DietaryNote: companion)]))
+            };
+            request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString("N"));
+            return await desk.Owner.SendAsync(request);
+        }
+        async Task Refused(HttpResponseMessage response)
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Contains("200 ký tự", (await response.Content.ReadFromJsonAsync<JsonElement>()).ToString());
+        }
+
+        await Refused(await Create("Quá dài", Note(201)));
+        await Refused(await Create("Người đi cùng quá dài", null, Note(201)));
+        var guest = await Read<PlanningGuestDto>(await Create("Vừa đủ", Note(200), Note(200)));
+        var member = await desk.Db.Set<Guest>().AsNoTracking().SingleAsync(p => p.FullName == "Vừa đủ");
+        Assert.Equal(200, member.DietaryNote!.Length);
+
+        UpdateParty Edit(int version, string? note) => new(version, "Vừa đủ", null, "GROOM", GuestGroupKind.OTHER, null, null, null, member.Id, DietaryNote: note);
+        var party = $"{desk.Planning}/wedding-guests/{guest.Id}";
+        await Refused(await desk.Owner.PutAsJsonAsync(party, Edit(guest.Version, Note(201))));
+        await Refused(await desk.Owner.PostAsJsonAsync(party + "/members", new CreatePartyMember(Guid.NewGuid(), "Người mới", DietaryNote: Note(201))));
+        // Spaces around the text are not saved, so they do not count.
+        await Read<WeddingGuestRowDto>(await desk.Owner.PutAsJsonAsync(party, Edit(guest.Version, "  " + Note(200) + "  ")));
+        Assert.Equal(Note(200), await desk.Db.Set<Guest>().Where(p => p.Id == member.Id).Select(p => p.DietaryNote).SingleAsync());
+        Assert.False(await desk.Db.Set<Guest>().AnyAsync(p => p.FullName.Contains("quá dài") || p.FullName == "Quá dài" || p.FullName == "Người mới"));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

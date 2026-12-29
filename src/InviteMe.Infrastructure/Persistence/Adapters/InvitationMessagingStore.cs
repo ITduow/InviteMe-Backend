@@ -625,7 +625,8 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
                 where i.WeddingId == candidate.WeddingId && i.Id == candidate.ReceptionInvitationId
                     && i.ArchivedAt == null && m.Id == id && m.ArchivedAt == null
                 select new { m.Email, m.Phone, i.InvitationToken }).SingleOrDefaultAsync(ct);
-            if (current?.InvitationToken is not { } token || !candidate.RsvpLink.EndsWith("/" + token, StringComparison.Ordinal)) return false;
+            // Emailed links end with ?for={member}; only the invitation they open decides whether they are still valid.
+            if (current?.InvitationToken is not { } token || !candidate.RsvpLink.Split('?')[0].EndsWith("/" + token, StringComparison.Ordinal)) return false;
             var destination = candidate.Channel == "EMAIL" ? current.Email?.Trim() : string.IsNullOrWhiteSpace(current.Phone) ? null : NormalizeSmsPhone(current.Phone);
             if (!string.Equals(destination, candidate.Recipient, StringComparison.OrdinalIgnoreCase)) return false;
         }

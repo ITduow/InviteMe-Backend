@@ -59,7 +59,7 @@ public sealed class InvitationWordingStore(InviteMeDbContext db) : IInvitationWo
                 .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null
                     && (scopeIds == null || x.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group))))
                 .SingleOrDefaultAsync(ct);
-            return inv is null ? null : new WordingRecipient(inv.Id, inv.RecipientName, inv.Honorific);
+            return inv is null ? null : InvitationWording.Recipient(inv.Id, inv.Members, inv.PartyName);
         }
 
         if (db.ReceptionContext?.IsRestrictedCoHost == true)
@@ -69,7 +69,7 @@ public sealed class InvitationWordingStore(InviteMeDbContext db) : IInvitationWo
             .Where(x => x.WeddingId == weddingId && x.Id == guestId && x.ArchivedAt == null
                 && (scopeIds == null || x.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group))))
             .SingleOrDefaultAsync(ct);
-        return receptionMatch is null ? null : new WordingRecipient(receptionMatch.Id, receptionMatch.RecipientName, receptionMatch.Honorific);
+        return receptionMatch is null ? null : InvitationWording.Recipient(receptionMatch.Id, receptionMatch.Members, receptionMatch.PartyName);
     }
 
     private static WordingSettingsDto Dto(InvitationWordingSettings settings) =>

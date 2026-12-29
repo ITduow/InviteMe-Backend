@@ -4,6 +4,7 @@ using FluentValidation;
 using InviteMe.Application.Common.Behaviors;
 using InviteMe.Application.Common.Errors;
 using InviteMe.Application.Ports.Authorization;
+using InviteMe.Domain.Guests;
 using InviteMe.Domain.Weddings;
 
 namespace InviteMe.Application.Features.Invitations;
@@ -13,7 +14,8 @@ public sealed record WordingPreset(Guid Id, string Name, string Content, string 
 public sealed record WordingSettingsDto(Guid WeddingId, int Version, IReadOnlyList<WordingPreset> Presets);
 public sealed record SaveWordingSettings(int ExpectedVersion, IReadOnlyList<WordingPreset?>? Presets);
 public sealed record PreviewWording(Guid GuestId, IReadOnlyList<WordingPreset?>? Presets = null);
-public sealed record WordingRecipient(Guid Id, string RecipientName, string? Honorific);
+/// <param name="Honorifics">Everyone's honorifics when the name already carries them; they only choose the wording.</param>
+public sealed record WordingRecipient(Guid Id, string RecipientName, string? Honorific, IReadOnlyList<string>? Honorifics = null);
 public sealed record WordingPreviewDto(Guid GuestId, Guid PresetId, string PresetName, bool UsedDefault,
     string RecipientName, string? Honorific, string RecipientLabel, string SenderPronoun, string Content);
 
@@ -88,12 +90,22 @@ public static class InvitationWording
         Honorifics = p.Honorifics.Select(Clean).ToArray()
     }).ToArray();
 
+    /// <summary>Who the online invitation is addressed to: the same name on the cover, in the text and in the preview.</summary>
+    public static WordingRecipient Recipient(Guid invitationId, IEnumerable<Guest> members, string? partyName, Guid? forGuestId = null)
+    {
+        var cover = InvitationProfile.ResolveCoverRecipient(members, partyName, forGuestId);
+        return new(invitationId, cover.RecipientName, cover.Honorific, cover.Honorifics);
+    }
+
     public static WordingPreviewDto Render(IReadOnlyList<WordingPreset> presets, WordingRecipient guest)
     {
         var error = ConfigurationError(presets);
         if (error is not null) throw new ApplicationProblemException(ProblemKind.BusinessRule, "INVALID_WORDING_PRESETS", error);
         var honorific = string.IsNullOrWhiteSpace(guest.Honorific) ? "" : Clean(guest.Honorific);
-        var matched = presets.FirstOrDefault(p => p.Honorifics.Any(h => HonorificKey(h) == HonorificKey(honorific)));
+        // Several honorifics (cô & chú) keep their wording only when it is the same one.
+        var wordings = (guest.Honorifics is { Count: > 0 } all ? all : [honorific])
+            .Select(own => presets.FirstOrDefault(p => p.Honorifics.Any(h => HonorificKey(h) == HonorificKey(own)))).Distinct().ToArray();
+        var matched = wordings.Length == 1 ? wordings[0] : null;
         var preset = matched ?? presets.Single(p => p.IsDefault);
         var name = Clean(guest.RecipientName);
         var label = (honorific.Length == 0 ? "" : honorific.ToLowerInvariant() + " ") + name;

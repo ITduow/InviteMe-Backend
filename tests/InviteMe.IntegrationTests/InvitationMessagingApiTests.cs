@@ -193,7 +193,10 @@ public sealed class InvitationMessagingApiTests
         Assert.Contains("Thân gửi Nguyễn Văn An", WebUtility.HtmlDecode(emailJob.EmailHtmlContent));
         Assert.Contains("/invite/", emailJob.EmailHtmlContent);
         Assert.Contains("/qr?format=png", emailJob.EmailHtmlContent);
-        Assert.Equal(previewBody.EmailHtml, emailJob.EmailHtmlContent);
+        // The email is the previewed one; only its link also says who it was sent to, so the invitation greets that person first.
+        var invited = await db.Set<InviteMe.Domain.Guests.Guest>().Where(p => p.ReceptionInvitationId == guestId).Select(p => p.Id).SingleAsync();
+        Assert.Equal(previewBody.EmailHtml.Replace($"{previewBody.RsvpLink}\"", $"{previewBody.RsvpLink}?for={invited}\""), emailJob.EmailHtmlContent);
+        Assert.Contains($"{previewBody.RsvpLink}?for={invited}", emailJob.EmailHtmlContent);
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {

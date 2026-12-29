@@ -52,6 +52,8 @@ public sealed record UpdatePlanningGuest(int ExpectedVersion, string RecipientNa
 public static class GuestPlanningLimits
 {
     public const int MaxPartyPlacesPerReception = 12;
+    public const int DietaryNoteMaxLength = 200;
+    public const string DietaryNoteLimitMessage = "Ghi chú ăn uống / dị ứng tối đa 200 ký tự.";
     public const string PartyPlacesLimitMessage = "Mỗi nhóm chỉ được cấp tối đa 12 suất tại một tiệc.";
 }
 
@@ -281,6 +283,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
         await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
         await updates.ValidateAsync(new(input.ExpectedVersion, input.MemberId.HasValue ? input.RecipientName ?? "" : "Group", input.Honorific, input.Side, input.Group, input.Phone, input.Note, input.Email, input.ConfirmDuplicate), ct);
+        RequireDietaryNoteFits(input.DietaryNote);
         if (!scope.IsWeddingWide && !scope.GroupIds.Contains(input.Group))
             throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
                 InviteMe.Application.Common.Errors.ProblemKind.NotFound, "GROUP_NOT_FOUND", "Nhóm khách nằm ngoài phạm vi được phân quyền.");
@@ -304,10 +307,16 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         if (input.RequestId == Guid.Empty || !PlanningText.Valid(input.FullName, 150, required: true))
             throw new ValidationException("Provide a request ID and a valid name of 1-150 characters.");
         await updates.ValidateAsync(new(1, input.FullName, input.Honorific, input.Side ?? "UNSPECIFIED", input.Group ?? GuestGroupKind.OTHER, input.Phone, input.Note, input.Email), ct);
+        RequireDietaryNoteFits(input.DietaryNote);
         var result = await store.CreatePartyMemberAsync(weddingId, partyId, input with { FullName = PlanningText.Clean(input.FullName) }, current.UserId!.Value, ct,
             scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds);
         await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", partyId), ct);
         return result;
+    }
+    private static void RequireDietaryNoteFits(string? note)
+    {
+        if (!PlanningText.ValidDietaryNote(note))
+            throw new ValidationException([new("DietaryNote", GuestPlanningLimits.DietaryNoteLimitMessage)]);
     }
     private async Task RequireImportAccess(Guid weddingId, CancellationToken ct)
     {

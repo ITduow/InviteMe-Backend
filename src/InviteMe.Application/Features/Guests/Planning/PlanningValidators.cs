@@ -15,6 +15,7 @@ public static class PlanningText
         return (!required || text.Length > 0) && text.Length <= max &&
             (phone || text.Length == 0 || !"=+@-".Contains(text[0]));
     }
+    public static bool ValidDietaryNote(string? value) => (value?.Trim().Length ?? 0) <= GuestPlanningLimits.DietaryNoteMaxLength;
     public static bool ValidSide(string? side) => side is null or "" or "BRIDE" or "GROOM" or "MUTUAL" or "UNSPECIFIED";
     public static bool ValidPhone(string? value)
     {
@@ -140,5 +141,9 @@ public sealed class CreatePlanningGuestValidator : AbstractValidator<CreatePlann
             .Must(x => PlanningText.Valid(x, 254)).WithErrorCode("INVALID_EMAIL")
             .When(x => !string.IsNullOrWhiteSpace(x.Email));
         RuleFor(x => x.Note).Must(x => PlanningText.Valid(x, 2000)).WithErrorCode("INVALID_TEXT");
+        RuleFor(x => x.DietaryNote).Must(PlanningText.ValidDietaryNote).WithErrorCode("INVALID_TEXT")
+            .WithMessage(GuestPlanningLimits.DietaryNoteLimitMessage);
+        RuleForEach(x => x.MemberDetails).Must(x => PlanningText.ValidDietaryNote(x?.DietaryNote)).WithErrorCode("INVALID_TEXT")
+            .WithMessage(GuestPlanningLimits.DietaryNoteLimitMessage);
     }
 }
