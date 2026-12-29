@@ -7,6 +7,11 @@ public sealed record InvitationMemberContact(
     string? Phone,
     string? Email);
 
+public sealed record InvitationCoverRecipient(
+    string RecipientName,
+    string? Honorific,
+    bool HasCompanions);
+
 /// <summary>
 /// Single source of truth projections derived from an invitation's active Guest members.
 /// Representative order is always (InvitationOrder, Id) matching PartyContacts.
@@ -69,6 +74,33 @@ public static class InvitationProfile
             .Where(m => !string.IsNullOrWhiteSpace(m.Honorific))
             .Select(m => m.Honorific!.Trim())
             .FirstOrDefault();
+
+    /// <summary>
+    /// Resolves who the invitation cover addresses:
+    /// 1) Explicit custom PartyName set by the couple (never adds Honorific or companion suffix).
+    /// 2) When ?for={guestId} matches an active member of this invitation, that member's Honorific + FullName.
+    /// 3) Fallback to the first active member ordered by (InvitationOrder, Id).
+    /// HasCompanions is true only when PartyName is null and the invitation has more than one active member.
+    /// </summary>
+    public static InvitationCoverRecipient ResolveCoverRecipient(
+        IEnumerable<Guest> members,
+        string? partyName,
+        Guid? forGuestId = null)
+    {
+        if (!string.IsNullOrWhiteSpace(partyName))
+            return new InvitationCoverRecipient(partyName.Trim(), null, false);
+
+        var active = ActiveMembers(members);
+        if (active.Length == 0)
+            return new InvitationCoverRecipient("", null, false);
+
+        var chosen = forGuestId.HasValue
+            ? active.FirstOrDefault(m => m.Id == forGuestId.Value) ?? active[0]
+            : active[0];
+
+        var honorific = string.IsNullOrWhiteSpace(chosen.Honorific) ? null : chosen.Honorific.Trim();
+        return new InvitationCoverRecipient(chosen.FullName.Trim(), honorific, active.Length > 1);
+    }
 
     public static string? FirstPhone(IEnumerable<Guest> members) => PartyContacts.FirstPhone(members);
 

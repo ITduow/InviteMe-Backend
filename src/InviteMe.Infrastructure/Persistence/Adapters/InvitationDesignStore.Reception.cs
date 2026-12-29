@@ -508,7 +508,7 @@ public sealed partial class InvitationDesignStore
             await InvitationMusicPersistence.Resolve(db, JsonSerializer.Deserialize<JsonElement>(row.DraftDocumentJson), ct) != InvitationMusicPersistence.Published(snapshot);
     }
 
-    private async Task<PublicInvitationDto?> FindReceptionPublicAsync(string token, CancellationToken ct)
+    private async Task<PublicInvitationDto?> FindReceptionPublicAsync(string token, Guid? forGuestId, CancellationToken ct)
     {
         if (db.ReceptionContext is not { Enabled: true }) return null;
         var row = await (from guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().AsSplitQuery()
@@ -525,8 +525,8 @@ public sealed partial class InvitationDesignStore
             select new
             {
                 guest.Id,
-                RecipientName = InvitationProfile.DisplayName(guest.Members.ToList(), guest.PartyName),
-                Honorific = InvitationProfile.DisplayHonorific(guest.Members.ToList()),
+                guest.PartyName,
+                Members = guest.Members.Where(m => m.ArchivedAt == null).ToList(),
                 wedding.Title,
                 WebsiteJson = settings == null ? null : (settings.WebsitePublishedJson ?? settings.WebsiteDraftJson),
                 SettingsJson = settings == null ? null : settings.SettingsJson,
@@ -552,10 +552,12 @@ public sealed partial class InvitationDesignStore
             row.WeddingPublished);
         if (string.IsNullOrWhiteSpace(snapshotJson)) return null;
 
+        var cover = InvitationProfile.ResolveCoverRecipient(row.Members, row.PartyName, forGuestId);
+        var displayName = cover.HasCompanions ? $"{cover.RecipientName} & người thân" : cover.RecipientName;
         var snapshot = JsonSerializer.Deserialize<JsonElement>(snapshotJson);
         var wording = InvitationWording.Render(
             snapshot.GetProperty("wording").Deserialize<WordingPreset[]>()!,
-            new(row.Id, row.RecipientName, row.Honorific));
+            new(row.Id, displayName, cover.Honorific));
 
         var frontendBase = (linkOptions?.FrontendUrl ?? "http://localhost:3000").TrimEnd('/');
         var (groom, bride, couple) = InvitationDynamicResolver.ExtractCoupleNames(row.Title, row.WebsiteJson, settingsJson: row.SettingsJson);
@@ -575,8 +577,8 @@ public sealed partial class InvitationDesignStore
             VenueAddress: row.Reception.VenueAddress,
             MapUrl: row.Reception.MapUrl,
             RsvpDeadline: row.Reception.RsvpDeadline,
-            Honorific: row.Honorific,
-            RecipientName: row.RecipientName,
+            Honorific: cover.Honorific,
+            RecipientName: displayName,
             RecipientLabel: wording.RecipientLabel,
             WordingContent: wording.Content,
             RsvpUrl: $"{frontendBase}/invite/{token}/rsvp");

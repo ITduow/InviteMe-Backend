@@ -362,7 +362,9 @@ public sealed class InvitationMessagingStore(InviteMeDbContext db, TimeProvider 
         {
             var guest = delivery.Target;
             var channel = delivery.Channel;
-            var rsvp = $"{frontBase}/invite/{guest.InvitationToken}";
+            var rsvp = channel == "EMAIL"
+                ? $"{frontBase}/invite/{guest.InvitationToken}?for={guest.TargetId}"
+                : $"{frontBase}/invite/{guest.InvitationToken}";
             var qr = $"{apiBase}/api/guest-invitations/{guest.InvitationToken}/qr?format=png";
                 var channelContent = channel == "EMAIL" ? emailContent : InvitationMessageTemplate.AddressSms(smsContent, guest.Voice);
                 var email = channel == "EMAIL"

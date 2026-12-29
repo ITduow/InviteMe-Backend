@@ -76,6 +76,8 @@ public interface IInvitationDesignStore
     Task<bool> IsPublishedAsync(Guid weddingId, CancellationToken ct);
     Task<InvitationDesignDto> CopyAsync(Guid weddingId, CopyReceptionInvitation input, CancellationToken ct);
     Task<PublicInvitationDto?> FindPublicAsync(string token, CancellationToken ct);
+    Task<PublicInvitationDto?> FindPublicAsync(string token, Guid? forGuestId, CancellationToken ct) =>
+        FindPublicAsync(token, ct);
     Task<WeddingInvitationDesignOverviewDto> GetOverviewAsync(Guid weddingId, CancellationToken ct) =>
         Task.FromResult(new WeddingInvitationDesignOverviewDto(0, "DRAFT", false, []));
     Task<InvitationDesignDto> SetModeAsync(Guid weddingId, SetReceptionDesignMode input, Guid actorId, CancellationToken ct) =>
@@ -222,10 +224,10 @@ public sealed class InvitationDesignHandler(IInvitationDesignStore store, IWeddi
         }
     }
 
-    public async Task<PublicInvitationDto> PublicAsync(string token, CancellationToken ct)
+    public async Task<PublicInvitationDto> PublicAsync(string token, CancellationToken ct, Guid? forGuestId = null)
     {
         if (token.Length != 64 || token.Any(c => !char.IsAsciiHexDigitLower(c))) throw Missing();
-        var invitation = await store.FindPublicAsync(token, ct) ?? throw Missing();
+        var invitation = await store.FindPublicAsync(token, forGuestId, ct) ?? throw Missing();
         // Free plans show "made with InviteMe" on the invitation.
         return invitation with { BrandingBadge = await plans.BrandingBadgeForGuestAsync(token, ct) };
     }

@@ -62,7 +62,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var relation = input.Group ?? invitation.Group ?? GuestGroupKind.OTHER;
         if (groupScope is not null && !groupScope.Contains(relation)) throw Missing("GROUP_NOT_FOUND");
         var person = new Guest { Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = invitation.Id,
-            Side = input.Side ?? "UNSPECIFIED", Group = relation, Note = Optional(input.Note), FullName = input.FullName, Phone = Optional(input.Phone), Email = Optional(input.Email), Honorific = Optional(input.Honorific) };
+            Side = input.Side ?? "UNSPECIFIED", Group = relation, Note = Optional(input.Note), DietaryNote = Optional(input.DietaryNote), FullName = input.FullName, Phone = Optional(input.Phone), Email = Optional(input.Email), Honorific = Optional(input.Honorific) };
         if (db.Entry(invitation).Property<Guid?>("ReceptionId").CurrentValue is { } receptionId)
         {
             await db.RequirePreparationAsync(weddingId, ct, receptionId);
@@ -621,7 +621,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 FullName = PlanningText.Clean(manual.Companions[index]),
                 Side = input.MemberDetails?[index].Side ?? "UNSPECIFIED", Group = input.MemberDetails?[index].Group ?? input.Group,
                 Honorific = Optional(input.MemberDetails?[index].Honorific), Email = Optional(input.MemberDetails?[index].Email),
-                Phone = Optional(input.MemberDetails?[index].Phone), Note = Optional(input.MemberDetails?[index].Note)
+                Phone = Optional(input.MemberDetails?[index].Phone), Note = Optional(input.MemberDetails?[index].Note),
+                DietaryNote = Optional(input.MemberDetails?[index].DietaryNote)
             }).ToArray();
             if (companions.Length > 0)
             {
@@ -1241,6 +1242,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             Side = input.Side,
             Group = input.Group,
             Note = Optional(input.Note),
+            DietaryNote = Optional(input.DietaryNote),
             Phone = Optional(input.Phone),
             Email = Optional(input.Email)
         };
@@ -1257,6 +1259,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     Side = input.MemberDetails?[index].Side ?? "UNSPECIFIED",
                     Group = input.MemberDetails?[index].Group ?? (input.MemberDetails == null ? input.Group : GuestGroupKind.OTHER),
                     Note = Optional(input.MemberDetails?[index].Note),
+                    DietaryNote = Optional(input.MemberDetails?[index].DietaryNote),
                     Honorific = Optional(input.MemberDetails?[index].Honorific), Phone = Optional(input.MemberDetails?[index].Phone),
                     Email = Optional(input.MemberDetails?[index].Email), FullName = PlanningText.Clean(name)
                 })
@@ -1456,7 +1459,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     ? new Dictionary<Guid, string> { [recId] = person.AttendanceStatus }
                     : new Dictionary<Guid, string>();
                 return new WeddingGuestMemberDto(person.Id.ToString(), person.FullName, "MEMBER",
-                    statusMap, person.Phone, person.Email, person.Honorific, person.Side, person.Group, person.Note);
+                    statusMap, person.Phone, person.Email, person.Honorific, person.Side, person.Group, person.Note, person.DietaryNote);
             }).OrderBy(m => m.FullName).ThenBy(m => m.Key).ToArray();
 
             return new WeddingGuestRowDto(

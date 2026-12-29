@@ -96,4 +96,59 @@ public sealed class InvitationProfileTests
         Assert.Equal("Cô", recipient.Honorific);
         Assert.Equal("0911111111", recipient.Phone);
     }
+
+    [Fact]
+    public void ResolveCoverRecipient_PrefersExplicitPartyNameWithoutHonorificOrCompanions()
+    {
+        var m1 = new Guest { Id = Guid.NewGuid(), InvitationOrder = 1, FullName = "Bùi Thị Liên", Honorific = "Bác" };
+        var m2 = new Guest { Id = Guid.NewGuid(), InvitationOrder = 2, FullName = "Nguyễn Hữu Nghĩa", Honorific = "Bác" };
+
+        var result = InvitationProfile.ResolveCoverRecipient([m1, m2], "Gia đình Bác Liên", m2.Id);
+
+        Assert.Equal("Gia đình Bác Liên", result.RecipientName);
+        Assert.Null(result.Honorific);
+        Assert.False(result.HasCompanions);
+    }
+
+    [Fact]
+    public void ResolveCoverRecipient_UsesForGuestIdWhenPartyNameIsNull()
+    {
+        var m1 = new Guest { Id = Guid.NewGuid(), InvitationOrder = 1, FullName = "Bùi Thị Liên", Honorific = "Bác" };
+        var m2 = new Guest { Id = Guid.NewGuid(), InvitationOrder = 2, FullName = "Nguyễn Hữu Nghĩa", Honorific = "Bác" };
+
+        var result = InvitationProfile.ResolveCoverRecipient([m1, m2], null, m2.Id);
+
+        Assert.Equal("Nguyễn Hữu Nghĩa", result.RecipientName);
+        Assert.Equal("Bác", result.Honorific);
+        Assert.True(result.HasCompanions);
+    }
+
+    [Fact]
+    public void ResolveCoverRecipient_FallsBackToFirstActiveMemberWhenForGuestIdInvalidOrArchived()
+    {
+        var m1 = new Guest { Id = Guid.NewGuid(), InvitationOrder = 1, FullName = "Hoàng Thị Nga", Honorific = "Cô" };
+        var m2 = new Guest { Id = Guid.NewGuid(), InvitationOrder = 2, FullName = "Nguyễn Văn Thắng", Honorific = "Chú", ArchivedAt = DateTimeOffset.UtcNow };
+
+        var missingResult = InvitationProfile.ResolveCoverRecipient([m1, m2], null, Guid.NewGuid());
+        Assert.Equal("Hoàng Thị Nga", missingResult.RecipientName);
+        Assert.Equal("Cô", missingResult.Honorific);
+        Assert.False(missingResult.HasCompanions);
+
+        var archivedResult = InvitationProfile.ResolveCoverRecipient([m1, m2], null, m2.Id);
+        Assert.Equal("Hoàng Thị Nga", archivedResult.RecipientName);
+        Assert.Equal("Cô", archivedResult.Honorific);
+        Assert.False(archivedResult.HasCompanions);
+    }
+
+    [Fact]
+    public void ResolveCoverRecipient_SoloGuestHasNoCompanionsAndTrimsBlankHonorific()
+    {
+        var solo = new Guest { Id = Guid.NewGuid(), InvitationOrder = 1, FullName = "Dương Hải Yến", Honorific = "   " };
+
+        var result = InvitationProfile.ResolveCoverRecipient([solo], null, solo.Id);
+
+        Assert.Equal("Dương Hải Yến", result.RecipientName);
+        Assert.Null(result.Honorific);
+        Assert.False(result.HasCompanions);
+    }
 }

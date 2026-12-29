@@ -31,11 +31,11 @@ internal static class InvitationDesignEndpoints
             (Guid weddingId, CopyReceptionInvitation input, InvitationDesignHandler handler, CancellationToken ct) => handler.CopyAsync(weddingId, input, ct))
             .RequireAuthorization().AddEndpointFilter<ReceptionScopeFilter>().WithTags("Reception invitation-design");
 
-        endpoints.MapGet("/api/guest-invitations/{token}", async (string token, InvitationDesignHandler handler, HttpContext http, CancellationToken ct) =>
+        endpoints.MapGet("/api/guest-invitations/{token}", async (string token, [Microsoft.AspNetCore.Mvc.FromQuery(Name = "for")] Guid? forGuestId, InvitationDesignHandler handler, HttpContext http, CancellationToken ct) =>
         {
             http.Response.Headers.CacheControl = "no-store";
             http.Response.Headers["Referrer-Policy"] = "no-referrer";
-            return await handler.PublicAsync(token, ct);
+            return await handler.PublicAsync(token, ct, forGuestId);
         }).AllowAnonymous().RequireRateLimiting("guest-invitation").WithTags("Guest Invitation");
 
         return endpoints;
