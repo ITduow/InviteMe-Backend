@@ -22,7 +22,8 @@ public sealed record PrintDesignDto(Guid Id, string CardType, string Size, int V
 public sealed record PrintGiftOptionDto(string Role, string Mode, string? BankName, string? AccountNumber, string? AccountName,
     string? ImageUrl, string? SampleQrSvg, bool Available, string? UnavailableReason);
 
-public sealed record PrintPreviewGuestDto(Guid Id, string RecipientName, string? Honorific, string RecipientLabel, string WordingContent);
+public sealed record PrintPreviewGuestDto(Guid Id, string RecipientName, string? Honorific, string RecipientLabel, string WordingContent,
+    bool MissingHonorific = false);
 
 public sealed record PrintDesignWorkspaceDto(IReadOnlyList<PrintDesignDto> Designs, bool OnlinePublished,
     string? CoupleNames, string InvitationTitle, DateTimeOffset? StartsAt, string Timezone, string? VenueName, string? VenueAddress,

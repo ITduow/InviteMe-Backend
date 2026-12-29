@@ -234,24 +234,23 @@ public sealed class PrintedInvitationCardStore(
                 g.Version++;
             }
 
+            var recipient = InvitationWording.Recipient(g.Id, g.Members, g.PartyName);
             if (print is { } printable && input.MarkAsExported)
             {
                 if (!printedRecords.TryGetValue(g.Id, out var record))
                     db.Add(record = new PrintedCardRecord { ReceptionInvitationId = g.Id, WeddingId = weddingId, ReceptionId = receptionId });
                 (record.DesignId, record.DesignVersion) = (printable.Row.Id, printable.Row.FinalizedVersion);
-                (record.RecipientName, record.Honorific) = (g.RecipientName, g.Honorific);
+                (record.RecipientName, record.Honorific) = (recipient.RecipientName, recipient.Honorific);
                 (record.TokenDigest, record.ExportedAt) = (PublicTokenPersistence.Digest(g.InvitationToken!), exportNow);
             }
 
             var invitationUrl = $"{frontendBase}{GuestAccessHandler.InvitationPath}{g.InvitationToken}";
             var qrSvg = qrCodeRenderer.RenderSvg(invitationUrl);
-            var renderedWording = InvitationWording.Render(
-                resolvedSnapshot.WordingPresets,
-                new WordingRecipient(g.Id, g.RecipientName, g.Honorific));
+            var renderedWording = InvitationWording.Render(resolvedSnapshot.WordingPresets, recipient);
             cards.Add(new PrintedInvitationCardDto(
                 GuestId: g.Id,
-                Honorific: g.Honorific,
-                RecipientName: g.RecipientName,
+                Honorific: recipient.Honorific,
+                RecipientName: recipient.RecipientName,
                 Group: g.Group ?? GuestGroupKind.OTHER,
                 ExpectedPeople: g.Members.Count(p => p.ArchivedAt == null),
                 OnlineSent: IsOnlineSent(g),

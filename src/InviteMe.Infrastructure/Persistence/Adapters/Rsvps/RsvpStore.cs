@@ -159,7 +159,8 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var knownCompanions = InvitationProfile.ActiveMembers(scopedRow.Members).Select(g => new RsvpHubCompanionDto(g.Id, g.FullName, ""))
             .Concat(drafts.Select(d => new RsvpHubCompanionDto(d.Key, d.Value, ""))).OrderBy(g => g.FullName).ToList();
 
-        return new RsvpHubDto(scopedRow.Id, wedding.Title, scopedRow.RecipientName, scopedRow.Honorific, receptionDtos, knownCompanions);
+        var recipient = InvitationProfile.ResolveCoverRecipient(scopedRow.Members, scopedRow.PartyName);
+        return new RsvpHubDto(scopedRow.Id, wedding.Title, recipient.RecipientName, recipient.Honorific, receptionDtos, knownCompanions);
     }
 
     public async Task<RsvpWriteResult> PublicHubSubmitAsync(string token, Guid planningGuestId, SubmitRsvp input,
