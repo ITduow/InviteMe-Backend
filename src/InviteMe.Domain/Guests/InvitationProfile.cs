@@ -10,7 +10,7 @@ public sealed record InvitationMemberContact(
 public sealed record InvitationCoverRecipient(
     string RecipientName,
     string? Honorific,
-    bool HasCompanions);
+    IReadOnlyList<string> Honorifics);
 
 /// <summary>
 /// Single source of truth projections derived from an invitation's active Guest members.
@@ -19,6 +19,8 @@ public sealed record InvitationCoverRecipient(
 /// </summary>
 public static class InvitationProfile
 {
+    private const int MaxCoverNameLength = 150;
+
     public static Guest[] ActiveMembers(IEnumerable<Guest> members) =>
         members.Where(m => m.ArchivedAt == null)
             .OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id)
@@ -67,7 +69,7 @@ public static class InvitationProfile
     }
 
     private static string? JoinedNames(Guest[] active) =>
-        string.Join(" & ", active.Select(m => m.FullName)) is { Length: <= 150 } names ? names : null;
+        string.Join(" & ", active.Select(m => m.FullName)) is { Length: <= MaxCoverNameLength } names ? names : null;
 
     public static string? FirstHonorific(IEnumerable<Guest> members) =>
         ActiveMembers(members)
@@ -76,31 +78,30 @@ public static class InvitationProfile
             .FirstOrDefault();
 
     /// <summary>
-    /// Resolves who the invitation cover addresses:
-    /// 1) Explicit custom PartyName set by the couple (never adds Honorific or companion suffix).
-    /// 2) When ?for={guestId} matches an active member of this invitation, that member's Honorific + FullName.
-    /// 3) Fallback to the first active member ordered by (InvitationOrder, Id).
-    /// HasCompanions is true only when PartyName is null and the invitation has more than one active member.
+    /// Who the online invitation is addressed to. Everyone on it is named, each with their own honorific, and the person
+    /// who opened their own link (<paramref name="forGuestId"/>) comes first. PartyName is the couple's private label and
+    /// may hold an outdated name, so it is printed only when it is itself a way to address a household.
     /// </summary>
-    public static InvitationCoverRecipient ResolveCoverRecipient(
-        IEnumerable<Guest> members,
-        string? partyName,
-        Guid? forGuestId = null)
+    public static InvitationCoverRecipient ResolveCoverRecipient(IEnumerable<Guest> members, string? partyName, Guid? forGuestId = null)
     {
-        if (!string.IsNullOrWhiteSpace(partyName))
-            return new InvitationCoverRecipient(partyName.Trim(), null, false);
-
-        var active = ActiveMembers(members);
-        if (active.Length == 0)
-            return new InvitationCoverRecipient("", null, false);
-
-        var chosen = forGuestId.HasValue
-            ? active.FirstOrDefault(m => m.Id == forGuestId.Value) ?? active[0]
-            : active[0];
-
-        var honorific = string.IsNullOrWhiteSpace(chosen.Honorific) ? null : chosen.Honorific.Trim();
-        return new InvitationCoverRecipient(chosen.FullName.Trim(), honorific, active.Length > 1);
+        var active = ActiveMembers(members).OrderByDescending(m => m.Id == forGuestId).ToArray();
+        var honorifics = active.Select(m => m.Honorific?.Trim()).OfType<string>().Where(h => h.Length > 0)
+            .Distinct(StringComparer.CurrentCultureIgnoreCase).ToArray();
+        var label = partyName?.Trim() ?? "";
+        if (active.Length == 0 || IsHouseholdName(label)) return new(label, null, honorifics);
+        if (DisplayHonorific(active) is { } shared) return new(JoinedNames(active)!, shared, honorifics);
+        var names = string.Join(" & ", active.Select(Titled));
+        // Too many people to list: only then does the person in front stand for the others.
+        return names.Length <= MaxCoverNameLength
+            ? new(names, null, honorifics)
+            : new($"{Titled(active[0])} & người thân", null, string.IsNullOrWhiteSpace(active[0].Honorific) ? [] : [active[0].Honorific!.Trim()]);
     }
+
+    private static string Titled(Guest member) =>
+        string.IsNullOrWhiteSpace(member.Honorific) ? member.FullName : $"{member.Honorific.Trim().ToLowerInvariant()} {member.FullName}";
+
+    private static bool IsHouseholdName(string label) =>
+        label.StartsWith("gia đình ", StringComparison.OrdinalIgnoreCase) || label.StartsWith("vợ chồng ", StringComparison.OrdinalIgnoreCase);
 
     public static string? FirstPhone(IEnumerable<Guest> members) => PartyContacts.FirstPhone(members);
 

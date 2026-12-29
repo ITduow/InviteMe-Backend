@@ -269,7 +269,9 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
         var familyBatch = await SendBatchAsync(owner, msgPathA,"family-emails",new QueueInvitationBatch(members.Select(m=>m.Id).ToArray(),null,["EMAIL"]));
         var jobs = await db.InvitationSendJobs.IgnoreQueryFilters().Where(j=>j.BatchId==familyBatch.Id).ToListAsync();
         Assert.Equal(2,jobs.Count);
-        Assert.Single(jobs.Select(j=>j.RsvpLink).Distinct());
+        // One invitation for the household; each emailed link also says whose email it is.
+        Assert.Single(jobs.Select(j=>j.RsvpLink.Split('?')[0]).Distinct());
+        Assert.All(jobs,j=>Assert.EndsWith($"?for={j.MemberId}",j.RsvpLink));
         Assert.Contains(jobs,j=>j.MemberId==mai.Id && j.Recipient=="mai.family@example.test");
         Assert.All(jobs,j=>Assert.Equal(household.Id,j.ReceptionInvitationId));
         var onlyMai = await SendBatchAsync(owner,msgPathA,"only-mai",new QueueInvitationBatch([mai.Id],null,["SMS"]));

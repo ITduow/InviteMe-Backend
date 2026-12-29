@@ -552,12 +552,11 @@ public sealed partial class InvitationDesignStore
             row.WeddingPublished);
         if (string.IsNullOrWhiteSpace(snapshotJson)) return null;
 
-        var cover = InvitationProfile.ResolveCoverRecipient(row.Members, row.PartyName, forGuestId);
-        var displayName = cover.HasCompanions ? $"{cover.RecipientName} & người thân" : cover.RecipientName;
+        var recipient = InvitationWording.Recipient(row.Id, row.Members, row.PartyName, forGuestId);
         var snapshot = JsonSerializer.Deserialize<JsonElement>(snapshotJson);
         var wording = InvitationWording.Render(
             snapshot.GetProperty("wording").Deserialize<WordingPreset[]>()!,
-            new(row.Id, displayName, cover.Honorific));
+            recipient);
 
         var frontendBase = (linkOptions?.FrontendUrl ?? "http://localhost:3000").TrimEnd('/');
         var (groom, bride, couple) = InvitationDynamicResolver.ExtractCoupleNames(row.Title, row.WebsiteJson, settingsJson: row.SettingsJson);
@@ -577,8 +576,8 @@ public sealed partial class InvitationDesignStore
             VenueAddress: row.Reception.VenueAddress,
             MapUrl: row.Reception.MapUrl,
             RsvpDeadline: row.Reception.RsvpDeadline,
-            Honorific: cover.Honorific,
-            RecipientName: displayName,
+            Honorific: recipient.Honorific,
+            RecipientName: recipient.RecipientName,
             RecipientLabel: wording.RecipientLabel,
             WordingContent: wording.Content,
             RsvpUrl: $"{frontendBase}/invite/{token}/rsvp");
