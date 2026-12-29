@@ -60,8 +60,10 @@ public sealed class PrintDesignStore(InviteMeDbContext db, IWeddingEntitlements 
                 .ToListAsync(ct);
             guests = invitations.OrderBy(x => x.RecipientName).ThenBy(x => x.Id).Take(MaxPreviewGuests).Select(x =>
             {
-                var wording = InvitationWording.Render(presets, new WordingRecipient(x.Id, x.RecipientName, x.Honorific));
-                return new PrintPreviewGuestDto(x.Id, x.RecipientName, x.Honorific, wording.RecipientLabel, wording.Content);
+                var recipient = InvitationWording.Recipient(x.Id, x.Members, x.PartyName);
+                var wording = InvitationWording.Render(presets, recipient);
+                return new PrintPreviewGuestDto(x.Id, recipient.RecipientName, recipient.Honorific, wording.RecipientLabel, wording.Content,
+                    InvitationProfile.MissingHonorific(x.Members, x.PartyName));
             }).ToList();
             reprints = await ReprintIds(weddingId, receptionId, rows.FirstOrDefault(r => r.IsActive), groups, ct);
         }
@@ -247,9 +249,10 @@ public sealed class PrintDesignStore(InviteMeDbContext db, IWeddingEntitlements 
                              where record.WeddingId == weddingId && record.ReceptionId == receptionId && invitation.ArchivedAt == null &&
                                    (groups == null || invitation.Members.All(p => p.ArchivedAt != null || groups.Contains(p.Group)))
                              select new { Record = record, Invitation = invitation }).ToListAsync(ct);
-        return printed.Where(x => x.Record.RecipientName != x.Invitation.RecipientName || x.Record.Honorific != x.Invitation.Honorific ||
+        return printed.Where(x => InvitationProfile.ResolveCoverRecipient(x.Invitation.Members, x.Invitation.PartyName) is var cover &&
+                (x.Record.RecipientName != cover.RecipientName || x.Record.Honorific != cover.Honorific ||
                 x.Invitation.InvitationToken is null || PublicTokenPersistence.Digest(x.Invitation.InvitationToken) != x.Record.TokenDigest ||
-                active is not null && (active.Id != x.Record.DesignId || active.FinalizedVersion != x.Record.DesignVersion))
+                active is not null && (active.Id != x.Record.DesignId || active.FinalizedVersion != x.Record.DesignVersion)))
             .Select(x => x.Record.ReceptionInvitationId).ToList();
     }
 

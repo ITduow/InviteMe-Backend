@@ -78,7 +78,7 @@ public static class InvitationProfile
             .FirstOrDefault();
 
     /// <summary>
-    /// Who the online invitation is addressed to. Everyone on it is named, each with their own honorific, and the person
+    /// Who the invitation, online or on paper, is addressed to. Everyone on it is named, each with their own honorific, and the person
     /// who opened their own link (<paramref name="forGuestId"/>) comes first. PartyName is the couple's private label and
     /// may hold an outdated name, so it is printed only when it is itself a way to address a household.
     /// </summary>
@@ -92,10 +92,15 @@ public static class InvitationProfile
         if (DisplayHonorific(active) is { } shared) return new(JoinedNames(active)!, shared, honorifics);
         var names = string.Join(" & ", active.Select(Titled));
         // Too many people to list: only then does the person in front stand for the others.
-        return names.Length <= MaxCoverNameLength
-            ? new(names, null, honorifics)
-            : new($"{Titled(active[0])} & người thân", null, string.IsNullOrWhiteSpace(active[0].Honorific) ? [] : [active[0].Honorific!.Trim()]);
+        if (names.Length <= MaxCoverNameLength) return new(names, null, honorifics);
+        var front = $"{Titled(active[0])} & người thân";
+        return new(front.Length <= MaxCoverNameLength ? front : active[0].FullName, null,
+            string.IsNullOrWhiteSpace(active[0].Honorific) ? [] : [active[0].Honorific!.Trim()]);
     }
+
+    /// <summary>Someone is printed with a bare name, because the couple has not chosen how to address them.</summary>
+    public static bool MissingHonorific(IEnumerable<Guest> members, string? partyName) =>
+        !IsHouseholdName(partyName?.Trim() ?? "") && ActiveMembers(members).Any(m => string.IsNullOrWhiteSpace(m.Honorific));
 
     private static string Titled(Guest member) =>
         string.IsNullOrWhiteSpace(member.Honorific) ? member.FullName : $"{member.Honorific.Trim().ToLowerInvariant()} {member.FullName}";
