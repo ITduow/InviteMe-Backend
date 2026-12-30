@@ -42,7 +42,8 @@ internal static class RsvpEndpoints
             .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status409Conflict).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
         guest.MapPost("/members/batch", (string token, CreateRsvpMembers input, RsvpHandler h, CancellationToken ct) => h.PublicCreateMembersAsync(token, input, ct));
         guest.MapPost("/members", (string token, CreateRsvpMember input, RsvpHandler h, CancellationToken ct) => h.PublicCreateMemberAsync(token, input, ct));
-        guest.MapGet("/hub", (string token, RsvpHandler h, CancellationToken ct) => h.PublicHubGetAsync(token, ct))
+        guest.MapGet("/hub", (string token, [Microsoft.AspNetCore.Mvc.FromQuery(Name = "for")] string? forGuest, RsvpHandler h, CancellationToken ct) =>
+            h.PublicHubGetAsync(token, ct, Guid.TryParse(forGuest, out var forGuestId) ? forGuestId : null))
             .WithName("GetMyRsvpHub")
             .Produces<RsvpHubDto>().ProducesProblem(StatusCodes.Status404NotFound);
         guest.MapPost("/receptions/{receptionInvitationId:guid}", async (string token, Guid receptionInvitationId, SubmitRsvp input, RsvpHandler h, CancellationToken ct) =>

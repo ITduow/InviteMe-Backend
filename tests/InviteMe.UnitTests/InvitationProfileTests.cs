@@ -73,8 +73,9 @@ public sealed class InvitationProfileTests
     {
         // printed_card_records keeps 150 characters; one endless name must not stop the whole batch from printing.
         Guest Named(int length, int order) => new() { Id = Guid.NewGuid(), InvitationOrder = order, FullName = new string('A', length), Honorific = "Bác" };
-        Assert.Equal($"bác {new string('A', 130)} & người thân".Length, InvitationProfile.ResolveCoverRecipient([Named(130, 1), Named(130, 2)], null).RecipientName.Length);
+        Assert.Equal($"{new string('A', 130)} cùng người thân", InvitationProfile.ResolveCoverRecipient([Named(130, 1), Named(130, 2)], null).RecipientName);
         Assert.Equal(new string('A', 150), InvitationProfile.ResolveCoverRecipient([Named(150, 1), Named(10, 2)], null).RecipientName);
+        Assert.Equal("Bác", InvitationProfile.ResolveCoverRecipient([Named(150, 1), Named(10, 2)], null).Honorific);
     }
 
     [Fact]

@@ -110,7 +110,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         await tx.CommitAsync(ct); return GuestView(result);
     }
 
-    public async Task<RsvpHubDto> PublicHubGetAsync(string token, CancellationToken ct)
+    public async Task<RsvpHubDto> PublicHubGetAsync(string token, CancellationToken ct, Guid? forGuestId = null)
     {
         if (token.Length != 64 || token.Any(c => !char.IsAsciiHexDigit(c))) throw InvitationUnavailable();
         if (await PublicTokenPersistence.Retired(db, token, ct)) throw InvitationUnavailable();
@@ -159,7 +159,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var knownCompanions = InvitationProfile.ActiveMembers(scopedRow.Members).Select(g => new RsvpHubCompanionDto(g.Id, g.FullName, ""))
             .Concat(drafts.Select(d => new RsvpHubCompanionDto(d.Key, d.Value, ""))).OrderBy(g => g.FullName).ToList();
 
-        var recipient = InvitationProfile.ResolveCoverRecipient(scopedRow.Members, scopedRow.PartyName);
+        var recipient = InvitationProfile.ResolveCoverRecipient(scopedRow.Members, scopedRow.PartyName, forGuestId);
         return new RsvpHubDto(scopedRow.Id, wedding.Title, recipient.RecipientName, recipient.Honorific, receptionDtos, knownCompanions);
     }
 

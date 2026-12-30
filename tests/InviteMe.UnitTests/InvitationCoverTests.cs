@@ -3,7 +3,10 @@ using InviteMe.Domain.Guests;
 
 namespace InviteMe.UnitTests;
 
-// What a guest reads when opening the online invitation. The group name is the couple's private note and may be out of date.
+// PartyName is strictly an internal management label.
+// Invitations (online, paper, RSVP hub) always address:
+// - the ?for={guestId} member when matching an active member, otherwise the primary member (InvitationOrder, Id)
+// - plus "cùng người thân" when the household has 2+ active members.
 public sealed class InvitationCoverTests
 {
     private const string Formal = "chúng cháu", Friendly = "chúng em", Neutral = "";
@@ -19,11 +22,11 @@ public sealed class InvitationCoverTests
     }
 
     [Theory]
-    [InlineData("Lê Văn Mới")]
-    [InlineData("Lê Văn Cũ")]
-    [InlineData("Nhóm đòi nợ")]
     [InlineData(null)]
-    public void OneGuestIsAddressedByHonorificAndCurrentNameWhateverTheGroupIsCalled(string? partyName) =>
+    [InlineData("Gia đình bác Liên")]
+    [InlineData("Nhóm nợ tiền")]
+    [InlineData("Test 2101")]
+    public void SoloGuestAlwaysUsesOwnHonorificAndNameRegardlessOfPartyName(string? partyName) =>
         Assert.Equal(("bác Lê Văn Mới", Formal), Cover([Person("Lê Văn Mới", " Bác ")], partyName));
 
     [Fact]
@@ -31,59 +34,45 @@ public sealed class InvitationCoverTests
         Assert.Equal(("Dương Hải Yến", Neutral), Cover([Person("Dương Hải Yến", "   ")]));
 
     [Theory]
-    [InlineData("Bác", "Bác", "bác Nguyễn Văn An & Trần Thị Hoa", Formal)]
-    [InlineData("Chú", "Cô", "chú Nguyễn Văn An & cô Trần Thị Hoa", Formal)]
-    [InlineData("Anh", "Chị", "anh Nguyễn Văn An & chị Trần Thị Hoa", Friendly)]
-    // Nobody is called by a bare name because somebody else has no honorific yet.
-    [InlineData("Bác", null, "bác Nguyễn Văn An & Trần Thị Hoa", Formal)]
-    [InlineData(null, "Chị", "Nguyễn Văn An & chị Trần Thị Hoa", Friendly)]
-    [InlineData(null, null, "Nguyễn Văn An & Trần Thị Hoa", Neutral)]
-    // An elder and a friend share no wording, so neither gets the other's.
-    [InlineData("Bác", "Bạn", "bác Nguyễn Văn An & bạn Trần Thị Hoa", Neutral)]
-    [InlineData("Bác", "Sếp", "bác Nguyễn Văn An & sếp Trần Thị Hoa", Neutral)]
-    public void EveryoneInvitedIsNamedWithTheirOwnHonorific(string? first, string? second, string label, string pronoun)
+    [InlineData(null)]
+    [InlineData("Gia đình chú An")]
+    [InlineData("Vợ chồng chú An")]
+    [InlineData("The Nguyen Family")]
+    [InlineData("Nhóm chưa confirm")]
+    public void PartyOfTwoOrMoreAlwaysShowsPrimaryRecipientWithCompanionSuffix(string? partyName)
     {
-        Guest[] pair = [Person("Trần Thị Hoa", second, 2), Person("Nguyễn Văn An", first)];
-        Assert.Equal((label, pronoun), Cover(pair));
-        Assert.Equal((label, pronoun), Cover(pair, "Nguyễn Văn An"));
+        Guest an = Person("Nguyễn Văn An", "Chú", 1);
+        Guest hoa = Person("Trần Thị Hoa", "Cô", 2);
+        Guest vy = Person("Nguyễn Vy", "Em", 3);
+
+        Assert.Equal(("chú Nguyễn Văn An cùng người thân", Formal), Cover([hoa, an], partyName));
+        Assert.Equal(("chú Nguyễn Văn An cùng người thân", Formal), Cover([an, hoa, vy], partyName));
     }
 
     [Fact]
-    public void ThePersonWhoOpensTheirOwnEmailIsNamedFirst()
+    public void ForGuestPersonalizesTheCoverEvenWhenPartyNameIsSet()
     {
         Guest an = Person("An", "Chú", 1), hoa = Person("Hoa", "Cô", 2), removed = Person("Đã xóa", "Bác", 3, archived: true);
-        Assert.Equal("cô Hoa & chú An", Cover([an, hoa, removed], null, hoa.Id).Label);
-        // Someone removed, or an id from another invitation, changes nothing.
-        Assert.Equal("chú An & cô Hoa", Cover([an, hoa, removed], null, removed.Id).Label);
-        Assert.Equal("chú An & cô Hoa", Cover([an, hoa, removed], null, Guid.NewGuid()).Label);
+        Assert.Equal(("cô Hoa cùng người thân", Formal), Cover([an, hoa, removed], "Gia đình chú An", hoa.Id));
+        Assert.Equal(("chú An cùng người thân", Formal), Cover([an, hoa, removed], "Gia đình chú An", an.Id));
+        // Removed or foreign guest ID falls back cleanly to the primary member.
+        Assert.Equal(("chú An cùng người thân", Formal), Cover([an, hoa, removed], "Gia đình chú An", removed.Id));
+        Assert.Equal(("chú An cùng người thân", Formal), Cover([an, hoa, removed], "Gia đình chú An", Guid.NewGuid()));
     }
-
-    [Theory]
-    [InlineData("Gia đình bác Liên")]
-    [InlineData(" gia đình bác Liên ")]
-    [InlineData("Vợ chồng bác Liên")]
-    public void AHouseholdNameIsPrintedAsWrittenAndKeepsTheWordingForElders(string partyName)
-    {
-        Guest lien = Person("Liên", "Bác", 1), nghia = Person("Nghĩa", "Bác", 2);
-        Assert.Equal((partyName.Trim(), Formal), Cover([lien, nghia], partyName, nghia.Id));
-    }
-
-    [Theory]
-    [InlineData("Gia đình")]
-    [InlineData("Đại gia đình nội")]
-    [InlineData("Gia đìnhh")]
-    public void OnlyANameThatStartsLikeAnAddressCountsAsOne(string partyName) =>
-        Assert.Equal("bác Liên", Cover([Person("Liên", "Bác")], partyName).Label);
 
     [Fact]
-    public void AListTooLongForTheCoverNamesThePersonInFront()
+    public void SoloMemberWithForGuestDoesNotAddCompanionSuffix()
     {
-        // Seven names of 19 letters and six " & " make 151 characters.
-        Guest[] Group(int people) => [.. Enumerable.Range(1, people).Select(i => Person(new string((char)('A' + i), 19), null, i))];
-        Assert.DoesNotContain("người thân", Cover(Group(6)).Label);
-        var tooLong = Group(7);
-        Assert.Equal(new string('B', 19) + " & người thân", Cover(tooLong).Label);
-        tooLong[6].Honorific = "Bác";
-        Assert.Equal(("bác " + new string('H', 19) + " & người thân", Formal), Cover(tooLong, null, tooLong[6].Id));
+        Guest an = Person("An", "Anh", 1);
+        Assert.Equal(("anh An", Friendly), Cover([an], "Bạn thân", an.Id));
+    }
+
+    [Fact]
+    public void MissingHonorificOnlyChecksThePrimaryRecipient()
+    {
+        Guest an = Person("An", "Bác", 1), child = Person("Bé Bông", null, 2), firstMissing = Person("Cường", null, 0);
+        Assert.False(InvitationProfile.MissingHonorific([an, child], null));
+        Assert.False(InvitationProfile.MissingHonorific([an, child], "Nhóm nội bộ"));
+        Assert.True(InvitationProfile.MissingHonorific([firstMissing, an], "Gia đình anh Cường"));
     }
 }

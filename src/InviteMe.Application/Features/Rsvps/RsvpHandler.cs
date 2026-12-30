@@ -45,7 +45,8 @@ public sealed class RsvpHandler(IRsvpStore store, IWeddingPermissionService perm
     public async Task<RsvpWriteResult> PublicReplaceAsync(string token, SubmitRsvp input, CancellationToken ct)
     { await ValidateGuestAsync(input, ct); return await Notify(await store.PublicSubmitAsync(token, input, RsvpWriteMode.Replace, ct), ct); }
 
-    public Task<RsvpHubDto> PublicHubGetAsync(string token, CancellationToken ct) => store.PublicHubGetAsync(token, ct);
+    public Task<RsvpHubDto> PublicHubGetAsync(string token, CancellationToken ct, Guid? forGuestId = null) =>
+        store.PublicHubGetAsync(token, ct, forGuestId);
 
     public async Task<RsvpWriteResult> PublicHubCreateAsync(string token, Guid receptionInvitationId, SubmitRsvp input, CancellationToken ct)
     { await ValidateGuestAsync(input, ct); return await Notify(await store.PublicHubSubmitAsync(token, receptionInvitationId, input, RsvpWriteMode.Create, ct), ct); }
