@@ -16,7 +16,8 @@ public sealed record RsvpDashboardPerson(Guid GuestId, string Role, string Atten
 public sealed record RsvpGuestPersonDto(Guid? PersonId, string FullName, string AttendanceStatus, string? DietaryNote, bool HasAssignedSeat);
 public sealed record RsvpDashboardGuest(Guid Id, string RecipientName, string Side, InviteMe.Domain.Guests.GuestGroupKind? Group, string? GroupName,
     string? Phone, string? Email, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, int MaxPeople, bool OverLimit, string? Note,
-    DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, bool Locked, bool PendingRequest, IReadOnlyList<RsvpDashboardPerson> People, int RemindersSent = 0, DateTimeOffset? LastRemindedAt = null, string? LastReminderStatus = null);
+    DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, bool Locked, bool PendingRequest, IReadOnlyList<RsvpDashboardPerson> People, int RemindersSent = 0, DateTimeOffset? LastRemindedAt = null, string? LastReminderStatus = null,
+    bool OnlineSent = false, bool HandDelivered = false, int SendCount = 0);
 public sealed record RsvpDashboardData(Guid WeddingId, int? Capacity, long Occupied, DateTimeOffset? RsvpDeadline, IReadOnlyList<RsvpDashboardGuest> Guests, long? Allocated = null);
 
 // ---------- API contracts ----------
@@ -39,6 +40,7 @@ public sealed record RsvpSeatStats(int Invited, int Attending, int Maybe, int Pe
 public sealed record RsvpNoteCount(string Note, int Count);
 public sealed record RsvpNoteStats(int InvitationsWithDietaryNote, int InvitationsWithNote, IReadOnlyList<RsvpNoteCount> TopDietaryNotes);
 public sealed record RsvpSideStats(string Side, int Invited, int Responded, int Expected);
+public sealed record RsvpDeliveryStats(int Sent, int Unsent, int Online, int HandDelivered, int TotalSends);
 
 /// <summary>
 /// Couple06 live headcount. Capacity numbers are wedding-wide; the other numbers follow the side/group filter.
@@ -46,7 +48,7 @@ public sealed record RsvpSideStats(string Side, int Invited, int Responded, int 
 /// </summary>
 public sealed record RsvpDashboardDto(Guid WeddingId, DateTimeOffset GeneratedAt, DateTimeOffset? RsvpDeadline, RsvpCapacityStats Capacity,
     RsvpInvitationStats Invitations, RsvpActionStats NeedsAction, RsvpPeopleStats People, int LockedGuests, RsvpNoteStats Notes,
-    IReadOnlyList<RsvpSideStats> BySide, RsvpSeatStats? Seats = null);
+    IReadOnlyList<RsvpSideStats> BySide, RsvpSeatStats? Seats = null, RsvpDeliveryStats? Delivery = null);
 
 /// <summary>
 /// One invitation in the couple's list. MaxPeople = the invitation's threshold; People = people coming; OverLimit = over the threshold
@@ -56,7 +58,8 @@ public sealed record RsvpDashboardDto(Guid WeddingId, DateTimeOffset GeneratedAt
 public sealed record RsvpGuestRowDto(Guid GuestId, string RecipientName, string Side, InviteMe.Domain.Guests.GuestGroupKind? Group, string? GroupName, string? Phone, string? Email,
     string RsvpStatus, int MaxPeople, int People, int MaybePeople, bool OverLimit, bool NeedsAction, bool PendingRequest, bool Locked,
     string? DietaryNote, string? Note, DateTimeOffset? RespondedAt, DateTimeOffset? UpdatedAt, int RemindersSent, DateTimeOffset? LastRemindedAt,
-    string? LastReminderStatus, IReadOnlyList<RsvpGuestPersonDto>? Members = null);
+    string? LastReminderStatus, IReadOnlyList<RsvpGuestPersonDto>? Members = null,
+    bool OnlineSent = false, bool HandDelivered = false, int SendCount = 0);
 
 public sealed record RsvpExportFile(byte[] Content, string FileName);
 
@@ -178,14 +181,20 @@ public static class RsvpDashboardMath
                 .Select(x => new RsvpSideStats(x.Key, x.Count(), x.Count(g => g.RsvpStatus is not null and not "PENDING"),
                     x.Sum(g => g.People.Count(p => p.AttendanceStatus == "ATTENDING")))).ToList(),
             new(seats.Count, confirmed.Count, maybeSeats, seats.Count - confirmed.Count - maybeSeats - declinedSeats,
-                declinedSeats, confirmed.Count(p => !p.HasAssignedSeat)));
+                declinedSeats, confirmed.Count(p => !p.HasAssignedSeat)),
+            new(guests.Count(g => g.OnlineSent || g.HandDelivered),
+                guests.Count(g => !g.OnlineSent && !g.HandDelivered),
+                guests.Count(g => g.OnlineSent),
+                guests.Count(g => g.HandDelivered),
+                guests.Sum(g => g.SendCount)));
     }
 
     public static RsvpGuestRowDto Row(RsvpDashboardGuest g, bool contacts) =>
         new(g.Id, g.RecipientName, g.Side, g.Group, g.GroupName, contacts ? g.Phone : null, contacts ? g.Email : null, RsvpGuestStatus.Of(g),
             g.MaxPeople, g.People.Count(p => p.AttendanceStatus == "ATTENDING"), g.MaybePartySize, g.OverLimit, RsvpGuestStatus.WaitsForCouple(g),
             g.PendingRequest, g.Locked, Dietary(g), g.Note, g.SubmittedAt, g.UpdatedAt, g.RemindersSent, g.LastRemindedAt, g.LastReminderStatus,
-            g.People.Select(p => new RsvpGuestPersonDto(p.PersonId, p.FullName ?? "", p.AttendanceStatus, p.DietaryNote, p.HasAssignedSeat)).ToList());
+            g.People.Select(p => new RsvpGuestPersonDto(p.PersonId, p.FullName ?? "", p.AttendanceStatus, p.DietaryNote, p.HasAssignedSeat)).ToList(),
+            g.OnlineSent, g.HandDelivered, g.SendCount);
 
     /// <summary>One line per invitation (UTF-8 with BOM so Excel shows Vietnamese). Cells are protected against formula injection.</summary>
     public static byte[] Csv(IEnumerable<RsvpDashboardGuest> guests, bool contacts)

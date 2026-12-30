@@ -252,6 +252,8 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             Group = (GuestGroupKind?)InvitationProfile.SharedGroup(g.Members),
             g.Phone,
             g.Email,
+            g.HandDeliveredAt,
+            g.LinkSharedAt,
             ExpectedPeople = g.Members.Count(p => p.ArchivedAt == null)
         }).ToList();
         var rsvps = await db.Set<RsvpResponse>().AsNoTracking().Where(x => x.WeddingId == weddingId).ToDictionaryAsync(x => x.GuestId, ct);
@@ -271,6 +273,12 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             .Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         var reminders = (await db.Set<RsvpReminder>().AsNoTracking().Where(x => x.WeddingId == weddingId)
             .Select(x => new { x.GuestId, x.Status, x.SentAt, x.CreatedAt }).ToListAsync(ct)).ToLookup(x => x.GuestId);
+        var sentJobs = (await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
+            .Where(j => j.WeddingId == weddingId && j.ReceptionInvitationId != null &&
+                (j.SentAt != null || j.ProviderAcceptedAt != null || j.Status == "SENT" || j.Status == "DELIVERED"))
+            .GroupBy(j => j.ReceptionInvitationId!.Value)
+            .Select(x => new { InvitationId = x.Key, Count = x.Count() })
+            .ToListAsync(ct)).ToDictionary(x => x.InvitationId, x => x.Count);
         var deadline = await Deadline(weddingId, ct);
         var receptionWindow = db.CurrentReceptionId is { } windowId ? await db.Set<WeddingReception>().AsNoTracking().SingleAsync(r => r.Id == windowId && r.WeddingId == weddingId, ct) : null;
         var lateForAll = receptionWindow is not null ? receptionWindow.RsvpPhase(clock.GetUtcNow()) != "OPEN" : deadline <= clock.GetUtcNow();
@@ -285,12 +293,17 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         {
             var rsvp = rsvps.GetValueOrDefault(g.Id);
             var threshold = g.ExpectedPeople;
+            var jobCount = sentJobs.GetValueOrDefault(g.Id);
+            var onlineSent = jobCount > 0 || g.LinkSharedAt is not null;
+            var handDelivered = g.HandDeliveredAt is not null;
+            var sendCount = jobCount + (g.LinkSharedAt is not null ? 1 : 0) + (handDelivered ? 1 : 0);
             return new RsvpDashboardGuest(g.Id, g.RecipientName, g.Side, g.Group, g.Group?.Vietnamese(), g.Phone, g.Email,
                 rsvp?.Status, rsvp?.ConfirmedPartySize ?? 0, rsvp?.MaybePartySize ?? 0, threshold, rsvp?.OverThreshold(threshold) ?? false,
                 rsvp?.Note, rsvp?.SubmittedAt, rsvp?.UpdatedAt,
                 lateForAll || locked.Contains(g.Id), pending.Contains(g.Id), people[g.Id].ToList(),
                 reminders[g.Id].Count(r => r.Status == RsvpReminder.Sent), reminders[g.Id].Max(r => r.SentAt),
-                reminders[g.Id].OrderByDescending(r => r.CreatedAt).Select(r => r.Status).FirstOrDefault());
+                reminders[g.Id].OrderByDescending(r => r.CreatedAt).Select(r => r.Status).FirstOrDefault(),
+                onlineSent, handDelivered, sendCount);
         }).ToList(), allocated);
     }
 
