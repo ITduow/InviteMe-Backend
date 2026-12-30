@@ -8,7 +8,10 @@ public sealed record SeatingExportFile(byte[] Content, string FileName);
 
 public static class SeatingExcelExport
 {
-    public static byte[] Build(PlanningSeatingDto plan, string? receptionLabel = null)
+    public static byte[] Build(
+        PlanningSeatingDto plan,
+        string? receptionLabel = null,
+        SeatingComparisonDto? comparison = null)
     {
         using var wb = new XLWorkbook();
 
@@ -218,8 +221,85 @@ public static class SeatingExcelExport
         }
         ExcelWorkbookHelper.FinalizeSheet(s3, s3Header, Math.Max(s3Header, row3 - 1), 8, autoFilter: unseated.Length > 0);
 
+        if (comparison?.Summary.HasBaseline == true)
+        {
+            var s4 = wb.Worksheets.Add("Đối chiếu Dự kiến-Chính thức");
+            var summary = comparison.Summary;
+            var compSubtitle = summary.CapturedAt is { } captured
+                ? $"{subtitle} · Chốt mốc dự kiến: {captured.ToOffset(TimeSpan.FromHours(7)):HH:mm dd/MM/yyyy}"
+                : subtitle;
+            var row4 = ExcelWorkbookHelper.WriteTitle(
+                s4,
+                "ĐỐI CHIẾU SƠ ĐỒ DỰ KIẾN (GỢI Ý) VÀ CHÍNH THỨC (THỰC TẾ)",
+                compSubtitle,
+                9);
+
+            // Compact KPI summary strip
+            s4.Cell(row4, 1).Value = "Ngồi đúng dự kiến:";
+            s4.Cell(row4, 1).Style.Font.SetBold(true);
+            s4.Cell(row4, 2).Value = summary.AdherenceRate is { } rate
+                ? $"{summary.StayedAtPlannedTableCount}/{summary.PlannedSeatedCount} ({rate:0.0}%)"
+                : $"{summary.StayedAtPlannedTableCount}/{summary.PlannedSeatedCount}";
+            s4.Cell(row4, 3).Value = "Đã đổi bàn:";
+            s4.Cell(row4, 3).Style.Font.SetBold(true);
+            ExcelWorkbookHelper.SetInt(s4.Cell(row4, 4), summary.MovedTableCount);
+            s4.Cell(row4, 5).Value = "Phát sinh mới:";
+            s4.Cell(row4, 5).Style.Font.SetBold(true);
+            ExcelWorkbookHelper.SetInt(s4.Cell(row4, 6), summary.NewlySeatedCount);
+            s4.Cell(row4, 7).Value = "Rời ghế / Chưa đến:";
+            s4.Cell(row4, 7).Style.Font.SetBold(true);
+            s4.Cell(row4, 8).Value = $"{summary.RemovedOrReleasedCount} rời / {summary.NoShowCount} chưa đến";
+            s4.Range(row4, 1, row4, 9).Style.Fill.SetBackgroundColor(XLColor.FromHtml("#FAF5F6"));
+            row4 += 2;
+
+            ExcelWorkbookHelper.WriteHeader(s4, row4,
+            [
+                "STT",
+                "Họ tên khách",
+                "Thuộc thiệp mời",
+                "Phía",
+                "Nhóm quan hệ",
+                "Dự kiến (Gợi ý)",
+                "Chính thức (Thực tế)",
+                "Trạng thái check-in",
+                "Biến động"
+            ]);
+            var s4Header = row4++;
+
+            for (var i = 0; i < comparison.Guests.Count; i++)
+            {
+                var g = comparison.Guests[i];
+                var plannedLabel = g.PlannedTableName is null
+                    ? "—"
+                    : g.PlannedSeatNumber.HasValue ? $"{g.PlannedTableName} · Ghế {g.PlannedSeatNumber}" : g.PlannedTableName;
+                var officialLabel = g.OfficialTableName is null
+                    ? "Chưa xếp / Đã trả ghế"
+                    : g.OfficialSeatNumber.HasValue ? $"{g.OfficialTableName} · Ghế {g.OfficialSeatNumber}" : g.OfficialTableName;
+
+                ExcelWorkbookHelper.SetInt(s4.Cell(row4, 1), i + 1);
+                ExcelWorkbookHelper.SetText(s4.Cell(row4, 2), g.DisplayName);
+                ExcelWorkbookHelper.SetText(s4.Cell(row4, 3), g.InvitationName);
+                ExcelWorkbookHelper.SetText(s4.Cell(row4, 4), SideLabel(g.Side));
+                ExcelWorkbookHelper.SetText(s4.Cell(row4, 5), g.Group?.Vietnamese() ?? (g.IsWalkIn ? "Khách vãng lai" : ""));
+                ExcelWorkbookHelper.SetText(s4.Cell(row4, 6), plannedLabel);
+                ExcelWorkbookHelper.SetText(s4.Cell(row4, 7), officialLabel);
+                ExcelWorkbookHelper.SetText(s4.Cell(row4, 8), g.IsCheckedIn ? "Đã đến" : "Chưa đến");
+                ExcelWorkbookHelper.SetText(s4.Cell(row4, 9), ChangeKindLabel(g.ChangeKind, g.IsWalkIn));
+                row4++;
+            }
+            ExcelWorkbookHelper.FinalizeSheet(s4, s4Header, Math.Max(s4Header, row4 - 1), 9, autoFilter: comparison.Guests.Count > 0);
+        }
+
         return ExcelWorkbookHelper.ToBytes(wb);
     }
+
+    private static string ChangeKindLabel(string kind, bool isWalkIn) => kind switch
+    {
+        SeatChangeKind.MovedTable => "Đổi bàn thực tế",
+        SeatChangeKind.AddedNew => isWalkIn ? "Khách vãng lai vào bàn" : "Mới xếp sau chốt mốc",
+        SeatChangeKind.RemovedOrReleased => "Rời ghế / Đã trả chỗ",
+        _ => "Đúng bàn dự kiến"
+    };
 
     private static string TableKindLabel(PlanningTableDto table) =>
         !table.IsReserve

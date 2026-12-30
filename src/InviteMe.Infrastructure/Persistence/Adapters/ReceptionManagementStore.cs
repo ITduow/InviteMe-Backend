@@ -164,6 +164,21 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                 }
             }
             reception.StartReception(now);
+            // Automatically freeze the pre-reception suggested seating plan as the baseline snapshot
+            // BEFORE opening reserve tables so hosts can later compare Planned vs Official seating.
+            var preReceptionSnapshot = await SeatingBaselinePersistence.BuildReceptionSnapshotIgnoringFiltersAsync(
+                db, weddingId, receptionId, ct);
+            await SeatingBaselinePersistence.CaptureCoreAsync(
+                db,
+                weddingId,
+                receptionId,
+                true,
+                preReceptionSnapshot,
+                actorId,
+                InviteMe.Domain.Seating.SeatingPlanBaseline.TriggerAutoOnReceptionStart,
+                now,
+                false,
+                ct);
             var reserveTables = await db.Set<InviteMe.Domain.Seating.SeatingTable>().IgnoreQueryFilters()
                 .Where(t => t.WeddingId == weddingId && EF.Property<Guid?>(t, "ReceptionId") == receptionId && t.IsReserve && t.ReserveOpenedAt == null)
                 .ToListAsync(ct);

@@ -114,6 +114,7 @@ public sealed partial class ReceptionDeletionStore
         await Owned<ReceptionInvitation>(w, r).ExecuteDeleteAsync(ct);
         await Owned<IdempotencyReceipt>(w, r).ExecuteDeleteAsync(ct);
         await Owned<SeatingTable>(w, r).ExecuteDeleteAsync(ct);
+        await Owned<SeatingPlanBaseline>(w, r).ExecuteDeleteAsync(ct);
         await Owned<SeatingPlan>(w, r).ExecuteDeleteAsync(ct);
         await db.Set<ReceptionRsvpPolicy>().Where(p => p.WeddingId == w && p.ReceptionId == r).ExecuteDeleteAsync(ct);
         await db.Set<ReceptionInvitationDesign>().Where(i => i.WeddingId == w && i.ReceptionId == r).ExecuteDeleteAsync(ct);

@@ -21,7 +21,8 @@ public sealed record GuestAccessTarget(Guid GuestId, Guid WeddingId, string Reci
 // Status is the RSVP place status (PENDING, USED, UNUSED), the same value the RSVP API shows for the place.
 public sealed record GuestSeatDto(int Position, string? PersonName, string Status, string? Table, int? SeatNumber);
 public sealed record GuestSeatsDto(string RecipientName, string? Honorific, bool Published, IReadOnlyList<GuestSeatDto> Seats);
-public sealed record GuestSeatMapAssignmentDto(int Position, string? PersonName, string Status, Guid? TableId, string? TableName, int? SeatNumber);
+public sealed record GuestSeatMapAssignmentDto(int Position, string? PersonName, string Status, Guid? TableId, string? TableName, int? SeatNumber,
+    string? PlannedTableName = null, int? PlannedSeatNumber = null);
 public sealed record GuestSeatingMapTableDto(Guid Id, string Name, int Capacity, string? Side, int? Row, int? Column, string Shape, double? X, double? Y, bool IsMyTable, IReadOnlyList<int> MySeatNumbers, bool IsReserve = false);
 public sealed record GuestSeatingMapLayoutDto(bool SplitZones, int BrideTablesPerRow, int GroomTablesPerRow, InviteMe.Domain.Seating.CanvasPoint? Stage,
     IReadOnlyDictionary<string, InviteMe.Domain.Seating.CanvasZone> Zones, IReadOnlyList<InviteMe.Domain.Seating.CanvasObject> Objects, string? ReceptionMode = null);
@@ -32,7 +33,8 @@ public sealed record GuestSeatingMapDto(string RecipientName, string? Honorific,
 // (CheckInKind INVITED, or WALK_IN for a place added at the counter).
 public sealed record ReceptionSeatDto(Guid PlaceId, int Position, Guid? ParticipantId, string? PersonName, string Status, string? Table,
     int? SeatNumber, DateTimeOffset? CheckedInAt, string? CheckInKind = null, string? CheckInMethod = null,
-    string? OriginalRsvpStatus = null, DateTimeOffset? SeatReleasedAt = null);
+    string? OriginalRsvpStatus = null, DateTimeOffset? SeatReleasedAt = null,
+    string? PlannedTable = null, int? PlannedSeatNumber = null);
 public sealed record ReceptionPolicyDto(string RsvpCheckInPolicy, bool AllowWalkIns);
 public sealed record SeatLookupDto(Guid GuestId, string RecipientName, string? Honorific, bool Published,
     string RsvpCheckInPolicy, bool AllowWalkIns, IReadOnlyList<ReceptionSeatDto> Seats);

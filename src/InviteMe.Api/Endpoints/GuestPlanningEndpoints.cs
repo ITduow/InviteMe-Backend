@@ -130,9 +130,24 @@ internal static class GuestPlanningEndpoints
         g.MapPost("/seating-plan/generate-preview", (Guid weddingId, GenerateSeating input, PlanningSeatingHandler handler, CancellationToken ct) => handler.GeneratePreviewAsync(weddingId, input, ct));
         g.MapPost("/seating-plan/generate-apply", (Guid weddingId, GenerateSeating input, PlanningSeatingHandler handler, CancellationToken ct) => handler.GenerateApplyAsync(weddingId, input, ct));
         g.MapGet("/seating-plan", (Guid weddingId, PlanningSeatingHandler handler, CancellationToken ct) => handler.GetAsync(weddingId, ct));
-        g.MapGet("/seating-plan/export.xlsx", async (Guid weddingId, PlanningSeatingHandler handler, CancellationToken ct) =>
+        g.MapGet("/seating-plan/baseline", async (Guid weddingId, PlanningSeatingHandler handler, CancellationToken ct) =>
+            await handler.GetBaselineAsync(weddingId, ct) is { } baseline
+                ? Results.Ok(baseline)
+                : Results.Ok(new { captured = false, baseline = (SeatingBaselineDto?)null }))
+            .Produces<SeatingBaselineDto>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status403Forbidden);
+        g.MapPost("/seating-plan/baseline", (Guid weddingId, CaptureSeatingBaseline? input, PlanningSeatingHandler handler, CancellationToken ct) =>
+            handler.CaptureBaselineAsync(weddingId, input ?? new CaptureSeatingBaseline(), ct))
+            .Produces<SeatingBaselineDto>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status403Forbidden)
+            .ProducesProblem(StatusCodes.Status422UnprocessableEntity);
+        g.MapGet("/seating-plan/comparison", (Guid weddingId, PlanningSeatingHandler handler, CancellationToken ct) =>
+            handler.GetComparisonAsync(weddingId, ct))
+            .Produces<SeatingComparisonDto>(StatusCodes.Status200OK)
+            .ProducesProblem(StatusCodes.Status403Forbidden);
+        g.MapGet("/seating-plan/export.xlsx", async (Guid weddingId, PlanningSeatingHandler handler, CancellationToken ct, bool includeComparison = true) =>
         {
-            var file = await handler.ExportExcelAsync(weddingId, ct);
+            var file = await handler.ExportExcelAsync(weddingId, ct, includeComparison);
             return Results.File(file.Content, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", file.FileName);
         }).Produces(StatusCodes.Status200OK, contentType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
           .ProducesProblem(StatusCodes.Status403Forbidden);
