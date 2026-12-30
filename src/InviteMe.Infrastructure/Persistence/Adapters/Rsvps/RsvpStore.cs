@@ -110,7 +110,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         await tx.CommitAsync(ct); return GuestView(result);
     }
 
-    public async Task<RsvpHubDto> PublicHubGetAsync(string token, CancellationToken ct)
+    public async Task<RsvpHubDto> PublicHubGetAsync(string token, CancellationToken ct, Guid? forGuestId = null)
     {
         if (token.Length != 64 || token.Any(c => !char.IsAsciiHexDigit(c))) throw InvitationUnavailable();
         if (await PublicTokenPersistence.Retired(db, token, ct)) throw InvitationUnavailable();
@@ -159,7 +159,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var knownCompanions = InvitationProfile.ActiveMembers(scopedRow.Members).Select(g => new RsvpHubCompanionDto(g.Id, g.FullName, ""))
             .Concat(drafts.Select(d => new RsvpHubCompanionDto(d.Key, d.Value, ""))).OrderBy(g => g.FullName).ToList();
 
-        var recipient = InvitationProfile.ResolveCoverRecipient(scopedRow.Members, scopedRow.PartyName);
+        var recipient = InvitationProfile.ResolveCoverRecipient(scopedRow.Members, scopedRow.PartyName, forGuestId);
         return new RsvpHubDto(scopedRow.Id, wedding.Title, recipient.RecipientName, recipient.Honorific, receptionDtos, knownCompanions);
     }
 
@@ -252,6 +252,8 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             Group = (GuestGroupKind?)InvitationProfile.SharedGroup(g.Members),
             g.Phone,
             g.Email,
+            g.HandDeliveredAt,
+            g.LinkSharedAt,
             ExpectedPeople = g.Members.Count(p => p.ArchivedAt == null)
         }).ToList();
         var rsvps = await db.Set<RsvpResponse>().AsNoTracking().Where(x => x.WeddingId == weddingId).ToDictionaryAsync(x => x.GuestId, ct);
@@ -259,15 +261,24 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                      join g in db.Set<ReceptionInvitation>() on p.ReceptionInvitationId equals g.Id
                      where p.ArchivedAt == null && g.WeddingId == weddingId && g.ArchivedAt == null &&
                            (scopedIds == null || g.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group)))
+                     orderby p.InvitationOrder, p.FullName
                      select new RsvpDashboardPerson(g.Id, "MEMBER", p.AttendanceStatus,
                          p.DietaryNote,
-                         db.Set<SeatAssignment>().Any(a => a.PersonGuestId == p.Id))).ToListAsync(ct))
+                         db.Set<SeatAssignment>().Any(a => a.PersonGuestId == p.Id),
+                         p.FullName,
+                         p.Id)).ToListAsync(ct))
             .ToLookup(x => x.GuestId);
         var locked = (await db.Set<InvitationRsvpLock>().AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         var pending = (await db.Set<RsvpChangeRequest>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Status == RsvpChangeRequest.Pending)
             .Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         var reminders = (await db.Set<RsvpReminder>().AsNoTracking().Where(x => x.WeddingId == weddingId)
             .Select(x => new { x.GuestId, x.Status, x.SentAt, x.CreatedAt }).ToListAsync(ct)).ToLookup(x => x.GuestId);
+        var sentJobs = (await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
+            .Where(j => j.WeddingId == weddingId && j.ReceptionInvitationId != null &&
+                (j.SentAt != null || j.ProviderAcceptedAt != null || j.Status == "SENT" || j.Status == "DELIVERED"))
+            .GroupBy(j => j.ReceptionInvitationId!.Value)
+            .Select(x => new { InvitationId = x.Key, Count = x.Count() })
+            .ToListAsync(ct)).ToDictionary(x => x.InvitationId, x => x.Count);
         var deadline = await Deadline(weddingId, ct);
         var receptionWindow = db.CurrentReceptionId is { } windowId ? await db.Set<WeddingReception>().AsNoTracking().SingleAsync(r => r.Id == windowId && r.WeddingId == weddingId, ct) : null;
         var lateForAll = receptionWindow is not null ? receptionWindow.RsvpPhase(clock.GetUtcNow()) != "OPEN" : deadline <= clock.GetUtcNow();
@@ -282,12 +293,17 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         {
             var rsvp = rsvps.GetValueOrDefault(g.Id);
             var threshold = g.ExpectedPeople;
+            var jobCount = sentJobs.GetValueOrDefault(g.Id);
+            var onlineSent = jobCount > 0 || g.LinkSharedAt is not null;
+            var handDelivered = g.HandDeliveredAt is not null;
+            var sendCount = jobCount + (g.LinkSharedAt is not null ? 1 : 0) + (handDelivered ? 1 : 0);
             return new RsvpDashboardGuest(g.Id, g.RecipientName, g.Side, g.Group, g.Group?.Vietnamese(), g.Phone, g.Email,
                 rsvp?.Status, rsvp?.ConfirmedPartySize ?? 0, rsvp?.MaybePartySize ?? 0, threshold, rsvp?.OverThreshold(threshold) ?? false,
                 rsvp?.Note, rsvp?.SubmittedAt, rsvp?.UpdatedAt,
                 lateForAll || locked.Contains(g.Id), pending.Contains(g.Id), people[g.Id].ToList(),
                 reminders[g.Id].Count(r => r.Status == RsvpReminder.Sent), reminders[g.Id].Max(r => r.SentAt),
-                reminders[g.Id].OrderByDescending(r => r.CreatedAt).Select(r => r.Status).FirstOrDefault());
+                reminders[g.Id].OrderByDescending(r => r.CreatedAt).Select(r => r.Status).FirstOrDefault(),
+                onlineSent, handDelivered, sendCount);
         }).ToList(), allocated);
     }
 
@@ -701,7 +717,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             members.Select(p => new RsvpPlaceDto(p.Id, p.InvitationOrder,
                 RsvpPlaceStatus.Of(answered && p.AttendanceStatus is not (Pending or RsvpResponse.Maybe),
                     p.AttendanceStatus == Attending, p.AttendanceStatus == Declined), p.Id)).ToList(),
-            members.Select(p => new RsvpParticipantDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus, p.Id)).ToList(),
+            members.Select(p => new RsvpParticipantDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus, p.Id, p.DietaryNote)).ToList(),
             locked, deadline, pendingRequest, rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId, response,
             useRequest || rejected ? latest!.RequestedAt : rsvp?.UpdatedAt, Address(receipt), rsvp?.MaybePartySize ?? 0, phase, rejected,
             autoApproveRemaining, extraAllowed);
