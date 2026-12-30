@@ -103,8 +103,13 @@ internal static class ReceptionExpansion
         // Nullable shadow fields leave legacy entities, keys, public contracts and writers unchanged.
         // Legacy NULL ownership and keys remain; the approved workflow skips old-data migration.
         Scope<ReceptionInvitation>(model); Scope<IdempotencyReceipt>(model); Scope<GuestImportTask>(model);
-        Scope<SeatingTable>(model); Scope<SeatingPlan>(model);
+        Scope<SeatingTable>(model); Scope<SeatingPlan>(model); Scope<SeatingPlanBaseline>(model);
         model.Entity<SeatingPlan>(b =>
+        {
+            b.HasIndex(x => x.WeddingId).IsUnique().HasFilter("reception_id IS NULL");
+            b.HasIndex("WeddingId", "ReceptionId").IsUnique().HasFilter("reception_id IS NOT NULL");
+        });
+        model.Entity<SeatingPlanBaseline>(b =>
         {
             b.HasIndex(x => x.WeddingId).IsUnique().HasFilter("reception_id IS NULL");
             b.HasIndex("WeddingId", "ReceptionId").IsUnique().HasFilter("reception_id IS NOT NULL");

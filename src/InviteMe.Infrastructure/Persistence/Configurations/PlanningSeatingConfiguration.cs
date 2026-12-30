@@ -7,7 +7,8 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace InviteMe.Infrastructure.Persistence.Configurations;
 
 public sealed class PlanningSeatingConfiguration : IEntityTypeConfiguration<SeatingPlan>,
-    IEntityTypeConfiguration<SeatingTable>, IEntityTypeConfiguration<SeatAssignment>
+    IEntityTypeConfiguration<SeatingTable>, IEntityTypeConfiguration<SeatAssignment>,
+    IEntityTypeConfiguration<SeatingPlanBaseline>
 {
     public void Configure(EntityTypeBuilder<SeatingPlan> b)
     {
@@ -38,5 +39,15 @@ public sealed class PlanningSeatingConfiguration : IEntityTypeConfiguration<Seat
         b.HasIndex(x => new { x.TableId, x.SeatNumber }).IsUnique();
         b.HasOne<Guest>().WithMany().HasForeignKey(x => x.PersonGuestId).OnDelete(DeleteBehavior.Cascade);
         b.HasOne<SeatingTable>().WithMany().HasForeignKey(x => x.TableId).OnDelete(DeleteBehavior.Restrict);
+    }
+    public void Configure(EntityTypeBuilder<SeatingPlanBaseline> b)
+    {
+        b.ToTable("seating_plan_baselines", t => t.HasCheckConstraint(
+            "ck_seating_baseline_trigger",
+            "\"CapturedTrigger\" IN ('AUTO_ON_RECEPTION_START','MANUAL')"));
+        b.HasKey(x => x.Id);
+        b.Property(x => x.CapturedTrigger).IsRequired().HasMaxLength(32);
+        b.Property(x => x.SnapshotJson).IsRequired().HasColumnType("jsonb");
+        b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade);
     }
 }

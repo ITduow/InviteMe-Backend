@@ -3240,6 +3240,53 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("InviteMe.Domain.Seating.SeatingPlanBaseline", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CapturedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("CapturedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("CapturedTrigger")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<Guid?>("ReceptionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("reception_id");
+
+                    b.Property<JsonDocument>("SnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("jsonb");
+
+                    b.Property<int>("SourcePlanVersion")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("WeddingId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("WeddingId")
+                        .IsUnique()
+                        .HasFilter("reception_id IS NULL");
+
+                    b.HasIndex("WeddingId", "ReceptionId")
+                        .IsUnique()
+                        .HasFilter("reception_id IS NOT NULL");
+
+                    b.ToTable("seating_plan_baselines", "inviteme", t =>
+                        {
+                            t.HasCheckConstraint("ck_seating_baseline_trigger", "\"CapturedTrigger\" IN ('AUTO_ON_RECEPTION_START','MANUAL')");
+                        });
+                });
+
             modelBuilder.Entity("InviteMe.Domain.Seating.SeatingTable", b =>
                 {
                     b.Property<Guid>("Id")
@@ -5771,6 +5818,21 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("InviteMe.Domain.Seating.SeatingPlan", b =>
+                {
+                    b.HasOne("InviteMe.Domain.Weddings.Wedding", null)
+                        .WithMany()
+                        .HasForeignKey("WeddingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("InviteMe.Domain.Weddings.WeddingReception", null)
+                        .WithMany()
+                        .HasForeignKey("WeddingId", "ReceptionId")
+                        .HasPrincipalKey("WeddingId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("InviteMe.Domain.Seating.SeatingPlanBaseline", b =>
                 {
                     b.HasOne("InviteMe.Domain.Weddings.Wedding", null)
                         .WithMany()

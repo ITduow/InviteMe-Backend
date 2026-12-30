@@ -160,6 +160,16 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         var rsvpsByInvitation = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => effectiveGuestIds.Contains(x.GuestId))
             .ToDictionaryAsync(x => x.GuestId, ct);
+        var invitationMeta = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+            .Where(i => effectiveGuestIds.Contains(i.Id))
+            .Select(i => new { i.Id, i.WeddingId, ReceptionId = EF.Property<Guid?>(i, "ReceptionId") })
+            .ToListAsync(ct);
+        var plannedByPlace = new Dictionary<Guid, (string TableName, int SeatNumber)>();
+        foreach (var group in invitationMeta.GroupBy(x => (x.WeddingId, x.ReceptionId)))
+        {
+            var map = await SeatingBaselinePersistence.ReadPlannedSeatsByPlaceAsync(db, group.Key.WeddingId, group.Key.ReceptionId, ct);
+            foreach (var pair in map) plannedByPlace.TryAdd(pair.Key, pair.Value);
+        }
             var named = await (from person in db.Set<Guest>().AsNoTracking()
                                where effectiveGuestIds.Contains(person.ReceptionInvitationId)
                                      && person.ArchivedAt == null
@@ -185,8 +195,17 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                         p.AttendanceStatus == RsvpResponse.Attending, p.AttendanceStatus == RsvpResponse.Declined);
                 var table = p.TableName is not null && receptionLabelByInvitation?.TryGetValue(p.ReceptionInvitationId, out var label) == true
                     ? $"{label} · {p.TableName}" : p.TableName;
+                string? plannedTable = null;
+                int? plannedSeat = null;
+                if (plannedByPlace.TryGetValue(p.Id, out var planned))
+                {
+                    plannedTable = receptionLabelByInvitation?.TryGetValue(p.ReceptionInvitationId, out var rLabel) == true
+                        ? $"{rLabel} · {planned.TableName}" : planned.TableName;
+                    plannedSeat = planned.SeatNumber;
+                }
                 return new ReceptionSeatDto(p.Id, p.InvitationOrder, p.Id, p.FullName, status, table, p.SeatNumber,
-                    p.CheckedInAt, p.Kind, p.Method, p.Kind == CheckInKind.WalkIn ? null : p.Original ?? rsvp?.Status ?? "NOT_RESPONDED", p.SeatReleasedAt);
+                    p.CheckedInAt, p.Kind, p.Method, p.Kind == CheckInKind.WalkIn ? null : p.Original ?? rsvp?.Status ?? "NOT_RESPONDED", p.SeatReleasedAt,
+                    plannedTable, plannedSeat);
             }).ToList();
     }
 
@@ -284,6 +303,8 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         var rsvp = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
             .SingleOrDefaultAsync(x => x.GuestId == invitationId, ct);
 
+        var plannedByPlace = await SeatingBaselinePersistence.ReadPlannedSeatsByPlaceAsync(db, weddingId, receptionId, ct);
+
         var named = await (from person in db.Set<Guest>().AsNoTracking()
             where person.ReceptionInvitationId == invitationId && person.ArchivedAt == null
             join assignment in db.Set<SeatAssignment>().AsNoTracking() on (Guid?)person.Id equals assignment.PersonGuestId into assignments
@@ -297,6 +318,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             orderby person.InvitationOrder
             select new
             {
+                person.Id,
                 person.InvitationOrder,
                 person.FullName,
                 person.AttendanceStatus,
@@ -315,13 +337,22 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                     p.AttendanceStatus == RsvpResponse.Attending,
                     p.AttendanceStatus == RsvpResponse.Declined);
             var hideSeat = status == RsvpPlaceStatus.Unused;
+            string? plannedTableName = null;
+            int? plannedSeatNumber = null;
+            if (!hideSeat && plannedByPlace.TryGetValue(p.Id, out var planned))
+            {
+                plannedTableName = planned.TableName;
+                plannedSeatNumber = planned.SeatNumber;
+            }
             return new GuestSeatMapAssignmentDto(
                 p.InvitationOrder,
                 p.FullName,
                 status,
                 hideSeat ? null : p.TableId,
                 hideSeat ? null : p.TableName,
-                hideSeat ? null : p.SeatNumber);
+                hideSeat ? null : p.SeatNumber,
+                plannedTableName,
+                plannedSeatNumber);
         }).ToArray();
 
         var mySeatNumbersByTable = seats

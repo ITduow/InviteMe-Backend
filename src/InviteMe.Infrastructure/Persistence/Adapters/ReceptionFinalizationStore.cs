@@ -386,6 +386,14 @@ public sealed partial class ReceptionManagementStore
         var pendingGifts = nonCancelledGifts.Where(g => g.Status is Gift.Pending or Gift.Claimed).ToArray();
         var pendingAmount = pendingGifts.Sum(g => g.AmountExpected ?? 0);
 
+        var baseline = await SeatingBaselinePersistence.ReadScopedAsync(db, weddingId, receptionId, true, null, ct);
+        InviteMe.Application.Features.Seating.Planning.SeatingComparisonSummaryDto? baselineComparison = null;
+        if (baseline is not null)
+        {
+            var currentSnapshot = await SeatingBaselinePersistence.BuildReceptionSnapshotIgnoringFiltersAsync(db, weddingId, receptionId, ct);
+            baselineComparison = InviteMe.Application.Features.Seating.Planning.SeatingComparisonEngine.Compare(baseline, currentSnapshot).Summary;
+        }
+
         return new PostReceptionSummaryDto(
             new PostReceptionHeaderDto(
                 row.Id,
@@ -468,7 +476,8 @@ public sealed partial class ReceptionManagementStore
                 tableRows,
                 tables.Count(t => t.IsReserve && !t.IsExtraEmergency),
                 tables.Count(t => t.IsReserve && !t.IsExtraEmergency && t.ReserveOpenedAt.HasValue),
-                tables.Count(t => t.IsReserve && t.IsExtraEmergency)),
+                tables.Count(t => t.IsReserve && t.IsExtraEmergency),
+                baselineComparison),
             guestGroupRows,
             new PostReceptionGiftDto(
                 nonCancelledGifts.Length,

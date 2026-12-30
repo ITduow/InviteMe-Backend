@@ -46,6 +46,40 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         return result;
     }
 
+    public Task<SeatingBaselineDto?> GetBaselineScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) =>
+        SeatingBaselinePersistence.ReadScopedAsync(db, weddingId, db.CurrentReceptionId, false, groupScope, ct);
+
+    public async Task<SeatingBaselineDto> CaptureBaselineAsync(Guid weddingId, CaptureSeatingBaseline input, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await LockWedding(db, weddingId, ct);
+        await db.RequireActiveReceptionAsync(weddingId, ct);
+        var snapshot = await Snapshot(weddingId, ct);
+        var baseline = await SeatingBaselinePersistence.CaptureCoreAsync(
+            db,
+            weddingId,
+            db.CurrentReceptionId,
+            false,
+            snapshot,
+            user.UserId,
+            SeatingPlanBaseline.TriggerManual,
+            clock.GetUtcNow(),
+            input.ConfirmOverwrite,
+            ct);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return baseline;
+    }
+
+    public async Task<SeatingComparisonDto> GetComparisonScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct);
+        var current = await Snapshot(weddingId, ct, groupScope);
+        var baseline = await SeatingBaselinePersistence.ReadScopedAsync(db, weddingId, db.CurrentReceptionId, false, groupScope, ct);
+        await tx.CommitAsync(ct);
+        return SeatingComparisonEngine.Compare(baseline, current);
+    }
+
     public Task<PlanningSeatingDto> ChangeAsync(Guid weddingId, ChangePlanningSeating input, CancellationToken ct) => ChangeScopedAsync(weddingId, input, ct, null);
     public async Task<PlanningSeatingDto> ChangeScopedAsync(Guid weddingId, ChangePlanningSeating input, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope)
     {
@@ -825,6 +859,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                 .Select(r => r.MaxCapacity).SingleOrDefaultAsync(ct)
               ?? await db.Weddings.AsNoTracking().Where(w => w.Id == weddingId).Select(w => w.MaxCapacity).SingleOrDefaultAsync(ct)
             : await db.Weddings.AsNoTracking().Where(w => w.Id == weddingId).Select(w => w.MaxCapacity).SingleOrDefaultAsync(ct);
-        return new(weddingId, version, tables, guests, places, assignments, layout?.BrideTablesPerRow ?? 2, layout?.GroomTablesPerRow ?? 2, layout?.PositionPriority ?? SeatingPlanner.DefaultPositionPriority, groupScope is null ? ReadCanvas(layout) : null, arrivalSeats, maxCapacity);
+        var baselineMeta = await SeatingBaselinePersistence.ReadMetaAsync(db, weddingId, ct);
+        return new(weddingId, version, tables, guests, places, assignments, layout?.BrideTablesPerRow ?? 2, layout?.GroomTablesPerRow ?? 2, layout?.PositionPriority ?? SeatingPlanner.DefaultPositionPriority, groupScope is null ? ReadCanvas(layout) : null, arrivalSeats, maxCapacity, baselineMeta);
     }
 }

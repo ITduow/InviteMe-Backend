@@ -37,3 +37,16 @@ public sealed class SeatAssignment
     public Guid TableId { get; set; }
     public int SeatNumber { get; set; }
 }
+public sealed class SeatingPlanBaseline
+{
+    public const string TriggerAutoOnReceptionStart = "AUTO_ON_RECEPTION_START";
+    public const string TriggerManual = "MANUAL";
+
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Guid WeddingId { get; set; }
+    public int SourcePlanVersion { get; set; }
+    public string CapturedTrigger { get; set; } = TriggerManual;
+    public DateTimeOffset CapturedAt { get; set; }
+    public Guid? CapturedBy { get; set; }
+    public System.Text.Json.JsonDocument SnapshotJson { get; set; } = null!;
+}

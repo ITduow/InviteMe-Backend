@@ -116,7 +116,8 @@ public sealed record PostReceptionSeatingDto(
     IReadOnlyList<PostReceptionTableRowDto> Tables,
     int ReserveTables = 0,
     int OpenReserveTables = 0,
-    int ExtraEmergencyReserveTables = 0);
+    int ExtraEmergencyReserveTables = 0,
+    InviteMe.Application.Features.Seating.Planning.SeatingComparisonSummaryDto? BaselineComparison = null);
 
 public sealed record PostReceptionGroupRowDto(
     GuestGroupKind Group,

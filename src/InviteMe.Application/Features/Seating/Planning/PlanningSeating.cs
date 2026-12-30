@@ -13,7 +13,7 @@ public sealed record PlanningAssignmentDto(Guid PlaceId, Guid TableId, int SeatN
 public sealed record PlanningSeatingPlace(Guid Id, Guid GuestId, int Position, PlanningPersonDto? Person,
     bool IsDeclined = false, bool IsCheckedIn = false, bool SeatReleased = false);
 public sealed record PlanningSeatingDto(Guid WeddingId, int Version, IReadOnlyList<PlanningTableDto> Tables,
-    IReadOnlyList<PlanningGuestDto> Guests, IReadOnlyList<PlanningSeatingPlace> Places, IReadOnlyList<PlanningAssignmentDto> Assignments, int BrideTablesPerRow = 2, int GroomTablesPerRow = 2, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<PlanningArrivalSeatDto>? ArrivalSeats = null, int? MaxCapacity = null);
+    IReadOnlyList<PlanningGuestDto> Guests, IReadOnlyList<PlanningSeatingPlace> Places, IReadOnlyList<PlanningAssignmentDto> Assignments, int BrideTablesPerRow = 2, int GroomTablesPerRow = 2, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<PlanningArrivalSeatDto>? ArrivalSeats = null, int? MaxCapacity = null, SeatingBaselineMetaDto? Baseline = null);
 public sealed record ChangePlanningSeating(int ExpectedVersion, string Action, Guid? TableId = null,
     string? Name = null, int? Capacity = null, IReadOnlyList<Guid>? PlaceIds = null, int? SeatNumber = null,
     int? TableCount = null,
@@ -28,6 +28,16 @@ public interface IPlanningSeatingStore
     Task<PlanningSeatingDto> GetScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) => GetAsync(weddingId, ct);
     Task<PlanningSeatingDto> ChangeScopedAsync(Guid weddingId, ChangePlanningSeating input, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) => ChangeAsync(weddingId, input, ct);
     Task<string?> GetReceptionLabelAsync(Guid weddingId, CancellationToken ct) => Task.FromResult<string?>(null);
+    Task<SeatingBaselineDto?> GetBaselineScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) =>
+        Task.FromResult<SeatingBaselineDto?>(null);
+    Task<SeatingBaselineDto> CaptureBaselineAsync(Guid weddingId, CaptureSeatingBaseline input, CancellationToken ct) =>
+        throw new NotSupportedException();
+    async Task<SeatingComparisonDto> GetComparisonScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope)
+    {
+        var current = await GetScopedAsync(weddingId, ct, groupScope);
+        var baseline = await GetBaselineScopedAsync(weddingId, ct, groupScope);
+        return SeatingComparisonEngine.Compare(baseline, current);
+    }
 }
 public sealed class ChangePlanningSeatingValidator : AbstractValidator<ChangePlanningSeating>
 {
@@ -113,13 +123,34 @@ public sealed class PlanningSeatingHandler(IPlanningSeatingStore store, IWedding
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.SEATING_VIEW, ct);
         return await store.GetScopedAsync(weddingId, ct, scope.IsWeddingWide ? null : scope.GroupIds);
     }
-    public async Task<SeatingExportFile> ExportExcelAsync(Guid weddingId, CancellationToken ct)
+    public async Task<SeatingExportFile> ExportExcelAsync(Guid weddingId, CancellationToken ct, bool includeComparison = true)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.SEATING_VIEW, ct);
-        var plan = await store.GetScopedAsync(weddingId, ct, scope.IsWeddingWide ? null : scope.GroupIds);
+        var groupScope = scope.IsWeddingWide ? null : scope.GroupIds;
+        var plan = await store.GetScopedAsync(weddingId, ct, groupScope);
         var label = await store.GetReceptionLabelAsync(weddingId, ct);
-        var bytes = SeatingExcelExport.Build(plan, label);
+        SeatingComparisonDto? comparison = null;
+        if (includeComparison && plan.Baseline is not null)
+            comparison = await store.GetComparisonScopedAsync(weddingId, ct, groupScope);
+        var bytes = SeatingExcelExport.Build(plan, label, comparison);
         return new(bytes, $"so-do-cho-ngoi-{DateTimeOffset.UtcNow:yyyyMMdd}.xlsx");
+    }
+    public async Task<SeatingBaselineDto?> GetBaselineAsync(Guid weddingId, CancellationToken ct)
+    {
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.SEATING_VIEW, ct);
+        return await store.GetBaselineScopedAsync(weddingId, ct, scope.IsWeddingWide ? null : scope.GroupIds);
+    }
+    public async Task<SeatingBaselineDto> CaptureBaselineAsync(Guid weddingId, CaptureSeatingBaseline input, CancellationToken ct)
+    {
+        await RequireGenerationAccess(weddingId, ct);
+        var baseline = await store.CaptureBaselineAsync(weddingId, input, ct);
+        await changes.PublishAsync(weddingId, new("PlanningSeatingChanged", weddingId, baseline.Meta.SourcePlanVersion), ct);
+        return baseline;
+    }
+    public async Task<SeatingComparisonDto> GetComparisonAsync(Guid weddingId, CancellationToken ct)
+    {
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.SEATING_VIEW, ct);
+        return await store.GetComparisonScopedAsync(weddingId, ct, scope.IsWeddingWide ? null : scope.GroupIds);
     }
     public async Task<PlanningSeatingDto> ChangeAsync(Guid weddingId, ChangePlanningSeating input, CancellationToken ct)
     {
