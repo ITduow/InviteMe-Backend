@@ -301,7 +301,7 @@ public sealed class InvitationRegressionTests
             .Where(p => p.ReceptionInvitationId == invitation && p.FullName == name).ExecuteUpdateAsync(s => s.SetProperty(p => p.Phone, "0912345678")));
         async Task<string> Status() => (await Read<PlanningImportPreview>(await desk.Owner.PostAsJsonAsync(target + "/imports/check",
             new PlanningImport([new PlanningRow(2, "Tú", Phone: "0912345678", ExpectedPeople: 2,
-                Members: [new PlanningImportMember(3, "An")])])))).Rows.Single().Status;
+                Members: [new PlanningImportMember(3, "An", Phone: "0912345678")])])))).Rows.Single().Status;
 
         await Phone(pair.Id, "Tú");
         var family = await Create("Chi", "An");
