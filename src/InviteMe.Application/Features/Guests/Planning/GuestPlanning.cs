@@ -77,7 +77,7 @@ public sealed record RevokeGuestInvitationTokenResultDto(Guid GuestId, int Versi
     bool HadPrintedCard = false);
 public sealed record PlanningGroupList(bool IsWeddingWide, IReadOnlyList<GuestGroupKind> Items);
 public sealed record PlanningGuestQuery(int Page = 1, int PageSize = 20, string? Search = null, string? Side = null,
-    GuestGroupKind? Group = null, bool ArchivedOnly = false);
+    GuestGroupKind? Group = null, bool ArchivedOnly = false, string? Status = null, string? Delivery = null);
 public sealed class UpdatePlanningGuestValidator : AbstractValidator<UpdatePlanningGuest>
 {
     public UpdatePlanningGuestValidator()
@@ -497,7 +497,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
 
     public async Task<PlanningCapacityDto> CapacityAsync(Guid weddingId, CancellationToken ct)
     {
-        await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
+        await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
         return await store.CapacityAsync(weddingId, ct);
     }
 
@@ -513,7 +513,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
 
     public async Task<PlanningGroupList> ListGroupsAsync(Guid weddingId, CancellationToken ct)
     {
-        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
+        var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
         return new(scope.IsWeddingWide, await store.ListGroupsAsync(weddingId, ct, scope.IsWeddingWide ? null : scope.GroupIds));
     }
 

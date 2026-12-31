@@ -241,7 +241,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     {
         var rowMap = rows.OfType<PlanningRow>().ToDictionary(r => r.RowNumber);
         var isReceptionScoped = db.CurrentReceptionId.HasValue;
-        var baseChecks = PlanningImportChecks.Match(rows, existing, includeNameOnlyCandidates: false).Select(check =>
+        var baseChecks = PlanningImportChecks.Match(rows, existing, includeNameOnlyCandidates: false, includeAdvisoryMatches: isReceptionScoped).Select(check =>
         {
             if (isReceptionScoped)
                 return check;
@@ -280,6 +280,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 var row = rowMap[check.RowNumber];
                 var matches = check.Matches.ToList();
                 var reasons = check.Reasons.ToHashSet();
+                var hasDecision = check.Status == "NEED_DECISION";
                 foreach (var person in new[] { new PlanningImportMember(row.RowNumber, row.RecipientName!, row.Phone, row.Email) }.Concat(row.Members ?? []))
                 {
                     var name = PlanningImportMatching.NameKey(person.FullName);
@@ -290,6 +291,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     {
                         if (!(phone.Length > 0 && phone == PlanningImportMatching.PhoneKey(member.Phone)) &&
                             !(email.Length > 0 && email == PlanningImportMatching.EmailKey(member.Email))) continue;
+                        hasDecision = true;
                         if (matches.Any(m => m.GuestId == group.Id)) continue;
                         matches.Add(new(group.Id, null, member.FullName, [], group, member.Id));
                         reasons.Add("MATCHES_EXISTING_MEMBER");
@@ -299,6 +301,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                         if (seen.TryGetValue((name,key), out var prior) && prior != row.RowNumber &&
                             !matches.Any(m => m.SourceRowNumber == prior))
                         {
+                            hasDecision = true;
                             matches.Add(new(null, prior, person.FullName, []));
                             reasons.Add("MATCHES_MEMBER_IN_FILE");
                         }
@@ -306,7 +309,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     }
                 }
                 return check with { Matches = matches, MatchCount = matches.Count,
-                    Status = matches.Count > 0 ? "NEED_DECISION" : check.Status, Reasons = reasons.Order().ToArray() };
+                    Status = hasDecision ? "NEED_DECISION" : check.Status, Reasons = reasons.Order().ToArray() };
             }).ToList();
         }
         var rosterRaw = await db.Set<ReceptionInvitation>().Include(i => i.Members).AsNoTracking()
@@ -1021,7 +1024,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 {
                     Id = Guid.NewGuid(),
                     WeddingId = weddingId,
-                    PartyName = null,
+                    PartyName = Optional(r.PartyName),
                     InvitationToken = InvitationToken.Generate(),
                     ThankYouIdentityId = sharedIdentity,
                 };
@@ -1143,12 +1146,12 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     private Dictionary<int, Guest> CreateImportRoster(Guid weddingId, ReceptionInvitation invitation, PlanningRow row)
     {
         var people = new Dictionary<int, Guest>();
-        foreach (var person in new[] { new PlanningImportMember(row.RowNumber, row.RecipientName!, row.Phone, row.Email, row.Honorific, row.Side, row.Group, row.Note) }.Concat(row.Members ?? []))
+        foreach (var person in new[] { new PlanningImportMember(row.RowNumber, row.RecipientName!, row.Phone, row.Email, row.Honorific, row.Side, row.Group, row.Note, row.DietaryNote) }.Concat(row.Members ?? []))
         {
             var guest = new Guest { Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = invitation.Id,
                 FullName = PlanningText.Clean(person.FullName), Phone = Optional(person.Phone), Email = Optional(person.Email),
                 Honorific = Optional(person.Honorific), Side = Optional(person.Side) ?? "UNSPECIFIED",
-                Group = person.Group ?? GuestGroupKind.OTHER, Note = Optional(person.Note) };
+                Group = person.Group ?? GuestGroupKind.OTHER, Note = Optional(person.Note), DietaryNote = Optional(person.DietaryNote) };
             db.Add(guest);
             people.Add(person.RowNumber, guest);
         }
@@ -1297,10 +1300,33 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             if (groupScope.Count == 0) query = query.Where(_ => false);
             else { var scopedIds = groupScope.ToArray(); query = query.Where(x => x.Members.All(person => person.ArchivedAt != null || scopedIds.Contains(person.Group))); }
         }
-        if (!string.IsNullOrWhiteSpace(search)) { var text = search.Trim().ToUpper(); query = query.Where(x => (x.PartyName != null && x.PartyName.ToUpper().Contains(text)) || x.Members.Any(m => m.ArchivedAt == null && m.FullName.ToUpper().Contains(text))); }
         if (side is not null || group.HasValue)
             query = query.Where(x => x.Members.Any(m => m.ArchivedAt == null &&
                 (side == null || m.Side == side) && (!group.HasValue || m.Group == group)));
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var rawSearch = search.Trim();
+            var folded = PlanningText.FoldSearch(rawSearch);
+            var candidates = await query.Include(x => x.Members).ToListAsync(ct);
+            var matchedIds = candidates
+                .Where(x => PlanningText.MatchesText(x.PartyName, folded)
+                    || x.Members.Where(m => m.ArchivedAt == null).Any(m =>
+                        PlanningText.MatchesText(m.FullName, folded)
+                        || PlanningText.MatchesText($"{m.Honorific} {m.FullName}", folded)
+                        || PlanningText.MatchesPhone(m.Phone, rawSearch)
+                        || PlanningText.MatchesText(m.Email, folded)))
+                .OrderBy(x => x.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault() ?? x.PartyName, StringComparer.Ordinal)
+                .ThenBy(x => x.Id)
+                .Select(x => x.Id)
+                .ToList();
+            var pageIds = matchedIds.Skip((page - 1) * pageSize).Take(pageSize).ToArray();
+            var pageItems = pageIds.Length == 0
+                ? []
+                : await Guests(query.Where(x => pageIds.Contains(x.Id))).ToListAsync(ct);
+            var orderIndex = pageIds.Select((id, idx) => (id, idx)).ToDictionary(x => x.id, x => x.idx);
+            pageItems.Sort((a, b) => orderIndex[a.Id].CompareTo(orderIndex[b.Id]));
+            return new(await PopulateInvitationSentAsync(weddingId, pageItems, ct), page, pageSize, matchedIds.Count);
+        }
         var count = await query.CountAsync(ct);
         var items = await Guests(query.OrderBy(x => x.Members.Where(m => m.ArchivedAt == null).OrderBy(m => m.InvitationOrder).ThenBy(m => m.Id).Select(m => m.FullName).FirstOrDefault() ?? x.PartyName).ThenBy(x => x.Id).Skip((page - 1) * pageSize).Take(pageSize)).ToListAsync(ct);
         return new(await PopulateInvitationSentAsync(weddingId, items, ct), page, pageSize, count);
@@ -1373,11 +1399,27 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     private static Task EnsurePartyTokensAsync(Guid weddingId, List<ReceptionInvitation> parties, CancellationToken ct) =>
         Task.CompletedTask;
 
+    private static void ValidateGuestFilters(string? side, string? status, string? delivery)
+    {
+        if (!string.IsNullOrWhiteSpace(side) && !PlanningText.ValidSide(side.Trim()))
+            throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_SIDE_FILTER", "Phía khách mời không hợp lệ.");
+        if (!string.IsNullOrWhiteSpace(status) && status.Trim() is not ("PENDING" or "ATTENDING" or "MAYBE" or "DECLINED" or "INCOMPLETE_RSVP" or "UNALLOCATED"))
+            throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_STATUS_FILTER", "Trạng thái RSVP không hợp lệ.");
+        if (!string.IsNullOrWhiteSpace(delivery) && delivery.Trim() is not (
+            "DELIVERY_NONE" or "DELIVERY_HAND" or "DELIVERY_EXPORTED" or "DELIVERY_LINK_SHARED" or
+            "DELIVERY_ONLINE" or "PREFER_ONLINE" or "PREFER_PRINTED" or "PREFER_BOTH"))
+            throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_DELIVERY_FILTER", "Bộ lọc hình thức trao thiệp không hợp lệ.");
+    }
+
     public async Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize,
         string? search, string? side, GuestGroupKind? group, Guid? receptionId, string? status,
         CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null,
         string? delivery = null)
     {
+        ValidateGuestFilters(side, status, delivery);
+        side = string.IsNullOrWhiteSpace(side) ? null : side.Trim();
+        status = string.IsNullOrWhiteSpace(status) ? null : status.Trim();
+        delivery = string.IsNullOrWhiteSpace(delivery) ? null : delivery.Trim();
         var receptions = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
             .Where(r => r.WeddingId == weddingId && r.Status != InviteMe.Domain.Weddings.WeddingReceptionStatus.DELETING)
             .OrderBy(r => r.StartsAt == null).ThenBy(r => r.StartsAt).ThenBy(r => r.CreatedAt).ThenBy(r => r.Id)
@@ -1460,7 +1502,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     : new Dictionary<Guid, string>();
                 return new WeddingGuestMemberDto(person.Id.ToString(), person.FullName, "MEMBER",
                     statusMap, person.Phone, person.Email, person.Honorific, person.Side, person.Group, person.Note, person.DietaryNote);
-            }).OrderBy(m => m.FullName).ThenBy(m => m.Key).ToArray();
+            }).ToArray();
 
             return new WeddingGuestRowDto(
                 w.Id, w.Version, w.RecipientName, w.Honorific, w.Side, w.Group ?? GuestGroupKind.OTHER,
@@ -1489,12 +1531,17 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             .Where(r => receptionId == null || r.ReceptionId == receptionId).ToList();
         var scopedPgIds = scopedReceptions.Where(r => r.ReceptionInvitationId.HasValue)
             .Select(r => r.ReceptionInvitationId!.Value).ToHashSet();
-        var scopedGuests = identities.Where(p => scopedPgIds.Contains(p.ReceptionInvitationId)).ToList();
+        bool MatchesMemberFilter(Guest person) =>
+            (side == null || person.Side == side) && (!group.HasValue || person.Group == group);
+        bool MatchesMemberDtoFilter(WeddingGuestMemberDto m) =>
+            (side == null || m.Side == side) && (!group.HasValue || m.Group == group);
+
+        var scopedGuests = identities.Where(p => scopedPgIds.Contains(p.ReceptionInvitationId) && MatchesMemberFilter(p)).ToList();
         var totalSlots = scopedGuests.Count;
         // Match the individual rows shown in the guest list. Empty +1 reservations
         // affect capacity only, even when a group response marks them declined.
         IEnumerable<string> MemberStatuses(WeddingGuestRowDto row) =>
-            row.Members.SelectMany(member => member.StatusByReception
+            row.Members.Where(MatchesMemberDtoFilter).SelectMany(member => member.StatusByReception
                 .Where(pair => receptionId == null || pair.Key == receptionId)
                 .Select(pair => pair.Value));
         var responses = scopedRows.SelectMany(MemberStatuses).CountBy(value => value).ToDictionary();
@@ -1507,8 +1554,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             totalSlots, confirmedSlots, responses.GetValueOrDefault("ATTENDING"), responses.GetValueOrDefault("MAYBE"),
             responses.GetValueOrDefault("DECLINED"), responses.GetValueOrDefault("PENDING"),
             scopedRows.Sum(r => receptionId is { } selectedReceptionId
-                ? r.Members.Count(m => m.StatusByReception.ContainsKey(selectedReceptionId))
-                : r.Members.Count), incompleteParties, incompleteSlots, uniqueAttending);
+                ? r.Members.Count(m => MatchesMemberDtoFilter(m) && m.StatusByReception.ContainsKey(selectedReceptionId))
+                : r.Members.Count(MatchesMemberDtoFilter)), incompleteParties, incompleteSlots, uniqueAttending);
 
         IEnumerable<WeddingGuestRowDto> filtered = scopedRows;
         if (!string.IsNullOrWhiteSpace(status))
@@ -1539,19 +1586,24 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         }
         if (!string.IsNullOrWhiteSpace(search))
         {
-            var text = search.Trim();
+            var rawSearch = search.Trim();
+            var folded = PlanningText.FoldSearch(rawSearch);
             filtered = filtered.Where(r =>
-                (r.PartyName?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false) ||
-                r.RecipientName.Contains(text, StringComparison.OrdinalIgnoreCase)
-                || (!string.IsNullOrWhiteSpace(r.Honorific) && $"{r.Honorific} {r.RecipientName}".Contains(text, StringComparison.OrdinalIgnoreCase))
-                || r.Members.Any(m => m.FullName.Contains(text, StringComparison.OrdinalIgnoreCase) || m.Email?.Contains(text, StringComparison.OrdinalIgnoreCase) == true || m.Phone?.Contains(text, StringComparison.OrdinalIgnoreCase) == true)
-                || (r.Phone?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false)
-                || (r.Email?.Contains(text, StringComparison.OrdinalIgnoreCase) ?? false));
+                PlanningText.MatchesText(r.PartyName, folded)
+                || PlanningText.MatchesText(r.RecipientName, folded)
+                || (!string.IsNullOrWhiteSpace(r.Honorific) && PlanningText.MatchesText($"{r.Honorific} {r.RecipientName}", folded))
+                || r.Members.Any(m =>
+                    PlanningText.MatchesText(m.FullName, folded)
+                    || (!string.IsNullOrWhiteSpace(m.Honorific) && PlanningText.MatchesText($"{m.Honorific} {m.FullName}", folded))
+                    || PlanningText.MatchesText(m.Email, folded)
+                    || PlanningText.MatchesPhone(m.Phone, rawSearch))
+                || PlanningText.MatchesPhone(r.Phone, rawSearch)
+                || PlanningText.MatchesText(r.Email, folded));
         }
         var filteredList = filtered.ToList();
-        var filteredSlots = filteredList.Sum(row => row.Receptions
-            .Where(r => receptionId == null || r.ReceptionId == receptionId)
-            .Sum(r => r.ExpectedPeople));
+        var filteredSlots = filteredList.Sum(row => receptionId is { } selectedRecId
+            ? row.Members.Count(m => MatchesMemberDtoFilter(m) && m.StatusByReception.ContainsKey(selectedRecId))
+            : row.Members.Count(MatchesMemberDtoFilter));
         var archivedInvQuery = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(g => g.WeddingId == weddingId && g.ArchivedAt != null);
         if (targetRecFilter is { } archivedRecId)
@@ -1579,6 +1631,10 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             throw Rule("RECEPTION_SCOPE_REQUIRED", "Vui lòng chọn buổi tiệc cần xuất danh sách khách.");
         if (receptionScope is not null && (!db.CurrentReceptionId.HasValue || !receptionScope.Contains(db.CurrentReceptionId.Value)))
             throw Missing("RECEPTION_NOT_FOUND");
+        ValidateGuestFilters(query.Side, query.Status, query.Delivery);
+        var sideFilter = string.IsNullOrWhiteSpace(query.Side) ? null : query.Side.Trim();
+        var statusFilter = string.IsNullOrWhiteSpace(query.Status) ? null : query.Status.Trim();
+        var deliveryFilter = string.IsNullOrWhiteSpace(query.Delivery) ? null : query.Delivery.Trim();
 
         var invQuery = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.WeddingId == weddingId
@@ -1594,27 +1650,104 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 invQuery = invQuery.Where(x => x.Members.All(person => person.ArchivedAt != null || allowedGroups.Contains(person.Group)));
             }
         }
-        if (!string.IsNullOrWhiteSpace(query.Side) || query.Group.HasValue)
+        if (sideFilter is not null || query.Group.HasValue)
             invQuery = invQuery.Where(x => x.Members.Any(m => m.ArchivedAt == null &&
-                (string.IsNullOrWhiteSpace(query.Side) || m.Side == query.Side) && (!query.Group.HasValue || m.Group == query.Group)));
+                (sideFilter == null || m.Side == sideFilter) && (!query.Group.HasValue || m.Group == query.Group)));
 
         var rows = await (from invitation in invQuery
             join person in db.Set<Guest>().AsNoTracking() on invitation.Id equals person.ReceptionInvitationId
             where person.WeddingId == weddingId && person.ArchivedAt == null
-                && (string.IsNullOrWhiteSpace(query.Side) || person.Side == query.Side)
+                && (sideFilter == null || person.Side == sideFilter)
                 && (!query.Group.HasValue || person.Group == query.Group)
-            orderby invitation.PartyName, invitation.Id, person.FullName, person.Id
-            select new { invitation.Id, person.Honorific, person.FullName, person.Phone, person.Email,
-                person.Group, person.Side, person.Note,
+            orderby invitation.PartyName, invitation.Id, person.InvitationOrder, person.Id
+            select new {
+                invitation.Id,
+                invitation.PartyName,
+                invitation.HandDeliveredAt,
+                invitation.PrintedExportedAt,
+                invitation.LinkSharedAt,
+                invitation.DeliveryPreference,
+                ReceptionId = EF.Property<Guid?>(invitation, "ReceptionId"),
+                person.Honorific, person.FullName, person.Phone, person.Email,
+                person.Group, person.Side, person.Note, person.DietaryNote,
                 Status = (string?)person.AttendanceStatus,
-                ExpectedPeople = invitation.Members.Count(p => p.ArchivedAt == null) })
+                NamedCount = invitation.Members.Count(p => p.ArchivedAt == null)
+            })
             .ToListAsync(ct);
+
+        if (statusFilter is not null && rows.Count > 0)
+        {
+            if (statusFilter == "UNALLOCATED")
+            {
+                rows = rows.Where(r => r.ReceptionId == null).ToList();
+            }
+            else if (statusFilter == "INCOMPLETE_RSVP")
+            {
+                var recIds = rows.Where(r => r.ReceptionId.HasValue).Select(r => r.ReceptionId!.Value).Distinct().ToArray();
+                var recPhases = (await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
+                    .Where(r => recIds.Contains(r.Id))
+                    .ToListAsync(ct)).ToDictionary(r => r.Id, r => r.RsvpPhase(DateTimeOffset.UtcNow));
+                var invIds = rows.Select(r => r.Id).Distinct().ToArray();
+                var locks = (await db.Set<InvitationRsvpLock>().IgnoreQueryFilters().AsNoTracking()
+                    .Where(l => l.WeddingId == weddingId && invIds.Contains(l.GuestId))
+                    .Select(l => l.GuestId).ToListAsync(ct)).ToHashSet();
+                var invRsvpStatuses = rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g =>
+                {
+                    if (g.Any(x => x.Status == "ATTENDING")) return "ATTENDING";
+                    if (g.Any(x => x.Status == "MAYBE")) return "MAYBE";
+                    if (g.Any(x => x.Status == "DECLINED")) return "DECLINED";
+                    return "PENDING";
+                });
+                rows = rows.Where(r =>
+                {
+                    if (!r.ReceptionId.HasValue || !recPhases.TryGetValue(r.ReceptionId.Value, out var phase)) return false;
+                    if (phase == "OPEN" && locks.Contains(r.Id)) phase = "LOCKED";
+                    return phase is "OPEN" or "LOCKED" or "EXPIRED" && invRsvpStatuses[r.Id] == "PENDING";
+                }).ToList();
+            }
+            else
+            {
+                rows = rows.Where(r => r.Status == statusFilter).ToList();
+            }
+        }
+
+        if (deliveryFilter is not null && rows.Count > 0)
+        {
+            var invIds = rows.Select(r => r.Id).Distinct().ToArray();
+            var sentInvIds = (await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
+                .Where(j => j.WeddingId == weddingId && j.ReceptionInvitationId != null && invIds.Contains(j.ReceptionInvitationId.Value)
+                    && (j.SentAt != null || j.ProviderAcceptedAt != null || j.Status == "SENT" || j.Status == "DELIVERED"))
+                .Select(j => j.ReceptionInvitationId!.Value)
+                .Distinct()
+                .ToListAsync(ct)).ToHashSet();
+            rows = deliveryFilter switch
+            {
+                "DELIVERY_NONE" => rows.Where(r => !sentInvIds.Contains(r.Id) && r.LinkSharedAt == null && r.HandDeliveredAt == null).ToList(),
+                "DELIVERY_HAND" => rows.Where(r => r.HandDeliveredAt != null).ToList(),
+                "DELIVERY_EXPORTED" => rows.Where(r => r.PrintedExportedAt != null).ToList(),
+                "DELIVERY_LINK_SHARED" => rows.Where(r => r.LinkSharedAt != null).ToList(),
+                "DELIVERY_ONLINE" => rows.Where(r => sentInvIds.Contains(r.Id) || r.LinkSharedAt != null).ToList(),
+                "PREFER_ONLINE" => rows.Where(r => r.DeliveryPreference is "ONLINE" or "BOTH").ToList(),
+                "PREFER_PRINTED" => rows.Where(r => r.DeliveryPreference is "PRINTED" or "BOTH").ToList(),
+                "PREFER_BOTH" => rows.Where(r => r.DeliveryPreference == "BOTH").ToList(),
+                _ => rows
+            };
+        }
+
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            var text = query.Search.Trim();
-            rows = rows.Where(r => $"{r.Honorific} {r.FullName}".Contains(text, StringComparison.OrdinalIgnoreCase)
-                || r.Phone?.Contains(text, StringComparison.OrdinalIgnoreCase) == true
-                || r.Email?.Contains(text, StringComparison.OrdinalIgnoreCase) == true).ToList();
+            var rawSearch = query.Search.Trim();
+            var folded = PlanningText.FoldSearch(rawSearch);
+            var matchedInvIds = rows.GroupBy(r => r.Id)
+                .Where(g => g.Any(r =>
+                    PlanningText.MatchesText(r.PartyName, folded)
+                    || PlanningText.MatchesText(r.FullName, folded)
+                    || PlanningText.MatchesText($"{r.Honorific} {r.FullName}", folded)
+                    || PlanningText.MatchesPhone(r.Phone, rawSearch)
+                    || PlanningText.MatchesText(r.Email, folded)))
+                .Select(g => g.Key)
+                .ToHashSet();
+            rows = rows.Where(r => matchedInvIds.Contains(r.Id)).ToList();
         }
 
         static string CsvCell(string? value)
@@ -1628,18 +1761,30 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             return safe;
         }
 
+        var groupRowCounts = rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g => g.Count());
         var sb = new StringBuilder();
-        sb.AppendLine("Họ và tên,Danh xưng,SĐT,Email,Mã nhóm nhận chung thiệp,Phía khách mời,Mối quan hệ,Ghi chú,Trạng thái RSVP,Số chỗ của thiệp");
+        sb.AppendLine("Họ và tên,Danh xưng,SĐT,Email,Mã nhóm nhận chung thiệp,Phía khách mời,Mối quan hệ,Ghi chú,Tên nhóm nội bộ,Ăn uống / dị ứng,Trạng thái RSVP,Số người có tên");
         var numbers = new Dictionary<Guid, int>();
+        var firstSeen = new HashSet<Guid>();
         foreach (var r in rows)
         {
-            var first = numbers.TryAdd(r.Id, numbers.Count + 1);
+            var first = firstSeen.Add(r.Id);
+            var isMulti = groupRowCounts[r.Id] > 1;
+            var groupCode = "";
+            if (isMulti)
+            {
+                if (!numbers.TryGetValue(r.Id, out var code))
+                    numbers[r.Id] = code = numbers.Count + 1;
+                groupCode = code.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            }
             sb.AppendLine(string.Join(",",
                 CsvCell(r.FullName), CsvCell(r.Honorific), CsvCell(r.Phone), CsvCell(r.Email),
-                numbers[r.Id].ToString(System.Globalization.CultureInfo.InvariantCulture),
+                groupCode,
                 r.Side switch { "GROOM" => "Nhà trai", "BRIDE" => "Nhà gái", "MUTUAL" => "Chung", _ => "" },
-                CsvCell(r.Group.Vietnamese()), CsvCell(r.Note), CsvCell(r.Status),
-                first ? r.ExpectedPeople.ToString(System.Globalization.CultureInfo.InvariantCulture) : ""));
+                CsvCell(r.Group.Vietnamese()), CsvCell(r.Note),
+                CsvCell(r.PartyName), CsvCell(r.DietaryNote),
+                CsvCell(r.Status),
+                first ? r.NamedCount.ToString(System.Globalization.CultureInfo.InvariantCulture) : ""));
         }
         return sb.ToString();
     }

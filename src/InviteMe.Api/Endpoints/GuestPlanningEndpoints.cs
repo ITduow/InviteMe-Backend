@@ -47,9 +47,10 @@ internal static class GuestPlanningEndpoints
             return outcome.Replayed ? Results.Ok(outcome.Result) : Results.Created($"{http.Request.Path.Value![..^8]}/guests", outcome.Result);
         }).Produces<PlanningImportResult>(201).Produces<PlanningImportResult>(200).Produces(422);
         g.MapGet("/guests/export", async (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct,
-            string? search = null, string? side = null, InviteMe.Domain.Guests.GuestGroupKind? group = null, bool archivedOnly = false) =>
+            string? search = null, string? side = null, InviteMe.Domain.Guests.GuestGroupKind? group = null, bool archivedOnly = false,
+            string? status = null, string? delivery = null) =>
         {
-            var csv = await handler.ExportCsvAsync(weddingId, new(1, 1000, search, side, group, archivedOnly), ct);
+            var csv = await handler.ExportCsvAsync(weddingId, new(1, 1000, search, side, group, archivedOnly, status, delivery), ct);
             var bytes = System.Text.Encoding.UTF8.GetPreamble().Concat(System.Text.Encoding.UTF8.GetBytes(csv)).ToArray();
             return Results.File(bytes, "text/csv; charset=utf-8", $"khach-moi-{weddingId:N}.csv");
         }).WithName(namePrefix + "ExportPlanningGuests");
