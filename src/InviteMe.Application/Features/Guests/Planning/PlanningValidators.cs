@@ -56,8 +56,9 @@ public static class PlanningText
 
     public static bool MatchesPhone(string? phone, string rawQuery)
     {
-        if (string.IsNullOrWhiteSpace(phone)) return false;
+        if (string.IsNullOrWhiteSpace(phone) || string.IsNullOrWhiteSpace(rawQuery)) return false;
         if (phone.Contains(rawQuery, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!Regex.IsMatch(rawQuery.Trim(), @"\A[\d\s+\-.()]+\z")) return false;
         var queryDigits = PhoneKey(rawQuery);
         if (queryDigits.Length < 3) return false;
         var phoneDigits = PhoneKey(phone);
