@@ -1,13 +1,11 @@
 using InviteMe.Application.Common.Errors;
 using InviteMe.Domain.Guests;
-using InviteMe.Domain.Rsvps;
-using InviteMe.Domain.CheckIn;
 using InviteMe.Domain.Weddings;
 using Microsoft.EntityFrameworkCore;
 
 namespace InviteMe.Infrastructure.Persistence.Adapters;
 
-// Writers must hold the wedding row lock before checking and allocating places.
+// Writers must hold the wedding row lock before checking and allocating guest capacity.
 internal static class GuestCapacity
 {
     internal static async Task<Dictionary<Guid, int>> Allocations(InviteMeDbContext db, Guid weddingId,
@@ -16,22 +14,10 @@ internal static class GuestCapacity
         var guests = db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.WeddingId == weddingId);
         if (!weddingWide) guests = guests.Where(g => EF.Property<Guid?>(g, "ReceptionId") == db.CurrentReceptionId);
         if (!includeArchived) guests = guests.Where(g => g.ArchivedAt == null);
-        var addedAtCounter = AddedWhileReceiving(db, weddingId);
         var rows = await guests.Select(g => new { g.Id, Allocated = db.Set<Guest>()
-            .Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null && (!excludeReleased || p.SeatReleasedAt == null)
-                && !addedAtCounter.Contains(p.Id)) }).ToListAsync(ct);
+            .Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null && (!excludeReleased || p.SeatReleasedAt == null)) }).ToListAsync(ct);
         return rows.ToDictionary(g => g.Id, g => g.Allocated);
     }
-
-    // People the counter added after the reception started use the hall, not the invited places or the plan.
-    // Anyone added earlier still counts, otherwise the walk-in form would be a way around the plan.
-    internal static IQueryable<Guid> AddedWhileReceiving(InviteMeDbContext db, Guid weddingId) =>
-        from checkIn in db.Set<GuestCheckIn>().IgnoreQueryFilters()
-        join reception in db.Set<WeddingReception>() on EF.Property<Guid?>(checkIn, "ReceptionId") equals (Guid?)reception.Id
-        where checkIn.WeddingId == weddingId && checkIn.PersonGuestId != null &&
-            (checkIn.Kind == CheckInKind.WalkIn || checkIn.Kind == CheckInKind.InvitedCompanion) &&
-            checkIn.CheckedInAt >= reception.ReceptionStartedAt
-        select checkIn.PersonGuestId!.Value;
 
     internal static async Task<int?> Limit(InviteMeDbContext db, Guid weddingId, CancellationToken ct) =>
         db.CurrentReceptionId is { } receptionId
@@ -51,15 +37,13 @@ internal static class GuestCapacity
             .Where(r => r.WeddingId == weddingId && r.Status == WeddingReceptionStatus.ACTIVE)
             .Select(r => new { r.Id, r.MaxCapacity })
             .ToListAsync(ct);
-        var addedAtCounter = AddedWhileReceiving(db, weddingId);
         var guests = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") != null)
             .Select(g => new
             {
                 g.Id,
                 ReceptionId = EF.Property<Guid?>(g, "ReceptionId")!.Value,
-                Allocated = db.Set<Guest>().Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null && p.SeatReleasedAt == null
-                    && !addedAtCounter.Contains(p.Id))
+                Allocated = db.Set<Guest>().Count(p => p.ReceptionInvitationId == g.Id && p.ArchivedAt == null && p.SeatReleasedAt == null)
             }).ToListAsync(ct);
         var usedByReception = guests.GroupBy(x => x.ReceptionId)
             .ToDictionary(grp => grp.Key, grp => grp.Sum(g => g.Allocated));
@@ -97,7 +81,7 @@ internal static class GuestCapacity
             {
                 var limit = receptionMeta.TryGetValue(receptionId, out var rec) ? (rec.MaxCapacity ?? 0) : 0;
                 throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_EXCEEDED",
-                    $"Tiệc không đủ sức chứa: còn {Math.Max(0, available)} suất, cần thêm {delta} suất, vượt {delta - available} suất. Vui lòng giảm số suất hoặc tăng sức chứa tiệc.")
+                    $"Tiệc không đủ sức chứa: còn {Math.Max(0, available)} chỗ, cần thêm {delta} khách, vượt {delta - available} khách. Vui lòng giảm số khách hoặc tăng sức chứa tiệc.")
                 { Extensions = new Dictionary<string, object?> { ["feature"] = "receptionCapacity", ["receptionId"] = receptionId, ["limit"] = limit, ["used"] = limit - available, ["requested"] = delta } };
             }
         }
@@ -132,7 +116,7 @@ internal static class GuestCapacity
         {
             var limit = await Limit(db, weddingId, ct) ?? 0;
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_EXCEEDED",
-                $"Tiệc không đủ sức chứa: còn {Math.Max(0, available)} suất, cần thêm {delta} suất, vượt {delta - available} suất. Vui lòng giảm số suất hoặc tăng sức chứa tiệc.")
+                $"Tiệc không đủ sức chứa: còn {Math.Max(0, available)} chỗ, cần thêm {delta} khách, vượt {delta - available} khách. Vui lòng giảm số khách hoặc tăng sức chứa tiệc.")
             { Extensions = new Dictionary<string, object?> { ["feature"] = "receptionCapacity", ["limit"] = limit, ["used"] = limit - available, ["requested"] = delta } };
         }
         if (db.CurrentReceptionId.HasValue)
@@ -149,7 +133,7 @@ internal static class GuestCapacity
         if (delta > available)
         {
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_EXCEEDED",
-                $"Đám cưới không đủ sức chứa tổng: còn {Math.Max(0, available)} suất, cần thêm {delta} suất, vượt {delta - available} suất. Vui lòng giảm số suất hoặc tăng sức chứa đám cưới.")
+                $"Đám cưới không đủ sức chứa tổng: còn {Math.Max(0, available)} chỗ, cần thêm {delta} khách, vượt {delta - available} khách. Vui lòng giảm số khách hoặc tăng sức chứa đám cưới.")
             { Extensions = new Dictionary<string, object?> { ["feature"] = distinguishWeddingCapacity ? "weddingCapacity" : "receptionCapacity", ["limit"] = max, ["used"] = used, ["requested"] = delta } };
         }
     }

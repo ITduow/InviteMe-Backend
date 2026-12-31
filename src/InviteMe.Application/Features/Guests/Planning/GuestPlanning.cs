@@ -54,7 +54,7 @@ public static class GuestPlanningLimits
     public const int MaxPartyPlacesPerReception = 12;
     public const int DietaryNoteMaxLength = 200;
     public const string DietaryNoteLimitMessage = "Ghi chú ăn uống / dị ứng tối đa 200 ký tự.";
-    public const string PartyPlacesLimitMessage = "Mỗi nhóm chỉ được cấp tối đa 12 suất tại một tiệc.";
+    public const string PartyPlacesLimitMessage = "Mỗi nhóm chỉ được tối đa 12 khách tại một tiệc.";
 }
 
 public sealed record CreatePlanningGuest(string RecipientName, string? Honorific = null, 
@@ -448,15 +448,15 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                     || r.CompanionIndexes.Distinct().Count() != r.CompanionIndexes.Count
                     || r.CompanionIndexes.Any(i => i < 0 || i >= invitations.Companions.Count))
                 || receptions.Select(r => r.ReceptionId).Distinct().Count() != receptions.Count)
-                throw new ValidationException([new("Invitations.Receptions", "Chọn tiệc hợp lệ và cấp từ 1 đến 12 suất cho mỗi tiệc.")]);
+                throw new ValidationException([new("Invitations.Receptions", "Chọn tiệc hợp lệ và thêm từ 1 đến 12 khách cho mỗi tiệc.")]);
         }
         if (input.Companions is { Count: > 0 } singleReceptionCompanions)
         {
             if (singleReceptionCompanions.Count >= GuestPlanningLimits.MaxPartyPlacesPerReception
                 || singleReceptionCompanions.Any(name => !PlanningText.Valid(name, 150, required: true)))
-                throw new ValidationException([new("Companions", "Mỗi nhóm tối đa 12 suất tại một tiệc và mỗi thành viên có tên cần 1–150 ký tự hợp lệ.")]);
+                throw new ValidationException([new("Companions", "Mỗi nhóm tối đa 12 khách tại một tiệc và mỗi thành viên có tên cần 1–150 ký tự hợp lệ.")]);
             if (input.ExpectedPeople > 0 && 1 + singleReceptionCompanions.Count > input.ExpectedPeople)
-                throw new ValidationException([new("ExpectedPeople", "Tổng số suất không được nhỏ hơn tổng số người có tên (gồm người đại diện và người đi cùng).")]);
+                throw new ValidationException([new("ExpectedPeople", "Tổng số khách không được nhỏ hơn tổng số người có tên (gồm người đại diện và người đi cùng).")]);
         }
         if (!scope.IsWeddingWide && !scope.GroupIds.Contains(input.Group))
         {
@@ -722,7 +722,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
         if (input.Allocations.Any(a => a is null || a.ReceptionId == Guid.Empty || a.ExpectedPeople is < 0 or > 500) ||
             input.Allocations.Select(a => a.ReceptionId).Distinct().Count() != input.Allocations.Count)
-            throw new ValidationException([new("Allocations", "Phân bổ tiệc không hợp lệ (số suất từ 0 đến 500, không trùng tiệc).")]);
+            throw new ValidationException([new("Allocations", "Phân bổ tiệc không hợp lệ (số khách từ 0 đến 500, không trùng tiệc).")]);
         if (scope.IsReceptionRestricted && input.Allocations.Any(a => !scope.AllowsReception(a.ReceptionId)))
             throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
                 InviteMe.Application.Common.Errors.ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Reception was not found.");

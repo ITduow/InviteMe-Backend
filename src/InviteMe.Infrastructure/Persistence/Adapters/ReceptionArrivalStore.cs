@@ -230,7 +230,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
                 .OrderBy(p => p.AttendanceStatus == "ATTENDING" ? 0 : p.AttendanceStatus == "MAYBE" ? 1 : p.AttendanceStatus == "PENDING" ? 2 : 3)
                 .ThenBy(p => p.InvitationOrder)
                 .Select(p => p.Id).Take(row.PeopleCount).ToArrayAsync(ct);
-            if (places.Length != row.PeopleCount) throw Rule("ARRIVAL_NOT_ENOUGH_PLACES", "Lời mời không còn đủ suất chưa check-in. Chỉ chọn số người thực sự đến hoặc dùng tiếp nhận người đi kèm phát sinh.");
+            if (places.Length != row.PeopleCount) throw Rule("ARRIVAL_NOT_ENOUGH_PLACES", "Lời mời không còn đủ khách chưa check-in. Chỉ chọn số người thực sự đến hoặc dùng tiếp nhận người đi kèm phát sinh.");
             await reception.CheckInAsync(weddingId, guestId.Value, places, actor, input.CapacityOverrideReason, ct);
         }
         else

@@ -71,14 +71,28 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
     {
         if (adding <= 0) return;
         var current = await Current(weddingId, ct);
-        if (PlanRules.Limit(current.Limits, quota) is not { } limit) return;
+        var planLimit = PlanRules.Limit(current.Limits, quota);
+        if (quota == PlanQuota.GuestPlaces)
+        {
+            var usedGuests = await Used(weddingId, PlanQuota.GuestPlaces, ct);
+            if (usedGuests + adding > SystemSafetyLimits.MaxGuestsPerWedding)
+                throw new ApplicationProblemException(ProblemKind.BusinessRule, "SYSTEM_GUEST_LIMIT_REACHED",
+                    $"Hệ thống giới hạn kỹ thuật tối đa {SystemSafetyLimits.MaxGuestsPerWedding:N0} khách mỗi đám cưới (hiện có {usedGuests:N0}, không thể thêm {adding:N0}).");
+            if (planLimit is not { } limit || usedGuests + adding <= limit) return;
+            var requiredPlan = PlanRules.RequiredPlan(await PlansAsync(ct),
+                x => PlanRules.Limit(x, quota) is not { } other || other >= usedGuests + adding, current.Price);
+            throw PlanRules.Limit(PlanRules.Name(quota), limit, usedGuests, adding, requiredPlan, limit == 0
+                ? $"Gói hiện tại chưa có {PlanRules.Label(quota)}. Nâng cấp gói để dùng tính năng này."
+                : $"Gói hiện tại cho tối đa {limit} {PlanRules.Label(quota)} (đã dùng {usedGuests}). Nâng cấp gói để thêm {adding}.");
+        }
+        if (planLimit is not { } otherLimit) return;
         var used = await Used(weddingId, quota, ct);
-        if (used + adding <= limit) return;
+        if (used + adding <= otherLimit) return;
         var required = PlanRules.RequiredPlan(await PlansAsync(ct),
             x => PlanRules.Limit(x, quota) is not { } other || other >= used + adding, current.Price);
-        throw PlanRules.Limit(PlanRules.Name(quota), limit, used, adding, required, limit == 0
+        throw PlanRules.Limit(PlanRules.Name(quota), otherLimit, used, adding, required, otherLimit == 0
             ? $"Gói hiện tại chưa có {PlanRules.Label(quota)}. Nâng cấp gói để dùng tính năng này."
-            : $"Gói hiện tại cho tối đa {limit} {PlanRules.Label(quota)} (đã dùng {used}). Nâng cấp gói để thêm {adding}.");
+            : $"Gói hiện tại cho tối đa {otherLimit} {PlanRules.Label(quota)} (đã dùng {used}). Nâng cấp gói để thêm {adding}.");
     }
 
     public async Task RequireFeatureAsync(Guid weddingId, PlanFeature feature, CancellationToken ct)
@@ -132,8 +146,12 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
         var now = clock.GetUtcNow();
         return quota switch
         {
-            // Shared commercial usage includes retained legacy rows and every reception, regardless of request scope.
-            PlanQuota.GuestPlaces => (await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true)).Values.Sum(),
+            // Pure count of active guests belonging to active invitations across the wedding (no check-in flag exclusion).
+            PlanQuota.GuestPlaces => await (
+                from person in db.Set<Guest>().IgnoreQueryFilters()
+                join inv in db.Set<ReceptionInvitation>().IgnoreQueryFilters() on person.ReceptionInvitationId equals inv.Id
+                where inv.WeddingId == weddingId && inv.ArchivedAt == null && person.ArchivedAt == null
+                select person.Id).CountAsync(ct),
             PlanQuota.MediaImages => await MediaCount(weddingId, ct),
             // Every queued delivery counts, also failed ones: the provider may already have been paid for them.
             PlanQuota.EmailInvites => await DeliveryUsage(weddingId, "EMAIL", ct),

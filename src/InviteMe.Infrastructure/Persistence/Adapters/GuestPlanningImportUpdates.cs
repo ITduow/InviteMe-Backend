@@ -272,7 +272,7 @@ public sealed partial class GuestPlanningStore
             var plan = PlanningImportUpdates.Plan(values, decision, guest);
             if (guest.IsUnallocatedParty && plan.Fields.Contains("expectedPeople"))
             {
-                var unallocatedError = new ImportIssue(row.RowNumber, "expectedPeople", "RECEPTION_REQUIRED", "Nhóm chưa phân bổ tiệc; hãy dùng chế độ Cùng nhóm để phân bổ suất vào tiệc.");
+                var unallocatedError = new ImportIssue(row.RowNumber, "expectedPeople", "RECEPTION_REQUIRED", "Nhóm chưa được gán vào tiệc nào; hãy dùng chế độ Cùng nhóm để thêm khách vào tiệc.");
                 plan = plan with { Errors = plan.Errors.Concat([unallocatedError]).ToArray() };
             }
             result.Plans.Add((row.RowNumber, plan)); result.Errors.AddRange(plan.Errors);

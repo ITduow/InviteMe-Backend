@@ -39,13 +39,13 @@ public static class PlanningImportUpdates
         if (Changed("side") && guest.Seated) Error("side", "SIDE_LOCKED_BY_SEATING", "Khách đã được xếp chỗ. Hãy gỡ toàn bộ chỗ trước khi thay đổi phía khách mời.");
         if (Changed("expectedPeople") && after.ExpectedPeople < guest.ExpectedPeople &&
             (after.ExpectedPeople < guest.ConfirmedPeople || after.ExpectedPeople < guest.ProtectedPlaces))
-            Error("expectedPeople", "PEOPLE_CONFLICT", "Không thể giảm dưới số người RSVP hoặc số suất đã gắn người, xếp chỗ.");
-        if (guest.Seated && Changed("expectedPeople", "group")) Warn("expectedPeople", "SEATING", "Thông tin lời mời đã đổi sau xếp chỗ. Kiểm tra lại phân bàn và các suất chưa có chỗ.");
+            Error("expectedPeople", "PEOPLE_CONFLICT", "Không thể giảm dưới số người RSVP hoặc số khách đã gắn tên, xếp chỗ.");
+        if (guest.Seated && Changed("expectedPeople", "group")) Warn("expectedPeople", "SEATING", "Thông tin lời mời đã đổi sau xếp chỗ. Kiểm tra lại phân bàn và các khách chưa có chỗ.");
         if (guest.InvitationSent && Changed("phone", "email")) Warn("phone", "INVITATION", "Contact đã đổi khi thiệp đã gửi hoặc đang chờ gửi. Kiểm tra việc gửi lại; hệ thống không tự gửi.");
         if (guest.InvitationSent && Changed("recipientName", "honorific")) Warn("recipientName", "INVITATION_CONTENT", "Tên/danh xưng đã đổi khi thiệp đã gửi hoặc đang chờ gửi. Kiểm tra nội dung thiệp.");
         // RSVP allows over-threshold answers; preserve them and flag review instead of rewriting attendance.
         if (Changed("expectedPeople") && guest.HasRsvp && after.ExpectedPeople < guest.ConfirmedPeople && errors.Count == 0)
-            Warn("expectedPeople", "RSVP", "Số người RSVP đang vượt số suất dự kiến. Kiểm tra lại RSVP.");
+            Warn("expectedPeople", "RSVP", "Số người RSVP đang vượt số khách dự kiến. Kiểm tra lại RSVP.");
         return new(guest, fields.Length == 0 ? guest : after, fields, errors, warnings);
     }
 }

@@ -192,7 +192,7 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
         var allocated = (await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true)).Values.Sum();
         if (input.Capacity is { } limit && limit < allocated)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "CAPACITY_BELOW_ALLOCATED",
-                $"Không thể giảm sức chứa xuống {limit} vì hiện có {allocated} suất đã phân bổ.");
+                $"Không thể giảm sức chứa xuống {limit} vì hiện có {allocated} khách đã được thêm.");
         wedding.UpdateSetup(input.Name!.Trim(), normalizedSlug, input.Capacity ?? wedding.MaxCapacity, NormalizeCover(input.CoverImageUrl));
         if (input.EventDateTime is not null || input.VenueName is not null || input.VenueAddress is not null)
             settings.SetMainEvent(input.EventDateTime ?? settings.MainEventAt, input.VenueName ?? settings.VenueName, input.VenueAddress ?? settings.VenueAddress);
@@ -293,7 +293,7 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
             {
                 if (recInput.MaxCapacity is { } cap && limits.GuestPlaces is { } maxPlaces && cap > maxPlaces)
                     throw new ApplicationProblemException(ProblemKind.BusinessRule, "PLAN_LIMIT_REACHED",
-                        $"Sức chứa {cap} vượt giới hạn {maxPlaces} suất của gói hiện tại.");
+                        $"Sức chứa {cap} vượt giới hạn {maxPlaces} khách của gói hiện tại.");
                 var rec = WeddingReception.Create(weddingId, recInput.Name, now);
                 rec.Configure(
                     recInput.StartsAt,

@@ -113,7 +113,7 @@ public sealed partial class GuestPlanningStore
         if (person.AttendanceStatus != "PENDING"
             || await GuestLifecyclePersistence.Phase(db, party, ct) == "CLOSED"
             || await db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.PersonGuestId == memberId, ct))
-            throw Rule("MEMBER_HAS_SLOTS", "Thành viên đang có suất hoặc đã phản hồi. Hãy bỏ mời người này khỏi tiệc trước khi xóa khỏi nhóm.");
+            throw Rule("MEMBER_HAS_SLOTS", "Thành viên đang thuộc tiệc hoặc đã phản hồi. Hãy bỏ mời người này khỏi tiệc trước khi xóa khỏi nhóm.");
         person.ArchivedAt = DateTimeOffset.UtcNow; person.Version++; party.Version++; party.UpdatedAt = DateTimeOffset.UtcNow;
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guests", memberId, "PARTY_MEMBER_ARCHIVED", actorId));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);

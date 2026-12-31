@@ -438,7 +438,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             CheckIdentityDecisions(input, checks, updates.Errors);
             updates.Checks.AddRange(reused.GroupBy(p => p.Row).Select(group => new PlanningImportUpdateCheck(group.Key, group.First().Party.Id,
                 ["receptions"], group.All(p => p.Delta == 0 && p.NewMembers.Count == 0 && !p.HasEntityUpdates), group.Sum(p => p.Delta), [], group.Where(p => p.Existing is not null)
-                    .Select(p => new ImportIssue(p.Row, "receptions", "IMPORT_ALREADY_INVITED", $"Nhóm đã có {p.Count} suất ở tiệc đích. Giữ nguyên lời mời hiện có.")).ToArray(),
+                    .Select(p => new ImportIssue(p.Row, "receptions", "IMPORT_ALREADY_INVITED", $"Nhóm đã có {p.Count} khách ở tiệc đích. Giữ nguyên lời mời hiện có.")).ToArray(),
                 group.ToDictionary(p => p.ReceptionId, p => p.Delta))));
         }
         else
@@ -1709,7 +1709,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
 
         return await PartyRow(weddingId, weddingGuestId, ct, groupScope, receptionScope);
         }
-        if (desiredByRec.Any(a => a.Value == 0 && !existingByRec.ContainsKey(a.Key))) throw Rule("INVALID_ALLOCATION", "Chỉ có thể giữ 0 suất cho một tiệc đã được mời; không tạo lời mời mới không có suất.");
+        if (desiredByRec.Any(a => a.Value == 0 && !existingByRec.ContainsKey(a.Key))) throw Rule("INVALID_ALLOCATION", "Chỉ có thể đặt 0 khách cho tiệc đã được mời; không tạo lời mời mới rỗng.");
         var published = await GuestLifecyclePersistence.Published(db, weddingId, weddingGuestId, ct);
         if (published && existingByRec.Keys.Except(desiredByRec.Keys).Any()) throw GuestLifecyclePersistence.IdentityLocked();
         var addedRecIds = desiredByRec.Keys.Except(existingByRec.Keys).ToArray();
@@ -1725,7 +1725,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             if (input.ReceptionVersions?.TryGetValue(recId, out var expectedVersion) == true && pg.Version != expectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
             if (!desiredByRec.TryGetValue(recId, out var count) || count < pg.ExpectedPeople)
                 await GuestLifecyclePersistence.RequireMemberEdit(db, pg, ct);
-            if (await GuestLifecyclePersistence.Phase(db, pg, ct) == "CLOSED" && (!desiredByRec.TryGetValue(recId, out var next) || next != pg.ExpectedPeople)) throw Rule("RECEPTION_CLOSED", "Không thể sửa suất của tiệc đã kết thúc.");
+            if (await GuestLifecyclePersistence.Phase(db, pg, ct) == "CLOSED" && (!desiredByRec.TryGetValue(recId, out var next) || next != pg.ExpectedPeople)) throw Rule("RECEPTION_CLOSED", "Không thể sửa danh sách khách của tiệc đã kết thúc.");
         }
 
 
@@ -1849,7 +1849,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             && x.WeddingId == weddingId && x.Status == InviteMe.Domain.Weddings.WeddingReceptionStatus.ACTIVE, ct)) throw Missing("RECEPTION_NOT_FOUND");
         await GuestLifecyclePersistence.RequireMemberEdit(db, invitation, ct);
         if (await GuestLifecyclePersistence.Phase(db, invitation, ct) == "NOT_OPEN" && input.AttendanceStatus is "ATTENDING" or "MAYBE" or "DECLINED")
-            throw Rule("INVITATION_NOT_PUBLISHED", "Trước phát hành, chỉ phân bổ người vào suất. Hãy phát hành lời mời trước khi ghi nhận RSVP.");
+            throw Rule("INVITATION_NOT_PUBLISHED", "Trước khi phát hành, chỉ chỉnh sửa danh sách khách. Hãy phát hành lời mời trước khi ghi nhận RSVP.");
         if (input.ExpectedVersion is { } expected && invitation.Version != expected) throw Conflict("GUEST_VERSION_CONFLICT");
         var priorRsvp = await db.Set<RsvpResponse>().IgnoreQueryFilters().SingleOrDefaultAsync(r => r.GuestId == invitation.Id, ct);
         var members = invitation.Members.Where(p => p.ArchivedAt == null).ToList();

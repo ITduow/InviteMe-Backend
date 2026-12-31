@@ -105,7 +105,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         var allocated = receptionGuestIds.Sum(id => guests[id]);
         if (input.MaxCapacity is { } limit && limit < allocated)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "CAPACITY_BELOW_ALLOCATED",
-                $"Không thể giảm sức chứa xuống {limit} vì tiệc hiện có {allocated} suất đã phân bổ. Vui lòng điều chỉnh danh sách khách trước khi giảm sức chứa.");
+                $"Không thể giảm sức chứa xuống {limit} vì tiệc hiện có {allocated} khách đã xếp vào tiệc. Vui lòng điều chỉnh danh sách khách trước khi giảm sức chứa.");
         if (allocated > 0 && input.MaxCapacity is null && row.MaxCapacity is not null && wedding.MaxCapacity is null && !row.IsLegacy)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_REQUIRED",
                 "Không thể xóa sức chứa khi tiệc đã có khách được phân bổ.");
@@ -224,7 +224,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         var currentPrice = plans.FirstOrDefault(p => p.Code == plan.PlanCode)?.Price;
         var required = PlanRules.RequiredPlan(plans, l => l.GuestPlaces is null || l.GuestPlaces >= capacity, currentPrice);
         throw PlanRules.Limit(PlanRules.Name(PlanQuota.GuestPlaces), limit, plan.Usage.GuestPlaces, capacity, required,
-            $"Gói hiện tại giới hạn {limit} suất. Nâng cấp gói để đặt sức chứa {capacity} người.");
+            $"Gói hiện tại giới hạn {limit} khách. Nâng cấp gói để đặt sức chứa {capacity} người.");
     }
     private async Task<Wedding> LockWedding(Guid weddingId, Guid actorId, CancellationToken ct)
     {
@@ -292,8 +292,12 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                 .Where(p => invIds.Contains(p.ReceptionInvitationId) && p.ArchivedAt == null)
                 .Select(p => new { p.Id, InvitationId = p.ReceptionInvitationId, p.AttendanceStatus })
                 .ToListAsync(ct);
-        // People the counter added while receiving are shown as checked in, not as invited.
-        var addedAtCounter = await GuestCapacity.AddedWhileReceiving(db, weddingId).ToHashSetAsync(ct);
+        // Walk-ins and counter-added companions are shown as checked in, not as pre-invited guests.
+        var addedAtCounter = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
+            .Where(c => c.WeddingId == weddingId && c.PersonGuestId != null &&
+                (c.Kind == CheckInKind.WalkIn || c.Kind == CheckInKind.InvitedCompanion))
+            .Select(c => c.PersonGuestId!.Value)
+            .ToListAsync(ct)).ToHashSet();
         var walkInOnly = slots.GroupBy(s => s.InvitationId).Where(g => g.All(s => addedAtCounter.Contains(s.Id))).Select(g => g.Key).ToHashSet();
         slots = slots.Where(s => !addedAtCounter.Contains(s.Id)).ToList();
         invitations = invitations.Where(i => !walkInOnly.Contains(i.Id)).ToList();

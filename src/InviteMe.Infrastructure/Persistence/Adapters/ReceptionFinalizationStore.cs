@@ -118,9 +118,12 @@ public sealed partial class ReceptionManagementStore
                     Role = db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.PersonGuestId == p.Id && c.GuestId == p.ReceptionInvitationId && c.Kind == CheckInKind.WalkIn) ? "WALK_IN" : "MEMBER", p.AttendanceStatus })
                 .ToListAsync(ct);
 
-        // Walk-ins, and people the counter added to an invitation while receiving, were never invited: the report shows
-        // them as people who came, not as invited or unanswered places.
-        var addedAtCounter = await GuestCapacity.AddedWhileReceiving(db, weddingId).ToHashSetAsync(ct);
+        // Walk-ins and counter-added companions are reported as arrived walk-ins, not as invited or unanswered guests.
+        var addedAtCounter = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
+            .Where(c => c.WeddingId == weddingId && c.PersonGuestId != null &&
+                (c.Kind == CheckInKind.WalkIn || c.Kind == CheckInKind.InvitedCompanion))
+            .Select(c => c.PersonGuestId!.Value)
+            .ToListAsync(ct)).ToHashSet();
         var walkInOnly = slots.GroupBy(s => s.InvitationId).Where(g => g.All(s => s.Role == "WALK_IN")).Select(g => g.Key).ToHashSet();
         slots = slots.Where(s => s.Role != "WALK_IN" && !addedAtCounter.Contains(s.Id)).ToList();
         invitations = invitations.Where(i => !walkInOnly.Contains(i.Id)).ToList();

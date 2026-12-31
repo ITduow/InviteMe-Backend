@@ -134,7 +134,7 @@ public sealed partial class GuestPlanningStore
                     : [];
                 var selected = selectedFromRows.Concat(selectedFromExisting).DistinctBy(p => p.Id).ToArray();
                 if (existing is null && selected.Length > allocation.ExpectedPeople)
-                    throw Rule("INVALID_IMPORT_MEMBER_ALLOCATION", "Số người được chọn vượt số suất của tiệc.");
+                    throw Rule("INVALID_IMPORT_MEMBER_ALLOCATION", "Số thành viên được chọn vượt số khách của tiệc.");
                 if (decision.SelectedFields is { Count: > 0 } && decision.SelectedFields.Any(f => f is "recipientName" or "honorific")
                     && await GuestLifecyclePersistence.Published(db, weddingId, party.Id, ct))
                     throw GuestLifecyclePersistence.IdentityLocked();

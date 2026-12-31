@@ -30,7 +30,7 @@ internal static class GuestLifecyclePersistence
     public static async Task RequireMemberEdit(InviteMeDbContext db, ReceptionInvitation invitation, CancellationToken ct, bool response = false)
     {
         var phase = await Phase(db, invitation, ct);
-        if (response && phase == "NOT_OPEN") throw new ApplicationProblemException(ProblemKind.BusinessRule, "RSVP_NOT_OPEN", "Tiệc chưa mở nhận RSVP. Bạn chỉ có thể phân bổ người vào suất trước giờ mở.");
+        if (response && phase == "NOT_OPEN") throw new ApplicationProblemException(ProblemKind.BusinessRule, "RSVP_NOT_OPEN", "Tiệc chưa mở nhận RSVP. Bạn chỉ có thể quản lý danh sách khách trước giờ mở.");
         if (phase == "OPEN") throw new ApplicationProblemException(ProblemKind.BusinessRule, "RSVP_OPEN_EDIT_BLOCKED",
             "Tiệc đang nhận RSVP. Hãy khóa riêng nhóm hoặc khóa toàn tiệc trước khi chỉnh thay khách. Các tiệc khác không bị ảnh hưởng.");
         if (phase == "CLOSED") throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CLOSED", "Tiệc đã kết thúc hoặc đang được xóa; không thể chỉnh phân bổ tại tiệc này.");

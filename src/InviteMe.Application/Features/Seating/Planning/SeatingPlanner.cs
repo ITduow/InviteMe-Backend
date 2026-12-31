@@ -209,7 +209,7 @@ public static class SeatingPlanner
         if (oversized.Length > 0)
         {
             var names = string.Join(", ", oversized.Select(party =>
-                $"{guests[party.Id].RecipientName} ({party.Places.Length} suất)"));
+                $"{guests[party.Id].RecipientName} ({party.Places.Length} người)"));
             throw Invalid("PARTY_TOO_LARGE", $"Lời mời vượt sức chứa {input.TableCapacity} ghế: {names}.");
         }
 

@@ -48,7 +48,7 @@ public sealed class PlanningRowValidator : AbstractValidator<PlanningRow>
             .WithMessage($"Tổng người dự kiến phải là số nguyên từ 1 đến {GuestPlanningLimits.MaxPartyPlacesPerReception}.")
             .Must((row, count) => !count.HasValue || count.Value >= 1 + (row.Members?.Count ?? 0))
             .WithErrorCode("EXPECTED_PEOPLE_BELOW_MEMBERS")
-            .WithMessage("Số suất mời không được nhỏ hơn tổng số thành viên có tên trong nhóm.");
+            .WithMessage("Số khách mời không được nhỏ hơn tổng số thành viên có tên trong nhóm.");
         RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE");
         RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value)).WithErrorCode("INVALID_GROUP");
         RuleFor(x => x.Members).Must(members => members is null || members.All(m => m is not null && m.RowNumber > 0 &&
@@ -61,14 +61,14 @@ public sealed class PlanningRowValidator : AbstractValidator<PlanningRow>
             RuleFor(x => x.ReceptionAllocations!)
                 .Must(list => list.All(a => a is not null && a.ReceptionId != Guid.Empty && a.ExpectedPeople is >= 1 and <= GuestPlanningLimits.MaxPartyPlacesPerReception))
                 .WithErrorCode("INVALID_RECEPTION_ALLOCATION")
-                .WithMessage($"Phân bổ tiệc không hợp lệ (số suất từ 1 đến {GuestPlanningLimits.MaxPartyPlacesPerReception}).")
+                .WithMessage($"Phân bổ tiệc không hợp lệ (số khách từ 1 đến {GuestPlanningLimits.MaxPartyPlacesPerReception}).")
                 .Must(list => list.Where(a => a is not null).Select(a => a.ReceptionId).Distinct().Count() == list.Count)
                 .WithErrorCode("DUPLICATE_RECEPTION_ALLOCATION")
                 .WithMessage("Không được phân bổ trùng tiệc trên cùng một dòng.")
                 .Must((row, list) => list.All(a => a is not null && (a.MemberRowNumbers is null ||
                     a.MemberRowNumbers.Count <= a.ExpectedPeople && a.MemberRowNumbers.Distinct().Count() == a.MemberRowNumbers.Count &&
                     a.MemberRowNumbers.All(n => n == row.RowNumber || row.Members?.Any(m => m?.RowNumber == n) == true))))
-                .WithErrorCode("INVALID_IMPORT_MEMBER_ALLOCATION").WithMessage("Số thành viên được chọn phải nằm trong số suất của tiệc.");
+                .WithErrorCode("INVALID_IMPORT_MEMBER_ALLOCATION").WithMessage("Số thành viên được chọn vượt giới hạn khách của tiệc.");
         });
     }
 }

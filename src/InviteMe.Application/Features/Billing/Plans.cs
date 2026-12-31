@@ -64,6 +64,12 @@ public interface IWeddingEntitlements
     Task<bool?> PublicLinkOpenAsync(string slug, CancellationToken ct);
 }
 
+/// <summary>Technical safety ceilings enforced across ALL plans (including commercially unlimited paid plans).</summary>
+public static class SystemSafetyLimits
+{
+    public const int MaxGuestsPerWedding = 5_000;
+}
+
 public static class PlanRules
 {
     public const string LimitReached = "PLAN_LIMIT_REACHED", PublicLinkExpired = "PUBLIC_LINK_EXPIRED";

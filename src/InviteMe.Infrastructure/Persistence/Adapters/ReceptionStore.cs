@@ -480,10 +480,8 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var previousExpected = guest?.ExpectedPeople ?? 0;
         if (previousExpected + input.People > 500) throw Rule("PARTY_SIZE_LIMIT", "Too many people on one invitation.");
         if (!receivingArrival)
-        {
             await GuestCapacity.Require(db, weddingId, input.People, ct);
-            await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, input.People, ct);
-        }
+        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, input.People, ct);
         var batch = new IdempotencyReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
         if (guest is null)

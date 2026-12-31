@@ -148,7 +148,7 @@ public sealed class SeatingGenerationTests
     {
         var source = Source((10, GuestGroupKind.FAMILY));
         var error = Assert.Throws<ApplicationProblemException>(() => SeatingPlanner.Generate(source, new(0, 8)));
-        Assert.Contains("Guest 0 (10 su", error.Message);
+        Assert.Contains("Guest 0 (10 người)", error.Message);
     }
 
     [Fact]

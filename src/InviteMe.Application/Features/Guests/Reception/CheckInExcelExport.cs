@@ -83,8 +83,8 @@ public static class CheckInExcelExport
 
         AddMetric("Tổng số lời mời (Guest)", invitedGuests.Count,
             walkInGuestsCount > 0 ? $"Ngoài ra có {walkInGuestsCount} khách vãng lai (Walk-in)" : "Không tính khách vãng lai");
-        AddMetric("Tổng số người được mời (ExpectedPeople)", totalExpectedPeople, "Tổng suất mời dự kiến của các lời mời");
-        AddMetric("Số người xác nhận tham dự (RSVP Attending)", summary.ExpectedPlaces, "Số suất đã xác nhận tham dự (USED)");
+        AddMetric("Tổng số người được mời (ExpectedPeople)", totalExpectedPeople, "Tổng số khách mời dự kiến của các lời mời");
+        AddMetric("Số người xác nhận tham dự (RSVP Attending)", summary.ExpectedPlaces, "Số khách đã xác nhận tham dự (USED)");
         AddMetric("Số người đã check-in thực tế (Official)", summary.CheckedIn,
             $"Xác nhận RSVP: {summary.CheckedInConfirmed} · Chưa RSVP: {summary.CheckedInWithoutRsvp}");
         AddMetric("Số người chưa đến (đã xác nhận RSVP)", notArrivedConfirmed, "Số người xác nhận tham dự nhưng chưa check-in");
