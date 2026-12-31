@@ -121,54 +121,6 @@ public sealed record ToggleMemberReception(string MemberKey, Guid ReceptionId, b
 public sealed record RenameParty(int ExpectedVersion, string? Name);
 public sealed record UpdateParty(int ExpectedVersion, string? RecipientName, string? Honorific, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note, Guid? MemberId = null, bool ConfirmDuplicate = false, string? DietaryNote = null);
 
-public sealed record CopyGuestDecision(Guid SourcePartyId, string Action);
-public sealed record CopyGuestsRequest(
-    Guid SourceReceptionId,
-    IReadOnlyList<Guid>? PartyIds = null,
-    bool CopyContacts = true,
-    bool CopyMembers = false,
-    bool KeepExpectedPeople = false,
-    GuestGroupKind? TargetGroupOverride = null,
-    IReadOnlyList<CopyGuestDecision>? Decisions = null);
-public sealed record CopyGuestPreviewRowDto(
-    Guid SourcePartyId,
-    Guid SourceInvitationId,
-    string RecipientName,
-    string? Honorific,
-    string Side,
-    GuestGroupKind SourceGroup,
-    GuestGroupKind EffectiveTargetGroup,
-    string? Phone,
-    string? Email,
-    int SourceExpectedPeople,
-    int TargetExpectedPeople,
-    IReadOnlyList<string> CopiedMembers,
-    string Status,
-    IReadOnlyList<string> Reasons,
-    IReadOnlyList<LocalDuplicateCandidateDto> TargetDuplicates,
-    string? ErrorCode = null,
-    string? ErrorMessage = null);
-public sealed record CopyGuestsPreviewDto(
-    Guid SourceReceptionId,
-    string SourceReceptionName,
-    Guid TargetReceptionId,
-    string TargetReceptionName,
-    int TotalParties,
-    int ProposedPlaces,
-    int? QuotaRemaining,
-    int? TargetCapacityRemaining,
-    int? WeddingCapacityRemaining,
-    IReadOnlyList<CopyGuestPreviewRowDto> Rows);
-public sealed record CopyGuestsResultDto(
-    Guid CopyBatchId,
-    Guid SourceReceptionId,
-    Guid TargetReceptionId,
-    int CreatedPartyCount,
-    int CreatedPlaceCount,
-    int SkippedCount,
-    IReadOnlyList<Guid> CreatedInvitationIds);
-public sealed record CopyGuestsOutcome(CopyGuestsResultDto Result, bool Replayed = false);
-
 public interface IGuestPlanningStore
 {
     Task<PlanningCapacityDto> CapacityAsync(Guid weddingId, CancellationToken ct);
@@ -223,11 +175,6 @@ public interface IGuestPlanningStore
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
     Task<string> ExportCsvAsync(Guid weddingId, PlanningGuestQuery query, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
-    Task<CopyGuestsPreviewDto> PreviewCopyAsync(Guid weddingId, CopyGuestsRequest input, CancellationToken ct,
-        IReadOnlySet<GuestGroupKind>? sourceGroupScope = null, IReadOnlySet<GuestGroupKind>? targetGroupScope = null,
-        bool canViewTargetContacts = true) => throw new NotSupportedException();
-    Task<CopyGuestsOutcome> CopyAsync(Guid weddingId, Guid key, CopyGuestsRequest input, Guid actorId, CancellationToken ct,
-        IReadOnlySet<GuestGroupKind>? sourceGroupScope = null, IReadOnlySet<GuestGroupKind>? targetGroupScope = null) => throw new NotSupportedException();
     Task<RevokeGuestInvitationTokenResultDto> RevokeInvitationTokenAsync(Guid weddingId, Guid guestId, int expectedVersion, Guid actorId,
         CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope = null) => throw new NotSupportedException();
 }
@@ -525,81 +472,6 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         if (result.Result is not null && !result.Replayed)
             await changes.PublishAsync(weddingId, new("PlanningGuestsImported", weddingId), ct);
         return result;
-    }
-
-    private async Task<(IReadOnlySet<GuestGroupKind>? SourceGroups, IReadOnlySet<GuestGroupKind>? TargetGroups, bool CanViewTargetContacts)> ResolveCopyScopesAsync(
-        Guid weddingId, Guid sourceReceptionId, CancellationToken ct)
-    {
-        RequireScopedReceptionIfEnabled("Vui lòng chọn buổi tiệc đích để sao chép khách mời.");
-        var targetReceptionId = receptionContext?.ReceptionId
-            ?? throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
-                InviteMe.Application.Common.Errors.ProblemKind.BusinessRule,
-                "RECEPTION_SCOPE_REQUIRED",
-                "Vui lòng chọn buổi tiệc đích để sao chép khách mời.");
-        if (sourceReceptionId == Guid.Empty || sourceReceptionId == targetReceptionId)
-            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
-                InviteMe.Application.Common.Errors.ProblemKind.BusinessRule,
-                "INVALID_COPY_SOURCE",
-                "Tiệc nguồn phải khác tiệc đích và thuộc cùng đám cưới.");
-
-        var targetEditScope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
-        var canViewTargetContacts = await permissions.HasPermissionAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
-
-        WeddingPermissionScope sourceViewScope;
-        try
-        {
-            using (receptionContext!.EnterReadScope(weddingId, sourceReceptionId))
-            {
-                sourceViewScope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
-                if (!sourceViewScope.AllowsReception(sourceReceptionId))
-                    throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
-                        InviteMe.Application.Common.Errors.ProblemKind.NotFound,
-                        "RECEPTION_NOT_FOUND",
-                        "Không tìm thấy buổi tiệc nguồn.");
-            }
-        }
-        catch (InviteMe.Application.Common.Errors.ApplicationProblemException ex)
-            when (ex.Code == "WEDDING_ACCESS_DENIED" && targetEditScope.IsReceptionRestricted && !targetEditScope.AllowsReception(sourceReceptionId))
-        {
-            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
-                InviteMe.Application.Common.Errors.ProblemKind.NotFound,
-                "RECEPTION_NOT_FOUND",
-                "Không tìm thấy buổi tiệc nguồn.");
-        }
-
-        return (
-            sourceViewScope.IsWeddingWide ? null : sourceViewScope.GroupIds,
-            targetEditScope.IsWeddingWide ? null : targetEditScope.GroupIds,
-            canViewTargetContacts);
-    }
-
-    public async Task<CopyGuestsPreviewDto> PreviewCopyAsync(Guid weddingId, CopyGuestsRequest input, CancellationToken ct)
-    {
-        var (sourceGroups, targetGroups, canViewTargetContacts) = await ResolveCopyScopesAsync(weddingId, input.SourceReceptionId, ct);
-        if (input.PartyIds is { Count: > 500 })
-            throw new ValidationException([new("PartyIds", "Mỗi lần sao chép tối đa 500 nhóm khách.")]);
-        if (input.TargetGroupOverride.HasValue && !Enum.IsDefined(input.TargetGroupOverride.Value))
-            throw new ValidationException([new("TargetGroupOverride", "Nhóm khách đích không hợp lệ.")]);
-        return await store.PreviewCopyAsync(weddingId, input, ct, sourceGroups, targetGroups, canViewTargetContacts);
-    }
-
-    public async Task<CopyGuestsOutcome> CopyAsync(Guid weddingId, string? idempotencyKey, CopyGuestsRequest input, CancellationToken ct)
-    {
-        if (!Guid.TryParse(idempotencyKey, out var key) || key == Guid.Empty)
-            throw new ValidationException([new("Idempotency-Key", "Idempotency-Key must be a non-empty UUID.")]);
-        if (input.PartyIds is not { Count: >= 1 and <= 500 } || input.PartyIds.Any(id => id == Guid.Empty))
-            throw new ValidationException([new("PartyIds", "Chọn từ 1 đến 500 nhóm khách hợp lệ để sao chép.")]);
-        if (input.TargetGroupOverride.HasValue && !Enum.IsDefined(input.TargetGroupOverride.Value))
-            throw new ValidationException([new("TargetGroupOverride", "Nhóm khách đích không hợp lệ.")]);
-        if (input.Decisions is not null && input.Decisions.Any(d => d is null || d.SourcePartyId == Guid.Empty || d.Action is not ("CREATE_SEPARATE" or "SKIP")))
-            throw new ValidationException([new("Decisions", "Quyết định sao chép chỉ hỗ trợ CREATE_SEPARATE hoặc SKIP.")]);
-        var (sourceGroups, targetGroups, _) = await ResolveCopyScopesAsync(weddingId, input.SourceReceptionId, ct);
-        var actorId = current.UserId ?? throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
-            InviteMe.Application.Common.Errors.ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Sign in first.");
-        var outcome = await store.CopyAsync(weddingId, key, input, actorId, ct, sourceGroups, targetGroups);
-        if (!outcome.Replayed && outcome.Result.CreatedPartyCount > 0)
-            await changes.PublishAsync(weddingId, new("PlanningGuestsImported", weddingId), ct);
-        return outcome;
     }
 
     public async Task<PlanningGuestPage> ListAsync(Guid weddingId, PlanningGuestQuery query, CancellationToken ct)
