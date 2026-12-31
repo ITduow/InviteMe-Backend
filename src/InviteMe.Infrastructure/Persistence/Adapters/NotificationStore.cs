@@ -181,7 +181,7 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
             var walkInEntered = await db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking()
                 .Where(a => a.WeddingId == target.WeddingId && a.DeletedAt == null
                     && (target.ReceptionId == null || a.ReceptionId == target.ReceptionId)
-                    && (a.Status == ReceptionArrivalRecord.WalkInAdmitted || a.Status == ReceptionArrivalRecord.ExceptionEntry))
+                    && a.Status == ReceptionArrivalRecord.ExceptionEntry)
                 .SumAsync(a => (int?)a.PeopleCount, ct) ?? 0;
             if (officialEntered + walkInEntered > limit) capacityStillExceeded.Add(target);
         }

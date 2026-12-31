@@ -56,7 +56,7 @@ public sealed class WalkInRoomTests
         async Task<ArrivalDto> Waiting(params string[] names) => await Read<ArrivalDto>(await staff.PostAsJsonAsync(arrivals,
             new RecordArrival(Guid.NewGuid(), names[0], names.Length, MemberNames: names)));
         Task<HttpResponseMessage> Admit(HttpClient client, ArrivalDto row, string? reason = null) =>
-            client.PostAsJsonAsync($"{arrivals}/{row.Id}/admit-walk-in", new AdmitArrival(row.Version, CapacityOverrideReason: reason));
+            client.PostAsJsonAsync($"{arrivals}/{row.Id}/admit", new AdmitArrival(row.Version, CapacityOverrideReason: reason));
 
         // Nobody has arrived yet, but 3 people do not fit in the 2 free places.
         var three = await Waiting("Khách Ba Một", "Khách Ba Hai", "Khách Ba Ba");
@@ -69,14 +69,11 @@ public sealed class WalkInRoomTests
         var attempts = await Task.WhenAll(Admit(staff, pairs[0]), Admit(owner, pairs[1]));
         var pair = await Read<ArrivalDto>(Assert.Single(attempts, r => r.IsSuccessStatusCode));
         await Refused(Assert.Single(attempts, r => !r.IsSuccessStatusCode), "CAPACITY_COMMITTED_EXCEEDED");
-        Assert.Equal(0, await Room());
-
-        // A group let in by an older version can still be made official.
-        var one = await Waiting("Khách Lẻ");
-        Assert.Equal("OFFICIAL", (await Read<ArrivalDto>(await staff.PostAsJsonAsync($"{arrivals}/{pair.Id}/admit", new AdmitArrival(pair.Version)))).Status);
+        Assert.Equal("OFFICIAL", pair.Status);
         Assert.Equal(0, await Room());
 
         // The desk may go past the kept places, and must say why.
+        var one = await Waiting("Khách Lẻ");
         Task<HttpResponseMessage> LetIn(HttpClient client, ArrivalDto row, string? reason = null) =>
             client.PostAsJsonAsync($"{arrivals}/{row.Id}/admit", new AdmitArrival(row.Version, CapacityOverrideReason: reason));
         Assert.True((await Refused(await LetIn(staff, one), "CAPACITY_COMMITTED_EXCEEDED")).GetProperty("canOverride").GetBoolean());
@@ -113,7 +110,7 @@ public sealed class WalkInRoomTests
         await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/start-reception", new StartReception(rec.Version, EnableWalkIns: true)));
         var arrivals = root + "/guest-planning/arrivals";
         var row = await Read<ArrivalDto>(await owner.PostAsJsonAsync(arrivals, new RecordArrival(Guid.NewGuid(), "Đoàn khách", 50)));
-        Assert.Equal("WALK_IN_ADMITTED", (await Read<ArrivalDto>(await owner.PostAsJsonAsync($"{arrivals}/{row.Id}/admit-walk-in", new AdmitArrival(row.Version)))).Status);
+        Assert.Equal("OFFICIAL", (await Read<ArrivalDto>(await owner.PostAsJsonAsync($"{arrivals}/{row.Id}/admit", new AdmitArrival(row.Version)))).Status);
         Assert.Null((await owner.GetFromJsonAsync<ArrivalPage>(arrivals))!.WalkInRoom);
     });
 

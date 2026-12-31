@@ -50,9 +50,9 @@ public sealed class PlanApiTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         using var anonymous = factory.CreateHttpsClient();
         var plans = (await anonymous.GetFromJsonAsync<List<PlanDto>>("/api/plans"))!;
-        Assert.Equal(new[] { (Plan.Free, 0m, (int?)50), (Plan.Basic, 299_000m, 300), (Plan.Premium, 699_000m, 1000) },
+        Assert.Equal(new[] { (Plan.Free, 0m, (int?)50), (Plan.Basic, 299_000m, (int?)null), (Plan.Premium, 699_000m, (int?)null) },
             plans.Select(x => (x.Code, x.Price, x.Limits.GuestPlaces)).ToArray());
-        Assert.Equal((false, true, 7), (plans[0].Limits.CustomSlug, plans[0].Limits.BrandingBadge, plans[0].Limits.PublicLinkDaysAfterWedding));
+        Assert.Equal((false, true, 14), (plans[0].Limits.CustomSlug, plans[0].Limits.BrandingBadge, plans[0].Limits.PublicLinkDaysAfterWedding));
 
         using var owner = await SignIn(factory, "plan-owner");
         var eventAt = DateTimeOffset.UtcNow.AddMonths(3);
@@ -61,7 +61,7 @@ public sealed class PlanApiTests
         var w = wedding.Id;
         var plan = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!;
         Assert.Equal((Plan.Free, false, 0, (int?)50), (plan.PlanCode, plan.Legacy, plan.Usage.GuestPlaces, plan.Limits.GuestPlaces));
-        Assert.Equal(eventAt.AddDays(7).ToUnixTimeSeconds(), plan.PublicLinkUntil!.Value.ToUnixTimeSeconds());
+        Assert.Equal(eventAt.AddDays(14).ToUnixTimeSeconds(), plan.PublicLinkUntil!.Value.ToUnixTimeSeconds());
 
         // Capacity of the venue is free to set; the plan limits the expected people of the guest list.
         Assert.Equal(HttpStatusCode.Created, (await Import(owner, w, 45)).StatusCode);
@@ -102,11 +102,11 @@ public sealed class PlanApiTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         using var anonymous = factory.CreateHttpsClient();
         var plans = (await anonymous.GetFromJsonAsync<List<PlanDto>>("/api/plans"))!;
-        Assert.Equal(new[] { (Plan.Free, (int?)1), (Plan.Basic, 2), (Plan.Premium, 3) },
+        Assert.Equal(new[] { (Plan.Free, (int?)1), (Plan.Basic, 3), (Plan.Premium, (int?)null) },
             plans.Select(x => (x.Code, x.Limits.Receptions)).ToArray());
         // Stored in the row itself, not only the read-side default of a missing field.
-        Assert.Equal(new[] { "1", "2", "3" }, await db.Database.SqlQueryRaw<string>(
-            "SELECT limits_json->>'receptions' AS \"Value\" FROM inviteme.plans WHERE code IN ('FREE','BASIC','PREMIUM') ORDER BY price").ToArrayAsync());
+        Assert.Equal(new[] { "1", "3", "null" }, await db.Database.SqlQueryRaw<string>(
+            "SELECT (limits_json->'receptions')::text AS \"Value\" FROM inviteme.plans WHERE code IN ('FREE','BASIC','PREMIUM') ORDER BY price").ToArrayAsync());
         Assert.All(plans, p => Assert.True(p.Limits.PremiumTemplates));
         Assert.Equal(new[] { "true", "true", "true" }, await db.Database.SqlQueryRaw<string>(
             "SELECT limits_json->>'premiumTemplates' AS \"Value\" FROM inviteme.plans WHERE code IN ('FREE','BASIC','PREMIUM') ORDER BY price").ToArrayAsync());
@@ -274,12 +274,13 @@ public sealed class PlanApiTests
         var updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"{path}/{groom.Id}", capacityUpdate), HttpStatusCode.OK);
         Assert.Equal(51, updated.MaxCapacity);
         Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà gái"))).StatusCode);
-        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc chung")), "receptions", 2, 2, 1, Plan.Premium);
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception("Tiệc chung"))).StatusCode);
+        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc bạn bè")), "receptions", 3, 3, 1, Plan.Premium);
 
         // An admin raising the BASIC limit takes effect on the next request.
-        await SetReceptionLimit(db, Plan.Basic, 3);
-        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception("Tiệc chung"))).StatusCode);
-        Assert.Equal(3, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.Receptions);
+        await SetReceptionLimit(db, Plan.Basic, 4);
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostAsJsonAsync(path, new CreateReception("Tiệc bạn bè"))).StatusCode);
+        Assert.Equal(4, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.Receptions);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -316,7 +317,7 @@ public sealed class PlanApiTests
         db.Add(Subscription.ForWedding(ownerId, await db.Set<Plan>().Where(x => x.Code == Plan.Free).Select(x => x.Id).SingleAsync(), w, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
         Assert.Equal(2, (await owner.GetFromJsonAsync<ReceptionDto[]>(path))!.Length);
-        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc chung")), "receptions", 1, 2, 1, Plan.Premium);
+        await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc chung")), "receptions", 1, 2, 1, Plan.Basic);
 
         // A wedding from before plans (no subscription) keeps creating named receptions without limit.
         var legacy = await CoHostPermissionTests.CreateWedding(db, owner, "reception-plan-legacy");
@@ -621,14 +622,14 @@ public sealed class PlanApiTests
         await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{w1}/receptions/{bride.Id}",
             new UpdateReception(bride.Version, bride.Name, mainAt.AddDays(-5), null, "UTC", "Bride Hall", null, null, null)), HttpStatusCode.OK);
         var afterEarlierReception = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w1}/plan"))!;
-        Assert.Equal(mainAt.AddDays(7).ToUnixTimeSeconds(), afterEarlierReception.PublicLinkUntil!.Value.ToUnixTimeSeconds());
+        Assert.Equal(mainAt.AddDays(14).ToUnixTimeSeconds(), afterEarlierReception.PublicLinkUntil!.Value.ToUnixTimeSeconds());
 
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{w1}/receptions",
             new CreateReception("Tiệc nhà trai")), HttpStatusCode.Created);
         await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{w1}/receptions/{groom.Id}",
             new UpdateReception(groom.Version, groom.Name, mainAt.AddDays(10), null, "UTC", "Groom Hall", null, null, null)), HttpStatusCode.OK);
         var afterLaterReception = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w1}/plan"))!;
-        Assert.Equal(mainAt.AddDays(17).ToUnixTimeSeconds(), afterLaterReception.PublicLinkUntil!.Value.ToUnixTimeSeconds());
+        Assert.Equal(mainAt.AddDays(24).ToUnixTimeSeconds(), afterLaterReception.PublicLinkUntil!.Value.ToUnixTimeSeconds());
 
         // Part B: No-date FREE wedding stays null in DRAFT, anchors to first publish once published, and does NOT reset on republish.
         using var noDateOwner = await SignIn(factory, "link-no-date-owner"); // one wedding per account
@@ -645,7 +646,7 @@ public sealed class PlanApiTests
             .OrderBy(x => x.CreatedAt)
             .FirstAsync();
         var planAfterFirstPublish = (await noDateOwner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!;
-        Assert.Equal(firstAudit.CreatedAt.AddDays(7).ToUnixTimeSeconds(), planAfterFirstPublish.PublicLinkUntil!.Value.ToUnixTimeSeconds());
+        Assert.Equal(firstAudit.CreatedAt.AddDays(14).ToUnixTimeSeconds(), planAfterFirstPublish.PublicLinkUntil!.Value.ToUnixTimeSeconds());
 
         var backdated = new DateTimeOffset(2026, 11, 20, 12, 0, 0, TimeSpan.Zero);
         await db.Database.ExecuteSqlInterpolatedAsync(
@@ -655,11 +656,11 @@ public sealed class PlanApiTests
         await Read<WebsiteDto>(await noDateOwner.PostAsJsonAsync($"/api/weddings/{w2}/website/publish",
             new { expectedVersion = unpublished.Version }), HttpStatusCode.OK);
         var planAfterRepublish = (await noDateOwner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!;
-        Assert.Equal(backdated.AddDays(7), planAfterRepublish.PublicLinkUntil);
+        Assert.Equal(backdated.AddDays(14), planAfterRepublish.PublicLinkUntil);
 
-        clock.Now = backdated.AddDays(7);
+        clock.Now = backdated.AddDays(14);
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync("/api/public/weddings/no-date-free")).StatusCode);
-        clock.Now = backdated.AddDays(7).AddTicks(1);
+        clock.Now = backdated.AddDays(14).AddTicks(1);
         var expired = await anonymous.GetAsync("/api/public/weddings/no-date-free");
         Assert.Equal(HttpStatusCode.Gone, expired.StatusCode);
         Assert.Equal(PlanRules.PublicLinkExpired,
@@ -671,7 +672,7 @@ public sealed class PlanApiTests
         var w2ReceptionDate = backdated.AddDays(40);
         await Read<ReceptionDto>(await noDateOwner.PutAsJsonAsync($"/api/weddings/{w2}/receptions/{w2Groom.Id}",
             new UpdateReception(w2Groom.Version, w2Groom.Name, w2ReceptionDate, null, "UTC", "Future Hall", null, null, null)), HttpStatusCode.OK);
-        Assert.Equal(w2ReceptionDate.AddDays(7), (await noDateOwner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!.PublicLinkUntil);
+        Assert.Equal(w2ReceptionDate.AddDays(14), (await noDateOwner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w2}/plan"))!.PublicLinkUntil);
         Assert.Equal(HttpStatusCode.OK, (await anonymous.GetAsync("/api/public/weddings/no-date-free")).StatusCode);
     });
 

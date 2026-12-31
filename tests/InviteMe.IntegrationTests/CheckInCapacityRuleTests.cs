@@ -24,7 +24,7 @@ public sealed class CheckInCapacityRuleTests
         var maybe = await desk.Invite("Lê Chưa Trả Lời");
         var maybeIds = await desk.People(maybe);
         await desk.Start("OPTIONAL");
-        await desk.LetInTemporarily(null, "Khách Lạ Một", "Khách Lạ Hai");
+        await desk.AdmitWalkIn(null, "Khách Lạ Một", "Khách Lạ Hai");
         var page = await desk.Page();
         Assert.Equal((0, 3, 2, 1), (page.WalkInRoom, page.ConfirmedPeople, page.OtherPeopleInside, page.UnansweredPeople));
 
@@ -51,13 +51,13 @@ public sealed class CheckInCapacityRuleTests
         var ids = await desk.People(mixed);
         await desk.Answer(mixed, "ATTENDING", (ids[0], "Phạm Báo Đi", "ATTENDING"), (ids[1], "Phạm Phân Vân", "MAYBE"));
         await desk.Start("OPTIONAL");
-        await desk.LetInTemporarily(null, "Khách Lạ Một", "Khách Lạ Hai");
+        await desk.AdmitWalkIn(null, "Khách Lạ Một", "Khách Lạ Hai");
 
         // 2 inside and 1 kept of 3: a full hall for two more people, whatever the reason.
         await Refused(await desk.CheckIn(desk.Staff, mixed, ids, "Cố vào"), "CAPACITY_EXCEEDED");
-        await desk.LetInTemporarily("Người quen", "Khách Lạ Ba");
+        await desk.AdmitWalkIn("Người quen", "Khách Lạ Ba");
         await Refused(await desk.CheckIn(desk.Staff, mixed, ids, "Cố vào"), "CAPACITY_EXCEEDED");
-        Assert.Equal(0, await desk.Db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.WeddingId == desk.WeddingId));
+        Assert.Equal(0, await desk.Db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.GuestId == mixed.Id));
         Assert.Equal(1, (await Read<CheckInResultDto>(await desk.CheckIn(desk.Staff, mixed, ids[..1]))).OverCapacityBy);
     });
 
@@ -69,7 +69,7 @@ public sealed class CheckInCapacityRuleTests
         await desk.Answer(mixed, "ATTENDING", (ids[0], "Phạm Báo Đi", "ATTENDING"), (ids[1], "Phạm Phân Vân", "MAYBE"));
         await desk.Confirm("Nguyễn Văn An");
         await desk.Start("OPTIONAL");
-        await desk.LetInTemporarily(null, "Khách Lạ Một", "Khách Lạ Hai");
+        await desk.AdmitWalkIn(null, "Khách Lạ Một", "Khách Lạ Hai");
         await Refused(await desk.CheckIn(desk.Staff, mixed, ids), "CAPACITY_COMMITTED_EXCEEDED");
         Assert.Equal(0, (await Read<CheckInResultDto>(await desk.CheckIn(desk.Staff, mixed, ids[..1]))).OverCapacityBy);
         Assert.Equal(0, (await Read<CheckInResultDto>(await desk.CheckIn(desk.Staff, mixed, ids[1..], "Đi cùng"))).OverCapacityBy);
@@ -84,7 +84,7 @@ public sealed class CheckInCapacityRuleTests
         await desk.Confirm("Nguyễn Văn An", "Trần Thị Hoa");
         await desk.Start("OPTIONAL");
         await Read<ReleaseSeatsResultDto>(await desk.Staff.PostAsJsonAsync($"{desk.Planning}/guests/{mixed.Id}/release-seats", new ReleaseSeats([ids[0]])));
-        await desk.LetInTemporarily(null, "Khách Lạ Một", "Khách Lạ Hai");
+        await desk.AdmitWalkIn(null, "Khách Lạ Một", "Khách Lạ Hai");
 
         // One place is free. The person marked absent gave theirs back, so both of them need one.
         Assert.Equal(1, (await desk.Page()).WalkInRoom);
@@ -103,7 +103,7 @@ public sealed class CheckInCapacityRuleTests
         var absent = await desk.Confirm("Vũ Vắng Mặt");
         await desk.Start();
         await Read<ReleaseSeatsResultDto>(await desk.Staff.PostAsJsonAsync($"{desk.Planning}/guests/{absent.Guest.Id}/release-seats", new ReleaseSeats(absent.Ids)));
-        await desk.LetInTemporarily(null, "Khách Lạ Một", "Khách Lạ Hai");
+        await desk.AdmitWalkIn(null, "Khách Lạ Một", "Khách Lạ Hai");
 
         async Task<HttpResponseMessage> Enter(PlanningGuestDto guest, params (Guid? Id, string Name, string Decision)[] people)
         {

@@ -4,7 +4,6 @@ namespace InviteMe.Domain.CheckIn;
 public sealed class ReceptionArrivalRecord
 {
     public const string Waiting = "WAITING", Official = "OFFICIAL", NotAdmitted = "NOT_ADMITTED", ExceptionEntry = "EXCEPTION_ENTRY";
-    public const string WalkInAdmitted = "WALK_IN_ADMITTED";
     public Guid Id { get; set; }
     public Guid? TableId { get; set; }
     public int[] SeatNumbers { get; set; } = [];

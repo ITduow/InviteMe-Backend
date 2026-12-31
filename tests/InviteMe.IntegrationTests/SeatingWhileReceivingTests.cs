@@ -182,10 +182,10 @@ public sealed class SeatingWhileReceivingTests
         Assert.DoesNotContain(plan.Tables, t => t.Id == reserve[0]);
         Assert.Equal((main, 2), ((await desk.Page()).Items.Single(i => i.Id == walkIn.Id).TableId, plan.Assignments.Count(x => x.TableId == main)));
 
-        // People let in without check-in sit there by the counter's list only: that table stays.
-        var temporary = await Seat(await desk.LetInTemporarily(null, "Khách Ba"), reserve[1]);
+        // A reserve table that still seats an admitted walk-in cannot be deleted.
+        var walkInOnSecond = await Seat(await desk.AdmitWalkIn(null, "Khách Ba"), reserve[1]);
         await Refused(await Delete(reserve[1]), "RESERVE_TABLE_NOT_EMPTY");
-        Assert.Equal(reserve[1], (await desk.Page()).Items.Single(i => i.Id == temporary.Id).TableId);
+        Assert.Equal(reserve[1], (await desk.Page()).Items.Single(i => i.Id == walkInOnSecond.Id).TableId);
     });
 
     private static async Task<PlanningSeatingDto> Plan(DeskContext desk) => (await desk.Owner.GetFromJsonAsync<PlanningSeatingDto>(desk.Seating))!;

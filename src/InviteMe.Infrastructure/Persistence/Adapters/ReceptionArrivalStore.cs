@@ -36,7 +36,6 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
             Recorded = g.Sum(x => x.PeopleCount),
             Waiting = g.Sum(x => x.Status == ReceptionArrivalRecord.Waiting ? x.PeopleCount : 0),
             NotAdmitted = g.Sum(x => x.Status == ReceptionArrivalRecord.NotAdmitted ? x.PeopleCount : 0),
-            WalkIns = g.Sum(x => x.Status == ReceptionArrivalRecord.WalkInAdmitted ? x.PeopleCount : 0),
             Exceptions = g.Sum(x => x.Status == ReceptionArrivalRecord.ExceptionEntry ? x.PeopleCount : 0)
         }).SingleOrDefaultAsync(ct);
         var allTables = await db.Set<SeatingTable>().AsNoTracking().Where(t => t.WeddingId == weddingId)
@@ -99,7 +98,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         }
         return new(rows.Select(Listed).ToArray(), total, page,
             new(summary?.Recorded ?? 0, summary?.Waiting ?? 0, summary?.NotAdmitted ?? 0, summary?.Exceptions ?? 0,
-                officialIds.Count, officialIds.Count + (summary?.Exceptions ?? 0) + (summary?.WalkIns ?? 0), summary?.WalkIns ?? 0),
+                officialIds.Count, officialIds.Count + (summary?.Exceptions ?? 0)),
             tables.Select(t => new ArrivalReserveTable(t.Id, t.Name, t.Capacity, occupied.GetValueOrDefault(t.Id) + officialSeats.GetValueOrDefault(t.Id), t.ReserveOpenedAt.HasValue, t.IsExtraEmergency, t.EmergencyReserveReason)).ToArray(), receiving,
             hall.Max - hall.Kept, confirmed, hall.Kept - confirmed, unanswered, pendingRequests, declinedSeated, mainTables);
     }
@@ -155,8 +154,8 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var wedding = await LockWedding(weddingId, ct);
         var row = await Row(weddingId, id, ct); Version(row, input.ExpectedVersion);
-        if (row.Status is ReceptionArrivalRecord.Official or ReceptionArrivalRecord.WalkInAdmitted || input.Status is not (ReceptionArrivalRecord.Waiting or ReceptionArrivalRecord.NotAdmitted or ReceptionArrivalRecord.ExceptionEntry))
-            throw Rule("ARRIVAL_INVALID_TRANSITION", "Bản ghi đã tiế. nhận không được sửa bằng sổ đến quầy. Hãy dùng chức năng hủy check-in nếu ghi sai.");
+        if (row.Status == ReceptionArrivalRecord.Official || input.Status is not (ReceptionArrivalRecord.Waiting or ReceptionArrivalRecord.NotAdmitted or ReceptionArrivalRecord.ExceptionEntry))
+            throw Rule("ARRIVAL_INVALID_TRANSITION", "Bản ghi đã tiếp nhận không được sửa bằng sổ đến quầy. Hãy dùng chức năng hủy check-in nếu ghi sai.");
         if (input.Status == ReceptionArrivalRecord.ExceptionEntry || row.Status == ReceptionArrivalRecord.ExceptionEntry)
         {
             if (wedding.OwnerUserId != actor) throw new ApplicationProblemException(ProblemKind.Forbidden, "ARRIVAL_OWNER_REQUIRED", "Chỉ chủ tiệc được xác nhận hoặc sửa ngoại lệ đã vào ngoài hạn mức.");
@@ -204,8 +203,8 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
             return await Dto(row, ct);
         }
         Version(row, input.ExpectedVersion);
-        if (row.Status is not (ReceptionArrivalRecord.Waiting or ReceptionArrivalRecord.WalkInAdmitted))
-            throw Rule("ARRIVAL_NOT_WAITING", "Chỉ lượt chờ hoặc tiếp nhận tạm mới được check-in chính thức.");
+        if (row.Status != ReceptionArrivalRecord.Waiting)
+            throw Rule("ARRIVAL_NOT_WAITING", "Chỉ lượt đang chờ mới được tiếp nhận chính thức.");
         // People with a place on an invitation may arrive early; adding new people is for the reception itself.
         if (!input.UseExistingPlaces) await RequireReceiving(weddingId, ct);
         var guestId = input.ExistingGuestId ?? row.LinkedGuestId;
@@ -215,13 +214,6 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
             await db.Set<RsvpResponse>().AnyAsync(r => r.GuestId == linked && r.Status == RsvpResponse.Declined, ct))
             guestId = null;
         string? overrideReason = null;
-        var alreadyLetIn = row.Status == ReceptionArrivalRecord.WalkInAdmitted;
-        if (alreadyLetIn)
-        {
-            // Keep the temporary table assignment and release only its temporary headcount.
-            row.Status = ReceptionArrivalRecord.Waiting;
-            await db.SaveChangesAsync(ct);
-        }
         Guid[] places;
         if (input.UseExistingPlaces)
         {
@@ -242,25 +234,13 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
             if (entered.Count != row.PeopleCount)
                 throw Rule("ARRIVAL_NAMES_REQUIRED", "Số tên phải khớp với số người, người nào chưa rõ tên thì để trống.");
             var names = await NameEveryone(row, entered, ct);
-            // A group let in earlier already sits in the hall and is counted, even when the hall is over its capacity.
-            if (!alreadyLetIn) overrideReason = await RequireRoom(weddingId, row.PeopleCount, input.CapacityOverrideReason, ct);
+            overrideReason = await RequireRoom(weddingId, row.PeopleCount, input.CapacityOverrideReason, ct);
             var outcome = await reception.AdmitNamedArrivalAsync(weddingId, row.Id,
                 new AddWalkIn(guestId, guestId is null ? names[0] : null, row.PeopleCount,
                     Names: guestId is null ? names[1..] : names, ConfirmDifferentPerson: input.ConfirmDifferentPerson), actor, ct);
             row.GuestName = names[0];
             row.MemberNames = names;
             guestId = outcome.GuestId; places = outcome.PlaceIds.ToArray();
-        }
-        if (row.TableId is { } tableId)
-        {
-            var seatKeys = places;
-            if (seatKeys.Length != row.SeatNumbers.Length || await db.Set<SeatAssignment>().AnyAsync(s => seatKeys.Contains(s.PlaceId), ct))
-                throw Rule("ARRIVAL_SEATING_CONFLICT", "Khách đã có chỗ trong sơ đồ bàn. Hãy xử lý chỗ ngồi trước khi check-in lượt này.");
-            db.Set<SeatAssignment>().AddRange(seatKeys.Select((key, index) => new SeatAssignment
-            {
-                PlaceId = key, PersonGuestId = key, TableId = tableId, SeatNumber = row.SeatNumbers[index]
-            }));
-            await AdvanceSeating(weddingId, ct);
         }
         row.LinkedGuestId = guestId; row.OfficialPlaceIds = places; row.Status = ReceptionArrivalRecord.Official;
         row.DecidedBy = actor; row.DecidedAt = clock.GetUtcNow(); row.Version++;
@@ -278,54 +258,28 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         return await Dto(row, ct);
     }
 
-    public async Task<ArrivalDto> AdmitWalkInAsync(Guid weddingId, Guid id, int version, string? capacityOverrideReason, Guid actor, CancellationToken ct)
-    {
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await LockWedding(weddingId, ct);
-        await RequireReceiving(weddingId, ct);
-        var row = await Row(weddingId, id, ct);
-        if (row.Status == ReceptionArrivalRecord.WalkInAdmitted) return await Dto(row, ct);
-        Version(row, version);
-        if (row.Status != ReceptionArrivalRecord.Waiting)
-            throw Rule("ARRIVAL_NOT_WAITING", "Bản ghi không còn chờ tiếp nhận.");
-        if (!(await ReceptionPolicyPersistence.Read(db, weddingId, ct)).AllowWalkIns)
-            throw Rule("WALK_INS_DISABLED", "Tiệc chưa bật tiếp nhận khách vãng lai.");
-        var overrideReason = await RequireRoom(weddingId, row.PeopleCount, capacityOverrideReason, ct);
-        row.Status = ReceptionArrivalRecord.WalkInAdmitted;
-        row.DecidedBy = actor;
-        row.DecidedAt = clock.GetUtcNow();
-        row.Version++;
-        Audit(row, actor, "ARRIVAL_WALK_IN_ADMITTED", overrideReason);
-        await ReceptionPolicyPersistence.Lock(db, weddingId, ct);
-        await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
-        return Dto(row, 0);
-    }
-
     public async Task<ArrivalDto> AssignTableAsync(Guid weddingId, Guid id, AssignArrivalTable input, Guid actor, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(weddingId, ct);
         await RequireReceiving(weddingId, ct);
         var row = await Row(weddingId, id, ct);
-        if (row.Status is not (ReceptionArrivalRecord.WalkInAdmitted or ReceptionArrivalRecord.Official))
-            throw Rule("ARRIVAL_NOT_ADMITTED", "Chỉ bố trí bàn cho khách vãng lai đã vào.");
+        if (row.Status != ReceptionArrivalRecord.Official)
+            throw Rule("ARRIVAL_NOT_ADMITTED", "Chỉ bố trí bàn cho khách vãng lai đã tiếp nhận chính thức.");
         // Official people are guests with their own seat; only the ones the counter added are seated from here.
-        var official = row.Status == ReceptionArrivalRecord.Official;
-        var people = !official ? [] : await Official(weddingId).Where(c => c.PersonGuestId != null && row.OfficialPlaceIds.Contains(c.PersonGuestId.Value) &&
+        var people = await Official(weddingId).Where(c => c.PersonGuestId != null && row.OfficialPlaceIds.Contains(c.PersonGuestId.Value) &&
                 (c.Kind == CheckInKind.WalkIn || c.Kind == CheckInKind.InvitedCompanion)).Select(c => c.PersonGuestId!.Value).ToArrayAsync(ct);
-        if (official && people.Length == 0) throw Rule("ARRIVAL_NOT_ADMITTED", "Nhóm này không còn ai đang check-in để bố trí bàn.");
+        if (people.Length == 0) throw Rule("ARRIVAL_NOT_ADMITTED", "Nhóm này không còn ai đang check-in để bố trí bàn.");
         var current = await db.Set<SeatAssignment>().Where(a => people.Contains(a.PlaceId)).ToListAsync(ct);
-        if (official ? current.Count == people.Length && current.All(a => a.TableId == input.TableId) : row.TableId == input.TableId)
+        if (current.Count == people.Length && current.All(a => a.TableId == input.TableId))
             return await Dto(row, ct);
         Version(row, input.ExpectedVersion);
         var table = await db.Set<SeatingTable>().SingleOrDefaultAsync(t => t.Id == input.TableId && t.WeddingId == weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "TABLE_NOT_FOUND", "Không tìm thấy bàn trong tiệc này.");
         if (table.IsReserve && table.ReserveOpenedAt is null) throw Rule("RESERVE_TABLE_CLOSED", "Bàn dự phòng chưa mở.");
-        var reserved = await Active(weddingId).Where(a => a.Status != ReceptionArrivalRecord.Official && a.TableId == table.Id && a.Id != row.Id).Select(a => a.SeatNumbers).ToListAsync(ct);
         var assignedRows = await db.Set<SeatAssignment>().Where(a => a.TableId == table.Id && !people.Contains(a.PlaceId)).ToListAsync(ct);
-        var occupied = reserved.SelectMany(x => x).Concat(assignedRows.Select(a => a.SeatNumber)).ToHashSet();
-        var needed = official ? people.Length : row.PeopleCount;
+        var occupied = assignedRows.Select(a => a.SeatNumber).ToHashSet();
+        var needed = people.Length;
         var available = Enumerable.Range(1, table.Capacity).Where(n => !occupied.Contains(n)).Take(needed).ToArray();
         if (available.Length < needed && input.ReleaseDeclinedSeats && !table.IsReserve)
         {
@@ -359,14 +313,11 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
             }
         }
         if (available.Length != needed) throw Rule("TABLE_FULL", "Bàn không đủ chỗ cho cả nhóm.");
-        if (official)
-        {
-            // Delete first: a chair may be taken again by the same group.
-            db.RemoveRange(current);
-            await db.SaveChangesAsync(ct);
-            db.AddRange(people.Select((person, index) => new SeatAssignment
-            { PlaceId = person, PersonGuestId = person, TableId = table.Id, SeatNumber = available[index] }));
-        }
+        // Delete first: a chair may be taken again by the same group.
+        db.RemoveRange(current);
+        await db.SaveChangesAsync(ct);
+        db.AddRange(people.Select((person, index) => new SeatAssignment
+        { PlaceId = person, PersonGuestId = person, TableId = table.Id, SeatNumber = available[index] }));
         row.TableId = table.Id;
         row.SeatNumbers = available;
         row.Version++;

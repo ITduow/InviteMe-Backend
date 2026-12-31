@@ -999,7 +999,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("ck_arrival_people", "\"PeopleCount\" BETWEEN 1 AND 50");
 
-                            t.HasCheckConstraint("ck_arrival_status", "\"Status\" IN ('WAITING','OFFICIAL','NOT_ADMITTED','EXCEPTION_ENTRY','WALK_IN_ADMITTED')");
+                            t.HasCheckConstraint("ck_arrival_status", "\"Status\" IN ('WAITING','OFFICIAL','NOT_ADMITTED','EXCEPTION_ENTRY')");
                         });
                 });
 

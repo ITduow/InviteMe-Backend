@@ -20,22 +20,18 @@ namespace InviteMe.IntegrationTests;
 public sealed class WalkInDeskFlowTests
 {
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task GroupsAlreadyInsideCanAlwaysBeMadeOfficial() => Desk("desk-official", 5, 20, async desk =>
+    public Task AdmittingWalkInsIsAtomicAndVoidingFreesHallRoom() => Desk("desk-official", 5, 20, async desk =>
     {
-        // The hall is full once everyone counted here is inside: 3 confirmed on their way, 2 + 1 let in by the older two-step desk.
+        // The hall holds 5 people: 3 confirmed on their way, so 2 walk-in places remain before requiring an override reason.
         await desk.Confirm("Nguyễn Văn An", "Trần Thị Hoa", "Nguyễn Văn Bé");
         await desk.Start();
-        foreach (var singleFirst in new[] { true, false })
-        {
-            var pair = await desk.LetInTemporarily(null, $"Đôi {singleFirst} Một", $"Đôi {singleFirst} Hai");
-            var single = await desk.LetInTemporarily("Người quen", $"Lẻ {singleFirst}");
-            foreach (var row in singleFirst ? new[] { single, pair } : [pair, single])
-            {
-                var official = await Read<ArrivalDto>(await desk.Admit(desk.Staff, row));
-                Assert.Equal(("OFFICIAL", row.PeopleCount), (official.Status, official.OfficialCheckedIn));
-                foreach (var person in official.OfficialIds(desk.Db)) await desk.Void(person);
-            }
-        }
+        var pair = await Read<ArrivalDto>(await desk.Admit(desk.Staff, await desk.Waiting("Đôi Một", "Đôi Hai")));
+        Assert.Equal(("OFFICIAL", 2), (pair.Status, pair.OfficialCheckedIn));
+        var single = await Read<ArrivalDto>(await desk.Admit(desk.Staff, await desk.Waiting("Lẻ Một"), "Người quen"));
+        Assert.Equal(("OFFICIAL", 1), (single.Status, single.OfficialCheckedIn));
+        foreach (var row in new[] { single, pair })
+            foreach (var person in row.OfficialIds(desk.Db)) await desk.Void(person);
+        Assert.Equal(2, (await desk.Page()).WalkInRoom);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -112,9 +108,9 @@ public sealed class WalkInDeskFlowTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task PeopleAddedAtTheCounterDoNotUseTheInvitationPlan() => Desk("desk-quota", 5, 3, async desk =>
+    public Task PeopleAddedAtTheCounterCountTowardPlanQuotaAndStaySeparateFromInvitedReport() => Desk("desk-quota", 5, 5, async desk =>
     {
-        // The plan allows 3 invited places and all 3 are used; only 2 of them confirmed.
+        // The plan allows 5 total guests; 3 are invited and 2 of them confirmed.
         await desk.Confirm("Nguyễn Văn An", "Trần Thị Hoa");
         await desk.Invite("Lê Chưa Trả Lời");
         await desk.Start();
@@ -127,17 +123,19 @@ public sealed class WalkInDeskFlowTests
         }
         Assert.Equal((3, 3, 3, 2, 0), await Numbers());
         var official = await Read<ArrivalDto>(await desk.Admit(desk.Staff, await desk.Waiting("Khách Lạ Một", "Khách Lạ Hai")));
-        Assert.Equal((3, 3, 3, 2, 2), await Numbers());
+        Assert.Equal((5, 3, 3, 2, 2), await Numbers());
+        await Refused(await desk.Admit(desk.Staff, await desk.Waiting("Khách Vượt Gói")), "PLAN_LIMIT_REACHED", HttpStatusCode.Forbidden);
 
-        // Saving the reception still compares the capacity with invited places only.
+        // Capacity and deletion include both admitted walk-ins, even though the RSVP report excludes them.
         var rec = await desk.Reception();
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await desk.Rename(rec, 2)).StatusCode);
-        Assert.True((await desk.Rename(rec, 3)).IsSuccessStatusCode);
+        await Refused(await desk.Rename(rec, 3), "CAPACITY_BELOW_ALLOCATED");
+        await Refused(await desk.Rename(rec, 4), "CAPACITY_BELOW_ALLOCATED");
+        await Read<ReceptionDto>(await desk.Rename(rec, 5));
         var impact = await desk.Owner.GetFromJsonAsync<ReceptionDeletionImpact>($"/api/weddings/{desk.WeddingId}/receptions/{desk.ReceptionId}/deletion-preview");
-        Assert.Equal((3, 3, 0), (impact!.InvitedPlaces, impact.CurrentGuestPlaces, impact.ProjectedGuestPlaces));
+        Assert.Equal((5, 5, 0), (impact!.InvitedPlaces, impact.CurrentGuestPlaces, impact.ProjectedGuestPlaces));
 
         await desk.Void(official.OfficialIds(desk.Db)[0]);
-        Assert.Equal((3, 3, 3, 2, 1), await Numbers());
+        Assert.Equal((4, 3, 3, 2, 1), await Numbers()); // Voiding one walk-in returns one guest to the plan allowance.
 
         await Read<ReceptionDto>(await desk.Owner.PostAsJsonAsync(desk.Root + "/finalize", new FinalizeReception((await desk.Reception()).Version)));
         var report = (await desk.Owner.GetFromJsonAsync<PostReceptionSummaryDto>(desk.Root + "/summary"))!;
@@ -297,10 +295,10 @@ public sealed class WalkInDeskFlowTests
             new RecordArrival(Guid.NewGuid(), names[0], names.Length, MemberNames: names)));
         public Task<HttpResponseMessage> Admit(HttpClient client, ArrivalDto row, string? reason = null) =>
             client.PostAsJsonAsync($"{Arrivals}/{row.Id}/admit", new AdmitArrival(row.Version, CapacityOverrideReason: reason));
-        public async Task<ArrivalDto> LetInTemporarily(string? reason, params string[] names)
+        public async Task<ArrivalDto> AdmitWalkIn(string? reason, params string[] names)
         {
             var row = await Waiting(names);
-            return await Read<ArrivalDto>(await Staff.PostAsJsonAsync($"{Arrivals}/{row.Id}/admit-walk-in", new AdmitArrival(row.Version, CapacityOverrideReason: reason)));
+            return await Read<ArrivalDto>(await Admit(Staff, row, reason));
         }
         public Task<HttpResponseMessage> CheckIn(HttpClient client, PlanningGuestDto guest, Guid[] ids, string? reason = null) =>
             client.PostAsJsonAsync(Planning + "/check-ins", new CheckInGuests(null, guest.Id, ids, reason));

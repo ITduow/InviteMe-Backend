@@ -288,11 +288,7 @@ public sealed partial class ReceptionManagementStore
         var notAdmittedArrivals = arrivals.Where(a => a.Status == ReceptionArrivalRecord.NotAdmitted).ToArray();
         var exceptionAdmittedPeople = exceptionEntries.Sum(a => a.PeopleCount);
 
-        var arrivalOnly = arrivals.Where(a => a.Status == ReceptionArrivalRecord.WalkInAdmitted).ToArray();
-        var arrivalOnlyPeople = arrivalOnly.Sum(a => a.PeopleCount);
-        var arrivalSeatsByTable = arrivalOnly.Where(a => a.TableId.HasValue).GroupBy(a => a.TableId!.Value).ToDictionary(g => g.Key, g => g.Sum(a => a.SeatNumbers.Length));
-        var arrivalSeats = arrivalSeatsByTable.Values.Sum();
-        var actualEnteredTotal = checkedInTotal + exceptionAdmittedPeople + arrivalOnlyPeople;
+        var actualEnteredTotal = checkedInTotal + exceptionAdmittedPeople;
         double? capacityUtilizationRate = row.MaxCapacity is { } maxCap && maxCap > 0
             ? Math.Round((double)actualEnteredTotal / maxCap, 4)
             : null;
@@ -301,24 +297,24 @@ public sealed partial class ReceptionManagementStore
         // Seating breakdown
         var checkedInPlaceIds = checkIns.Select(c => c.PersonGuestId ?? c.PlaceId).ToHashSet();
         var assignedPlaceIds = assignments.Select(a => a.PlaceId).ToHashSet();
-        var checkedInWithAssignedSeat = checkIns.Count(c => assignedPlaceIds.Contains(c.PersonGuestId ?? c.PlaceId)) + arrivalSeats;
-        var checkedInWithoutSeat = checkedInTotal + arrivalOnlyPeople - checkedInWithAssignedSeat;
+        var checkedInWithAssignedSeat = checkIns.Count(c => assignedPlaceIds.Contains(c.PersonGuestId ?? c.PlaceId));
+        var checkedInWithoutSeat = checkedInTotal - checkedInWithAssignedSeat;
         var allocatedByTable = assignments.GroupBy(a => a.TableId).ToDictionary(g => g.Key, g => g.Count());
         var checkedInByTable = assignments
             .Where(a => checkedInPlaceIds.Contains(a.PlaceId))
             .GroupBy(a => a.TableId)
             .ToDictionary(g => g.Key, g => g.Count());
         var configuredSeats = tables.Sum(t => t.Capacity);
-        var allocatedSeats = assignments.Count + arrivalSeats;
+        var allocatedSeats = assignments.Count;
         var tableRows = tables.Select(t => new PostReceptionTableRowDto(
             t.Id,
             t.Name,
             t.Side,
             t.Group,
             t.Capacity,
-            allocatedByTable.GetValueOrDefault(t.Id) + arrivalSeatsByTable.GetValueOrDefault(t.Id),
-            checkedInByTable.GetValueOrDefault(t.Id) + arrivalSeatsByTable.GetValueOrDefault(t.Id),
-            t.IsReserve, t.ReserveOpenedAt.HasValue, arrivalSeatsByTable.GetValueOrDefault(t.Id), t.IsExtraEmergency, t.EmergencyReserveReason)).ToArray();
+            allocatedByTable.GetValueOrDefault(t.Id),
+            checkedInByTable.GetValueOrDefault(t.Id),
+            t.IsReserve, t.ReserveOpenedAt.HasValue, 0, t.IsExtraEmergency, t.EmergencyReserveReason)).ToArray();
 
         // Guest group breakdown
         var checkedInByInvitation = invitedCheckIns
@@ -466,7 +462,7 @@ public sealed partial class ReceptionManagementStore
                 waitingArrivals.Length,
                 waitingArrivals.Sum(a => a.PeopleCount),
                 notAdmittedArrivals.Length,
-                notAdmittedArrivals.Sum(a => a.PeopleCount), arrivalOnlyPeople),
+                notAdmittedArrivals.Sum(a => a.PeopleCount), 0),
             new PostReceptionSeatingDto(
                 tables.Count,
                 configuredSeats,

@@ -31,7 +31,6 @@ public interface IReceptionArrivalStore
     Task<ArrivalDto> RecordAsync(Guid weddingId, RecordArrival input, Guid actor, CancellationToken ct);
     Task<ArrivalDto> ChangeAsync(Guid weddingId, Guid id, ChangeArrival input, Guid actor, CancellationToken ct);
     Task<ArrivalDto> AdmitAsync(Guid weddingId, Guid id, AdmitArrival input, Guid actor, CancellationToken ct);
-    Task<ArrivalDto> AdmitWalkInAsync(Guid weddingId, Guid id, int version, string? capacityOverrideReason, Guid actor, CancellationToken ct) => throw new NotSupportedException();
     Task<ArrivalDto> AssignTableAsync(Guid weddingId, Guid id, AssignArrivalTable input, Guid actor, CancellationToken ct) => throw new NotSupportedException();
     Task OpenTableAsync(Guid weddingId, Guid tableId, Guid actor, CancellationToken ct) => throw new NotSupportedException();
     Task DeleteAsync(Guid weddingId, Guid id, int version, string reason, Guid actor, CancellationToken ct);
@@ -97,15 +96,6 @@ public sealed class ReceptionArrivalHandler(IReceptionArrivalStore store, IWeddi
         var result = await store.AdmitAsync(weddingId, id, input, user.UserId!.Value, ct);
         await changes.PublishAsync(weddingId, new("GuestCheckedIn", result.LinkedGuestId!.Value), ct);
         await changes.PublishAsync(weddingId, new("PlanningWalkInAdded", result.LinkedGuestId.Value), ct);
-        await changes.PublishAsync(weddingId, new("ReceptionArrivalChanged", id), ct);
-        return result;
-    }
-    public async Task<ArrivalDto> AdmitWalkInAsync(Guid weddingId, Guid id, AdmitArrival input, CancellationToken ct)
-    {
-        await Authorize(weddingId, ct);
-        await permissions.RequireAsync(weddingId, WeddingPermission.WALK_IN_MANAGE, ct);
-        Text(input.CapacityOverrideReason, 2000);
-        var result = await store.AdmitWalkInAsync(weddingId, id, input.ExpectedVersion, input.CapacityOverrideReason, user.UserId!.Value, ct);
         await changes.PublishAsync(weddingId, new("ReceptionArrivalChanged", id), ct);
         return result;
     }

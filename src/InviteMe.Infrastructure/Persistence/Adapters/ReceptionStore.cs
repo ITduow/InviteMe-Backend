@@ -243,15 +243,6 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 p.Exception is not null && p.Exception != DemoMarkers.CheckIn)).ToList();
     }
 
-    public async Task<ArrivalOnlyCheckInStats> ArrivalOnlyStatsAsync(Guid weddingId, CancellationToken ct) =>
-        await db.Set<ReceptionArrivalRecord>().AsNoTracking()
-            .Where(a => a.WeddingId == weddingId && a.DeletedAt == null && a.Status == ReceptionArrivalRecord.WalkInAdmitted)
-            .GroupBy(_ => 1)
-            .Select(rows => new ArrivalOnlyCheckInStats(
-                rows.Sum(a => a.PeopleCount),
-                rows.Sum(a => a.PeopleCount - a.SeatNumbers.Length)))
-            .SingleOrDefaultAsync(ct) ?? new ArrivalOnlyCheckInStats(0, 0);
-
     public async Task<CheckInExportData> ExportDataAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope)
     {
         await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
@@ -595,7 +586,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             .CountAsync(c => c.WeddingId == weddingId && c.ExceptionReason != DemoMarkers.CheckIn, ct);
         var arrivalOnlyAdmitted = await db.Set<ReceptionArrivalRecord>().AsNoTracking()
             .Where(a => a.WeddingId == weddingId && a.DeletedAt == null
-                && (a.Status == ReceptionArrivalRecord.WalkInAdmitted || a.Status == ReceptionArrivalRecord.ExceptionEntry))
+                && a.Status == ReceptionArrivalRecord.ExceptionEntry)
             .SumAsync(a => (int?)a.PeopleCount, ct) ?? 0;
         var currentArrived = officialArrived + arrivalOnlyAdmitted;
         var previousArrived = Math.Max(0, currentArrived - checkedInPlaceIds.Count);

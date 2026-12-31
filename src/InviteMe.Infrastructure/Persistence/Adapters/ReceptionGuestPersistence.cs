@@ -54,13 +54,13 @@ internal static class ReceptionGuestPersistence
             return await attendingPeople.LongCountAsync(ct) + await extra.LongCountAsync(ct);
     }
 
-    // Entered: people inside now, including groups let in by the older two-step desk and exception entries.
+    // Entered: people inside now, including official check-ins and owner-approved exception entries.
     // Kept: those people plus confirmed guests still expected. Max is null when the reception has no capacity.
     public static async Task<HallUsage> HallUsageAsync(InviteMeDbContext db, Guid weddingId, CancellationToken ct)
     {
         var letIn = await db.Set<ReceptionArrivalRecord>()
             .Where(a => a.WeddingId == weddingId && a.DeletedAt == null &&
-                (a.Status == ReceptionArrivalRecord.WalkInAdmitted || a.Status == ReceptionArrivalRecord.ExceptionEntry))
+                a.Status == ReceptionArrivalRecord.ExceptionEntry)
             .SumAsync(a => a.PeopleCount, ct);
         return new(await CapacityAsync(db, weddingId, ct), await ArrivedCountAsync(db, weddingId, ct) + letIn,
             (int)await CommittedCountAsync(db, weddingId, ct) + letIn);
