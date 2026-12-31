@@ -9,12 +9,13 @@ using InviteMe.Domain.Guests;
 namespace InviteMe.Application.Features.Guests.Planning;
 
 public sealed record PlanningImportReceptionAllocation(Guid ReceptionId, int ExpectedPeople, IReadOnlyList<int>? MemberRowNumbers = null);
-public sealed record PlanningImportMember(int RowNumber, string FullName, string? Phone = null, string? Email = null, string? Honorific = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null);
+public sealed record PlanningImportMember(int RowNumber, string FullName, string? Phone = null, string? Email = null, string? Honorific = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null, string? DietaryNote = null);
 public sealed record PlanningRow(int RowNumber, string? RecipientName, string? Honorific = null,
     int? ExpectedPeople = null, string? Side = null,
     GuestGroupKind? Group = null, string? Phone = null, string? Note = null, string? Email = null,
     IReadOnlyList<PlanningImportReceptionAllocation>? ReceptionAllocations = null,
-    IReadOnlyList<PlanningImportMember>? Members = null);
+    IReadOnlyList<PlanningImportMember>? Members = null,
+    string? PartyName = null, string? DietaryNote = null);
 public sealed record PlanningImport(IReadOnlyList<PlanningRow?>? Rows, string? PreviewToken = null,
     IReadOnlyList<PlanningImportDecision>? Decisions = null,
     IReadOnlyList<Guid>? DefaultReceptionIds = null);
@@ -81,15 +82,21 @@ public sealed class UpdatePlanningGuestValidator : AbstractValidator<UpdatePlann
 {
     public UpdatePlanningGuestValidator()
     {
-        RuleFor(x => x.ExpectedVersion).GreaterThanOrEqualTo(1);
-        RuleFor(x => x.RecipientName).Must(x => PlanningText.Valid(x, 150, required: true));
-        RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50));
-        RuleFor(x => x.Side).Must(PlanningText.ValidSide);
-        RuleFor(x => x.Group).IsInEnum();
+        RuleFor(x => x.ExpectedVersion).GreaterThanOrEqualTo(1).WithMessage("Phiên bản dữ liệu không hợp lệ.");
+        RuleFor(x => x.RecipientName).Must(x => PlanningText.Valid(x, 150, required: true)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Họ và tên bắt buộc (1–150 ký tự) và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Danh xưng tối đa 50 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE")
+            .WithMessage("Phía khách mời không hợp lệ.");
+        RuleFor(x => x.Group).IsInEnum().WithErrorCode("INVALID_GROUP")
+            .WithMessage("Mối quan hệ không hợp lệ.");
         RuleFor(x => x.Phone).Must(PlanningText.ValidPhone).WithErrorCode("INVALID_PHONE")
             .WithMessage("SĐT cần 7–15 chữ số, có thể có dấu + ở đầu, khoảng trắng, dấu chấm, gạch nối hoặc ngoặc.");
-        RuleFor(x => x.Note).Must(x => PlanningText.Valid(x, 2000));
-        RuleFor(x => x.Email).Must(x => PlanningText.Valid(x, 254) && (string.IsNullOrWhiteSpace(x) || new global::System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(x)));
+        RuleFor(x => x.Note).Must(x => PlanningText.Valid(x, 2000)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Ghi chú tối đa 2000 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.Email).Must(PlanningText.ValidEmail).WithErrorCode("INVALID_EMAIL")
+            .WithMessage("Email không hợp lệ (tối đa 254 ký tự, không chứa khoảng trắng và cần có tên miền hợp lệ).");
     }
 }
 public sealed record PlanningGuestPage(IReadOnlyList<PlanningGuestDto> Items, int Page, int PageSize, int TotalItems);

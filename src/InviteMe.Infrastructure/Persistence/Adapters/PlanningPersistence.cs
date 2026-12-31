@@ -8,7 +8,7 @@ internal static class PlanningPersistence
 {
     public static ApplicationProblemException Missing(string code) => new(ProblemKind.NotFound, code, "Record is unavailable in this wedding.");
     public static ApplicationProblemException Rule(string code, string message) => new(ProblemKind.BusinessRule, code, message);
-    public static ApplicationProblemException Conflict(string code = "CONCURRENCY_CONFLICT") => new(ProblemKind.Conflict, code, "Data changed or the request conflicts. Refresh and retry.");
+    public static ApplicationProblemException Conflict(string code = "CONCURRENCY_CONFLICT") => new(ProblemKind.Conflict, code, "Dữ liệu đã thay đổi ở nơi khác hoặc bị xung đột. Vui lòng tải lại rồi thử lại.");
     public static void Version(int actual, int expected) { if (actual != expected) throw Conflict(); }
 
     public static async Task LockWedding(InviteMeDbContext db, Guid id, CancellationToken ct)
