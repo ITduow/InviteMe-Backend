@@ -143,11 +143,11 @@ public sealed class DemoRsvpJobTests
 
             // Guest 3 (with [DEMO_GIFT_V1]) received a Demo RSVP; Guest 2 (with real check-in) was skipped.
             var guest3Rsvp = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
-                .SingleOrDefaultAsync(r => r.GuestId == guests[3].Id);
+                .SingleOrDefaultAsync(r => r.ReceptionInvitationId == guests[3].Id);
             Assert.NotNull(guest3Rsvp);
             Assert.Equal(DemoMarkers.Rsvp, guest3Rsvp!.Note);
             Assert.False(await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
-                .AnyAsync(r => r.GuestId == guests[2].Id));
+                .AnyAsync(r => r.ReceptionInvitationId == guests[2].Id));
 
             // Demo dietary notes use DemoMarkers.DietaryNote.
             Assert.True(await db.Set<Guest>().AsNoTracking()
@@ -308,7 +308,7 @@ public sealed class DemoRsvpJobTests
                     .Select(x => new { x.Id })
                     .ToListAsync())
                 .ToDictionary(x => x.Id, x => x.Id);
-            var giftedParties = allGifts.Select(g => invToParty[g.GuestId!.Value]).ToList();
+            var giftedParties = allGifts.Select(g => invToParty[g.ReceptionInvitationId!.Value]).ToList();
             Assert.Equal(giftedParties.Distinct().Count(), giftedParties.Count);
 
             // Seed on Tiệc nhà gái:
@@ -423,7 +423,7 @@ public sealed class DemoRsvpJobTests
 
             var attendingInvIds = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
                 .Where(r => r.WeddingId == freeWedding.Id && r.Status == RsvpResponse.Attending)
-                .Select(r => r.GuestId)
+                .Select(r => r.ReceptionInvitationId)
                 .ToListAsync();
             var expectedTarget = Math.Max(1, (int)Math.Round(attendingInvIds.Count * 0.85, MidpointRounding.AwayFromZero));
 
@@ -591,9 +591,9 @@ public sealed class DemoRsvpJobTests
             Assert.Equal(HttpStatusCode.Accepted, (await owner.PostAsJsonAsync(demoPath, new StartDemoRsvp(0.0))).StatusCode);
             var done1 = await Wait<DemoRsvpProgress>(owner, demoPath, p => p.Status, p => p.ErrorCode);
             Assert.Equal((5, 5, 0, 1), (done1.Total, done1.Processed, done1.Failed, done1.Skipped));
-            Assert.False(await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(x => x.GuestId == created[0].Id));
-            Assert.True(await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(x => x.GuestId == created[1].Id));
-            Assert.False(await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(x => x.GuestId == siblingInRec2.Id));
+            Assert.False(await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(x => x.ReceptionInvitationId == created[0].Id));
+            Assert.True(await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(x => x.ReceptionInvitationId == created[1].Id));
+            Assert.False(await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(x => x.ReceptionInvitationId == siblingInRec2.Id));
             Assert.Equal(0, await db.Notifications.AsNoTracking().CountAsync(x => x.WeddingId == wedding.Id));
 
             // Late-added guests are filled on rerun while prior demo guests are skipped.
@@ -670,7 +670,7 @@ public sealed class DemoRsvpJobTests
                 .ToDictionaryAsync(s => s.Id);
             var rsvpsByGuestId = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
                 .Where(r => r.WeddingId == wedding.Id)
-                .ToDictionaryAsync(r => r.GuestId);
+                .ToDictionaryAsync(r => r.ReceptionInvitationId);
 
             Assert.NotEmpty(checkInRows);
             Assert.True(checkInRows.Count < 60);

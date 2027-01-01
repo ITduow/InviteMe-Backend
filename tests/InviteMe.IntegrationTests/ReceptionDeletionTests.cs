@@ -282,7 +282,7 @@ public sealed class ReceptionDeletionTests
         var a = await Reception(owner, w.Id, "GROOM"); var b = await Reception(owner, w.Id, "BRIDE");
         var ga = await Guest(owner, w.Id, a.Id, "Target anomaly"); var gb = await Guest(owner, w.Id, b.Id, "Other anomaly");
         await RecordAttendance(owner, w.Id, a.Id, ga.Id);
-        var answer = await db.Set<RsvpResponse>().IgnoreQueryFilters().SingleAsync(x => x.GuestId == ga.Id);
+        var answer = await db.Set<RsvpResponse>().IgnoreQueryFilters().SingleAsync(x => x.ReceptionInvitationId == ga.Id);
         var anomaly = RsvpResponseHistory.Record(answer.Id, "ATTENDING", 1, "ATTENDING", 1, "{}", "{}", null, gb.Id, "Synthetic cross-reference", DateTimeOffset.UtcNow);
         db.Add(anomaly); await db.SaveChangesAsync();
         var op = await Delete(owner, w.Id, a.Id, "anomaly-delete"); await Pump(factory, op.Id);
@@ -444,7 +444,7 @@ public sealed class ReceptionDeletionTests
         {
             await db.Database.ExecuteSqlInterpolatedAsync($"UPDATE inviteme.reception_deletion_operations SET \"Stage\"='DRAINING' WHERE \"Id\"={operation.Id}");
             await db.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('inviteme.reception_purge_operation', {operation.Id.ToString()}, true)");
-            await Assert.ThrowsAnyAsync<Exception>(() => db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM inviteme.rsvp_response_history WHERE rsvp_id IN (SELECT id FROM inviteme.rsvp_responses WHERE guest_id={gb.Id})"));
+            await Assert.ThrowsAnyAsync<Exception>(() => db.Database.ExecuteSqlInterpolatedAsync($"DELETE FROM inviteme.rsvp_response_history WHERE rsvp_id IN (SELECT id FROM inviteme.rsvp_responses WHERE reception_invitation_id={gb.Id})"));
             await tx.RollbackAsync();
         }
         await db.Database.ExecuteSqlRawAsync("""
@@ -550,18 +550,18 @@ public sealed class ReceptionDeletionTests
         var after = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!;
         Assert.Equal(300, after.Usage.GuestPlaces); Assert.Equal(before.Usage.SeatingTables - 1, after.Usage.SeatingTables); Assert.Equal(before.Usage.EmailInvites, after.Usage.EmailInvites);
         Assert.False(await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AnyAsync(g => EF.Property<Guid?>(g, "ReceptionId") == bride.Id));
-        Assert.False(await db.Set<RsvpResponseHistory>().AnyAsync(h => h.ActorGuestId == target.Id));
+        Assert.False(await db.Set<RsvpResponseHistory>().AnyAsync(h => h.ActorReceptionInvitationId == target.Id));
         var retained = await db.Set<Gift>().AsNoTracking().SingleAsync(g => g.Id == gift.Id);
-        Assert.Equal((100_000L, proof.Id, target.Id), (retained.AmountReceived, retained.ProofId, retained.SourceGuestId)); Assert.Null(retained.GuestId);
+        Assert.Equal((100_000L, proof.Id, target.Id), (retained.AmountReceived, retained.ProofId, retained.SourceGuestId)); Assert.Null(retained.ReceptionInvitationId);
         var retainedWalkInGift = await db.Set<Gift>().AsNoTracking().SingleAsync(g => g.Id == walkInDeskGift.Id);
         Assert.Equal((250_000L, "Khách Vãng Lai Nhà Gái"), (retainedWalkInGift.AmountReceived, retainedWalkInGift.GiverName));
-        Assert.Null(retainedWalkInGift.ReceptionId); Assert.Null(retainedWalkInGift.GuestId);
-        var retainedProof = await db.Set<GiftProof>().AsNoTracking().SingleAsync(p => p.Id == proof.Id); Assert.Null(retainedProof.GuestId); Assert.Equal(target.Id, retainedProof.SourceGuestId);
-        var retainedLetter = await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.Id == sent.Id); Assert.Null(retainedLetter.GuestId); Assert.Equal(target.Id, retainedLetter.SourceGuestId); Assert.Equal("Immutable historical letter", retainedLetter.LetterSnapshot);
+        Assert.Null(retainedWalkInGift.ReceptionId); Assert.Null(retainedWalkInGift.ReceptionInvitationId);
+        var retainedProof = await db.Set<GiftProof>().AsNoTracking().SingleAsync(p => p.Id == proof.Id); Assert.Null(retainedProof.ReceptionInvitationId); Assert.Equal(target.Id, retainedProof.SourceGuestId);
+        var retainedLetter = await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.Id == sent.Id); Assert.Null(retainedLetter.ReceptionInvitationId); Assert.Equal(target.Id, retainedLetter.SourceGuestId); Assert.Equal("Immutable historical letter", retainedLetter.LetterSnapshot);
         Assert.Equal(ThankYouSendJob.Pending, (await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.Id == otherJob.Id)).Status);
         var cancelledTarget = await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.Id == pendingTarget.Id);
         Assert.Equal(ThankYouSendJob.Failed, cancelledTarget.Status); Assert.Equal("RECEPTION_DELETION_PENDING", cancelledTarget.ErrorCode);
-        Assert.Null(cancelledTarget.GuestId); Assert.Equal(target.Id, cancelledTarget.SourceGuestId); Assert.Equal("Cancelled target snapshot", cancelledTarget.LetterSnapshot);
+        Assert.Null(cancelledTarget.ReceptionInvitationId); Assert.Equal(target.Id, cancelledTarget.SourceGuestId); Assert.Equal("Cancelled target snapshot", cancelledTarget.LetterSnapshot);
         Assert.Equal(1, await db.Set<GiftTransaction>().CountAsync()); Assert.True(System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(transaction.RawPayload), System.Text.Json.Nodes.JsonNode.Parse((await db.Set<GiftTransaction>().AsNoTracking().SingleAsync()).RawPayload)));
         Assert.Equal(1, await db.Set<GiftBankAccount>().CountAsync()); Assert.Equal(1, await db.Set<GiftBankHub>().CountAsync()); Assert.Equal(1, await db.Set<ThankYouTemplate>().CountAsync());
         Assert.Equal(sharedBefore, JsonSerializer.Serialize(await db.WeddingSettings.AsNoTracking().SingleAsync(s => s.WeddingId == w)));

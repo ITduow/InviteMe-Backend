@@ -163,7 +163,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var partyIdsWithSeats = activeRoster.Where(p => seatedGuestIds.Contains(p.Id)).Select(p => p.PartyId).ToHashSet();
         var checkIns = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => guestKeys.Contains(x.GuestId)).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
-        var rsvps = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(x => ids.Contains(x.GuestId)).OrderBy(x => x.Id).ToListAsync(ct);
+        var rsvps = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(x => ids.Contains(x.ReceptionInvitationId)).OrderBy(x => x.Id).ToListAsync(ct);
         var jobs = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ReceptionInvitationId != null).OrderBy(x => x.Id).ToListAsync(ct);
         var receptionTypes = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
             .Where(r => r.WeddingId == weddingId)
@@ -212,7 +212,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             var gp = activeRoster.Where(p => p.ReceptionInvitationId == g.Id).OrderBy(p => p.Id).ToArray();
             var memberIds = gp.Select(p => p.Id).ToHashSet();
             var sp = seats.Where(s => memberIds.Contains(s.GuestId)).ToArray();
-            var rsvp = rsvps.SingleOrDefault(x => x.GuestId == g.Id);
+            var rsvp = rsvps.SingleOrDefault(x => x.ReceptionInvitationId == g.Id);
             var cp = gp.Where(p => checkIns.Contains(p.Id)).Select(p => p.Id).ToArray();
             var gj = jobs.Where(x => x.ReceptionInvitationId == g.Id).ToArray();
             var members = partyMembers.GetValueOrDefault(g.Id, []);
@@ -677,7 +677,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             job.LeaseId = null;
             job.LeaseUntil = null;
         }
-        var reminders = await db.Set<RsvpReminder>().IgnoreQueryFilters().Where(x => x.GuestId == guestId &&
+        var reminders = await db.Set<RsvpReminder>().IgnoreQueryFilters().Where(x => x.ReceptionInvitationId == guestId &&
             (x.Status == RsvpReminder.Pending || x.Status == RsvpReminder.Sending)).ToListAsync(ct);
         foreach (var reminder in reminders) reminder.Cancel("GUEST_ARCHIVED");
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guestId, "GUEST_ARCHIVED", actorId,
@@ -1330,7 +1330,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var places = await db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId == guestId && p.ArchivedAt == null)
             .OrderBy(p => p.InvitationOrder).ThenBy(p => p.Id)
             .Select(p => new PlanningPlaceDto(p.Id, new PlanningPersonDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus))).ToListAsync(ct);
-        var rsvpStatus = await db.Set<RsvpResponse>().AsNoTracking().Where(x => x.GuestId == guestId)
+        var rsvpStatus = await db.Set<RsvpResponse>().AsNoTracking().Where(x => x.ReceptionInvitationId == guestId)
             .Select(x => x.Status).SingleOrDefaultAsync(ct);
         return new(guest with { RsvpStatus = rsvpStatus }, places);
     }
@@ -1440,8 +1440,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var wgs = wgRows.OrderBy(w => w.Invitation.RecipientName, StringComparer.Ordinal).ThenBy(w => w.Invitation.Id).ToList();
         var wgIds = wgs.Select(w => w.Invitation.Id).ToArray();
         var rsvps = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
-            .Where(r => r.WeddingId == weddingId && wgIds.Contains(r.GuestId))
-            .ToDictionaryAsync(r => r.GuestId, ct);
+            .Where(r => r.WeddingId == weddingId && wgIds.Contains(r.ReceptionInvitationId))
+            .ToDictionaryAsync(r => r.ReceptionInvitationId, ct);
         var sentJobs = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking()
             .Where(j => j.WeddingId == weddingId &&
                 j.ReceptionInvitationId != null && wgIds.Contains(j.ReceptionInvitationId.Value) &&
@@ -1451,10 +1451,10 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             .ToListAsync(ct);
         var sentPgIds = sentJobs.ToHashSet();
 
-        var locks = (await db.Set<InvitationRsvpLock>().IgnoreQueryFilters().Where(l => l.WeddingId == weddingId && wgIds.Contains(l.GuestId)).Select(l => l.GuestId).ToListAsync(ct)).ToHashSet();
+        var locks = (await db.Set<InvitationRsvpLock>().IgnoreQueryFilters().Where(l => l.WeddingId == weddingId && wgIds.Contains(l.ReceptionInvitationId)).Select(l => l.ReceptionInvitationId).ToListAsync(ct)).ToHashSet();
         var archivedPublishedParties = (await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.WeddingId == weddingId && wgIds.Contains(g.Id) &&
             (db.Set<InviteMe.Domain.Weddings.WeddingReception>().Any(r => r.Id == EF.Property<Guid?>(g, "ReceptionId") && r.RsvpOpensAt <= DateTimeOffset.UtcNow)
-             || db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.GuestId == g.Id) || db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.Guest.ReceptionInvitationId == g.Id)))
+             || db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.ReceptionInvitationId == g.Id) || db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.Guest.ReceptionInvitationId == g.Id)))
             .Select(g => g.Id).Distinct().ToListAsync(ct)).ToHashSet();
         var checkedIn = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().Where(c => c.WeddingId == weddingId && wgIds.Contains(c.Guest.ReceptionInvitationId)).Select(c => c.Guest.ReceptionInvitationId).Distinct().ToListAsync(ct)).ToHashSet();
         var identities = wgs.SelectMany(w => w.Invitation.Members.Where(p => p.ArchivedAt == null)).ToList();
@@ -1670,8 +1670,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     .ToListAsync(ct)).ToDictionary(r => r.Id, r => r.RsvpPhase(DateTimeOffset.UtcNow));
                 var invIds = rows.Select(r => r.Id).Distinct().ToArray();
                 var locks = (await db.Set<InvitationRsvpLock>().IgnoreQueryFilters().AsNoTracking()
-                    .Where(l => l.WeddingId == weddingId && invIds.Contains(l.GuestId))
-                    .Select(l => l.GuestId).ToListAsync(ct)).ToHashSet();
+                    .Where(l => l.WeddingId == weddingId && invIds.Contains(l.ReceptionInvitationId))
+                    .Select(l => l.ReceptionInvitationId).ToListAsync(ct)).ToHashSet();
                 var invRsvpStatuses = rows.GroupBy(r => r.Id).ToDictionary(g => g.Key, g =>
                 {
                     if (g.Any(x => x.Status == "ATTENDING")) return "ATTENDING";
@@ -1827,7 +1827,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         if (await GuestLifecyclePersistence.Phase(db, invitation, ct) == "NOT_OPEN" && input.AttendanceStatus is "ATTENDING" or "MAYBE" or "DECLINED")
             throw Rule("INVITATION_NOT_PUBLISHED", "Trước khi phát hành, chỉ chỉnh sửa danh sách khách. Hãy phát hành lời mời trước khi ghi nhận RSVP.");
         if (input.ExpectedVersion is { } expected && invitation.Version != expected) throw Conflict("GUEST_VERSION_CONFLICT");
-        var priorRsvp = await db.Set<RsvpResponse>().IgnoreQueryFilters().SingleOrDefaultAsync(r => r.GuestId == invitation.Id, ct);
+        var priorRsvp = await db.Set<RsvpResponse>().IgnoreQueryFilters().SingleOrDefaultAsync(r => r.ReceptionInvitationId == invitation.Id, ct);
         var members = invitation.Members.Where(p => p.ArchivedAt == null).ToList();
         string Snapshot(string? state, int size) => JsonSerializer.Serialize(new { status = state, partySize = size,
             guests = members.OrderBy(p => p.Id).Select(p => new { guestId = p.Id, attendanceStatus = p.AttendanceStatus }) });

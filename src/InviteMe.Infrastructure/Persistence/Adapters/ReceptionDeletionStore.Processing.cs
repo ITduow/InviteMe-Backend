@@ -79,7 +79,7 @@ public sealed partial class ReceptionDeletionStore
             SELECT * FROM inviteme.invitation_send_jobs WHERE wedding_id={w} AND reception_id={r} ORDER BY id FOR UPDATE
             """).IgnoreQueryFilters().AsNoTracking().ToListAsync(ct);
         var thanks = await db.ThankYouSendJobs.FromSqlInterpolated($"""
-            SELECT job.* FROM inviteme.thank_you_send_jobs job JOIN inviteme.reception_invitations g ON g."Id"=job.guest_id
+            SELECT job.* FROM inviteme.thank_you_send_jobs job JOIN inviteme.reception_invitations g ON g."Id"=job.reception_invitation_id
             WHERE job.wedding_id={w} AND g.reception_id={r} ORDER BY job.id FOR UPDATE OF job
             """).ToListAsync(ct);
         var reminders = await db.Set<RsvpReminder>().FromSqlInterpolated($"""

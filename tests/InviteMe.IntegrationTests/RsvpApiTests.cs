@@ -145,7 +145,7 @@ public sealed class RsvpApiTests
         var companion = first.Participants[1];
         Assert.Equal(("Anh Nam – người 2", "ATTENDING"), (companion.FullName, companion.AttendanceStatus));
         var h1 = Assert.Single(await History(db));
-        Assert.Null(h1.OldStatus); Assert.Equal(("RSVP_SUBMITTED", "WEDDING_GUEST", a.GuestId), (h1.Reason, h1.ActorType, h1.ActorGuestId!.Value));
+        Assert.Null(h1.OldStatus); Assert.Equal(("RSVP_SUBMITTED", "WEDDING_GUEST", a.GuestId), (h1.Reason, h1.ActorType, h1.ActorReceptionInvitationId!.Value));
         Assert.DoesNotContain(a.Token, h1.NewSnapshot); Assert.DoesNotContain(companion.FullName, h1.NewSnapshot);
 
         // One source of truth: the Guest Planning guest detail shows the RSVP answer of each person.
@@ -459,7 +459,7 @@ public sealed class RsvpApiTests
             if (table == "guests")
             {
                 foreach (var id in new[] { a.GuestId, d.GuestId })
-                    if (!await db.Set<InvitationRsvpLock>().AnyAsync(x => x.GuestId == id))
+                    if (!await db.Set<InvitationRsvpLock>().AnyAsync(x => x.ReceptionInvitationId == id))
                         db.Add(InvitationRsvpLock.Create(w, id, ownerId, DateTimeOffset.UtcNow));
                 await db.SaveChangesAsync();
             }
@@ -470,7 +470,7 @@ public sealed class RsvpApiTests
         }
         var state = (await c.GetFromJsonAsync<RsvpDto>(a.Url))!;
         Assert.Equal((first.Version, "ATTENDING", 1, (string?)null, 1, 1), (state.Version, state.Status, state.PartySize, state.Note, state.Participants.Count, state.Places.Count));
-        Assert.Equal(0, await db.Set<RsvpResponse>().CountAsync(x => x.GuestId == d.GuestId));
+        Assert.Equal(0, await db.Set<RsvpResponse>().CountAsync(x => x.ReceptionInvitationId == d.GuestId));
         Assert.Equal(("PENDING", 1), ((await db.Set<Guest>().AsNoTracking().SingleAsync(x => x.ReceptionInvitationId == d.GuestId)).AttendanceStatus,
             await db.Set<Guest>().CountAsync(x => x.ReceptionInvitationId == d.GuestId)));
         Assert.Equal(frozen, await HistoryFingerprint(db)); Assert.Equal(audits, await db.AuditLogs.CountAsync());
@@ -559,7 +559,7 @@ public sealed class RsvpApiTests
         var twice = await Task.WhenAll(ca.PostAsJsonAsync(c2.Url, new SubmitRsvp(0, "ATTENDING", 2)), cb.PostAsJsonAsync(c2.Url, new SubmitRsvp(0, "ATTENDING", 1)));
         Assert.Single(twice, r => r.StatusCode == HttpStatusCode.Created);
         Assert.Single(twice, r => r.StatusCode == HttpStatusCode.Conflict);
-        Assert.Equal(1, await db.Set<RsvpResponseHistory>().CountAsync(x => db.Set<RsvpResponse>().Any(r => r.Id == x.RsvpId && r.GuestId == c2.GuestId)));
+        Assert.Equal(1, await db.Set<RsvpResponseHistory>().CountAsync(x => db.Set<RsvpResponse>().Any(r => r.Id == x.RsvpId && r.ReceptionInvitationId == c2.GuestId)));
     });
 
     // ---------------- Couple06: dashboard ----------------

@@ -172,8 +172,8 @@ public sealed partial class DemoRsvpJob
 
             var ids = guests.Select(x => x.Id).ToArray();
             var responses = await db.Set<RsvpResponse>().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId))
-                .ToDictionaryAsync(x => x.GuestId, ct);
+                .Where(x => x.WeddingId == weddingId && ids.Contains(x.ReceptionInvitationId))
+                .ToDictionaryAsync(x => x.ReceptionInvitationId, ct);
             var existingCheckIns = await db.Set<GuestCheckIn>().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && ids.Contains(x.Guest.ReceptionInvitationId))
                 .Select(x => new { InvitationId = x.Guest.ReceptionInvitationId, x.GuestId, IsDemo = x.ExceptionReason == DemoMarkers.CheckIn })
@@ -410,7 +410,7 @@ public sealed partial class DemoRsvpJob
                         }
 
                         var currentRsvp = await db.Set<RsvpResponse>().AsNoTracking()
-                            .SingleOrDefaultAsync(x => x.WeddingId == run.WeddingId && x.GuestId == guest.Id, itemCt);
+                            .SingleOrDefaultAsync(x => x.WeddingId == run.WeddingId && x.ReceptionInvitationId == guest.Id, itemCt);
 
                         // If a real non-demo RSVP was submitted or updated after preflight, skip cleanly without inserting demo check-ins.
                         if (currentRsvp is not null

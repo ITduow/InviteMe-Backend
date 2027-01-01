@@ -29,7 +29,7 @@ public sealed partial class ReceptionManagementStore
         var pendingRequests = invitationIds.Length == 0
             ? []
             : await db.Set<RsvpChangeRequest>().IgnoreQueryFilters().AsNoTracking()
-                .Where(c => c.WeddingId == weddingId && invitationIds.Contains(c.GuestId) && c.Status == RsvpChangeRequest.Pending)
+                .Where(c => c.WeddingId == weddingId && invitationIds.Contains(c.ReceptionInvitationId) && c.Status == RsvpChangeRequest.Pending)
                 .ToListAsync(ct);
 
         var pendingArrivals = await db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking()
@@ -53,7 +53,7 @@ public sealed partial class ReceptionManagementStore
         {
             if (req.Reason != RsvpChangeRequest.ExtraPeopleReason) continue;
             var requested = TryReadPartySize(req.Payload);
-            var reserved = existingSlots.GetValueOrDefault(req.GuestId);
+            var reserved = existingSlots.GetValueOrDefault(req.ReceptionInvitationId);
             if (requested > reserved) extraPlaces += requested - reserved;
         }
 
@@ -131,8 +131,8 @@ public sealed partial class ReceptionManagementStore
         var rsvps = invitationIds.Length == 0
             ? []
             : await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
-                .Where(r => r.WeddingId == weddingId && invitationIds.Contains(r.GuestId))
-                .Select(r => new { r.Id, r.GuestId, r.Status, r.ConfirmedPartySize, r.MaybePartySize })
+                .Where(r => r.WeddingId == weddingId && invitationIds.Contains(r.ReceptionInvitationId))
+                .Select(r => new { r.Id, GuestId = r.ReceptionInvitationId, r.Status, r.ConfirmedPartySize, r.MaybePartySize })
                 .ToListAsync(ct);
         var rsvpByInvitation = rsvps.ToDictionary(r => r.GuestId);
         var rsvpIds = rsvps.Select(r => r.Id).ToArray();
@@ -150,8 +150,8 @@ public sealed partial class ReceptionManagementStore
         var pendingRequests = invitationIds.Length == 0
             ? []
             : await db.Set<RsvpChangeRequest>().IgnoreQueryFilters().AsNoTracking()
-                .Where(c => c.WeddingId == weddingId && invitationIds.Contains(c.GuestId) && c.Status == RsvpChangeRequest.Pending)
-                .Select(c => new { c.GuestId, c.Reason, c.Payload })
+                .Where(c => c.WeddingId == weddingId && invitationIds.Contains(c.ReceptionInvitationId) && c.Status == RsvpChangeRequest.Pending)
+                .Select(c => new { GuestId = c.ReceptionInvitationId, c.Reason, c.Payload })
                 .ToListAsync(ct);
 
         var checkIns = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
@@ -180,7 +180,7 @@ public sealed partial class ReceptionManagementStore
         var gifts = await db.Set<Gift>().AsNoTracking()
             .Where(g => g.WeddingId == weddingId
                 && (EF.Property<Guid?>(g, "ReceptionId") == receptionId
-                    || (EF.Property<Guid?>(g, "ReceptionId") == null && g.GuestId.HasValue && invitationIds.Contains(g.GuestId.Value))))
+                    || (EF.Property<Guid?>(g, "ReceptionId") == null && g.ReceptionInvitationId.HasValue && invitationIds.Contains(g.ReceptionInvitationId.Value))))
             .Select(g => new { g.Method, g.Status, g.AmountExpected, g.AmountReceived })
             .ToListAsync(ct);
 

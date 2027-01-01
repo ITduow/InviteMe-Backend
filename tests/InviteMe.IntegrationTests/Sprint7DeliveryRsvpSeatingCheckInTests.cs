@@ -489,7 +489,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
                 ]));
             Assert.Equal(HttpStatusCode.UnprocessableEntity, tamperMemberRes.StatusCode);
             Assert.Equal("RSVP_INVALID_PARTICIPANT", (await tamperMemberRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
-            Assert.False(await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(r => r.GuestId == mb.Id));
+            Assert.False(await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(r => r.ReceptionInvitationId == mb.Id));
 
             // Reminder triggered on Reception A queues reminder ONLY for MA, never MB
             var remBatch = new InvitationSendBatch
@@ -529,8 +529,8 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
 
             var remRes = await owner.PostAsJsonAsync($"{basePath}/receptions/{recA.Id}/rsvps/reminders/send", new { guestIds = new[] { ma.Id } });
             Assert.True(remRes.IsSuccessStatusCode, await remRes.Content.ReadAsStringAsync());
-            Assert.Equal(1, await db.Set<RsvpReminder>().IgnoreQueryFilters().CountAsync(r => r.WeddingId == wedding.Id && r.GuestId == ma.Id));
-            Assert.Equal(0, await db.Set<RsvpReminder>().IgnoreQueryFilters().CountAsync(r => r.WeddingId == wedding.Id && r.GuestId == mb.Id));
+            Assert.Equal(1, await db.Set<RsvpReminder>().IgnoreQueryFilters().CountAsync(r => r.WeddingId == wedding.Id && r.ReceptionInvitationId == ma.Id));
+            Assert.Equal(0, await db.Set<RsvpReminder>().IgnoreQueryFilters().CountAsync(r => r.WeddingId == wedding.Id && r.ReceptionInvitationId == mb.Id));
         });
 
     [PostgreSqlFact]

@@ -96,7 +96,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             .SingleOrDefaultAsync(ct) ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is not in this wedding.");
         var settings = await ReceptionPolicyPersistence.Read(db, weddingId, ct);
         var policy = settings.RsvpCheckInPolicy;
-        var rsvp = await db.Set<RsvpResponse>().AsNoTracking().SingleOrDefaultAsync(x => x.GuestId == guestId, ct);
+        var rsvp = await db.Set<RsvpResponse>().AsNoTracking().SingleOrDefaultAsync(x => x.ReceptionInvitationId == guestId, ct);
         var answered = rsvp is not null && rsvp.Status is RsvpResponse.Attending or RsvpResponse.Declined;
         var requestedIds = placeIds.Distinct().ToArray();
         var currentPlaces = await db.Set<Guest>().Where(p => p.ReceptionInvitationId == guestId && p.WeddingId == weddingId &&
@@ -277,8 +277,8 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
 
         var guestIds = guestRows.Select(g => g.Id).ToArray();
         var rsvps = await db.Set<RsvpResponse>().AsNoTracking()
-            .Where(r => r.WeddingId == weddingId && guestIds.Contains(r.GuestId))
-            .ToDictionaryAsync(r => r.GuestId, ct);
+            .Where(r => r.WeddingId == weddingId && guestIds.Contains(r.ReceptionInvitationId))
+            .ToDictionaryAsync(r => r.ReceptionInvitationId, ct);
 
         var placeAssignments = await (from p in db.Set<Guest>().AsNoTracking()
                      where guestIds.Contains(p.ReceptionInvitationId) && p.ArchivedAt == null
@@ -446,7 +446,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         }
         else
         {
-            var rsvp = await db.Set<RsvpResponse>().AsNoTracking().SingleOrDefaultAsync(x => x.GuestId == guest!.Id, ct);
+            var rsvp = await db.Set<RsvpResponse>().AsNoTracking().SingleOrDefaultAsync(x => x.ReceptionInvitationId == guest!.Id, ct);
             originalRsvpStatus = rsvp?.Status ?? "NOT_RESPONDED";
             if (rsvp?.Status == RsvpResponse.Declined)
                 throw Rule("RSVP_DECLINED", "This guest declined the invitation. Companions cannot be added to bypass that response.");

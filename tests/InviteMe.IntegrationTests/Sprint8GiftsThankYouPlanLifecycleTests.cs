@@ -255,8 +255,8 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
             var sepBatchDto = (await owner.GetFromJsonAsync<ThankYouSendBatchDto>($"{tyMsgRoot}/batches/{sepBatch.Id}"))!;
             Assert.Equal(4, sepBatchDto.TotalCount);
 
-            var haJob = await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.BatchId == sepBatch.Id && j.GuestId == ha.Id);
-            var hbJob = await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.BatchId == sepBatch.Id && j.GuestId == hb.Id);
+            var haJob = await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.BatchId == sepBatch.Id && j.ReceptionInvitationId == ha.Id);
+            var hbJob = await db.ThankYouSendJobs.AsNoTracking().SingleAsync(j => j.BatchId == sepBatch.Id && j.ReceptionInvitationId == hb.Id);
             Assert.NotEqual(haJob.LetterSnapshot, hbJob.LetterSnapshot);
 
             var invAfter = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()

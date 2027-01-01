@@ -144,7 +144,7 @@ public sealed partial class RsvpStore
                 actor, invitation.Id, reason, now));
             db.AuditLogs.Add(Audit(wedding.Id, response.Id, reason, actor, invitation.Id, input, approved));
         }
-        else if (await db.Set<RsvpChangeRequest>().AnyAsync(x => x.GuestId == invitation.Id && x.Status == RsvpChangeRequest.Rejected &&
+        else if (await db.Set<RsvpChangeRequest>().AnyAsync(x => x.ReceptionInvitationId == invitation.Id && x.Status == RsvpChangeRequest.Rejected &&
             x.ResolvedAt > response!.UpdatedAt, ct))
             response!.Reaffirm(now);
         var originalIds = original.Keys.ToArray();

@@ -102,7 +102,7 @@ public sealed partial class DemoRsvpJob
                             && (g.Message == DemoMarkers.Gift || g.Message == DemoMarkers.Rsvp)
                             && (g.ReceptionId == receptionId
                                 || (g.IdempotencyKey != null && (g.IdempotencyKey.StartsWith(giftKeyPrefix) || g.IdempotencyKey.StartsWith(legacyKeyPrefix)))
-                                || (g.GuestId != null && invIds.Contains(g.GuestId.Value))
+                                || (g.ReceptionInvitationId != null && invIds.Contains(g.ReceptionInvitationId.Value))
                                 || (g.SourceGuestId != null && invIds.Contains(g.SourceGuestId.Value)))
                             && !db.Set<GiftTransaction>().Any(t => t.GiftId == g.Id))
                         .ExecuteDeleteAsync(ct);
@@ -185,9 +185,9 @@ public sealed partial class DemoRsvpJob
                 ? []
                 : await db.Set<Gift>().AsNoTracking()
                     .Where(g => g.WeddingId == weddingId && g.Status != Gift.Cancelled
-                        && ((g.GuestId != null && siblingGuestIds.Contains(g.GuestId.Value))
+                        && ((g.ReceptionInvitationId != null && siblingGuestIds.Contains(g.ReceptionInvitationId.Value))
                             || (g.SourceGuestId != null && siblingGuestIds.Contains(g.SourceGuestId.Value))))
-                    .Select(g => new { g.GuestId, g.SourceGuestId, g.Message })
+                    .Select(g => new { GuestId = g.ReceptionInvitationId, g.SourceGuestId, g.Message })
                     .ToListAsync(ct);
 
             var realGiftPartyIds = new HashSet<Guid>();
@@ -316,7 +316,7 @@ public sealed partial class DemoRsvpJob
                             .ToArrayAsync(itemCt);
                         var siblingGiftMessages = await db.Set<Gift>().AsNoTracking()
                             .Where(g => g.WeddingId == run.WeddingId && g.Status != Gift.Cancelled
-                                && ((g.GuestId != null && siblingIds.Contains(g.GuestId.Value))
+                                && ((g.ReceptionInvitationId != null && siblingIds.Contains(g.ReceptionInvitationId.Value))
                                     || (g.SourceGuestId != null && siblingIds.Contains(g.SourceGuestId.Value))))
                             .Select(g => g.Message)
                             .ToListAsync(itemCt);

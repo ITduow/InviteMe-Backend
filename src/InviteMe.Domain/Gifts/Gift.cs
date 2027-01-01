@@ -57,7 +57,7 @@ public sealed class GiftBankHub
 /// its giver only: it stays CLAIMED until the couple opens it and enters the amount.
 /// A present the guest declares on the invitation (DeclaredByGuest) starts PENDING: the couple confirms it when it arrives, or
 /// the reception desk marks it received when the guest brings it.
-/// ParticipantId = the person of the invitation who gave (e.g. a companion), GuestId = their invitation.
+/// GiverGuestId identifies the person who gave the gift. ReceptionInvitationId identifies their invitation.
 /// </summary>
 public sealed class Gift
 {
@@ -76,7 +76,7 @@ public sealed class Gift
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
     public Guid? ReceptionId { get; private set; }
-    public Guid? GuestId { get; private set; }
+    public Guid? ReceptionInvitationId { get; private set; }
     public Guid? SourceGuestId { get; private set; }
     public Guid? SourceParticipantId { get; private set; }
     public Gift RecordedAtReception(Guid? receptionId)
@@ -90,13 +90,13 @@ public sealed class Gift
     public void NumberAtDesk(int number) => DeskNumber ??= number;
     public void RetireRecipient(string name)
     {
-        SourceGuestId ??= GuestId; SourceParticipantId ??= ParticipantId;
+        SourceGuestId ??= ReceptionInvitationId; SourceParticipantId ??= GiverGuestId;
         if (string.IsNullOrWhiteSpace(GiverName)) GiverName = name;
-        GuestId = null; ParticipantId = null;
+        ReceptionInvitationId = null; GiverGuestId = null;
     }
     public string GiverName { get; private set; } = "";
     /// <summary>Who of the invitation gave it (the main guest or a companion); null = the invitation as a whole.</summary>
-    public Guid? ParticipantId { get; private set; }
+    public Guid? GiverGuestId { get; private set; }
     public Guid? AccountId { get; private set; }
     /// <summary>Transfer code put in the bank transfer content (QR gifts only), e.g. MC7K2Q9PXA.</summary>
     public string? Code { get; private set; }
@@ -127,7 +127,7 @@ public sealed class Gift
     public static Gift ForQr(Guid weddingId, Guid guestId, string giverName, Guid accountId, string code, long amount,
         string? message, bool messagePublic, string idempotencyKey, DateTimeOffset now) => new()
     {
-        Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, GiverName = giverName, AccountId = accountId, Code = code,
+        Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, GiverName = giverName, AccountId = accountId, Code = code,
         Method = Qr, AmountExpected = CheckAmount(amount), Message = message, MessagePublic = messagePublic,
         IdempotencyKey = idempotencyKey, CreatedAt = now, ExpiresAt = now + CodeLifetime
     };
@@ -139,7 +139,7 @@ public sealed class Gift
         if (method is not (Cash or Transfer)) throw new ArgumentOutOfRangeException(nameof(method));
         return new()
         {
-            Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, GiverName = giverName, Method = method,
+            Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, GiverName = giverName, Method = method,
             AmountReceived = CheckAmount(amount), Message = message, Status = Paid, Confirmation = Manual, RecordedBy = actor,
             CreatedAt = now, ExpiresAt = now, PaidAt = receivedAt, IdempotencyKey = idempotencyKey
         };
@@ -150,7 +150,7 @@ public sealed class Gift
         DateTimeOffset paidAt, DateTimeOffset now) => amount > 0
         ? new()
         {
-            Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, GiverName = giverName, Method = Transfer,
+            Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, GiverName = giverName, Method = Transfer,
             AmountReceived = amount, Message = message, Status = Paid, Confirmation = Manual, RecordedBy = actor,
             CreatedAt = now, ExpiresAt = now, PaidAt = paidAt
         }
@@ -160,7 +160,7 @@ public sealed class Gift
     public static Gift FromInvitationQr(Guid weddingId, Guid? guestId, string giverName, Guid accountId,
         string transferCode, long amount, DateTimeOffset paidAt, DateTimeOffset now) => amount > 0 && transferCode.StartsWith("MG", StringComparison.Ordinal)
         ? new() {
-            Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, GiverName = giverName, AccountId = accountId,
+            Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, GiverName = giverName, AccountId = accountId,
             Code = transferCode, Method = Qr, AmountReceived = amount, Status = Paid, Confirmation = Auto,
             CreatedAt = now, ExpiresAt = now, PaidAt = paidAt
         } : throw new ArgumentOutOfRangeException(nameof(amount));
@@ -169,18 +169,18 @@ public sealed class Gift
     public static Gift Envelope(Guid weddingId, Guid? guestId, string giverName, string? message, Guid actor, DateTimeOffset now,
         string? idempotencyKey = null) => new()
     {
-        Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, GiverName = giverName, Method = Cash, Message = message,
+        Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, GiverName = giverName, Method = Cash, Message = message,
         Status = Claimed, ClaimedAt = now, RecordedBy = actor, CreatedAt = now, ExpiresAt = now, IdempotencyKey = idempotencyKey
     };
 
     /// <summary>The person of the invitation who gave the gift (main guest or companion).</summary>
-    public Gift GivenBy(Guid? participantId) { ParticipantId = participantId; return this; }
+    public Gift GivenBy(Guid? participantId) { GiverGuestId = participantId; return this; }
 
     /// <summary>A transfer a guest shows at the reception desk: the couple still has to see the money and confirm it.</summary>
     public static Gift FromHallTransfer(Guid weddingId, Guid? guestId, string giverName, long amount, string? message, Guid? proofId,
         Guid actor, DateTimeOffset now, string? idempotencyKey = null) => new()
     {
-        Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, GiverName = giverName, Method = Transfer,
+        Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, GiverName = giverName, Method = Transfer,
         AmountExpected = CheckAmount(amount), Message = message, Status = Claimed, ClaimedAt = now, ProofId = proofId, RecordedBy = actor,
         CreatedAt = now, ExpiresAt = now, IdempotencyKey = idempotencyKey
     };
@@ -200,7 +200,7 @@ public sealed class Gift
             throw new ArgumentOutOfRangeException(nameof(itemName));
         return new()
         {
-            Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, GiverName = giverName, Method = Item, ItemName = itemName,
+            Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, GiverName = giverName, Method = Item, ItemName = itemName,
             ItemQuantity = quantity, ItemValue = estimatedValue, Message = message, Status = Paid, Confirmation = Manual,
             RecordedBy = actor, CreatedAt = now, ExpiresAt = now, PaidAt = receivedAt, IdempotencyKey = idempotencyKey
         };
@@ -213,7 +213,7 @@ public sealed class Gift
         if (string.IsNullOrWhiteSpace(itemName) || quantity is < 1 or > MaxItemQuantity) throw new ArgumentOutOfRangeException(nameof(itemName));
         return new()
         {
-            Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, GiverName = giverName, Method = Item, ItemName = itemName,
+            Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, GiverName = giverName, Method = Item, ItemName = itemName,
             ItemQuantity = quantity, Message = message, MessagePublic = messagePublic, Note = note, DeclaredByGuest = true, Status = Pending,
             IdempotencyKey = idempotencyKey, CreatedAt = now, ExpiresAt = now
         };

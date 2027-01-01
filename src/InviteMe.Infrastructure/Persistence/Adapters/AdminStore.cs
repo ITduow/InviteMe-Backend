@@ -128,7 +128,7 @@ public sealed class AdminStore(
         var rsvpRows = await (
             from guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             join wedding in db.Weddings.AsNoTracking() on guest.WeddingId equals wedding.Id
-            join rsvp in db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking() on guest.Id equals rsvp.GuestId into guestRsvps
+            join rsvp in db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking() on guest.Id equals rsvp.ReceptionInvitationId into guestRsvps
             from rsvp in guestRsvps.DefaultIfEmpty()
             where guest.ArchivedAt == null && wedding.Status != "ARCHIVED"
             group rsvp by rsvp == null ? "NO_RESPONSE" : rsvp.Status into statusGroup

@@ -87,7 +87,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
             .ThenBy(t => t.Name, StringComparer.Ordinal)
             .ToArray();
         var pendingRequests = await db.Set<RsvpChangeRequest>().CountAsync(r => r.Status == RsvpChangeRequest.Pending &&
-            db.Set<ReceptionInvitation>().Any(g => g.Id == r.GuestId && g.WeddingId == weddingId && g.ArchivedAt == null), ct);
+            db.Set<ReceptionInvitation>().Any(g => g.Id == r.ReceptionInvitationId && g.WeddingId == weddingId && g.ArchivedAt == null), ct);
         await tx.CommitAsync(ct);
         ArrivalDto Listed(ReceptionArrivalRecord r)
         {
@@ -128,7 +128,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         var receptionName = await CurrentReceptionNameAsync(weddingId, ct);
         var guestLabel = string.IsNullOrWhiteSpace(record.GuestName) ? "Khách tại quầy" : record.GuestName;
         var wasDeclined = input.LinkedGuestId is { } linkedId &&
-            await db.Set<RsvpResponse>().AsNoTracking().AnyAsync(r => r.GuestId == linkedId && r.Status == RsvpResponse.Declined, ct);
+            await db.Set<RsvpResponse>().AsNoTracking().AnyAsync(r => r.ReceptionInvitationId == linkedId && r.Status == RsvpResponse.Declined, ct);
         if (wasDeclined)
         {
             var exceptionAlert = ReceptionNotifications.ForExceptionArrival(
@@ -213,7 +213,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         await Guest(weddingId, guestId, ct);
         // An invitation that said no stays as it is: whoever still comes is an independent walk-in.
         if (!input.UseExistingPlaces && guestId is { } linked &&
-            await db.Set<RsvpResponse>().AnyAsync(r => r.GuestId == linked && r.Status == RsvpResponse.Declined, ct))
+            await db.Set<RsvpResponse>().AnyAsync(r => r.ReceptionInvitationId == linked && r.Status == RsvpResponse.Declined, ct))
             guestId = null;
         string? overrideReason = null;
         Guid[] places;

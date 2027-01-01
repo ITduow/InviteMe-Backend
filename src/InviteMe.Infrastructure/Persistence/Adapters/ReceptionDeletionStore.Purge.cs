@@ -27,11 +27,11 @@ public sealed partial class ReceptionDeletionStore
         var rsvpIds = await Owned<RsvpResponse>(w, r).Select(x => x.Id).ToListAsync(ct);
         var assignments = await db.Set<SeatAssignment>().AsNoTracking().Where(a => placeIds.Contains(a.GuestId) || tableIds.Contains(a.TableId)).ToListAsync(ct);
         if (await db.Set<GuestImportTask>().IgnoreQueryFilters().AnyAsync(t => t.ReceptionInvitationId.HasValue && ids.Contains(t.ReceptionInvitationId.Value) && (t.WeddingId != w || EF.Property<Guid?>(t, "ReceptionId") != r), ct) ||
-            await db.Set<RsvpResponseHistory>().AnyAsync(h => rsvpIds.Contains(h.RsvpId) && h.ActorGuestId.HasValue && !ids.Contains(h.ActorGuestId.Value), ct) ||
-            await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(t => ids.Contains(t.GuestId) && (t.WeddingId != w || EF.Property<Guid?>(t, "ReceptionId") != r), ct) ||
-            await db.Set<RsvpReminder>().IgnoreQueryFilters().AnyAsync(t => ids.Contains(t.GuestId) && (t.WeddingId != w || EF.Property<Guid?>(t, "ReceptionId") != r), ct) ||
+            await db.Set<RsvpResponseHistory>().AnyAsync(h => rsvpIds.Contains(h.RsvpId) && h.ActorReceptionInvitationId.HasValue && !ids.Contains(h.ActorReceptionInvitationId.Value), ct) ||
+            await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(t => ids.Contains(t.ReceptionInvitationId) && (t.WeddingId != w || EF.Property<Guid?>(t, "ReceptionId") != r), ct) ||
+            await db.Set<RsvpReminder>().IgnoreQueryFilters().AnyAsync(t => ids.Contains(t.ReceptionInvitationId) && (t.WeddingId != w || EF.Property<Guid?>(t, "ReceptionId") != r), ct) ||
             assignments.Any(a => !placeIds.Contains(a.GuestId) || !tableIds.Contains(a.TableId)) ||
-            await db.Set<RsvpResponseHistory>().AnyAsync(h => h.ActorGuestId.HasValue && ids.Contains(h.ActorGuestId.Value) && !rsvpIds.Contains(h.RsvpId), ct) ||
+            await db.Set<RsvpResponseHistory>().AnyAsync(h => h.ActorReceptionInvitationId.HasValue && ids.Contains(h.ActorReceptionInvitationId.Value) && !rsvpIds.Contains(h.RsvpId), ct) ||
             await db.InvitationSendJobs.IgnoreQueryFilters().AnyAsync(j => j.ReceptionInvitationId.HasValue && ids.Contains(j.ReceptionInvitationId.Value) &&
                 (j.WeddingId != w || EF.Property<Guid?>(j, "ReceptionId") != r), ct) ||
             await db.Set<GuestCheckIn>().IgnoreQueryFilters().AnyAsync(c => personIds.Contains(c.GuestId) && (c.WeddingId != w || EF.Property<Guid?>(c, "ReceptionId") != r), ct))
@@ -55,7 +55,7 @@ public sealed partial class ReceptionDeletionStore
             }
         }
         var gifts = await db.Set<Gift>().Where(g => g.WeddingId == w &&
-            (g.ReceptionId == r || (g.GuestId.HasValue && ids.Contains(g.GuestId.Value)) || (g.ParticipantId.HasValue && personIds.Contains(g.ParticipantId.Value)))).ToListAsync(ct);
+            (g.ReceptionId == r || (g.ReceptionInvitationId.HasValue && ids.Contains(g.ReceptionInvitationId.Value)) || (g.GiverGuestId.HasValue && personIds.Contains(g.GiverGuestId.Value)))).ToListAsync(ct);
         var candidateDemoGiftIds = gifts.Where(g => DemoMarkers.IsDemoGift(g.Message)).Select(g => g.Id).ToArray();
         HashSet<Guid> matchedGiftIds = candidateDemoGiftIds.Length == 0
             ? []
@@ -71,20 +71,20 @@ public sealed partial class ReceptionDeletionStore
         {
             if (gift.ReceptionId == r)
                 gift.RetireReception();
-            if ((gift.GuestId.HasValue && ids.Contains(gift.GuestId.Value)) || (gift.ParticipantId.HasValue && personIds.Contains(gift.ParticipantId.Value)))
+            if ((gift.ReceptionInvitationId.HasValue && ids.Contains(gift.ReceptionInvitationId.Value)) || (gift.GiverGuestId.HasValue && personIds.Contains(gift.GiverGuestId.Value)))
             {
-                var source = gift.GuestId is { } gid && ids.Contains(gid)
+                var source = gift.ReceptionInvitationId is { } gid && ids.Contains(gid)
                     ? gid
-                    : participants.First(p => p.Id == gift.ParticipantId).ReceptionInvitationId;
+                    : participants.First(p => p.Id == gift.GiverGuestId).ReceptionInvitationId;
                 gift.RetireRecipient(names[source]);
             }
         }
-        var proofs = await db.Set<GiftProof>().Where(p => p.WeddingId == w && p.GuestId.HasValue && ids.Contains(p.GuestId.Value)).ToListAsync(ct);
-        foreach (var proof in proofs) proof.RetireGuest(names[proof.GuestId!.Value]);
-        var letters = await db.ThankYouMessages.Where(m => m.WeddingId == w && m.GuestId.HasValue && ids.Contains(m.GuestId.Value)).ToListAsync(ct);
-        foreach (var letter in letters) letter.RetireRecipient(names[letter.GuestId!.Value]);
-        var thanks = await db.ThankYouSendJobs.Where(j => j.WeddingId == w && j.GuestId.HasValue && ids.Contains(j.GuestId.Value)).ToListAsync(ct);
-        foreach (var job in thanks) { job.CancelForReceptionDeletion(); job.RetireRecipient(names[job.GuestId!.Value]); }
+        var proofs = await db.Set<GiftProof>().Where(p => p.WeddingId == w && p.ReceptionInvitationId.HasValue && ids.Contains(p.ReceptionInvitationId.Value)).ToListAsync(ct);
+        foreach (var proof in proofs) proof.RetireGuest(names[proof.ReceptionInvitationId!.Value]);
+        var letters = await db.ThankYouMessages.Where(m => m.WeddingId == w && m.ReceptionInvitationId.HasValue && ids.Contains(m.ReceptionInvitationId.Value)).ToListAsync(ct);
+        foreach (var letter in letters) letter.RetireRecipient(names[letter.ReceptionInvitationId!.Value]);
+        var thanks = await db.ThankYouSendJobs.Where(j => j.WeddingId == w && j.ReceptionInvitationId.HasValue && ids.Contains(j.ReceptionInvitationId.Value)).ToListAsync(ct);
+        foreach (var job in thanks) { job.CancelForReceptionDeletion(); job.RetireRecipient(names[job.ReceptionInvitationId!.Value]); }
 
         var membersWithGrants = await db.WeddingMembers.Where(m => m.WeddingId == w && m.ReceptionGrantsJson != null).ToListAsync(ct);
         foreach (var member in membersWithGrants)

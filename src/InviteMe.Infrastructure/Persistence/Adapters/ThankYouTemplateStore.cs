@@ -34,7 +34,7 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
             .Select(x => x.Id)
             .ToArrayAsync(ct);
         var paid = await db.Set<Gift>().IgnoreQueryFilters().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.GuestId != null && siblingIds.Contains(x.GuestId.Value) && x.Status == Gift.Paid)
+            .Where(x => x.WeddingId == weddingId && x.ReceptionInvitationId != null && siblingIds.Contains(x.ReceptionInvitationId.Value) && x.Status == Gift.Paid)
             .SumAsync(x => (long?)(x.AmountReceived ?? 0), ct);
         var voices = await ThankYouVoicePersistence.LoadAsync(db, weddingId, [weddingGuestId], ct);
         return new ThankYouGuestPreview(voices[weddingGuestId], paid is > 0 ? paid : null);
@@ -50,11 +50,11 @@ public sealed class ThankYouGuestReader(InviteMeDbContext db) : IThankYouGuestRe
         var guestRows = await query.ToListAsync(ct);
         var guests = guestRows.Select(x => new { x.Id, Group = (GuestGroupKind?)InvitationProfile.SharedGroup(x.Members), x.Side }).ToList();
         if (guests.Count != guestIds.Count) return null;
-        var rsvps = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && guestIds.Contains(x.GuestId))
-            .ToDictionaryAsync(x => x.GuestId, x => x.Status, ct);
+        var rsvps = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && guestIds.Contains(x.ReceptionInvitationId))
+            .ToDictionaryAsync(x => x.ReceptionInvitationId, x => x.Status, ct);
         var wishes = await db.Set<Gift>().IgnoreQueryFilters().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId && x.GuestId != null && guestIds.Contains(x.GuestId.Value) && x.MessagePublic && x.Message != null && x.Message != "")
-            .Select(x => x.GuestId!.Value).Distinct().CountAsync(ct);
+            .Where(x => x.WeddingId == weddingId && x.ReceptionInvitationId != null && guestIds.Contains(x.ReceptionInvitationId.Value) && x.MessagePublic && x.Message != null && x.Message != "")
+            .Select(x => x.ReceptionInvitationId!.Value).Distinct().CountAsync(ct);
         var attendance = guests.GroupBy(x => rsvps.GetValueOrDefault(x.Id) ?? "PENDING")
             .ToDictionary(x => x.Key, x => x.Count());
         var groups = guests.GroupBy(x => x.Group?.Vietnamese() ?? x.Side)

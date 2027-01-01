@@ -375,7 +375,7 @@ public sealed class PlanApiTests
         var afterDowngradeRun = await Read<RsvpReminderRunResult>(await owner.PostAsync(path + "/run-now", null), HttpStatusCode.OK);
         Assert.Equal((0, 0, 1), (afterDowngradeRun.Scheduled, afterDowngradeRun.Sent, afterDowngradeRun.Cancelled));
         Assert.Empty(sender.Messages);
-        var cancelled = await db.Set<RsvpReminder>().AsNoTracking().SingleAsync(x => x.WeddingId == w && x.GuestId == guest);
+        var cancelled = await db.Set<RsvpReminder>().AsNoTracking().SingleAsync(x => x.WeddingId == w && x.ReceptionInvitationId == guest);
         Assert.Equal((RsvpReminder.Cancelled, RsvpReminderRules.AutoDisabled), (cancelled.Status, cancelled.LastErrorCode));
 
         // After upgrading to BASIC, auto reminders are enabled and AUTO_1D delivers normally.

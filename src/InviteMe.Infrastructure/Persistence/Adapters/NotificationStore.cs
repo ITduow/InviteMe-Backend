@@ -99,8 +99,8 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
         var legacyPendingGuestIds = legacyRequestGuestIds.Length == 0
             ? new HashSet<Guid>()
             : (await db.Set<RsvpChangeRequest>().AsNoTracking()
-                .Where(r => legacyRequestGuestIds.Contains(r.GuestId) && r.Status == RsvpChangeRequest.Pending)
-                .Select(r => r.GuestId)
+                .Where(r => legacyRequestGuestIds.Contains(r.ReceptionInvitationId) && r.Status == RsvpChangeRequest.Pending)
+                .Select(r => r.ReceptionInvitationId)
                 .Distinct()
                 .ToListAsync(ct)).ToHashSet();
 

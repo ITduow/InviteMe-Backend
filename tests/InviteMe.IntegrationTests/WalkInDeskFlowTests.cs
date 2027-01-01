@@ -52,7 +52,7 @@ public sealed class WalkInDeskFlowTests
             new RecordArrival(Guid.NewGuid(), "Đỗ Hùng Con", 1, LinkedGuestId: whole.Id, MemberNames: ["Đỗ Hùng Con"])));
         linked = await Read<ArrivalDto>(await desk.Admit(desk.Staff, linked));
         Assert.NotEqual(whole.Id, linked.LinkedGuestId);
-        Assert.Equal("DECLINED", (await desk.Db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().SingleAsync(r => r.GuestId == whole.Id)).Status);
+        Assert.Equal("DECLINED", (await desk.Db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().SingleAsync(r => r.ReceptionInvitationId == whole.Id)).Status);
         Assert.Equal(1, await desk.Db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == whole.Id && p.ArchivedAt == null));
 
         // Lan is expected under the invitation, so the counter has to say it is someone else.

@@ -288,7 +288,7 @@ public sealed class DemoRealDataPrecedenceTests
         var retainedRealGift = await db.Set<Gift>().AsNoTracking().SingleOrDefaultAsync(g => g.Id == realGift.Id);
         Assert.NotNull(retainedRealGift);
         Assert.Null(retainedRealGift!.ReceptionId);
-        Assert.Null(retainedRealGift.GuestId);
+        Assert.Null(retainedRealGift.ReceptionInvitationId);
         Assert.Equal("Chúc mừng hạnh phúc", retainedRealGift.Message);
 
         Assert.False(await db.Set<Gift>().AsNoTracking().AnyAsync(g => g.Id == demoGift.Id));

@@ -80,8 +80,8 @@ public sealed class ThankYouMessageApiTests
 
         var queuedJobs = await db.ThankYouSendJobs.AsNoTracking().Where(x => x.BatchId == queued.Id).ToListAsync();
         Assert.Equal(2, queuedJobs.Count);
-        Assert.Contains("750.000đ", queuedJobs.Single(x => x.GuestId == f.GuestId).LetterSnapshot);
-        Assert.DoesNotContain("GiftThanks", queuedJobs.Single(x => x.GuestId == f.OtherGuestId).LetterSnapshot);
+        Assert.Contains("750.000đ", queuedJobs.Single(x => x.ReceptionInvitationId == f.GuestId).LetterSnapshot);
+        Assert.DoesNotContain("GiftThanks", queuedJobs.Single(x => x.ReceptionInvitationId == f.OtherGuestId).LetterSnapshot);
         Assert.Equal(HttpStatusCode.NotFound, (await f.Client().GetAsync("/api/guest-thank-you/" + f.Token)).StatusCode);
     });
 

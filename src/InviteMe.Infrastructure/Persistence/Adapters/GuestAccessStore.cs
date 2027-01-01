@@ -158,8 +158,8 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         CancellationToken ct)
     {
         var rsvpsByInvitation = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
-            .Where(x => effectiveGuestIds.Contains(x.GuestId))
-            .ToDictionaryAsync(x => x.GuestId, ct);
+            .Where(x => effectiveGuestIds.Contains(x.ReceptionInvitationId))
+            .ToDictionaryAsync(x => x.ReceptionInvitationId, ct);
         var invitationMeta = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(i => effectiveGuestIds.Contains(i.Id))
             .Select(i => new { i.Id, i.WeddingId, ReceptionId = EF.Property<Guid?>(i, "ReceptionId") })
@@ -300,7 +300,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         if (plan?.PublishedAt is null) return null;
 
         var rsvp = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
-            .SingleOrDefaultAsync(x => x.GuestId == invitationId, ct);
+            .SingleOrDefaultAsync(x => x.ReceptionInvitationId == invitationId, ct);
 
         var plannedByPlace = await SeatingBaselinePersistence.ReadPlannedSeatsByPlaceAsync(db, weddingId, receptionId, ct);
 

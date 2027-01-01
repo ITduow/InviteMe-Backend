@@ -304,8 +304,8 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         var respondedInvIds = invIds.Length == 0
             ? new HashSet<Guid>()
             : (await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
-                .Where(r => r.WeddingId == weddingId && invIds.Contains(r.GuestId))
-                .Select(r => r.GuestId)
+                .Where(r => r.WeddingId == weddingId && invIds.Contains(r.ReceptionInvitationId))
+                .Select(r => r.ReceptionInvitationId)
                 .ToListAsync(ct)).ToHashSet();
         var checkInsByReception = viewableIds.Length == 0
             ? new Dictionary<Guid, int>()

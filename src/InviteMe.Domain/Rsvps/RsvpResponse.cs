@@ -14,7 +14,7 @@ public sealed class RsvpResponse
     public const string Attending = "ATTENDING", Maybe = "MAYBE", Declined = "DECLINED";
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
-    public Guid GuestId { get; private set; }
+    public Guid ReceptionInvitationId { get; private set; }
     public string Status { get; private set; } = Attending;
     public int ConfirmedPartySize { get; private set; }
     public int MaybePartySize { get; private set; }
@@ -27,7 +27,7 @@ public sealed class RsvpResponse
     public DateTimeOffset UpdatedAt { get; private set; }
 
     public static RsvpResponse Create(Guid weddingId, Guid guestId, DateTimeOffset now) => new()
-    { Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, SubmittedAt = now, UpdatedAt = now };
+    { Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, SubmittedAt = now, UpdatedAt = now };
 
     public void Submit(string status, int confirmed, int maybe, DateTimeOffset now)
     {
@@ -76,7 +76,7 @@ public sealed class RsvpResponseHistory
     public string NewSnapshot { get; private set; } = "";
     public string ActorType { get; private set; } = "";
     public Guid? ChangedBy { get; private set; }
-    public Guid? ActorGuestId { get; private set; }
+    public Guid? ActorReceptionInvitationId { get; private set; }
     public string Reason { get; private set; } = "";
     public DateTimeOffset ChangedAt { get; private set; }
 
@@ -85,7 +85,7 @@ public sealed class RsvpResponseHistory
     {
         Id = Guid.NewGuid(), RsvpId = rsvpId, OldStatus = oldStatus, OldConfirmedPartySize = oldSize, NewStatus = newStatus,
         NewConfirmedPartySize = newSize, OldSnapshot = oldSnapshot, NewSnapshot = newSnapshot,
-        ActorType = userId is not null ? "USER" : "WEDDING_GUEST", ChangedBy = userId, ActorGuestId = userId is null ? guestId : null,
+        ActorType = userId is not null ? "USER" : "WEDDING_GUEST", ChangedBy = userId, ActorReceptionInvitationId = userId is null ? guestId : null,
         Reason = reason, ChangedAt = now
     };
 }
@@ -101,7 +101,7 @@ public sealed class RsvpChangeRequest
 
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
-    public Guid GuestId { get; private set; }
+    public Guid ReceptionInvitationId { get; private set; }
     public string Payload { get; private set; } = "";
     public string Reason { get; private set; } = "";
     public string Status { get; private set; } = Pending;
@@ -110,7 +110,7 @@ public sealed class RsvpChangeRequest
     public Guid? ResolvedBy { get; private set; }
 
     public static RsvpChangeRequest Create(Guid weddingId, Guid guestId, string payload, string reason, DateTimeOffset now) => new()
-    { Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, Payload = payload, Reason = reason, RequestedAt = now };
+    { Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, Payload = payload, Reason = reason, RequestedAt = now };
 
     public void Resolve(string status, Guid? actor, DateTimeOffset now)
     {
@@ -123,12 +123,12 @@ public sealed class RsvpChangeRequest
 /// <summary>Hosts lock one guest (or every guest of a group): afterwards the guest can only send a change request.</summary>
 public sealed class InvitationRsvpLock
 {
-    public Guid GuestId { get; private set; }
+    public Guid ReceptionInvitationId { get; private set; }
     public Guid WeddingId { get; private set; }
     public Guid LockedBy { get; private set; }
     public DateTimeOffset LockedAt { get; private set; }
     public static InvitationRsvpLock Create(Guid weddingId, Guid guestId, Guid actor, DateTimeOffset now) => new()
-    { WeddingId = weddingId, GuestId = guestId, LockedBy = actor, LockedAt = now };
+    { WeddingId = weddingId, ReceptionInvitationId = guestId, LockedBy = actor, LockedAt = now };
 }
 
 /// <summary>

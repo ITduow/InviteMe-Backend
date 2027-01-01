@@ -194,9 +194,9 @@ public sealed partial class DemoRsvpJob(
                         var demoRsvps = invIds.Length == 0
                             ? []
                             : await db.Set<RsvpResponse>().AsNoTracking()
-                                .Where(x => x.WeddingId == weddingId && invIds.Contains(x.GuestId)
-                                    && !realCheckedInInvIds.Contains(x.GuestId) && x.Note == DemoMarkers.Rsvp)
-                                .Select(x => new { x.Id, x.GuestId })
+                                .Where(x => x.WeddingId == weddingId && invIds.Contains(x.ReceptionInvitationId)
+                                    && !realCheckedInInvIds.Contains(x.ReceptionInvitationId) && x.Note == DemoMarkers.Rsvp)
+                                .Select(x => new { x.Id, GuestId = x.ReceptionInvitationId })
                                 .ToListAsync(ct);
 
                         if (demoRsvps.Count > 0)
@@ -304,12 +304,12 @@ public sealed partial class DemoRsvpJob(
             var ids = guests.Select(x => x.Id).ToArray();
 
             var lockedIds = (await db.Set<InvitationRsvpLock>().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId))
-                .Select(x => x.GuestId)
+                .Where(x => x.WeddingId == weddingId && ids.Contains(x.ReceptionInvitationId))
+                .Select(x => x.ReceptionInvitationId)
                 .ToListAsync(ct)).ToHashSet();
             var pendingIds = (await db.Set<RsvpChangeRequest>().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId) && x.Status == RsvpChangeRequest.Pending)
-                .Select(x => x.GuestId)
+                .Where(x => x.WeddingId == weddingId && ids.Contains(x.ReceptionInvitationId) && x.Status == RsvpChangeRequest.Pending)
+                .Select(x => x.ReceptionInvitationId)
                 .ToListAsync(ct)).ToHashSet();
             var realCheckInIds = (await db.Set<GuestCheckIn>().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && ids.Contains(x.Guest.ReceptionInvitationId)
@@ -318,8 +318,8 @@ public sealed partial class DemoRsvpJob(
                 .Distinct()
                 .ToListAsync(ct)).ToHashSet();
             var responses = await db.Set<RsvpResponse>().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId))
-                .ToDictionaryAsync(x => x.GuestId, ct);
+                .Where(x => x.WeddingId == weddingId && ids.Contains(x.ReceptionInvitationId))
+                .ToDictionaryAsync(x => x.ReceptionInvitationId, ct);
 
             var unanswered = new List<ReceptionInvitation>();
             var priorDemo = new List<ReceptionInvitation>();
@@ -524,9 +524,9 @@ public sealed partial class DemoRsvpJob(
                         await EnsureActiveTargetAsync(db, run.WeddingId, run.ReceptionId, run.Actor, guest.Id, itemCt);
 
                         if (await db.Set<InvitationRsvpLock>().AsNoTracking()
-                                .AnyAsync(x => x.WeddingId == run.WeddingId && x.GuestId == guest.Id, itemCt)
+                                .AnyAsync(x => x.WeddingId == run.WeddingId && x.ReceptionInvitationId == guest.Id, itemCt)
                             || await db.Set<RsvpChangeRequest>().AsNoTracking()
-                                .AnyAsync(x => x.WeddingId == run.WeddingId && x.GuestId == guest.Id && x.Status == RsvpChangeRequest.Pending, itemCt)
+                                .AnyAsync(x => x.WeddingId == run.WeddingId && x.ReceptionInvitationId == guest.Id && x.Status == RsvpChangeRequest.Pending, itemCt)
                             || await db.Set<GuestCheckIn>().AsNoTracking()
                                 .AnyAsync(x => x.WeddingId == run.WeddingId && x.Guest.ReceptionInvitationId == guest.Id
                                     && (x.ExceptionReason == null || x.ExceptionReason != DemoMarkers.CheckIn), itemCt))
@@ -539,7 +539,7 @@ public sealed partial class DemoRsvpJob(
                         if (guest.AlreadyResponded)
                         {
                             var existing = await db.Set<RsvpResponse>().AsNoTracking()
-                                .SingleOrDefaultAsync(x => x.WeddingId == run.WeddingId && x.GuestId == guest.Id, itemCt);
+                                .SingleOrDefaultAsync(x => x.WeddingId == run.WeddingId && x.ReceptionInvitationId == guest.Id, itemCt);
                             if (existing is not null && existing.Note != DemoMarkers.Rsvp)
                             {
                                 SetRsvp(run, p => p with { Processed = p.Processed + 1, Skipped = p.Skipped + 1 });

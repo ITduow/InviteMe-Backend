@@ -115,7 +115,7 @@ public sealed class PrintDesignApiTests
         Assert.Equal(batch.Cards.Select(c => c.GiftQrs![0].Code), again.Cards.Select(c => c.GiftQrs![0].Code));
         using var bank = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
         Assert.Equal(HttpStatusCode.OK, (await Sprint8GiftsThankYouPlanLifecycleTests.PostSePayWebhookAsync(bank, 91001, codes[1].Code, 500_000, "0900112233")).StatusCode);
-        Assert.Equal(batch.Cards[1].GuestId, (await db.Set<Gift>().AsNoTracking().SingleAsync(g => g.WeddingId == wedding.Id)).GuestId);
+        Assert.Equal(batch.Cards[1].GuestId, (await db.Set<Gift>().AsNoTracking().SingleAsync(g => g.WeddingId == wedding.Id)).ReceptionInvitationId);
 
         // The old export keeps its behaviour.
         var plain = await Read<PrintedInvitationCardBatchDto>(await owner.PostAsJsonAsync(cards, new ExportPrintedInvitationCards(MarkAsExported: false)));
