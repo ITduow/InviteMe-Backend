@@ -290,7 +290,7 @@ public sealed class RsvpReminderApiTests
         var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync(root, new { name = "Tiệc nhà trai", maxCapacity = 20, timezone = NoonZone() }));
         root += "/" + rec.Id;
         using var create = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 1, Email: "an@example.test")) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("An", Email: "an@example.test")) };
         create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var guest = await Read<PlanningGuestDto>(await owner.SendAsync(create));
         await InvitationEmailed(db, w, ownerId, guest.Id);

@@ -39,7 +39,7 @@ public sealed class GuestQaAuditRegressionTests
 
             // 1. BUG-K06 & BUG-K15 & BUG-CRUD-12: invalid emails rejected on main & companion with Vietnamese detail
             using (var badMain = new HttpRequestMessage(HttpMethod.Post, $"{pathA}/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest("Mai Sai", ExpectedPeople: 1, Email: "mai sai@abc .com")) })
+            { Content = JsonContent.Create(new CreatePlanningGuest("Mai Sai", Email: "mai sai@abc .com")) })
             {
                 badMain.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 var res = await owner.SendAsync(badMain);
@@ -50,7 +50,7 @@ public sealed class GuestQaAuditRegressionTests
             using (var badComp = new HttpRequestMessage(HttpMethod.Post, $"{pathA}/guests")
             {
                 Content = JsonContent.Create(new CreatePlanningGuest(
-                    "Hoàng Hợp Lệ", ExpectedPeople: 2, Companions: ["Hoàng Hà K15"],
+                    "Hoàng Hợp Lệ", Companions: ["Hoàng Hà K15"],
                     MemberDetails: [new GuestContactInput("Hoàng Hà K15", Email: "abc@abc")]))
             })
             {
@@ -76,8 +76,8 @@ public sealed class GuestQaAuditRegressionTests
             using (var req = new HttpRequestMessage(HttpMethod.Post, $"{pathA}/guests")
             {
                 Content = JsonContent.Create(new CreatePlanningGuest(
-                    "Bùi Đức Mạnh", "Anh", ExpectedPeople: 2, Side: "BRIDE", Group: GuestGroupKind.FRIENDS,
-                    Phone: "+84 912 345 678", Email: "manh@example.test", Note: "Ghi chú Mạnh", DietaryNote: "Ăn chay trường"))
+                    "Bùi Đức Mạnh", "Anh", Side: "BRIDE", Group: GuestGroupKind.FRIENDS,
+                    Phone: "+84 912 345 678", Email: "manh@example.test", Note: "Ghi chú Mạnh", DietaryNote: "Ăn chay trường", AdditionalGuestAllowance: 1))
             })
             {
                 req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
@@ -88,7 +88,7 @@ public sealed class GuestQaAuditRegressionTests
             using (var req = new HttpRequestMessage(HttpMethod.Post, $"{pathA}/guests")
             {
                 Content = JsonContent.Create(new CreatePlanningGuest(
-                    "Trần Văn Minh", "Anh", ExpectedPeople: 2, Side: "GROOM", Group: GuestGroupKind.COLLEAGUES,
+                    "Trần Văn Minh", "Anh", Side: "GROOM", Group: GuestGroupKind.COLLEAGUES,
                     Phone: "0912000999", Companions: ["Nguyễn Ngọc Lan"],
                     MemberDetails: [new GuestContactInput("Nguyễn Ngọc Lan", "Chị", "0912000888", null, "BRIDE", GuestGroupKind.COLLEAGUES, "Ghi chú Lan", "Không ăn hải sản")]))
             })

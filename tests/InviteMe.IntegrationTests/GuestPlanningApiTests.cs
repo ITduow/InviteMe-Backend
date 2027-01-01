@@ -27,8 +27,8 @@ public sealed class GuestPlanningApiTests
         Assert.Contains(GuestGroupKind.FAMILY, groupScope.Items);
         Assert.Contains(GuestGroupKind.VIP, groupScope.Items);
         var key = Guid.NewGuid();
-        var input = new CreatePlanningGuest("Nguyễn Thị Mai", "Cô", 3, "BRIDE", GuestGroupKind.FAMILY,
-            "0900123456", "Dị ứng đậu phộng", "mai@example.test");
+        var input = new CreatePlanningGuest("Nguyễn Thị Mai", "Cô", "BRIDE", GuestGroupKind.FAMILY,
+            "0900123456", "Dị ứng đậu phộng", "mai@example.test", AdditionalGuestAllowance: 2);
 
         async Task<HttpResponseMessage> Create(CreatePlanningGuest body)
         {

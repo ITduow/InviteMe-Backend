@@ -34,7 +34,7 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
 
             // 1. Unscoped local guest write must be rejected (no default Wedding/Reception fallback).
             using (var unscopedReq = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/guest-planning/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest("Khách Thiếu Scope", ExpectedPeople: 2).Named()) })
+            { Content = JsonContent.Create(new CreatePlanningGuest("Khách Thiếu Scope").Named(2)) })
             {
                 unscopedReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 var unscopedRes = await owner.SendAsync(unscopedReq);
@@ -57,9 +57,9 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
                 HttpStatusCode.Created);
 
             // Seed FRIENDS (4 places) and FAMILY (6 places) in A, and FRIENDS (5 places) in B.
-            await CreateScopedGuest(owner, weddingId, recA.Id, new CreatePlanningGuest("Minh Bạn Bè A", ExpectedPeople: 4, Group: GuestGroupKind.FRIENDS).Named());
-            await CreateScopedGuest(owner, weddingId, recA.Id, new CreatePlanningGuest("Bác Họ Hàng A", ExpectedPeople: 6, Group: GuestGroupKind.FAMILY).Named());
-            await CreateScopedGuest(owner, weddingId, recB.Id, new CreatePlanningGuest("Hùng Bạn Bè B", ExpectedPeople: 5, Group: GuestGroupKind.FRIENDS).Named());
+            await CreateScopedGuest(owner, weddingId, recA.Id, new CreatePlanningGuest("Minh Bạn Bè A", Group: GuestGroupKind.FRIENDS).Named(4));
+            await CreateScopedGuest(owner, weddingId, recA.Id, new CreatePlanningGuest("Bác Họ Hàng A", Group: GuestGroupKind.FAMILY).Named(6));
+            await CreateScopedGuest(owner, weddingId, recB.Id, new CreatePlanningGuest("Hùng Bạn Bè B", Group: GuestGroupKind.FRIENDS).Named(5));
 
             // Invite Co-host scoped ONLY to Reception A and ONLY to group FRIENDS.
             using var cohost = await CoHostPermissionTests.SignIn(factory, "s2-cohost-a-friends");
@@ -131,14 +131,14 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
             {
                 var name = i == 0 ? "Nguyễn Văn Minh" : $"Khách Quê {i + 1}";
                 var created = await CreateScopedGuest(owner, weddingId, recA.Id,
-                    new CreatePlanningGuest(name, Phone: i == 0 ? "0901112233" : null, ExpectedPeople: 10).Named());
+                    new CreatePlanningGuest(name, Phone: i == 0 ? "0901112233" : null).Named(10));
                 if (i == 0) firstInvAId = created.Id;
             }
             for (var i = 0; i < 30; i++)
             {
                 var name = i == 0 ? "Nguyễn Văn Minh" : $"Khách Bạn Bè {i + 1}";
                 await CreateScopedGuest(owner, weddingId, recB.Id,
-                    new CreatePlanningGuest(name, Phone: i == 0 ? "0901112233" : null, ExpectedPeople: 10).Named());
+                    new CreatePlanningGuest(name, Phone: i == 0 ? "0901112233" : null).Named(10));
             }
 
             // Simulate MA responding ATTENDING for 1 named slot while the 9 others have not answered!

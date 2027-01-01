@@ -67,7 +67,7 @@ public sealed class PrintDesignApiTests
         foreach (var (name, phone) in new[] { ("Nguyễn Văn An", "0901000001"), ("Nguyễn Văn An", "0901000002") })
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{root}/receptions/{party.Id}/guest-planning/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest(name, "Bác", 2, "GROOM", GuestGroupKind.RELATIVES, phone, ConfirmDuplicate: true)) };
+            { Content = JsonContent.Create(new CreatePlanningGuest(name, "Bác", "GROOM", GuestGroupKind.RELATIVES, phone, ConfirmDuplicate: true, AdditionalGuestAllowance: 1)) };
             request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             ids.Add((await Read<PlanningGuestDto>(await owner.SendAsync(request))).Id);
         }
@@ -230,7 +230,7 @@ public sealed class PrintDesignApiTests
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, planning + "/guests")
             {
-                Content = JsonContent.Create(new CreatePlanningGuest(people[0].Name, people[0].Honorific, people.Length, "GROOM",
+                Content = JsonContent.Create(new CreatePlanningGuest(people[0].Name, people[0].Honorific, "GROOM",
                     Companions: people[1..].Select(p => p.Name).ToArray(),
                     MemberDetails: people[1..].Select(p => new GuestContactInput(p.Name, p.Honorific)).ToArray()))
             };

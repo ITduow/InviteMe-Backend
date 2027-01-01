@@ -32,14 +32,14 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc chung", maxCapacity = 100 }));
         string Root(Guid r) => $"/api/weddings/{wedding.Id}/receptions/{r}";
         var g = await Read<PlanningGuestDto>(await Post(owner, Root(groom.Id) + "/guest-planning/guests",
-            new CreatePlanningGuest("Same invited family", ExpectedPeople: 4, Phone: "0901234567", Email: "family@example.test").Named()));
+            new CreatePlanningGuest("Same invited family", Phone: "0901234567", Email: "family@example.test").Named(4)));
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == g.Id);
         // Under InviteMe A+, cross-reception sharing of a single Party is rejected; each reception manages its own independent Party.
         var crossAttempt = await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.Id}/additional-guest-allowance",
             new SetAdditionalGuestAllowance(0, invitation.Version, bride.Id));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, crossAttempt.StatusCode);
         var b = await Read<PlanningGuestDto>(await Post(owner, Root(bride.Id) + "/guest-planning/guests",
-            new CreatePlanningGuest("Same invited family", ExpectedPeople: 4, Phone: "0901234567", Email: "family@example.test").Named()));
+            new CreatePlanningGuest("Same invited family", Phone: "0901234567", Email: "family@example.test").Named(4)));
         Assert.NotEqual(g.Id, b.Id);
         Assert.Equal(2, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wedding.Id));
         Assert.Equal(8, await Usage());
@@ -106,7 +106,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(root + "/rsvp-settings", new SaveRsvpSettings(0, "OPTIONAL", false)));
-        var g = await Read<PlanningGuestDto>(await Post(owner, root + "/guest-planning/guests", new CreatePlanningGuest("Counter verified family", ExpectedPeople: 4).Named()));
+        var g = await Read<PlanningGuestDto>(await Post(owner, root + "/guest-planning/guests", new CreatePlanningGuest("Counter verified family").Named(4)));
         var places = await db.Set<Guest>().Where(x => x.ReceptionInvitationId == g.Id).OrderBy(x => x.InvitationOrder).Select(x => x.Id).ToArrayAsync();
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(root + "/guest-planning/check-ins", new CheckInGuests(null, g.Id, [places[3]])));
         Assert.Equal(1, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.Guest.ReceptionInvitationId == g.Id));
@@ -179,7 +179,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
-        var g = await Read<PlanningGuestDto>(await Post(owner, root + "/guest-planning/guests", new CreatePlanningGuest("Full-quota family", ExpectedPeople: 2).Named()));
+        var g = await Read<PlanningGuestDto>(await Post(owner, root + "/guest-planning/guests", new CreatePlanningGuest("Full-quota family").Named(2)));
         await ReceptionRsvpFixture.Open(owner, wedding.Id, reception.Id);
         var token = g.InvitationPath!.Split('/').Last();
         using var guest = factory.CreateHttpsClient();

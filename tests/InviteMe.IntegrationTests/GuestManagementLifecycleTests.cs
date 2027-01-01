@@ -35,9 +35,9 @@ public sealed class GuestManagementLifecycleTests
         }
 
         var scopedPath = root + $"/receptions/{groom.Id}/guest-planning/guests";
-        var scoped = await Read<PlanningGuestDto>(await Create(scopedPath, new("Scoped leader", ExpectedPeople: 12)));
+        var scoped = await Read<PlanningGuestDto>(await Create(scopedPath, new("Scoped leader", AdditionalGuestAllowance: 11)));
         Assert.Equal(1, scoped.GuestCount); // eleven more places without a name
-        Assert.Equal(HttpStatusCode.BadRequest, (await Create(scopedPath, new("Too many", ExpectedPeople: 13))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Create(scopedPath, new("Too many", AdditionalGuestAllowance: 12))).StatusCode);
         var scopedParty = planning + $"/wedding-guests/{scoped.PartyId}";
         var member = await Read<PartyMemberDto>(await owner.PostAsJsonAsync(scopedParty + "/members", new CreatePartyMember(Guid.NewGuid(), "Uses a reserved slot")));
         var reused = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(scopedParty + "/member-reception", new ToggleMemberReception(member.Id.ToString(), groom.Id, true, "PENDING")));
@@ -157,7 +157,7 @@ public sealed class GuestManagementLifecycleTests
         var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 2)));
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{reception.Id}/guest-planning/guests")
         {
-            Content = JsonContent.Create(new CreatePlanningGuest("Party leader", ExpectedPeople: 1))
+            Content = JsonContent.Create(new CreatePlanningGuest("Party leader"))
         };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
@@ -174,7 +174,7 @@ public sealed class GuestManagementLifecycleTests
         // Capacity counts named people: one is on the list, so two more do not fit in a reception for two.
         using var overfull = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{reception.Id}/guest-planning/guests")
         {
-            Content = JsonContent.Create(new CreatePlanningGuest("Other party", ExpectedPeople: 2).Named())
+            Content = JsonContent.Create(new CreatePlanningGuest("Other party").Named(2))
         };
         overfull.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         await Problem("RECEPTION_CAPACITY_EXCEEDED", await owner.SendAsync(overfull));

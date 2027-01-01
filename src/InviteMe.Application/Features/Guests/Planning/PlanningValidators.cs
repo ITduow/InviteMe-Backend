@@ -245,8 +245,6 @@ public sealed class CreatePlanningGuestValidator : AbstractValidator<CreatePlann
             .WithMessage("Họ và tên bắt buộc (1–150 ký tự) và không được bắt đầu bằng =, +, @ hoặc -.");
         RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithErrorCode("INVALID_TEXT")
             .WithMessage("Danh xưng tối đa 50 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
-        RuleFor(x => x.ExpectedPeople).InclusiveBetween(0, GuestPlanningLimits.MaxPartyPlacesPerReception).WithErrorCode("INVALID_EXPECTED_PEOPLE")
-            .WithMessage(GuestPlanningLimits.PartyPlacesLimitMessage);
         RuleFor(x => x.AdditionalGuestAllowance).InclusiveBetween(0, GuestPlanningLimits.MaxPartyPlacesPerReception - 1)
             .When(x => x.AdditionalGuestAllowance.HasValue)
             .WithErrorCode("PARTY_SIZE_LIMIT")

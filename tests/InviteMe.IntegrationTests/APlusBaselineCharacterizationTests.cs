@@ -34,8 +34,8 @@ public sealed class APlusBaselineCharacterizationTests
             var reception = await CreateReceptionForBaselineAsync(owner, wedding.Id, "GROOM", "Tiệc ở quê", maxCapacity: 7);
             var recGuestPath = $"{basePath}/receptions/{reception.Id}/guest-planning";
 
-            var invited2 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Nguyễn Văn Minh", ExpectedPeople: 2, Phone: "0901111222").Named());
-            var invited1 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Phạm Hoàng Nam", ExpectedPeople: 1, Phone: "0903333444"));
+            var invited2 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Nguyễn Văn Minh", Phone: "0901111222").Named(2));
+            var invited1 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Phạm Hoàng Nam", Phone: "0903333444"));
 
             var tokens = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
                 .Where(x => x.WeddingId == wedding.Id)

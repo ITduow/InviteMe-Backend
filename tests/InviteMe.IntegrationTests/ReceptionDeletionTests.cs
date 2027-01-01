@@ -472,7 +472,7 @@ public sealed class ReceptionDeletionTests
     private static async Task<PlanningGuestDto> Guest(HttpClient owner, Guid w, Guid r, string name, int people = 1)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, Root(w, r) + "/guest-planning/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest(name, ExpectedPeople: people, Email: name.Replace(" ", "") + "@example.test").Named()) };
+        { Content = JsonContent.Create(new CreatePlanningGuest(name, Email: name.Replace(" ", "") + "@example.test").Named(people)) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString()); return await Read<PlanningGuestDto>(await owner.SendAsync(request));
     }
 

@@ -71,7 +71,7 @@ public sealed class FourTableGuestModelTests
         var ceremony = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Ceremony", maxCapacity = 2 }));
         using var ceremonyCreate = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{ceremony.Id}/guest-planning/guests")
         {
-            Content = JsonContent.Create(new CreatePlanningGuest("Ceremony Leader", ExpectedPeople: 1))
+            Content = JsonContent.Create(new CreatePlanningGuest("Ceremony Leader"))
         };
         ceremonyCreate.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var ceremonyGuest = await Read<PlanningGuestDto>(await owner.SendAsync(ceremonyCreate));
@@ -96,7 +96,7 @@ public sealed class FourTableGuestModelTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "anonymous-slots-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "anonymous-slots");
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/guest-planning/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 4).Named()) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("An").Named(4)) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         var invitation = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(g => g.Id == created.Id);
@@ -170,14 +170,14 @@ public sealed class FourTableGuestModelTests
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
         var guestPath = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/guests";
         using var request = new HttpRequestMessage(HttpMethod.Post, guestPath)
-        { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 3)) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("An", AdditionalGuestAllowance: 2)) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(x => x.Members).SingleAsync(x => x.Id == created.Id);
         Assert.Equal((1, 2), (invitation.NamedGuestCount, invitation.AdditionalGuestAllowance));
         Assert.Equal(1, await db.Set<Guest>().CountAsync(g => g.ReceptionInvitationId == invitation.Id));
         using var brideRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{bride.Id}/guest-planning/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 3)) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("An", AdditionalGuestAllowance: 2)) };
         brideRequest.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var brideCreated = await Read<PlanningGuestDto>(await owner.SendAsync(brideRequest));
         var brideInvitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == brideCreated.Id);
@@ -284,7 +284,7 @@ public sealed class FourTableGuestModelTests
         async Task<Guid> AddInvitation(Guid wId, Guid rId, string name)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wId}/receptions/{rId}/guest-planning/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest(name, ExpectedPeople: 1)) };
+            { Content = JsonContent.Create(new CreatePlanningGuest(name)) };
             req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             return (await Read<PlanningGuestDto>(await owner.SendAsync(req))).Id;
         }

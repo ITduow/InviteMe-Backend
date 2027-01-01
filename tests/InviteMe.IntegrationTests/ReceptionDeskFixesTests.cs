@@ -170,7 +170,7 @@ public sealed class ReceptionDeskFixesTests
 
     private static async Task<PlanningGuestDto> Guest(HttpClient owner, string root, string name, string? phone = null) =>
         await Read<PlanningGuestDto>(await Send(owner, root + "/guest-planning/guests",
-            new CreatePlanningGuest(name, ExpectedPeople: 1, Phone: phone, ConfirmDuplicate: true), Guid.NewGuid().ToString()));
+            new CreatePlanningGuest(name, Phone: phone, ConfirmDuplicate: true), Guid.NewGuid().ToString()));
 
     private static async Task<HttpResponseMessage> Send<T>(HttpClient client, string url, T body, string key)
     {

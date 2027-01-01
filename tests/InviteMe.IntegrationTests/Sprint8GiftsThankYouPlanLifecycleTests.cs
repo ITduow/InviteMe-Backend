@@ -71,10 +71,10 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
             await PublishSharedTemplateWithGiftModeAsync(owner, basePath, "LINKED", account.Id);
 
             var ma = await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 2, Group: GuestGroupKind.FRIENDS, Phone: "0907778888", Email: "minh.s8@inviteme.test",
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0907778888", Email: "minh.s8@inviteme.test",
                     Companions: ["Trần Thị Lan"]));
             var mb = await CreateGuestAsync(owner, $"{basePath}/receptions/{recB.Id}/guest-planning",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 2, Group: GuestGroupKind.FRIENDS, Phone: "0907778888", Email: "minh.s8@inviteme.test",
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0907778888", Email: "minh.s8@inviteme.test",
                     Companions: ["Lê Văn Hùng"], ConfirmDuplicate: true));
 
             var tokenMA = (await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == ma.Id)).InvitationToken!;
@@ -196,21 +196,21 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
 
             // Group 1: MA & MB (same name + email across A & B -> owner will choose "Gửi một thư" from MA)
             var ma = await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 2, Group: GuestGroupKind.FRIENDS, Phone: "0901112222", Email: "minh.dup@inviteme.test").Named());
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0901112222", Email: "minh.dup@inviteme.test").Named(2));
             var mb = await CreateGuestAsync(owner, $"{basePath}/receptions/{recB.Id}/guest-planning",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 2, Group: GuestGroupKind.FRIENDS, Phone: "0901112222", Email: "minh.dup@inviteme.test", ConfirmDuplicate: true).Named());
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0901112222", Email: "minh.dup@inviteme.test", ConfirmDuplicate: true).Named(2));
 
             // Group 2: HA & HB (same name + email across A & B -> owner will choose "Gửi riêng" per reception with distinct gift amounts)
             var ha = await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning",
-                new CreatePlanningGuest("Trần Thu Hà", "Chị", 1, Group: GuestGroupKind.FRIENDS, Phone: "0903334444", Email: "ha.dup@inviteme.test"));
+                new CreatePlanningGuest("Trần Thu Hà", "Chị", Group: GuestGroupKind.FRIENDS, Phone: "0903334444", Email: "ha.dup@inviteme.test"));
             var hb = await CreateGuestAsync(owner, $"{basePath}/receptions/{recB.Id}/guest-planning",
-                new CreatePlanningGuest("Trần Thu Hà", "Chị", 1, Group: GuestGroupKind.FRIENDS, Phone: "0903334444", Email: "ha.dup@inviteme.test", ConfirmDuplicate: true));
+                new CreatePlanningGuest("Trần Thu Hà", "Chị", Group: GuestGroupKind.FRIENDS, Phone: "0903334444", Email: "ha.dup@inviteme.test", ConfirmDuplicate: true));
 
             // Group 3: Two real family members sharing 1 family email in Reception B -> both get thanked separately without dropping either
             var fam1 = await CreateGuestAsync(owner, $"{basePath}/receptions/{recB.Id}/guest-planning",
-                new CreatePlanningGuest("Lê Quốc Bảo", "Anh", 2, Group: GuestGroupKind.RELATIVES, Phone: "0905556666", Email: "giadinh.le@inviteme.test").Named());
+                new CreatePlanningGuest("Lê Quốc Bảo", "Anh", Group: GuestGroupKind.RELATIVES, Phone: "0905556666", Email: "giadinh.le@inviteme.test").Named(2));
             var fam2 = await CreateGuestAsync(owner, $"{basePath}/receptions/{recB.Id}/guest-planning",
-                new CreatePlanningGuest("Lê Ngọc Ánh", "Chị", 2, Group: GuestGroupKind.RELATIVES, Phone: "0905556666", Email: "giadinh.le@inviteme.test", ConfirmDuplicate: true).Named());
+                new CreatePlanningGuest("Lê Ngọc Ánh", "Chị", Group: GuestGroupKind.RELATIVES, Phone: "0905556666", Email: "giadinh.le@inviteme.test", ConfirmDuplicate: true).Named(2));
 
             // Record distinct paid gifts for HA (1,000,000đ at A) and HB (500,000đ at B)
             await RecordCashGiftAsync(owner, $"{basePath}/gifts", ha.Id, 1_000_000, "s8-gift-ha");
@@ -296,11 +296,11 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
 
             // Seed A = 200 places (20 x 10), B = 250 places (25 x 10), C = 30 places (3 x 10) => total 480 / 500
             for (var i = 1; i <= 20; i++)
-                await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning", new CreatePlanningGuest($"Khách A {AlphaToken(i)}", "Anh", 10, Group: GuestGroupKind.FRIENDS).Named());
+                await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning", new CreatePlanningGuest($"Khách A {AlphaToken(i)}", "Anh", Group: GuestGroupKind.FRIENDS).Named(10));
             for (var i = 1; i <= 25; i++)
-                await CreateGuestAsync(owner, $"{basePath}/receptions/{recB.Id}/guest-planning", new CreatePlanningGuest($"Khách B {AlphaToken(i)}", "Chị", 10, Group: GuestGroupKind.FRIENDS).Named());
+                await CreateGuestAsync(owner, $"{basePath}/receptions/{recB.Id}/guest-planning", new CreatePlanningGuest($"Khách B {AlphaToken(i)}", "Chị", Group: GuestGroupKind.FRIENDS).Named(10));
             for (var i = 1; i <= 3; i++)
-                await CreateGuestAsync(owner, $"{basePath}/receptions/{recC.Id}/guest-planning", new CreatePlanningGuest($"Khách C {AlphaToken(i)}", "Anh", 10, Group: GuestGroupKind.RELATIVES).Named());
+                await CreateGuestAsync(owner, $"{basePath}/receptions/{recC.Id}/guest-planning", new CreatePlanningGuest($"Khách C {AlphaToken(i)}", "Anh", Group: GuestGroupKind.RELATIVES).Named(10));
 
             var plan480 = (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!;
             Assert.Equal(480, plan480.Usage.GuestPlaces);
@@ -311,12 +311,12 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
             Assert.Equal(30, plan480.ReceptionBreakdown.Single(x => x.ReceptionId == recC.Id).GuestPlaces);
 
             // Remaining = 20: add +15 (10 + 5 => 495/500), then +6 (501 > 500) is blocked with 403 PLAN_LIMIT_REACHED
-            await CreateGuestAsync(owner, $"{basePath}/receptions/{recC.Id}/guest-planning", new CreatePlanningGuest("Khách C Bốn", "Anh", 10, Group: GuestGroupKind.RELATIVES).Named());
-            await CreateGuestAsync(owner, $"{basePath}/receptions/{recC.Id}/guest-planning", new CreatePlanningGuest("Khách C Năm", "Chị", 5, Group: GuestGroupKind.RELATIVES).Named());
+            await CreateGuestAsync(owner, $"{basePath}/receptions/{recC.Id}/guest-planning", new CreatePlanningGuest("Khách C Bốn", "Anh", Group: GuestGroupKind.RELATIVES).Named(10));
+            await CreateGuestAsync(owner, $"{basePath}/receptions/{recC.Id}/guest-planning", new CreatePlanningGuest("Khách C Năm", "Chị", Group: GuestGroupKind.RELATIVES).Named(5));
             Assert.Equal(495, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
 
             var overRes = await PostGuestRawAsync(owner, $"{basePath}/receptions/{recC.Id}/guest-planning",
-                new CreatePlanningGuest("Khách Vượt Hạn Mức", "Anh", 6, Group: GuestGroupKind.FRIENDS).Named());
+                new CreatePlanningGuest("Khách Vượt Hạn Mức", "Anh", Group: GuestGroupKind.FRIENDS).Named(6));
             Assert.Equal(HttpStatusCode.Forbidden, overRes.StatusCode);
             Assert.Contains("PLAN_LIMIT_REACHED", await overRes.Content.ReadAsStringAsync());
 
@@ -327,9 +327,9 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
             ownerB.DefaultRequestHeaders.Authorization = owner.DefaultRequestHeaders.Authorization;
 
             var raceA = PostGuestRawAsync(ownerA, $"{basePath}/receptions/{recA.Id}/guest-planning",
-                new CreatePlanningGuest("Đua Quota A", "Anh", 5, Group: GuestGroupKind.FRIENDS).Named());
+                new CreatePlanningGuest("Đua Quota A", "Anh", Group: GuestGroupKind.FRIENDS).Named(5));
             var raceB = PostGuestRawAsync(ownerB, $"{basePath}/receptions/{recB.Id}/guest-planning",
-                new CreatePlanningGuest("Đua Quota B", "Chị", 5, Group: GuestGroupKind.FRIENDS).Named());
+                new CreatePlanningGuest("Đua Quota B", "Chị", Group: GuestGroupKind.FRIENDS).Named(5));
             var results = await Task.WhenAll(raceA, raceB);
 
             Assert.Equal(1, results.Count(r => r.StatusCode == HttpStatusCode.Created));
@@ -386,9 +386,9 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
             await PublishSharedTemplateWithGiftModeAsync(owner, basePath, "LINKED", account.Id);
 
             var ma = await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning",
-                new CreatePlanningGuest("Phạm Hoàng Nam", "Anh", 2, Group: GuestGroupKind.FRIENDS, Phone: "0908887777", Email: "nam.a@inviteme.test"));
+                new CreatePlanningGuest("Phạm Hoàng Nam", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0908887777", Email: "nam.a@inviteme.test", AdditionalGuestAllowance: 1));
             var mb = await CreateGuestAsync(owner, $"{basePath}/receptions/{recB.Id}/guest-planning",
-                new CreatePlanningGuest("Đỗ Minh Châu", "Chị", 2, Group: GuestGroupKind.FRIENDS, Phone: "0906665555", Email: "chau.b@inviteme.test"));
+                new CreatePlanningGuest("Đỗ Minh Châu", "Chị", Group: GuestGroupKind.FRIENDS, Phone: "0906665555", Email: "chau.b@inviteme.test", AdditionalGuestAllowance: 1));
 
             var tokenMA = (await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == ma.Id)).InvitationToken!;
             var tokenMB = (await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == mb.Id)).InvitationToken!;

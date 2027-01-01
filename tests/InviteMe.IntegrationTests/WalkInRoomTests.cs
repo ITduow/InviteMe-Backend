@@ -42,7 +42,7 @@ public sealed class WalkInRoomTests
         var planning = root + "/guest-planning";
         var arrivals = planning + "/arrivals";
         var request = new HttpRequestMessage(HttpMethod.Post, planning + "/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn An", ExpectedPeople: 3, Companions: ["Trần Thị Hoa", "Nguyễn Văn Bé"])) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn An", Companions: ["Trần Thị Hoa", "Nguyễn Văn Bé"])) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var guest = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         async Task<int?> Room() => (await owner.GetFromJsonAsync<ArrivalPage>(arrivals))!.WalkInRoom;

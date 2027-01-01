@@ -41,7 +41,7 @@ public sealed class AbsentGuestSeatReleaseTests
         var root = $"/api/weddings/{wedding.Id}/receptions/{rec.Id}";
         var planning = root + "/guest-planning";
         var request = new HttpRequestMessage(HttpMethod.Post, planning + "/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn An", ExpectedPeople: 4, Companions: ["Trần Thị Hoa", "Nguyễn Văn Bé", "Nguyễn Thị Na"])) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn An", Companions: ["Trần Thị Hoa", "Nguyễn Văn Bé", "Nguyễn Thị Na"])) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var guest = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(root + "/rsvp-window", new { expectedVersion = rec.Version, opensAt = DateTimeOffset.UtcNow.AddMinutes(-1), locked = false }));

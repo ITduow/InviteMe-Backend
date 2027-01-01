@@ -84,7 +84,7 @@ public sealed class DemoRsvpJobTests
 
             var guests = new List<PlanningGuestDto>();
             for (var i = 0; i < 20; i++)
-                guests.Add(await CreateGuest(owner, wedding.Id, reception.Id, new($"Khách RSVP {i}", ExpectedPeople: 2)));
+                guests.Add(await CreateGuest(owner, wedding.Id, reception.Id, new CreatePlanningGuest($"Khách RSVP {i}").Named(2)));
 
             // Must respect reception RSVP window.
             await AssertProblem(HttpStatusCode.Conflict, "DEMO_RSVP_NOT_OPEN",
@@ -229,7 +229,7 @@ public sealed class DemoRsvpJobTests
             {
                 var group = i < 5 ? GuestGroupKind.VIP : GuestGroupKind.FRIENDS;
                 groomGuests.Add(await CreateGuest(owner, wedding.Id, groom.Id,
-                    new($"Khách nhà trai {i}", ExpectedPeople: 2, Side: "GROOM", Group: group)));
+                    new CreatePlanningGuest($"Khách nhà trai {i}", Side: "GROOM", Group: group).Named(2)));
             }
 
             var groomInvEntities = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
@@ -286,7 +286,7 @@ public sealed class DemoRsvpJobTests
             for (var i = 0; i < 4; i++)
             {
                 exclusiveBrideGuests.Add(await CreateGuest(owner, wedding.Id, bride.Id,
-                    new($"Khách riêng nhà gái {i}", ExpectedPeople: 1, Side: "BRIDE")));
+                    new($"Khách riêng nhà gái {i}", Side: "BRIDE")));
             }
 
             // Run Demo Gifts on Tiệc nhà gái with GiftRate = 1.0 so every eligible invitation is selected.
@@ -316,15 +316,15 @@ public sealed class DemoRsvpJobTests
             // 2) A legacy [DEMO_RSVP_V1] gift
             // 3) A [DEMO_GIFT_V1] gift matched to a real GiftTransaction (must NOT be deleted!)
             // 4) Open RSVP + run Demo RSVP + Demo Check-in on Tiệc nhà gái (must NOT be deleted by DELETE /demo-gifts!)
-            var brideRealGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Khách mừng thật nhà gái", ExpectedPeople: 1, Side: "BRIDE"));
+            var brideRealGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Khách mừng thật nhà gái", Side: "BRIDE"));
             var brideRealGift = await RecordWeddingGift(owner, wedding.Id,
                 new RecordGift(Gift.Cash, 1_500_000, brideRealGuest.Id, Message: "Mừng thật nhà gái"));
 
-            var brideLegacyGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Khách legacy demo", ExpectedPeople: 1, Side: "BRIDE"));
+            var brideLegacyGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Khách legacy demo", Side: "BRIDE"));
             var legacyDemoGift = await RecordWeddingGift(owner, wedding.Id,
                 new RecordGift(Gift.Cash, 400_000, brideLegacyGuest.Id, Message: DemoMarkers.Rsvp));
 
-            var brideTxGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Khách khớp giao dịch", ExpectedPeople: 1, Side: "BRIDE"));
+            var brideTxGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Khách khớp giao dịch", Side: "BRIDE"));
             var txMatchedDemoGift = await RecordWeddingGift(owner, wedding.Id,
                 new RecordGift(Gift.Transfer, 700_000, brideTxGuest.Id, Message: DemoMarkers.Gift));
             var matchedTx = GiftTransaction.Create(GiftTransaction.SePay, 987654321L, "MBBank", "0123456789", null,
@@ -396,7 +396,7 @@ public sealed class DemoRsvpJobTests
                 HttpStatusCode.Created);
             var mainRoot = $"/api/weddings/{freeWedding.Id}/receptions/{mainReception.Id}";
 
-            await CreateGuest(owner, freeWedding.Id, mainReception.Id, new("Khách kiểm tra gói", ExpectedPeople: 2));
+            await CreateGuest(owner, freeWedding.Id, mainReception.Id, new CreatePlanningGuest("Khách kiểm tra gói").Named(2));
 
             await AssertProblem(HttpStatusCode.Forbidden, PlanRules.LimitReached,
                 await owner.PostAsJsonAsync(mainRoot + "/demo-check-in", new StartDemoCheckIn(0.0)));
@@ -405,7 +405,7 @@ public sealed class DemoRsvpJobTests
             await PlanApiTests.UseBasicPlan(db, freeWedding.Id);
 
             for (var i = 1; i < 10; i++)
-                await CreateGuest(owner, freeWedding.Id, mainReception.Id, new($"Khách check-in {i}", ExpectedPeople: 2));
+                await CreateGuest(owner, freeWedding.Id, mainReception.Id, new CreatePlanningGuest($"Khách check-in {i}").Named(2));
 
             mainReception = await Read<ReceptionDto>(
                 await owner.PutAsJsonAsync(mainRoot + "/rsvp-window",
@@ -505,7 +505,7 @@ public sealed class DemoRsvpJobTests
 
             var optGuests = new List<PlanningGuestDto>();
             for (var i = 0; i < 10; i++)
-                optGuests.Add(await CreateGuest(owner, freeWedding.Id, optionalReception.Id, new($"Khách optional {i}", ExpectedPeople: 1, Side: "BRIDE")));
+                optGuests.Add(await CreateGuest(owner, freeWedding.Id, optionalReception.Id, new($"Khách optional {i}", Side: "BRIDE")));
 
             await db.Set<WeddingReception>()
                 .Where(r => r.Id == optionalReception.Id)
@@ -576,14 +576,14 @@ public sealed class DemoRsvpJobTests
 
             var created = new List<PlanningGuestDto>();
             for (var i = 0; i < 6; i++)
-                created.Add(await CreateGuest(owner, wedding.Id, rec1.Id, new($"Shared test guest {i}", ExpectedPeople: 2, Side: "GROOM")));
+                created.Add(await CreateGuest(owner, wedding.Id, rec1.Id, new CreatePlanningGuest($"Shared test guest {i}", Side: "GROOM").Named(2)));
 
             // Guest 0 is individually locked.
             Assert.Equal(HttpStatusCode.OK,
                 (await owner.PutAsJsonAsync(root1 + "/rsvps/locks", new LockRsvps(true, [created[0].Id]))).StatusCode);
 
             // Create an independent guest on rec2 to verify Demo RSVP on rec1 does not touch rec2.
-            var guestInRec2 = await CreateGuest(owner, wedding.Id, rec2.Id, new("Shared test guest 1", ExpectedPeople: 1, Side: "BRIDE"));
+            var guestInRec2 = await CreateGuest(owner, wedding.Id, rec2.Id, new("Shared test guest 1", Side: "BRIDE"));
             var siblingInRec2 = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
                 .SingleAsync(x => x.Id == guestInRec2.Id);
 
@@ -598,7 +598,7 @@ public sealed class DemoRsvpJobTests
 
             // Late-added guests are filled on rerun while prior demo guests are skipped.
             for (var i = 6; i < 8; i++)
-                await CreateGuest(owner, wedding.Id, rec1.Id, new($"Late guest {i}", ExpectedPeople: 2, Side: "GROOM"));
+                await CreateGuest(owner, wedding.Id, rec1.Id, new CreatePlanningGuest($"Late guest {i}", Side: "GROOM").Named(2));
 
             Assert.Equal(HttpStatusCode.Accepted, (await owner.PostAsJsonAsync(demoPath, new StartDemoRsvp(0.0))).StatusCode);
             var done2 = await Wait<DemoRsvpProgress>(owner, demoPath, p => p.Status, p => p.ErrorCode);
@@ -641,7 +641,7 @@ public sealed class DemoRsvpJobTests
 
             // 30 invitations x 2 places = 60 places; NonAttendingCounts(30) => (1 DECLINED, 1 MAYBE) + 28 ATTENDING (several with partySize = 1).
             for (var i = 0; i < 30; i++)
-                await CreateGuest(owner, wedding.Id, reception.Id, new($"Khách check-in trước {i}", ExpectedPeople: 2));
+                await CreateGuest(owner, wedding.Id, reception.Id, new CreatePlanningGuest($"Khách check-in trước {i}").Named(2));
 
             // 1. Run OPTIONAL Demo Check-in FIRST (ArrivalRate = 1.0 checks in all 60 active slots across all 30 unanswered invitations).
             Assert.Equal(HttpStatusCode.Accepted,
@@ -719,7 +719,7 @@ public sealed class DemoRsvpJobTests
 
             var created = new List<PlanningGuestDto>();
             for (var i = 0; i < 6; i++)
-                created.Add(await CreateGuest(owner, wedding.Id, reception.Id, new($"Khách mid-run {i}", ExpectedPeople: 2)));
+                created.Add(await CreateGuest(owner, wedding.Id, reception.Id, new CreatePlanningGuest($"Khách mid-run {i}").Named(2)));
 
             // StartCheckInAsync orders invitations by Id ascending: the highest-Id guests run last (~2.0s - 2.5s at DelaySeconds = 0.5).
             var ordered = created.OrderBy(g => g.Id).ToList();
@@ -810,7 +810,7 @@ public sealed class DemoRsvpJobTests
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/receptions/{receptionId}/guest-planning/guests")
         {
-            Content = JsonContent.Create(input.Named())
+            Content = JsonContent.Create(input)
         };
         req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return await Read<PlanningGuestDto>(await owner.SendAsync(req), HttpStatusCode.Created);

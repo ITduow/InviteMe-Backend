@@ -59,7 +59,7 @@ public static class GuestPlanningLimits
 }
 
 public sealed record CreatePlanningGuest(string RecipientName, string? Honorific = null, 
-    int ExpectedPeople = 0, string Side = "UNSPECIFIED", GuestGroupKind Group = GuestGroupKind.OTHER, string? Phone = null,
+    string Side = "UNSPECIFIED", GuestGroupKind Group = GuestGroupKind.OTHER, string? Phone = null,
     string? Note = null, string? Email = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ManualGuestInvitations? Invitations = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Companions = null,
@@ -412,8 +412,6 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
             if (singleReceptionCompanions.Count >= GuestPlanningLimits.MaxPartyPlacesPerReception
                 || singleReceptionCompanions.Any(name => !PlanningText.Valid(name, 150, required: true)))
                 throw new ValidationException([new("Companions", "Mỗi nhóm tối đa 12 khách tại một tiệc và mỗi thành viên có tên cần 1–150 ký tự hợp lệ.")]);
-            if (input.ExpectedPeople > 0 && 1 + singleReceptionCompanions.Count > input.ExpectedPeople)
-                throw new ValidationException([new("ExpectedPeople", "Tổng số khách không được nhỏ hơn tổng số người có tên (gồm người đại diện và người đi cùng).")]);
         }
         if (!scope.IsWeddingWide && !scope.GroupIds.Contains(input.Group))
         {

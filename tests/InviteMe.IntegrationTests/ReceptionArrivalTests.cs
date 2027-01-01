@@ -95,7 +95,7 @@ public sealed class ReceptionArrivalTests
         var wedding=await CoHostPermissionTests.CreateWedding(db,owner,"arrival-existing");
         var rec=await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",new{name="Tiệc nhà trai",maxCapacity=2}));
         var root=$"/api/weddings/{wedding.Id}/receptions/{rec.Id}";
-        var request=new HttpRequestMessage(HttpMethod.Post,root+"/guest-planning/guests"){Content=JsonContent.Create(new CreatePlanningGuest("Existing An", ExpectedPeople: 2, Companions: ["Existing Mai"]))};request.Headers.Add("Idempotency-Key",Guid.NewGuid().ToString());
+        var request=new HttpRequestMessage(HttpMethod.Post,root+"/guest-planning/guests"){Content=JsonContent.Create(new CreatePlanningGuest("Existing An", Companions: ["Existing Mai"]))};request.Headers.Add("Idempotency-Key",Guid.NewGuid().ToString());
         var guest=await Read<PlanningGuestDto>(await owner.SendAsync(request));using var anon=factory.CreateHttpsClient();
         await Read<ReceptionDto>(await owner.PutAsJsonAsync(root+"/rsvp-window", new { expectedVersion=rec.Version, opensAt=DateTimeOffset.UtcNow.AddMinutes(-1), locked=false }));
         await Read<RsvpDto>(await anon.PostAsJsonAsync("/api/rsvp/"+guest.InvitationPath!.Split('/').Last(),new SubmitRsvp(0,"ATTENDING",2)));

@@ -41,7 +41,7 @@ public sealed class PlanningImportUpdateApiTests
     private static async Task<ReceptionInvitation> Seed(InviteMeDbContext db, GuestPlanningStore store, Guid wedding, Guid actor, bool named = false)
     {
         // Without names the invitation has one person and an allowance of three more.
-        var result = await store.CreateAsync(wedding, Guid.NewGuid(), new CreatePlanningGuest("Nguyễn Văn An", "Bác", 4, "BRIDE", GuestGroupKind.RELATIVES, "0901111111", "Có trẻ nhỏ") is var guest && named ? guest.Named() : guest, actor, default);
+        var result = await store.CreateAsync(wedding, Guid.NewGuid(), new CreatePlanningGuest("Nguyễn Văn An", "Bác", "BRIDE", GuestGroupKind.RELATIVES, "0901111111", "Có trẻ nhỏ", AdditionalGuestAllowance: 3) is var guest && named ? guest.Named(4) with { AdditionalGuestAllowance = 0 } : guest, actor, default);
         return await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == result.Guest.Id);
     }
     private static PlanningRow Row(int number = 2, int size = 6) => new(number, "Nguyễn Văn An", "Bác", size, "BRIDE", GuestGroupKind.RELATIVES, "0988888888", "New note");

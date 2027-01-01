@@ -26,12 +26,12 @@ public sealed class PublicRsvpRosterTests
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
         using var create = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 3)) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("An", AdditionalGuestAllowance: 2)) };
         create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(create));
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == created.Id);
         using var createBride = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{bride.Id}/guest-planning/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 3)) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("An", AdditionalGuestAllowance: 2)) };
         createBride.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var createdBride = await Read<PlanningGuestDto>(await owner.SendAsync(createBride));
         var brideInvitationEntity = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == createdBride.Id);

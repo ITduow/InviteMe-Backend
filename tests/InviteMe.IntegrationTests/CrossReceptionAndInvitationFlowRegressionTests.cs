@@ -54,9 +54,9 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
 
         // 1. Add 2 guests to Groom reception first
         var anGroom = await Read<PlanningGuestDto>(await ManualAddResponse(groom.Id,
-            new CreatePlanningGuest("Nguyễn Văn An", ExpectedPeople: 2, Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0901234567", Email: "an@example.test").Named()));
+            new CreatePlanningGuest("Nguyễn Văn An", Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0901234567", Email: "an@example.test").Named(2)));
         var binhGroom = await Read<PlanningGuestDto>(await ManualAddResponse(groom.Id,
-            new CreatePlanningGuest("Trần Văn Bình", ExpectedPeople: 2, Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test").Named()));
+            new CreatePlanningGuest("Trần Văn Bình", Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test").Named(2)));
 
         // 2. Open RSVP on Groom reception (marks both parties as Published = true)
         groom = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{groom.Id}/rsvp-window",
@@ -67,19 +67,19 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         // Each reception owns an independent Party roster (Party.ReceptionId), so adding Nguyễn Văn An to Bride
         // while Groom RSVP is OPEN creates an isolated Bride Party without cross-reception coupling or PARTY_IDENTITY_LOCKED.
         var anBride = await Read<PlanningGuestDto>(await ManualAddResponse(bride.Id,
-            new CreatePlanningGuest("Nguyễn Văn An", ExpectedPeople: 3, Side: "BRIDE", Group: GuestGroupKind.FRIENDS, Phone: "+84 901 234 567").Named()));
+            new CreatePlanningGuest("Nguyễn Văn An", Side: "BRIDE", Group: GuestGroupKind.FRIENDS, Phone: "+84 901 234 567").Named(3)));
         Assert.NotEqual(anGroom.PartyId, anBride.PartyId);
         Assert.NotEqual(anGroom.Id, anBride.Id);
 
         // Adding Nguyễn Văn An AGAIN to the SAME Bride reception requires local duplicate confirmation (409 LOCAL_DUPLICATE_CONFIRMATION_REQUIRED)
         var duplicateSameRec = await ManualAddResponse(bride.Id,
-            new CreatePlanningGuest("Nguyễn Văn An", ExpectedPeople: 1, Phone: "0901234567"));
+            new CreatePlanningGuest("Nguyễn Văn An", Phone: "0901234567"));
         Assert.Equal(HttpStatusCode.Conflict, duplicateSameRec.StatusCode);
         Assert.Contains("LOCAL_DUPLICATE_CONFIRMATION_REQUIRED", await duplicateSameRec.Content.ReadAsStringAsync());
 
         // Different name sharing An's phone on Joint reception is allowed in A+ without GUEST_CONTACT_IN_USE blocking
         var sharedPhoneDifferentPerson = await ManualAddResponse(joint.Id,
-            new CreatePlanningGuest("Lê Thị Khác", ExpectedPeople: 1, Phone: "0901234567"));
+            new CreatePlanningGuest("Lê Thị Khác", Phone: "0901234567"));
         Assert.Equal(HttpStatusCode.Created, sharedPhoneDifferentPerson.StatusCode);
 
         // 4. Reception-scoped Excel import in A+:
@@ -142,10 +142,10 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
 
         // 7. Co-host on Groom reception creates Lê Văn Cường locally in Groom with independent PartyId & Groom attributes
         var cuongBride = await Read<PlanningGuestDto>(await ManualAddResponse(bride.Id,
-            new CreatePlanningGuest("Lê Văn Cường", Honorific: "Anh", ExpectedPeople: 1, Side: "BRIDE", Group: GuestGroupKind.FRIENDS, Phone: "0903456789")));
+            new CreatePlanningGuest("Lê Văn Cường", Honorific: "Anh", Side: "BRIDE", Group: GuestGroupKind.FRIENDS, Phone: "0903456789")));
         using var cohostAddReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/guests")
         {
-            Content = JsonContent.Create(new CreatePlanningGuest("Lê Văn Cường", Honorific: "Chú", ExpectedPeople: 2, Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0903456789"))
+            Content = JsonContent.Create(new CreatePlanningGuest("Lê Văn Cường", Honorific: "Chú", Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0903456789", AdditionalGuestAllowance: 1))
         };
         cohostAddReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var cuongGroom = await Read<PlanningGuestDto>(await cohost.SendAsync(cohostAddReq));
@@ -186,7 +186,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
 
         using var createReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/guests")
         {
-            Content = JsonContent.Create(new CreatePlanningGuest("Phạm Minh Quân", ExpectedPeople: 2, Side: "GROOM", Email: "quan@example.test", Phone: "0911222333").Named())
+            Content = JsonContent.Create(new CreatePlanningGuest("Phạm Minh Quân", Side: "GROOM", Email: "quan@example.test", Phone: "0911222333").Named(2))
         };
         createReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(createReq));
@@ -367,8 +367,8 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             return await Read<PlanningGuestDto>(await owner.SendAsync(req));
         }
 
-        var groomGuest = await AddGuest(groom.Id, new CreatePlanningGuest("Lê Hoàng Nam", ExpectedPeople: 1, Side: "GROOM", Phone: "0933444555", Email: "nam@example.test"));
-        var brideGuest = await AddGuest(bride.Id, new CreatePlanningGuest("Lê Hoàng Nam", ExpectedPeople: 3, Side: "BRIDE", Phone: "0933444555", Email: "nam@example.test", Companions: ["Vợ Nam", "Con Nam"]));
+        var groomGuest = await AddGuest(groom.Id, new CreatePlanningGuest("Lê Hoàng Nam", Side: "GROOM", Phone: "0933444555", Email: "nam@example.test"));
+        var brideGuest = await AddGuest(bride.Id, new CreatePlanningGuest("Lê Hoàng Nam", Side: "BRIDE", Phone: "0933444555", Email: "nam@example.test", Companions: ["Vợ Nam", "Con Nam"]));
         // A+ (Sprint 3–5): Each reception creates an independent local Party (no automatic cross-reception Party merge).
         Assert.NotEqual(groomGuest.PartyId, brideGuest.PartyId);
         var partyId = groomGuest.PartyId!.Value;
@@ -426,7 +426,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal(HttpStatusCode.NoContent, (await cohost.PostAsJsonAsync("/api/co-host-invitations/accept",
             new { token = DatabaseApiFactory.GetInvitationToken(cohostEmail) })).StatusCode);
 
-        await AddGuest(bride.Id, new CreatePlanningGuest("Khách Riêng Nhà Gái", ExpectedPeople: 1, Side: "BRIDE", Phone: "0944555666"));
+        await AddGuest(bride.Id, new CreatePlanningGuest("Khách Riêng Nhà Gái", Side: "BRIDE", Phone: "0944555666"));
 
         Assert.Equal(HttpStatusCode.Forbidden, (await cohost.GetAsync($"{basePath}/guest-planning/wedding-guests?receptionId={bride.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await cohost.GetAsync($"{basePath}/receptions/{bride.Id}/guest-planning/wedding-guests")).StatusCode);

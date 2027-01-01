@@ -119,7 +119,7 @@ public sealed class InvitationRegressionTests
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, desk.Planning + "/guests")
             {
-                Content = JsonContent.Create(new CreatePlanningGuest(name, ExpectedPeople: companion is null ? 1 : 2, Side: "GROOM",
+                Content = JsonContent.Create(new CreatePlanningGuest(name, Side: "GROOM",
                     Companions: companion is null ? [] : ["Người đi cùng"], DietaryNote: own,
                     MemberDetails: companion is null ? null : [new GuestContactInput("Người đi cùng", DietaryNote: companion)]))
             };
@@ -293,7 +293,7 @@ public sealed class InvitationRegressionTests
         async Task<Guid> Create(params string[] names)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, target + "/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest(names[0], ExpectedPeople: names.Length, Companions: names[1..])) };
+            { Content = JsonContent.Create(new CreatePlanningGuest(names[0], Companions: names[1..])) };
             request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             return (await Read<PlanningGuestDto>(await desk.Owner.SendAsync(request))).Id;
         }

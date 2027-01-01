@@ -122,9 +122,9 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
                 new PublishInvitationDesign(savedShared.Version, savedShared.WordingVersion)));
 
             var ma = await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 2, Group: GuestGroupKind.FRIENDS, Phone: "0908889999", Email: "minh.shared@example.test").Named());
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0908889999", Email: "minh.shared@example.test").Named(2));
             var mb = await CreateGuestAsync(owner, $"{basePath}/receptions/{recB.Id}/guest-planning",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 2, Group: GuestGroupKind.FRIENDS, Phone: "0908889999", Email: "minh.shared@example.test").Named());
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0908889999", Email: "minh.shared@example.test").Named(2));
 
             var tokenMA = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
                 .Where(g => g.Id == ma.Id).Select(g => g.InvitationToken!).SingleAsync();
@@ -258,7 +258,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
             Assert.Contains(RevokedInvitationToken.Digest(tokenMA), auditMeta ?? "", StringComparison.OrdinalIgnoreCase);
 
         var household = await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning",
-            new CreatePlanningGuest("An", "Anh", 3, Email: "an.family@example.test", Companions: ["Mai", "Nam"],
+            new CreatePlanningGuest("An", "Anh", Email: "an.family@example.test", Companions: ["Mai", "Nam"],
                 MemberDetails: [new("Mai", "Chị", "0901122334", "mai.family@example.test"), new("Nam", Email:"an.family@example.test")]));
         var members = await db.Set<Guest>().AsNoTracking().Where(m=>m.ReceptionInvitationId==household.Id).ToListAsync();
         Assert.Equal(3, members.Count);
@@ -304,9 +304,9 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
             }));
             var recGuestPath = $"{basePath}/receptions/{rec.Id}/guest-planning";
 
-            var invited2 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Nguyễn Văn Minh", ExpectedPeople: 2, Phone: "0901111222").Named());
-            var invited1 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Phạm Hoàng Nam", ExpectedPeople: 1, Phone: "0903333444"));
-            var invitedDecline = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Lê Thị Mai", ExpectedPeople: 2, Phone: "0905555666").Named());
+            var invited2 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Nguyễn Văn Minh", Phone: "0901111222").Named(2));
+            var invited1 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Phạm Hoàng Nam", Phone: "0903333444"));
+            var invitedDecline = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Lê Thị Mai", Phone: "0905555666").Named(2));
 
             var tokens = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
                 .Where(x => x.WeddingId == wedding.Id)
@@ -457,11 +457,11 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
             var recC = await CreateOpenReceptionAsync(owner, basePath, "After Party", "Tiệc Tối", now);
 
             var ma = await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 2, Phone: "0901234567", Email: "minh.a@example.test", Companions: ["Trần Thị Lan"]));
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Phone: "0901234567", Email: "minh.a@example.test", Companions: ["Trần Thị Lan"]));
             var mb = await CreateGuestAsync(owner, $"{basePath}/receptions/{recB.Id}/guest-planning",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 2, Phone: "0901234567", Email: "minh.b@example.test", Companions: ["Lê Văn Hùng"]));
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Phone: "0901234567", Email: "minh.b@example.test", Companions: ["Lê Văn Hùng"]));
             var mc = await CreateGuestAsync(owner, $"{basePath}/receptions/{recC.Id}/guest-planning",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 1, Phone: "0901234567"));
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Phone: "0901234567"));
 
             var tokenMA = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == ma.Id).Select(g => g.InvitationToken!).SingleAsync();
             var hungGuestId = await db.Set<Guest>().AsNoTracking().Where(g => g.ReceptionInvitationId == mb.Id && g.FullName == "Lê Văn Hùng").Select(g => g.Id).SingleAsync();
@@ -568,9 +568,9 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
                 HttpStatusCode.NoContent);
 
             var ma = await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 1, Phone: "0901112222"));
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Phone: "0901112222"));
             var mb = await CreateGuestAsync(owner, $"{basePath}/receptions/{recB.Id}/guest-planning",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 1, Phone: "0901112222"));
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Phone: "0901112222"));
 
             var slotA = await db.Set<Guest>().IgnoreQueryFilters().Where(s => s.ReceptionInvitationId == ma.Id).Select(s => s.Id).SingleAsync();
             var slotB = await db.Set<Guest>().IgnoreQueryFilters().Where(s => s.ReceptionInvitationId == mb.Id).Select(s => s.Id).SingleAsync();

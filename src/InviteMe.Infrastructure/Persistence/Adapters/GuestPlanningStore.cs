@@ -517,11 +517,6 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         foreach (var targetId in targetIds) await db.RequirePreparationAsync(weddingId, ct, targetId);
         var guests = db.Set<ReceptionInvitation>().AsNoTracking();
         if (manual is not null) guests = guests.IgnoreQueryFilters();
-        if (manual is null && input.ExpectedPeople == 0)
-        {
-            var minPeople = 1 + (input.Companions?.Count ?? 0);
-            input = input with { ExpectedPeople = minPeople };
-        }
 
         var prior = await db.Set<IdempotencyReceipt>().IgnoreQueryFilters().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Key == key, ct);
         if (prior is not null)
@@ -570,7 +565,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         {
             await RequireUniqueContacts(weddingId, input.Phone, input.Email, null, ct);
         }
-        var requested = db.CurrentReceptionId.HasValue ? 1 + (input.Companions?.Count ?? 0) : input.ExpectedPeople;
+        var requested = 1 + (input.Companions?.Count ?? 0);
         if (manual is null)
             await GuestCapacity.Require(db, weddingId, requested, ct, distinguishWeddingCapacity: true);
         else
@@ -585,13 +580,12 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             input.Email, null, groupScope, ct);
         var batch = new IdempotencyReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
-        var scoped = db.CurrentReceptionId.HasValue;
         var created = manual is null
-            ? [AddGuest(weddingId, scoped ? input with { ExpectedPeople = requested } : input)]
+            ? [AddGuest(weddingId, input)]
             : AddManualInvitations(weddingId, input, manual);
-        if (scoped && manual is null)
+        if (manual is null)
         {
-            var allowance = input.AdditionalGuestAllowance ?? Math.Max(0, input.ExpectedPeople - requested);
+            var allowance = input.AdditionalGuestAllowance ?? 0;
             if (allowance < 0 || requested + allowance > GuestPlanningLimits.MaxPartyPlacesPerReception)
                 throw Rule("PARTY_SIZE_LIMIT", GuestPlanningLimits.PartyPlacesLimitMessage);
             created[0].AdditionalGuestAllowance = allowance;
@@ -614,7 +608,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         foreach (var allocation in manual.Receptions)
         {
             var named = db.ReceptionContext?.Enabled == true ? 1 + allocation.CompanionIndexes.Count() : allocation.Places;
-            var invitation = AddGuest(weddingId, input with { ExpectedPeople = named, Companions = null, MemberDetails = null });
+            var invitation = AddGuest(weddingId, input with { Companions = null, MemberDetails = null });
             invitation.AdditionalGuestAllowance = Math.Max(0, allocation.Places - named);
             db.Entry(invitation).Property("ReceptionId").CurrentValue = allocation.ReceptionId;
             var companions = allocation.CompanionIndexes.Select(index => new Guest
@@ -1265,7 +1259,6 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             members.AddRange(createdCompanions);
         }
         AssignNamedMembers(invitation, members);
-        invitation.AdditionalGuestAllowance = Math.Max(0, input.ExpectedPeople - invitation.Members.Count);
         db.Add(invitation);
         return invitation;
     }

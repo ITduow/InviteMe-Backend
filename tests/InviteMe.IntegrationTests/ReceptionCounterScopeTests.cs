@@ -37,7 +37,7 @@ public sealed class ReceptionCounterScopeTests
             using var request = new HttpRequestMessage(HttpMethod.Post, Root(reception) + "/guest-planning/" + suffix) { Content = JsonContent.Create(input) };
             request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString()); return await owner.SendAsync(request);
         }
-        var invited = await Read<PlanningGuestDto>(await Post(groom.Id, "guests", new CreatePlanningGuest("Invited party", ExpectedPeople: 2, Companions: ["Invited named companion"])));
+        var invited = await Read<PlanningGuestDto>(await Post(groom.Id, "guests", new CreatePlanningGuest("Invited party", Companions: ["Invited named companion"])));
         var walkIn = await Read<WalkInResultDto>(await Post(bride.Id, "walk-ins", new AddWalkIn(null, "Bride walk-in", 2, Names: ["Bride walk-in companion"])));
         var race = await Task.WhenAll(Post(groom.Id, "walk-ins", new AddWalkIn(null, "Groom final place", 1)),
             Post(bride.Id, "walk-ins", new AddWalkIn(null, "Bride final place", 1)));

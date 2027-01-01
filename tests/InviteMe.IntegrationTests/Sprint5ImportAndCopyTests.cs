@@ -272,7 +272,7 @@ public sealed class Sprint5ImportAndCopyTests
             // Seed a VIP guest in RecA to verify zero cross-group duplicate leak
             using (var vipReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{recA.Id}/guest-planning/guests")
             {
-                Content = JsonContent.Create(new CreatePlanningGuest("Khách Bí Mật VIP", ExpectedPeople: 1, Group: GuestGroupKind.VIP, Phone: "0999888777"))
+                Content = JsonContent.Create(new CreatePlanningGuest("Khách Bí Mật VIP", Group: GuestGroupKind.VIP, Phone: "0999888777"))
             })
             {
                 vipReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
@@ -351,7 +351,7 @@ public sealed class Sprint5ImportAndCopyTests
 
             // Owner takes 1 place in RecA (capacity remaining drops from 2 to 1)
             using (var takeReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{recA.Id}/guest-planning/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest("Người Đến Trước", ExpectedPeople: 1, Group: GuestGroupKind.FRIENDS)) })
+            { Content = JsonContent.Create(new CreatePlanningGuest("Người Đến Trước", Group: GuestGroupKind.FRIENDS)) })
             {
                 takeReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 Assert.Equal(HttpStatusCode.Created, (await owner.SendAsync(takeReq)).StatusCode);

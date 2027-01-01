@@ -34,8 +34,8 @@ public sealed class ReceptionGuestRsvpApiTests
         await PlanApiTests.SetReceptionLimit(db, InviteMe.Domain.Billing.Plan.Free, 2);
         var groom = await CreateReception(owner, wedding.Id, "GROOM");
         var bride = await CreateReception(owner, wedding.Id, "BRIDE");
-        var responses = await Task.WhenAll(CreateGuest(owner, wedding.Id, groom.Id, new("Groom family", ExpectedPeople: 3)),
-            CreateGuest(owner, wedding.Id, bride.Id, new("Bride family", ExpectedPeople: 3)));
+        var responses = await Task.WhenAll(CreateGuest(owner, wedding.Id, groom.Id, new CreatePlanningGuest("Groom family").Named(3)),
+            CreateGuest(owner, wedding.Id, bride.Id, new CreatePlanningGuest("Bride family").Named(3)));
         Assert.Single(responses, x => x.StatusCode == HttpStatusCode.Created);
         var rejected = Assert.Single(responses, x => x.StatusCode == HttpStatusCode.Forbidden);
         Assert.Equal(PlanRules.LimitReached, (await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
@@ -53,7 +53,7 @@ public sealed class ReceptionGuestRsvpApiTests
         var oldPage = (await owner.GetFromJsonAsync<PlanningGuestPage>($"/api/weddings/{wedding.Id}/guest-planning/guests"))!;
         Assert.Equal(legacyId, Assert.Single(oldPage.Items).Id);
         var archived = await Read<ArchivePlanningGuestResult>(await owner.DeleteAsync(own + $"/guests/{guest.Id}?expectedVersion={guest.Version}"), HttpStatusCode.OK);
-        var filling = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, otherReception, new("Other allocation", ExpectedPeople: 4)), HttpStatusCode.Created);
+        var filling = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, otherReception, new CreatePlanningGuest("Other allocation").Named(4)), HttpStatusCode.Created);
         var restore = own + $"/guests/{guest.Id}/restore?expectedVersion={archived.Version}";
         Assert.Equal(HttpStatusCode.Forbidden, (await owner.PostAsync(restore, null)).StatusCode);
         Assert.Equal(50, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
@@ -80,7 +80,7 @@ public sealed class ReceptionGuestRsvpApiTests
         // The three named people stay; the fourth place is an allowance and uses no plan quota until somebody fills it.
         Assert.Equal(1, increased.AdditionalGuestAllowance);
         Assert.Equal(3, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(x => x.ReceptionInvitationId == restored.Id && x.ArchivedAt == null));
-        Assert.Equal(HttpStatusCode.Forbidden, (await CreateGuest(owner, wedding.Id, otherReception, new("Over the plan", ExpectedPeople: 2))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await CreateGuest(owner, wedding.Id, otherReception, new CreatePlanningGuest("Over the plan").Named(2))).StatusCode);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await ChangeAllowance(-1)).StatusCode); // cannot go below the named people
         Assert.Equal(49, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
         var retained = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
@@ -107,11 +107,11 @@ public sealed class ReceptionGuestRsvpApiTests
                 new UpdateReception(reception.Version, reception.Name, now.AddDays(20), null, "Asia/Ho_Chi_Minh", "Reception hall", null, deadline, 20)), HttpStatusCode.OK);
         var groomPath = GuestPath(wedding.Id, groom.Id);
         var bridePath = GuestPath(wedding.Id, bride.Id);
-        var a = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, groom.Id, new("Groom guest", ExpectedPeople: 2, Phone: "0901234567")), HttpStatusCode.Created);
+        var a = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, groom.Id, new CreatePlanningGuest("Groom guest", Phone: "0901234567").Named(2)), HttpStatusCode.Created);
         var partyId = a.Id;
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyId}/additional-guest-allowance",
             new SetAdditionalGuestAllowance(0, a.Version, bride.Id))).StatusCode);
-        var b = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, bride.Id, new("Groom guest", ExpectedPeople: 2, Phone: "0901234567")), HttpStatusCode.Created);
+        var b = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, bride.Id, new CreatePlanningGuest("Groom guest", Phone: "0901234567").Named(2)), HttpStatusCode.Created);
         Assert.Equal(HttpStatusCode.Conflict, (await CreateGuest(owner, wedding.Id, groom.Id, new("Groom guest", Phone: "0901234567"))).StatusCode);
         var input = new PlanningImport([new(2, "New import", ExpectedPeople: 1)]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(groomPath + "/imports/check", input), HttpStatusCode.OK);
@@ -156,7 +156,7 @@ public sealed class ReceptionGuestRsvpApiTests
         await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding}/receptions", new CreateReception(LegacyReceptionLabel.Resolve(name), MaxCapacity: 50)), HttpStatusCode.Created);
     private static Task<HttpResponseMessage> CreateGuest(HttpClient owner, Guid wedding, Guid reception, CreatePlanningGuest input)
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, GuestPath(wedding, reception) + "/guests") { Content = JsonContent.Create(input.Named()) };
+        var request = new HttpRequestMessage(HttpMethod.Post, GuestPath(wedding, reception) + "/guests") { Content = JsonContent.Create(input) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return owner.SendAsync(request);
     }

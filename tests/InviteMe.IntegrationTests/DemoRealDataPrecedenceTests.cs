@@ -43,7 +43,7 @@ public sealed class DemoRealDataPrecedenceTests
                 new SetReceptionRsvp(groom.Version, DateTimeOffset.UtcNow.AddMinutes(-5), null, false)),
             HttpStatusCode.OK);
 
-        var invited = await CreateGuest(owner, wedding.Id, groom.Id, new("Nguyễn Minh Khang", ExpectedPeople: 1, Side: "GROOM"));
+        var invited = await CreateGuest(owner, wedding.Id, groom.Id, new("Nguyễn Minh Khang", Side: "GROOM"));
         var invitedToken = invited.InvitationPath!.Split('/')[^1];
         using var anonymous = factory.CreateHttpsClient();
         await Read<RsvpDto>(
@@ -125,7 +125,7 @@ public sealed class DemoRealDataPrecedenceTests
                 new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
             HttpStatusCode.OK);
 
-        var unconfirmed = await CreateGuest(owner, wedding.Id, bride.Id, new("Lê Thu Hà", ExpectedPeople: 1, Side: "BRIDE"));
+        var unconfirmed = await CreateGuest(owner, wedding.Id, bride.Id, new("Lê Thu Hà", Side: "BRIDE"));
         var unconfirmedPlace = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
             .SingleAsync(s => s.ReceptionInvitationId == unconfirmed.Id && s.ArchivedAt == null);
         await InsertDemoCheckIn(db, wedding.Id, bride.Id, unconfirmed.Id, unconfirmedPlace.Id, unconfirmedPlace.Id,
@@ -160,7 +160,7 @@ public sealed class DemoRealDataPrecedenceTests
                 new SetReceptionRsvp(reception.Version, DateTimeOffset.UtcNow.AddMinutes(-5), null, false)),
             HttpStatusCode.OK);
 
-        var guest = await CreateGuest(owner, wedding.Id, reception.Id, new("Phạm Quốc Bảo", ExpectedPeople: 2, Side: "GROOM"));
+        var guest = await CreateGuest(owner, wedding.Id, reception.Id, new CreatePlanningGuest("Phạm Quốc Bảo", Side: "GROOM").Named(2));
         var token = guest.InvitationPath!.Split('/')[^1];
         using var anonymous = factory.CreateHttpsClient();
         var initialRsvp = await Read<RsvpDto>(
@@ -223,8 +223,8 @@ public sealed class DemoRealDataPrecedenceTests
                 new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
             HttpStatusCode.OK);
 
-        var unconfirmedGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Đặng Văn Nam", ExpectedPeople: 1, Side: "GROOM"));
-        var attendingGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Hoàng Minh Châu", ExpectedPeople: 1, Side: "GROOM"));
+        var unconfirmedGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Đặng Văn Nam", Side: "GROOM"));
+        var attendingGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Hoàng Minh Châu", Side: "GROOM"));
         using var anonymous = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
         var attendingToken = attendingGuest.InvitationPath!.Split('/')[^1];
         await Read<RsvpDto>(
@@ -256,8 +256,8 @@ public sealed class DemoRealDataPrecedenceTests
             await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà gái")),
             HttpStatusCode.Created);
         var brideRoot = $"/api/weddings/{wedding.Id}/receptions/{bride.Id}";
-        var realGiftGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Trương Gia Huy", ExpectedPeople: 1, Side: "BRIDE"));
-        var demoGiftGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Vũ Ngọc Lan", ExpectedPeople: 1, Side: "BRIDE"));
+        var realGiftGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Trương Gia Huy", Side: "BRIDE"));
+        var demoGiftGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Vũ Ngọc Lan", Side: "BRIDE"));
 
         var realGift = await RecordWeddingGift(owner, wedding.Id,
             new RecordGift(Gift.Cash, 1_000_000, realGiftGuest.Id, Message: "Chúc mừng hạnh phúc"));
@@ -322,7 +322,7 @@ public sealed class DemoRealDataPrecedenceTests
                 HttpStatusCode.OK);
 
             var guestA = await CreateGuest(owner, wedding.Id, reception.Id,
-                new("Trần Minh Quân", ExpectedPeople: 2, Side: "GROOM"));
+                new CreatePlanningGuest("Trần Minh Quân", Side: "GROOM").Named(2));
             var guestASlots = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
                 .Where(s => s.ReceptionInvitationId == guestA.Id && s.ArchivedAt == null)
                 .OrderBy(s => s.InvitationOrder)
@@ -347,7 +347,7 @@ public sealed class DemoRealDataPrecedenceTests
 
             // 2. Add unanswered Guest B (1 slot -> total allocated 3/3) before locking RSVP.
             var guestB = await CreateGuest(owner, wedding.Id, reception.Id,
-                new("Bùi Thanh Tùng", ExpectedPeople: 1, Side: "GROOM"));
+                new("Bùi Thanh Tùng", Side: "GROOM"));
             var guestBSlot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
                 .SingleAsync(s => s.ReceptionInvitationId == guestB.Id && s.ArchivedAt == null);
 
@@ -456,7 +456,7 @@ public sealed class DemoRealDataPrecedenceTests
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/receptions/{receptionId}/guest-planning/guests")
         {
-            Content = JsonContent.Create(input.Named())
+            Content = JsonContent.Create(input)
         };
         req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return await Read<PlanningGuestDto>(await owner.SendAsync(req), HttpStatusCode.Created);

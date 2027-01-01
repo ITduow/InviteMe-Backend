@@ -263,7 +263,7 @@ public sealed class WalkInDeskFlowTests
         public async Task<PlanningGuestDto> Invite(params string[] names)
         {
             var request = new HttpRequestMessage(HttpMethod.Post, Planning + "/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest(names[0], ExpectedPeople: names.Length, Companions: names.Skip(1).ToArray())) };
+            { Content = JsonContent.Create(new CreatePlanningGuest(names[0], Companions: names.Skip(1).ToArray())) };
             request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             return await Read<PlanningGuestDto>(await Owner.SendAsync(request));
         }

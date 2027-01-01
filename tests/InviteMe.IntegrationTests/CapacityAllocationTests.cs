@@ -113,7 +113,7 @@ public sealed class CapacityAllocationTests
 
     private static async Task<PlanningGuestDto> Create(HttpClient client, string root, string name, int people)
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/guests") { Content = JsonContent.Create(new CreatePlanningGuest(name, ExpectedPeople: people).Named()) };
+        var request = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/guests") { Content = JsonContent.Create(new CreatePlanningGuest(name).Named(people)) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return await Read<PlanningGuestDto>(await client.SendAsync(request), HttpStatusCode.Created);
     }

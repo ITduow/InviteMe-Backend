@@ -26,7 +26,7 @@ public sealed class AdditionalGuestAllowanceTests
             var route = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
             var planning = route + "/guest-planning";
             using var create = new HttpRequestMessage(HttpMethod.Post, planning + "/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Minh An", ExpectedPeople: 3)) };
+            { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Minh An", AdditionalGuestAllowance: 2)) };
             create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             var guest = await Read<PlanningGuestDto>(await owner.SendAsync(create));
             var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == guest.Id);
