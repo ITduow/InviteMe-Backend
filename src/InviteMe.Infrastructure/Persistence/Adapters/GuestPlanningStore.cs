@@ -162,7 +162,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var seatedGuestIds = seats.Select(x => x.PersonGuestId!.Value).ToHashSet();
         var partyIdsWithSeats = activeRoster.Where(p => seatedGuestIds.Contains(p.Id)).Select(p => p.PartyId).ToHashSet();
         var checkIns = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-            .Where(x => x.PersonGuestId.HasValue && guestKeys.Contains(x.PersonGuestId.Value)).Select(x => x.PersonGuestId!.Value).ToListAsync(ct)).ToHashSet();
+            .Where(x => guestKeys.Contains(x.GuestId)).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
         var rsvps = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(x => ids.Contains(x.GuestId)).OrderBy(x => x.Id).ToListAsync(ct);
         var jobs = await db.InvitationSendJobs.IgnoreQueryFilters().AsNoTracking().Where(x => x.WeddingId == weddingId && x.ReceptionInvitationId != null).OrderBy(x => x.Id).ToListAsync(ct);
         var receptionTypes = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
@@ -656,7 +656,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         if (guest.ArchivedAt is { } archivedAt)
             return new(guest.Id, guest.Version, archivedAt);
         if (guest.Version != expectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
-        if (await db.Set<GuestCheckIn>().AnyAsync(x => x.GuestId == guestId, ct))
+        if (await db.Set<GuestCheckIn>().AnyAsync(x => x.Guest.ReceptionInvitationId == guestId, ct))
             throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
                 InviteMe.Application.Common.Errors.ProblemKind.BusinessRule, "GUEST_ALREADY_CHECKED_IN",
                 "Không thể lưu trữ khách đã check-in. Hãy xử lý check-in trước.");
@@ -1461,9 +1461,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var locks = (await db.Set<InvitationRsvpLock>().IgnoreQueryFilters().Where(l => l.WeddingId == weddingId && wgIds.Contains(l.GuestId)).Select(l => l.GuestId).ToListAsync(ct)).ToHashSet();
         var archivedPublishedParties = (await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.WeddingId == weddingId && wgIds.Contains(g.Id) &&
             (db.Set<InviteMe.Domain.Weddings.WeddingReception>().Any(r => r.Id == EF.Property<Guid?>(g, "ReceptionId") && r.RsvpOpensAt <= DateTimeOffset.UtcNow)
-             || db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.GuestId == g.Id) || db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.GuestId == g.Id)))
+             || db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.GuestId == g.Id) || db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.Guest.ReceptionInvitationId == g.Id)))
             .Select(g => g.Id).Distinct().ToListAsync(ct)).ToHashSet();
-        var checkedIn = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().Where(c => c.WeddingId == weddingId && wgIds.Contains(c.GuestId)).Select(c => c.GuestId).Distinct().ToListAsync(ct)).ToHashSet();
+        var checkedIn = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().Where(c => c.WeddingId == weddingId && wgIds.Contains(c.Guest.ReceptionInvitationId)).Select(c => c.Guest.ReceptionInvitationId).Distinct().ToListAsync(ct)).ToHashSet();
         var identities = wgs.SelectMany(w => w.Invitation.Members.Where(p => p.ArchivedAt == null)).ToList();
         WeddingGuestRowDto BuildRow((ReceptionInvitation Invitation, Guid? ReceptionId) entry)
         {
@@ -1846,7 +1846,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             throw Missing("PARTICIPANT_NOT_FOUND");
         var invited = person.ReceptionInvitationId == invitation.Id && person.ArchivedAt is null;
         if (invited && (!input.Invited || input.AttendanceStatus is "DECLINED" or "MAYBE" or "PENDING") &&
-            await db.Set<GuestCheckIn>().IgnoreQueryFilters().AnyAsync(c => c.PersonGuestId == person.Id, ct))
+            await db.Set<GuestCheckIn>().IgnoreQueryFilters().AnyAsync(c => c.GuestId == person.Id, ct))
             throw Rule("GUEST_ALREADY_CHECKED_IN", "Người này đã check-in. Hãy hủy check-in trước khi chỉnh phản hồi.");
         if (input.Invited)
         {

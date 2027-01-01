@@ -178,8 +178,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                                join table in db.Set<SeatingTable>().IgnoreQueryFilters() on assignment.TableId equals table.Id into tables
                                from table in tables.DefaultIfEmpty()
                                join c in db.Set<GuestCheckIn>().IgnoreQueryFilters()
-                                   on new { GuestId = (Guid?)person.Id, InvitationId = person.ReceptionInvitationId }
-                                   equals new { GuestId = c.PersonGuestId, InvitationId = c.GuestId } into checkIns
+                                   on person.Id equals c.GuestId into checkIns
                                from checkIn in checkIns.DefaultIfEmpty()
                                orderby person.ReceptionInvitationId, person.InvitationOrder
                                select new { person.Id, person.ReceptionInvitationId, person.InvitationOrder, person.FullName, person.AttendanceStatus, person.SeatReleasedAt,
@@ -312,8 +311,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             join table in db.Set<SeatingTable>().IgnoreQueryFilters().AsNoTracking() on assignment.TableId equals table.Id into tables
             from table in tables.DefaultIfEmpty()
             join c in db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-                on new { GuestId = (Guid?)person.Id, InvitationId = person.ReceptionInvitationId }
-                equals new { GuestId = c.PersonGuestId, InvitationId = c.GuestId } into checkIns
+                on person.Id equals c.GuestId into checkIns
             from checkIn in checkIns.DefaultIfEmpty()
             orderby person.InvitationOrder
             select new

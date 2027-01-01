@@ -79,7 +79,7 @@ public sealed class ReceptionCheckInApiTests
         await Problem(HttpStatusCode.UnprocessableEntity, "RSVP_PLACE_NOT_ATTENDING",
             await owner.PostAsJsonAsync(path + "/check-ins", new
             { code = link, placeIds = new[] { ducPlaces[1] }, exceptionReason = "Đổi ý, đến cùng gia đình" }));
-        Assert.False(await db.Set<GuestCheckIn>().AnyAsync(x => x.PlaceId == ducPlaces[1]));
+        Assert.False(await db.Set<GuestCheckIn>().AnyAsync(x => x.GuestId == ducPlaces[1]));
         // A host must update the RSVP first; no check-in reason can substitute for attendance.
         await Read<RsvpDto>(await anonymous.PutAsJsonAsync($"/api/rsvp/{duc.InvitationToken}",
             await anonymous.AnswerFor($"/api/rsvp/{duc.InvitationToken}", 1, "ATTENDING", 3)));
@@ -91,7 +91,7 @@ public sealed class ReceptionCheckInApiTests
             new CheckInGuests(duc.InvitationToken, null, [ducPlaces[2]]))));
         var outcomes = await Task.WhenAll(racing.Select(async r => Assert.Single((await Read<CheckInResultDto>(r)).Places).Result));
         Assert.Equal(new[] { CheckInOutcome.AlreadyCheckedIn, CheckInOutcome.CheckedIn }, outcomes.Order());
-        Assert.Equal(1, await db.Set<GuestCheckIn>().CountAsync(x => x.PlaceId == ducPlaces[2]));
+        Assert.Equal(1, await db.Set<GuestCheckIn>().CountAsync(x => x.GuestId == ducPlaces[2]));
         var audits = await db.AuditLogs.AsNoTracking().Where(x => x.EntityType == "guest_check_ins").ToListAsync();
         Assert.Equal(3, audits.Count);
         Assert.All(audits, x => Assert.DoesNotContain(duc.InvitationToken!, x.Metadata ?? ""));

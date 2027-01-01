@@ -436,6 +436,7 @@ public sealed class DemoRsvpJobTests
             Assert.True(checkInDone.CheckedInPlaces >= expectedTarget);
 
             var demoCheckIns = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
+                .Include(c => c.Guest)
                 .Where(c => c.WeddingId == freeWedding.Id && EF.Property<Guid?>(c, "ReceptionId") == mainReception.Id)
                 .ToListAsync();
             Assert.Equal(checkInDone.CheckedInPlaces, demoCheckIns.Count);
@@ -464,7 +465,7 @@ public sealed class DemoRsvpJobTests
             var upgradedTarget = demoCheckIns[0];
             await Read<CheckInResultDto>(
                 await owner.PostAsJsonAsync(mainRoot + "/guest-planning/check-ins",
-                    new CheckInGuests(null, upgradedTarget.GuestId, [upgradedTarget.PlaceId])),
+                    new CheckInGuests(null, upgradedTarget.Guest.ReceptionInvitationId, [upgradedTarget.GuestId])),
                 HttpStatusCode.OK);
             Assert.Equal(HttpStatusCode.Accepted,
                 (await owner.PostAsJsonAsync(mainRoot + "/demo-gifts", new StartDemoGifts(0.0))).StatusCode);
@@ -481,7 +482,7 @@ public sealed class DemoRsvpJobTests
                 .Where(c => c.WeddingId == freeWedding.Id && EF.Property<Guid?>(c, "ReceptionId") == mainReception.Id)
                 .ToListAsync();
             var preservedRealCheckIn = Assert.Single(remainingMainCheckIns);
-            Assert.Equal(upgradedTarget.PlaceId, preservedRealCheckIn.PlaceId);
+            Assert.Equal(upgradedTarget.GuestId, preservedRealCheckIn.GuestId);
             Assert.Null(preservedRealCheckIn.ExceptionReason);
             Assert.Equal(giftCountBeforeReset, await db.Set<Gift>().AsNoTracking().CountAsync(g => g.WeddingId == freeWedding.Id));
             Assert.Equal(rsvpCountBeforeReset, await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
@@ -661,6 +662,7 @@ public sealed class DemoRsvpJobTests
 
             // 3. Verify 0 DECLINED invitations and 0 DECLINED or UNASSIGNED slots remain checked in, and ParticipantIds match live slots.
             var checkInRows = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
+                .Include(c => c.Guest)
                 .Where(c => c.WeddingId == wedding.Id)
                 .ToListAsync();
             var slotsById = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
@@ -674,13 +676,13 @@ public sealed class DemoRsvpJobTests
             Assert.True(checkInRows.Count < 60);
             foreach (var row in checkInRows)
             {
-                Assert.True(rsvpsByGuestId.TryGetValue(row.GuestId, out var rsvp));
+                Assert.True(rsvpsByGuestId.TryGetValue(row.Guest.ReceptionInvitationId, out var rsvp));
                 Assert.NotEqual(RsvpResponse.Declined, rsvp!.Status);
 
-                var slot = slotsById[row.PlaceId];
+                var slot = slotsById[row.GuestId];
                 Assert.Null(slot.ArchivedAt);
                 Assert.NotEqual(RsvpResponse.Declined, slot.AttendanceStatus);
-                Assert.Equal(slot.Id, row.ParticipantId);
+                Assert.Equal(slot.Id, row.GuestId);
             }
 
             var summary = await Read<CheckInSummaryDto>(
@@ -765,22 +767,22 @@ public sealed class DemoRsvpJobTests
             Assert.Equal("COMPLETED", finished.Status);
 
             var finalCheckIns = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
+                .Include(c => c.Guest)
                 .Where(c => c.WeddingId == wedding.Id)
                 .ToListAsync();
 
             // 1) Real-responded late guest was skipped cleanly (0 demo check-in rows).
-            Assert.DoesNotContain(finalCheckIns, c => c.GuestId == lateRealGuest.Id);
+            Assert.DoesNotContain(finalCheckIns, c => c.Guest.ReceptionInvitationId == lateRealGuest.Id);
             // 2) Remaining unanswered NOT_RESPONDED guests were skipped under live REQUIRED policy (0 unconfirmed rows).
             Assert.DoesNotContain(finalCheckIns, c => c.OriginalRsvpStatus != RsvpResponse.Attending);
-            // 3) shrunkDemoGuest (2 -> 1 ATTENDING) checked in ONLY its 1 live ATTENDING slot with its live ParticipantId!
+            // 3) shrunkDemoGuest (2 -> 1 ATTENDING) checked in ONLY its 1 live ATTENDING guest!
             var keptCheckIn = Assert.Single(finalCheckIns);
-            Assert.Equal(shrunkDemoGuest.Id, keptCheckIn.GuestId);
+            Assert.Equal(shrunkDemoGuest.Id, keptCheckIn.Guest.ReceptionInvitationId);
             Assert.Equal(CheckInMethod.Normal, keptCheckIn.CheckInMethod);
             Assert.Equal(RsvpResponse.Attending, keptCheckIn.OriginalRsvpStatus);
             var shrunkAttendingSlot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
                 .SingleAsync(s => s.ReceptionInvitationId == shrunkDemoGuest.Id && s.ArchivedAt == null && s.AttendanceStatus == RsvpResponse.Attending);
-            Assert.Equal(shrunkAttendingSlot.Id, keptCheckIn.PlaceId);
-            Assert.Equal(shrunkAttendingSlot.Id, keptCheckIn.ParticipantId);
+            Assert.Equal(shrunkAttendingSlot.Id, keptCheckIn.GuestId);
         });
 
     private static async Task InsertCheckInRow(InviteMeDbContext db, Guid weddingId, Guid receptionId, Guid guestId,
@@ -790,9 +792,7 @@ public sealed class DemoRsvpJobTests
         {
             Id = Guid.NewGuid(),
             WeddingId = weddingId,
-            GuestId = guestId,
-            PlaceId = placeId,
-            ParticipantId = participantId,
+            GuestId = placeId,
             CheckedInAt = DateTimeOffset.UtcNow,
             CheckedInBy = actorId,
             ExceptionReason = exceptionReason,

@@ -111,9 +111,8 @@ public sealed class FourTableGuestModelTests
         Assert.Equal(4, confirmed.PartySize);
         Assert.Equal(4, slots.Length);
         Assert.Equal(0, invitation.AdditionalGuestAllowance);
-        db.Add(new GuestCheckIn { Id = Guid.NewGuid(), WeddingId = wedding.Id, GuestId = invitation.Id,
-            PlaceId = slots[1].Id, PersonGuestId = slots[1].Id, ParticipantId = slots[1].Id, CheckedInAt = DateTimeOffset.UtcNow,
-            CheckedInBy = wedding.OwnerUserId, Kind = "INVITED" });
+        db.Add(new GuestCheckIn { Id = Guid.NewGuid(), WeddingId = wedding.Id, GuestId = slots[1].Id,
+            CheckedInAt = DateTimeOffset.UtcNow, CheckedInBy = wedding.OwnerUserId, Kind = "INVITED" });
         await db.SaveChangesAsync();
         var mai = await Read<RsvpMemberDto>(await guest.PostAsJsonAsync(path + "/members", new CreateRsvpMember(Guid.NewGuid(), "Mai")));
         var people = confirmed.Participants.Select(p => new RsvpAttendee(p.Id, null, "ATTENDING",
@@ -151,8 +150,9 @@ public sealed class FourTableGuestModelTests
         Assert.Equal(invitation, person.ReceptionInvitationId);
         var archivedId = await db.Database.SqlQuery<Guid>($"SELECT \"LegacyParticipantId\" AS \"Value\" FROM inviteme.archived_invitation_slots WHERE \"Id\"={place}").SingleAsync();
         Assert.Equal(participant, archivedId);
-        var binding = await db.Database.SqlQuery<Guid>($"SELECT \"ParticipantId\" AS \"Value\" FROM inviteme.guest_check_ins WHERE \"Id\"={checkIn}").SingleAsync();
+        var binding = await db.Database.SqlQuery<Guid>($"SELECT \"GuestId\" AS \"Value\" FROM inviteme.guest_check_ins WHERE \"Id\"={checkIn}").SingleAsync();
         Assert.Equal(person.Id, binding);
+        Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM information_schema.columns WHERE table_schema='inviteme' AND table_name='guest_check_ins' AND column_name IN ('PlaceId','ParticipantId','PersonGuestId','legacy_place_id','legacy_participant_id')").SingleAsync());
         Assert.Equal(1, await db.Set<Guest>().CountAsync());
         Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM information_schema.columns WHERE table_schema='inviteme' AND table_name='reception_invitations' AND column_name='ExpectedPeople'").SingleAsync());
     });

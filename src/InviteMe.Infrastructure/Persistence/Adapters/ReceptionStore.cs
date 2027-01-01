@@ -69,7 +69,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                                 join table in db.Set<SeatingTable>() on seat.TableId equals table.Id into tables
                                 from table in tables.DefaultIfEmpty()
                                 select new { i.Id, p.FullName, Table = table == null ? null : table.Name,
-                                    CheckedIn = db.Set<GuestCheckIn>().Any(c => c.PersonGuestId == p.Id && c.GuestId == i.Id) }).ToListAsync(ct);
+                                    CheckedIn = db.Set<GuestCheckIn>().Any(c => c.GuestId == p.Id) }).ToListAsync(ct);
             var byInvitation = roster.ToLookup(p => p.Id);
             return guests.Select(g => new ReceptionCandidate(g.Id, g.RecipientName, g.Honorific, g.Side, g.Phone,
                 byInvitation[g.Id].Select(p => p.FullName).ToList(), byInvitation[g.Id].Count(), byInvitation[g.Id].Count(p => p.CheckedIn),
@@ -102,17 +102,17 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var currentPlaces = await db.Set<Guest>().Where(p => p.ReceptionInvitationId == guestId && p.WeddingId == weddingId &&
                 p.ArchivedAt == null && requestedIds.Contains(p.Id)).Select(p => new
                 {
-                    p.Id, ParticipantId = (Guid?)p.Id, GuestId = (Guid?)p.Id,
+                    p.Id,
                     Attending = p.AttendanceStatus == Attending,
                     Declined = p.AttendanceStatus == "DECLINED",
                     Undecided = p.AttendanceStatus == "PENDING" || p.AttendanceStatus == "MAYBE",
                     Released = p.SeatReleasedAt != null,
-                    AlreadyRealCheckedIn = db.Set<GuestCheckIn>().Any(c => c.PersonGuestId == p.Id && c.ExceptionReason != DemoMarkers.CheckIn),
-                    HasDemoCheckIn = db.Set<GuestCheckIn>().Any(c => c.PersonGuestId == p.Id && c.ExceptionReason == DemoMarkers.CheckIn)
+                    AlreadyRealCheckedIn = db.Set<GuestCheckIn>().Any(c => c.GuestId == p.Id && c.ExceptionReason != DemoMarkers.CheckIn),
+                    HasDemoCheckIn = db.Set<GuestCheckIn>().Any(c => c.GuestId == p.Id && c.ExceptionReason == DemoMarkers.CheckIn)
                 }).ToListAsync(ct);
         if (currentPlaces.Count != placeIds.Count || requestedIds.Length != placeIds.Count)
             throw Rule("PLACE_NOT_IN_INVITATION", "Some places do not belong to this invitation.");
-        var toCheckIn = new List<(Guid Id, Guid? ParticipantId, Guid? PersonGuestId, string Status, bool HasDemoCheckIn, bool Released)>();
+        var toCheckIn = new List<(Guid Id, string Status, bool HasDemoCheckIn, bool Released)>();
         foreach (var place in currentPlaces)
         {
             if (place.AlreadyRealCheckedIn) continue;
@@ -124,7 +124,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                         : "Khách mời này chưa xác nhận tham dự nên chưa thể check-in chính thức.");
             if (status == RsvpPlaceStatus.Pending && policy == WeddingRsvpSettings.CheckInRequired)
                 throw Rule("RSVP_CONFIRMATION_REQUIRED", "This wedding requires an RSVP response before check-in.");
-            toCheckIn.Add((place.Id, place.ParticipantId, place.GuestId, status, place.HasDemoCheckIn, place.Released));
+            toCheckIn.Add((place.Id, status, place.HasDemoCheckIn, place.Released));
         }
         // Confirmed guests always get in: their place was kept, and if someone else was given it the counter only sees how
         // many people are over. Unanswered / MAYBE people use the places that are left, together with walk-ins:
@@ -170,13 +170,11 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             var rawRsvpStatus = rsvp?.Status ?? "NOT_RESPONDED";
             var rows = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO inviteme.guest_check_ins
-                    ("Id", "WeddingId", "GuestId", "PlaceId", "ParticipantId", "PersonGuestId", "CheckedInAt", "CheckedInBy", "ExceptionReason", "Kind", "CheckInMethod", "OriginalRsvpStatus", reception_id)
+                    ("Id", "WeddingId", "GuestId", "CheckedInAt", "CheckedInBy", "ExceptionReason", "Kind", "CheckInMethod", "OriginalRsvpStatus", reception_id)
                 VALUES
-                    ({Guid.NewGuid()}, {weddingId}, {guestId}, {place.Id}, {place.ParticipantId}, {place.PersonGuestId}, {now}, {actor}, NULL,
+                    ({Guid.NewGuid()}, {weddingId}, {place.Id}, {now}, {actor}, NULL,
                      {CheckInKind.Invited}, {method}, {rawRsvpStatus}, {db.CurrentReceptionId})
-                ON CONFLICT ("PlaceId") DO UPDATE SET
-                    "ParticipantId" = EXCLUDED."ParticipantId",
-                    "PersonGuestId" = EXCLUDED."PersonGuestId",
+                ON CONFLICT ("GuestId") DO UPDATE SET
                     "CheckedInAt" = EXCLUDED."CheckedInAt",
                     "CheckedInBy" = EXCLUDED."CheckedInBy",
                     "ExceptionReason" = NULL,
@@ -191,7 +189,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guest_check_ins", place.Id, "GUEST_CHECKED_IN", actor, null,
                 JsonSerializer.Serialize(new
                 {
-                    guestId, placeId = place.Id, participantId = place.ParticipantId, placeStatus = place.Status,
+                    guestId, placeId = place.Id, participantId = (Guid?)place.Id, placeStatus = place.Status,
                     checkInMethod = method, originalRsvpStatus = rawRsvpStatus,
                     capacityOverrideReason = place.Status == RsvpPlaceStatus.Pending ? usedCapacityOverride : null,
                     overCapacityBy
@@ -209,7 +207,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         else if (currentPlaces.Count > 0 && currentPlaces.All(p => p.AlreadyRealCheckedIn))
         {
             var latestCheckedInAt = await db.Set<GuestCheckIn>().AsNoTracking()
-                .Where(c => c.WeddingId == weddingId && requestedIds.Contains(c.PlaceId) && c.ExceptionReason != DemoMarkers.CheckIn)
+                .Where(c => c.WeddingId == weddingId && requestedIds.Contains(c.GuestId) && c.ExceptionReason != DemoMarkers.CheckIn)
                 .MaxAsync(c => (DateTimeOffset?)c.CheckedInAt, ct);
             if (latestCheckedInAt is { } prevAt)
             {
@@ -230,7 +228,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                                  join i in db.Set<ReceptionInvitation>() on p.ReceptionInvitationId equals i.Id
                                  where i.WeddingId == weddingId && i.ArchivedAt == null && p.ArchivedAt == null &&
                                        (scopeIds == null || i.Members.All(x => x.ArchivedAt != null || scopeIds.Contains(x.Group)))
-                                 join c in db.Set<GuestCheckIn>() on (Guid?)p.Id equals c.PersonGuestId into arrivals
+                                 join c in db.Set<GuestCheckIn>() on p.Id equals c.GuestId into arrivals
                                  from arrival in arrivals.DefaultIfEmpty()
                                  select new { p.Side, p.AttendanceStatus, p.SeatReleasedAt,
                                      CheckedIn = arrival != null, Kind = arrival == null ? null : arrival.Kind,
@@ -295,20 +293,19 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var guestLabelById = guestRows.ToDictionary(g => g.Id, g => !string.IsNullOrWhiteSpace(g.Honorific) ? g.Honorific + " " + g.RecipientName : g.RecipientName);
 
         var checkInRows = await (from c in db.Set<GuestCheckIn>().AsNoTracking()
-                                 join g in db.Set<ReceptionInvitation>().AsNoTracking() on c.GuestId equals g.Id
+                                 join p in db.Set<Guest>().AsNoTracking() on c.GuestId equals p.Id
+                                 join g in db.Set<ReceptionInvitation>().AsNoTracking() on p.ReceptionInvitationId equals g.Id
                                  where c.WeddingId == weddingId && g.WeddingId == weddingId && g.ArchivedAt == null
                                        && (scopeIds == null || g.Members.All(person => person.ArchivedAt != null || scopeIds.Contains(person.Group)))
-                                 join p in db.Set<Guest>().AsNoTracking() on c.PersonGuestId equals (Guid?)p.Id into people
-                                 from p in people.DefaultIfEmpty()
                                  join staff in db.Users.AsNoTracking() on c.CheckedInBy equals staff.Id into staffs
                                  from staff in staffs.DefaultIfEmpty()
                                  orderby c.CheckedInAt, c.Id
                                  select new
                                  {
-                                     c.GuestId,
-                                     c.PlaceId,
-                                     GuestName = guestLabelById.GetValueOrDefault(c.GuestId, ""),
-                                     ParticipantName = p == null ? null : p.FullName,
+                                     InvitationId = g.Id,
+                                     GuestId = c.GuestId,
+                                     GuestName = guestLabelById.GetValueOrDefault(g.Id, ""),
+                                     ParticipantName = (string?)p.FullName,
                                      c.Kind,
                                      c.CheckInMethod,
                                      c.CheckedInAt,
@@ -317,10 +314,10 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                                      c.ExceptionReason
                                  }).ToListAsync(ct);
 
-        var checkInsByGuest = checkInRows.GroupBy(x => x.GuestId).ToDictionary(x => x.Key, x => x.Count());
+        var checkInsByGuest = checkInRows.GroupBy(x => x.InvitationId).ToDictionary(x => x.Key, x => x.Count());
         var addedCompanionsByGuest = checkInRows.Where(x => x.Kind == CheckInKind.InvitedCompanion)
-            .GroupBy(x => x.GuestId).ToDictionary(x => x.Key, x => x.Count());
-        var walkInGuestIds = checkInRows.Where(x => x.Kind == CheckInKind.WalkIn).Select(x => x.GuestId).ToHashSet();
+            .GroupBy(x => x.InvitationId).ToDictionary(x => x.Key, x => x.Count());
+        var walkInGuestIds = checkInRows.Where(x => x.Kind == CheckInKind.WalkIn).Select(x => x.InvitationId).ToHashSet();
 
         var guests = guestRows.Select(g =>
         {
@@ -342,7 +339,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
 
         var checkIns = checkInRows.Select(c =>
         {
-            seatByPlace.TryGetValue(c.PlaceId, out var seat);
+            seatByPlace.TryGetValue(c.GuestId, out var seat);
             return new CheckInExportDetailRow(
                 c.GuestName,
                 c.ParticipantName,
@@ -379,8 +376,8 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
 
     public Task<Guid?> FindGuestIdByPlaceAsync(Guid weddingId, Guid placeId, CancellationToken ct) =>
         db.Set<GuestCheckIn>().AsNoTracking().Where(c => c.WeddingId == weddingId &&
-            c.PersonGuestId == placeId)
-            .Select(c => (Guid?)c.GuestId).SingleOrDefaultAsync(ct);
+            c.GuestId == placeId)
+            .Select(c => (Guid?)c.Guest.ReceptionInvitationId).SingleOrDefaultAsync(ct);
 
     // Lock order as RsvpStore: wedding row, then the planning guest row. The key is stored as a planning import batch, which
     // also owns a new walk-in guest (every planning guest belongs to a batch), so a retried request replays its first outcome.
@@ -518,8 +515,8 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             db.Add(person); // also puts the person into guest.Members
             var checkInKey = person.Id;
             placeIds.Add(checkInKey);
-            db.Add(new GuestCheckIn { Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guest.Id, PlaceId = checkInKey,
-                ParticipantId = checkInKey, PersonGuestId = person.Id, CheckedInAt = now, CheckedInBy = actor,
+            db.Add(new GuestCheckIn { Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = person.Id,
+                CheckedInAt = now, CheckedInBy = actor,
                 Kind = newGuest ? CheckInKind.WalkIn : CheckInKind.InvitedCompanion, CheckInMethod = checkInMethod, OriginalRsvpStatus = originalRsvpStatus });
         }
         await ReceptionPolicyPersistence.Lock(db, weddingId, ct);
@@ -643,7 +640,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var people = await db.Set<Guest>().Where(p => p.WeddingId == weddingId && p.ReceptionInvitationId == guestId &&
             p.ArchivedAt == null && placeIds.Contains(p.Id)).ToListAsync(ct);
         if (people.Count != placeIds.Count) throw Rule("PLACE_NOT_IN_INVITATION", "Some places do not belong to this invitation.");
-        if (await db.Set<GuestCheckIn>().AnyAsync(c => c.PersonGuestId != null && placeIds.Contains(c.PersonGuestId.Value), ct))
+        if (await db.Set<GuestCheckIn>().AnyAsync(c => placeIds.Contains(c.GuestId), ct))
             throw Rule("PLACE_ALREADY_CHECKED_IN", "Có người trong nhóm vừa được check-in. Tải lại rồi chọn lại.");
         var absent = people.Where(p => p.SeatReleasedAt is null).ToList();
         if (absent.Count == 0) return false;
@@ -678,11 +675,11 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
         var checkIn = await db.Set<GuestCheckIn>().AsNoTracking().Where(x => x.WeddingId == weddingId &&
-                x.PersonGuestId == placeId)
-            .Select(x => new { x.GuestId, x.PlaceId }).SingleOrDefaultAsync(ct);
+                x.GuestId == placeId)
+            .Select(x => new { InvitationId = x.Guest.ReceptionInvitationId, x.GuestId }).SingleOrDefaultAsync(ct);
         if (checkIn is null) return null;
-        var guestId = checkIn.GuestId;
-        placeId = checkIn.PlaceId;
+        var guestId = checkIn.InvitationId;
+        placeId = checkIn.GuestId;
         var guest = await db.Set<ReceptionInvitation>()
             .FromSqlInterpolated($"SELECT * FROM inviteme.reception_invitations WHERE \"Id\"={guestId} AND \"WeddingId\"={weddingId} FOR UPDATE")
             .SingleOrDefaultAsync(ct) ?? throw Missing("GUEST_NOT_FOUND");
@@ -690,7 +687,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             throw Missing("GUEST_NOT_FOUND");
         await db.Entry(guest).Collection(x => x.Members).LoadAsync(ct);
         var row = await db.Set<GuestCheckIn>()
-            .FromSqlInterpolated($"SELECT * FROM inviteme.guest_check_ins WHERE \"PlaceId\"={placeId} AND \"WeddingId\"={weddingId} FOR UPDATE")
+            .FromSqlInterpolated($"SELECT * FROM inviteme.guest_check_ins WHERE \"GuestId\"={placeId} AND \"WeddingId\"={weddingId} FOR UPDATE")
             .SingleOrDefaultAsync(ct);
         if (row is null) return null;
         db.Remove(row);
@@ -699,7 +696,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var now = clock.GetUtcNow();
         if (row.Kind is CheckInKind.WalkIn or CheckInKind.InvitedCompanion)
         {
-            var person = await db.Set<Guest>().SingleAsync(p => p.Id == row.PersonGuestId && p.ReceptionInvitationId == guest.Id, ct);
+            var person = await db.Set<Guest>().SingleAsync(p => p.Id == row.GuestId && p.ReceptionInvitationId == guest.Id, ct);
             person.ArchivedAt = now; person.AttendanceStatus = "DECLINED"; person.Version++;
             var assigned = await db.Set<SeatAssignment>().SingleOrDefaultAsync(a => a.PersonGuestId == person.Id, ct);
             if (assigned is not null)
@@ -720,11 +717,11 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guest_check_ins", placeId, "GUEST_CHECK_IN_VOIDED", actor, null, JsonSerializer.Serialize(new
         {
-            guestId = row.GuestId, placeId, participantId = row.ParticipantId, kind = row.Kind, row.CheckInMethod,
+            guestId = guest.Id, placeId, participantId = (Guid?)placeId, kind = row.Kind, row.CheckInMethod,
             row.OriginalRsvpStatus, row.CheckedInAt, row.CheckedInBy, row.ExceptionReason, reason
         }, AuditJson)));
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return new(row.GuestId, now);
+        return new(guest.Id, now);
     }
 }

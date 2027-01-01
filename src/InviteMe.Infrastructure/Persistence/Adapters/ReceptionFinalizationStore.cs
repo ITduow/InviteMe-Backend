@@ -115,14 +115,14 @@ public sealed partial class ReceptionManagementStore
             : await db.Set<Guest>().AsNoTracking()
                 .Where(p => p.WeddingId == weddingId && p.ArchivedAt == null && invitationIds.Contains(p.ReceptionInvitationId))
                 .Select(p => new { p.Id, InvitationId = p.ReceptionInvitationId, ParticipantId = (Guid?)p.Id,
-                    Role = db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.PersonGuestId == p.Id && c.GuestId == p.ReceptionInvitationId && c.Kind == CheckInKind.WalkIn) ? "WALK_IN" : "MEMBER", p.AttendanceStatus })
+                    Role = db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.GuestId == p.Id && c.Kind == CheckInKind.WalkIn) ? "WALK_IN" : "MEMBER", p.AttendanceStatus })
                 .ToListAsync(ct);
 
         // Walk-ins and counter-added companions are reported as arrived walk-ins, not as invited or unanswered guests.
         var addedAtCounter = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-            .Where(c => c.WeddingId == weddingId && c.PersonGuestId != null &&
+            .Where(c => c.WeddingId == weddingId &&
                 (c.Kind == CheckInKind.WalkIn || c.Kind == CheckInKind.InvitedCompanion))
-            .Select(c => c.PersonGuestId!.Value)
+            .Select(c => c.GuestId)
             .ToListAsync(ct)).ToHashSet();
         var walkInOnly = slots.GroupBy(s => s.InvitationId).Where(g => g.All(s => s.Role == "WALK_IN")).Select(g => g.Key).ToHashSet();
         slots = slots.Where(s => s.Role != "WALK_IN" && !addedAtCounter.Contains(s.Id)).ToList();
@@ -156,7 +156,7 @@ public sealed partial class ReceptionManagementStore
 
         var checkIns = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
             .Where(c => c.WeddingId == weddingId && EF.Property<Guid?>(c, "ReceptionId") == receptionId)
-            .Select(c => new { c.Id, c.GuestId, c.PlaceId, c.ParticipantId, c.Kind, c.CheckInMethod, c.OriginalRsvpStatus, c.PersonGuestId })
+            .Select(c => new { c.Id, c.GuestId, InvitationId = c.Guest.ReceptionInvitationId, c.Kind, c.CheckInMethod, c.OriginalRsvpStatus })
             .ToListAsync(ct);
 
         var arrivals = await db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking()
@@ -261,7 +261,7 @@ public sealed partial class ReceptionManagementStore
         var methodCounterVerified = checkIns.Count(c => c.CheckInMethod == CheckInMethod.CounterVerified);
         var methodNormal = checkedInTotal - methodCounterVerified;
 
-        var invitedCheckIns = checkIns.Where(c => c.Kind != CheckInKind.WalkIn && !addedAtCounter.Contains(c.PersonGuestId ?? c.PlaceId)).ToArray();
+        var invitedCheckIns = checkIns.Where(c => c.Kind != CheckInKind.WalkIn && !addedAtCounter.Contains(c.GuestId)).ToArray();
         var confirmedAndCheckedIn = invitedCheckIns.Count(c => c.OriginalRsvpStatus == "ATTENDING");
         var confirmedWithoutCheckIn = Math.Max(0, attendingPlaces - confirmedAndCheckedIn);
         double? confirmedCheckInRate = attendingPlaces > 0 ? Math.Round((double)confirmedAndCheckedIn / attendingPlaces, 4) : null;
@@ -282,9 +282,9 @@ public sealed partial class ReceptionManagementStore
         var varianceVsConfirmed = actualEnteredTotal - attendingPlaces;
 
         // Seating breakdown
-        var checkedInPlaceIds = checkIns.Select(c => c.PersonGuestId ?? c.PlaceId).ToHashSet();
+        var checkedInPlaceIds = checkIns.Select(c => c.GuestId).ToHashSet();
         var assignedPlaceIds = assignments.Select(a => a.PlaceId).ToHashSet();
-        var checkedInWithAssignedSeat = checkIns.Count(c => assignedPlaceIds.Contains(c.PersonGuestId ?? c.PlaceId));
+        var checkedInWithAssignedSeat = checkIns.Count(c => assignedPlaceIds.Contains(c.GuestId));
         var checkedInWithoutSeat = checkedInTotal - checkedInWithAssignedSeat;
         var allocatedByTable = assignments.GroupBy(a => a.TableId).ToDictionary(g => g.Key, g => g.Count());
         var checkedInByTable = assignments
@@ -305,7 +305,7 @@ public sealed partial class ReceptionManagementStore
 
         // Guest group breakdown
         var checkedInByInvitation = invitedCheckIns
-            .GroupBy(c => c.GuestId).ToDictionary(g => g.Key, g => g.Count());
+            .GroupBy(c => c.InvitationId).ToDictionary(g => g.Key, g => g.Count());
         var groupBuckets = new Dictionary<GuestGroupKind, (int Invited, int Confirmed, int Maybe, int Declined, int NotResponded, int CheckedIn)>();
         foreach (var inv in invitations)
         {

@@ -34,7 +34,7 @@ public sealed partial class ReceptionDeletionStore
             await db.Set<RsvpResponseHistory>().AnyAsync(h => h.ActorGuestId.HasValue && ids.Contains(h.ActorGuestId.Value) && !rsvpIds.Contains(h.RsvpId), ct) ||
             await db.InvitationSendJobs.IgnoreQueryFilters().AnyAsync(j => j.ReceptionInvitationId.HasValue && ids.Contains(j.ReceptionInvitationId.Value) &&
                 (j.WeddingId != w || EF.Property<Guid?>(j, "ReceptionId") != r), ct) ||
-            await db.Set<GuestCheckIn>().IgnoreQueryFilters().AnyAsync(c => ids.Contains(c.GuestId) && (c.WeddingId != w || EF.Property<Guid?>(c, "ReceptionId") != r), ct))
+            await db.Set<GuestCheckIn>().IgnoreQueryFilters().AnyAsync(c => personIds.Contains(c.GuestId) && (c.WeddingId != w || EF.Property<Guid?>(c, "ReceptionId") != r), ct))
             throw PlanningPersistence.Conflict("RECEPTION_REFERENCE_CONFLICT");
 
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT pg_advisory_xact_lock({Gifts.GiftStore.GiftCodeReservationLock})", ct);

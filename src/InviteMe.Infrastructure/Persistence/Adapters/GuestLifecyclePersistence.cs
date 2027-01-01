@@ -13,7 +13,7 @@ internal static class GuestLifecyclePersistence
         db.Set<ReceptionInvitation>().IgnoreQueryFilters().AnyAsync(g => g.WeddingId == weddingId && g.Id == partyId &&
             (db.Set<WeddingReception>().Any(r => r.Id == EF.Property<Guid?>(g, "ReceptionId") && r.RsvpOpensAt <= DateTimeOffset.UtcNow)
              || db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.GuestId == g.Id)
-             || db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters().Any(c => c.GuestId == g.Id)), ct);
+             || db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters().Any(c => c.Guest.ReceptionInvitationId == g.Id)), ct);
 
     public static async Task<string> Phase(InviteMeDbContext db, ReceptionInvitation invitation, CancellationToken ct)
     {

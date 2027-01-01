@@ -625,8 +625,8 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
             var concurrentResults = await Task.WhenAll(CheckInAAsync(), CheckInAAsync());
             var outcomes = concurrentResults.Select(r => Assert.Single(r.Places).Result).ToArray();
             Assert.Contains("CHECKED_IN", outcomes);
-            Assert.Equal(1, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.GuestId == ma.Id));
-            Assert.Equal(0, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.GuestId == mb.Id));
+            Assert.Equal(1, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.Guest.ReceptionInvitationId == ma.Id));
+            Assert.Equal(0, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.Guest.ReceptionInvitationId == mb.Id));
 
             // Walk-in on Reception A & seat move (Bàn 05 -> Bàn 06) do not affect Reception B
             using var walkInReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{recA.Id}/guest-planning/walk-ins")

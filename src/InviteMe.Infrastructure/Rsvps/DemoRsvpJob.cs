@@ -185,9 +185,9 @@ public sealed partial class DemoRsvpJob(
                         var realCheckedInInvIds = invIds.Length == 0
                             ? []
                             : (await db.Set<GuestCheckIn>().AsNoTracking()
-                                .Where(x => x.WeddingId == weddingId && invIds.Contains(x.GuestId)
+                                .Where(x => x.WeddingId == weddingId && invIds.Contains(x.Guest.ReceptionInvitationId)
                                     && (x.ExceptionReason == null || x.ExceptionReason != DemoMarkers.CheckIn))
-                                .Select(x => x.GuestId)
+                                .Select(x => x.Guest.ReceptionInvitationId)
                                 .Distinct()
                                 .ToListAsync(ct)).ToHashSet();
 
@@ -206,7 +206,7 @@ public sealed partial class DemoRsvpJob(
 
                             removedDemoCheckIns = await db.Set<GuestCheckIn>()
                                 .Where(c => c.WeddingId == weddingId
-                                    && demoInvIds.Contains(c.GuestId)
+                                    && demoInvIds.Contains(c.Guest.ReceptionInvitationId)
                                     && c.ExceptionReason == DemoMarkers.CheckIn)
                                 .ExecuteDeleteAsync(ct);
 
@@ -312,9 +312,9 @@ public sealed partial class DemoRsvpJob(
                 .Select(x => x.GuestId)
                 .ToListAsync(ct)).ToHashSet();
             var realCheckInIds = (await db.Set<GuestCheckIn>().AsNoTracking()
-                .Where(x => x.WeddingId == weddingId && ids.Contains(x.GuestId)
+                .Where(x => x.WeddingId == weddingId && ids.Contains(x.Guest.ReceptionInvitationId)
                     && (x.ExceptionReason == null || x.ExceptionReason != DemoMarkers.CheckIn))
-                .Select(x => x.GuestId)
+                .Select(x => x.Guest.ReceptionInvitationId)
                 .Distinct()
                 .ToListAsync(ct)).ToHashSet();
             var responses = await db.Set<RsvpResponse>().AsNoTracking()
@@ -528,7 +528,7 @@ public sealed partial class DemoRsvpJob(
                             || await db.Set<RsvpChangeRequest>().AsNoTracking()
                                 .AnyAsync(x => x.WeddingId == run.WeddingId && x.GuestId == guest.Id && x.Status == RsvpChangeRequest.Pending, itemCt)
                             || await db.Set<GuestCheckIn>().AsNoTracking()
-                                .AnyAsync(x => x.WeddingId == run.WeddingId && x.GuestId == guest.Id
+                                .AnyAsync(x => x.WeddingId == run.WeddingId && x.Guest.ReceptionInvitationId == guest.Id
                                     && (x.ExceptionReason == null || x.ExceptionReason != DemoMarkers.CheckIn), itemCt))
                         {
                             SetRsvp(run, p => p with { Processed = p.Processed + 1, Skipped = p.Skipped + 1 });
@@ -631,8 +631,8 @@ public sealed partial class DemoRsvpJob(
         CancellationToken ct)
     {
         var demoCheckIns = await db.Set<GuestCheckIn>().AsNoTracking()
-            .Where(c => c.WeddingId == weddingId && c.GuestId == guestId && c.ExceptionReason == DemoMarkers.CheckIn)
-            .Select(c => new { c.Id, c.PlaceId, c.ParticipantId, c.OriginalRsvpStatus, c.CheckInMethod })
+            .Where(c => c.WeddingId == weddingId && c.Guest.ReceptionInvitationId == guestId && c.ExceptionReason == DemoMarkers.CheckIn)
+            .Select(c => new { c.Id, c.GuestId, c.OriginalRsvpStatus, c.CheckInMethod })
             .ToListAsync(ct);
         if (demoCheckIns.Count == 0)
             return 0;
@@ -642,17 +642,18 @@ public sealed partial class DemoRsvpJob(
             || (rsvpStatus != RsvpResponse.Attending && policy == WeddingRsvpSettings.CheckInRequired))
         {
             return await db.Set<GuestCheckIn>()
-                .Where(c => c.WeddingId == weddingId && c.GuestId == guestId && c.ExceptionReason == DemoMarkers.CheckIn)
+                .Where(c => c.WeddingId == weddingId && c.Guest.ReceptionInvitationId == guestId && c.ExceptionReason == DemoMarkers.CheckIn)
                 .ExecuteDeleteAsync(ct);
         }
 
         var expectedAttendance = rsvpStatus == RsvpResponse.Attending ? RsvpResponse.Attending : RsvpResponse.Maybe;
-        var validSlots = await db.Set<Guest>().AsNoTracking()
+        var validGuestIds = (await db.Set<Guest>().AsNoTracking()
             .Where(p => p.ReceptionInvitationId == guestId && p.ArchivedAt == null && p.AttendanceStatus == expectedAttendance)
-            .ToDictionaryAsync(p => p.Id, p => (Guid?)p.Id, ct);
+            .Select(p => p.Id)
+            .ToListAsync(ct)).ToHashSet();
 
         var invalidIds = demoCheckIns
-            .Where(c => !validSlots.ContainsKey(c.PlaceId))
+            .Where(c => !validGuestIds.Contains(c.GuestId))
             .Select(c => c.Id)
             .ToArray();
 
@@ -665,17 +666,14 @@ public sealed partial class DemoRsvpJob(
         }
 
         var expectedMethod = rsvpStatus == RsvpResponse.Attending ? CheckInMethod.Normal : CheckInMethod.CounterVerified;
-        foreach (var keep in demoCheckIns.Where(c => validSlots.ContainsKey(c.PlaceId)))
+        foreach (var keep in demoCheckIns.Where(c => validGuestIds.Contains(c.GuestId)))
         {
-            var liveParticipantId = validSlots[keep.PlaceId];
-            if (keep.ParticipantId != liveParticipantId
-                || keep.OriginalRsvpStatus != rsvpStatus
+            if (keep.OriginalRsvpStatus != rsvpStatus
                 || keep.CheckInMethod != expectedMethod)
             {
                 await db.Set<GuestCheckIn>()
                     .Where(c => c.Id == keep.Id && c.ExceptionReason == DemoMarkers.CheckIn)
                     .ExecuteUpdateAsync(s => s
-                        .SetProperty(c => c.ParticipantId, liveParticipantId)
                         .SetProperty(c => c.OriginalRsvpStatus, rsvpStatus)
                         .SetProperty(c => c.CheckInMethod, expectedMethod), ct);
             }

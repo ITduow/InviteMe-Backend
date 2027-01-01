@@ -206,10 +206,10 @@ internal static class SeatingBaselinePersistence
         var checkedInKeys = invitationIds.Length == 0
             ? []
             : (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-                .Where(c => c.WeddingId == weddingId && EF.Property<Guid?>(c, "ReceptionId") == receptionId && c.PersonGuestId.HasValue && invitationIds.Contains(c.GuestId))
-                .Select(c => new { PersonId = c.PersonGuestId!.Value, c.GuestId })
+                .Where(c => c.WeddingId == weddingId && EF.Property<Guid?>(c, "ReceptionId") == receptionId && invitationIds.Contains(c.Guest.ReceptionInvitationId))
+                .Select(c => new { PersonId = c.GuestId, InvitationId = c.Guest.ReceptionInvitationId })
                 .ToListAsync(ct))
-                .Select(x => (x.PersonId, x.GuestId))
+                .Select(x => (x.PersonId, x.InvitationId))
                 .ToHashSet();
 
         var places = guestRows

@@ -51,13 +51,10 @@ public sealed class ReceptionArrivalTests
         var report = (await owner.GetFromJsonAsync<ArrivalPage>(path))!;
         Assert.Equal((3, 3, 3, 0), (report.Summary.RecordedPeople, report.Summary.OfficialCheckedIn, report.Summary.ActualEntered, report.Summary.WaitingPeople));
         var checkedInPeople = db.Set<GuestCheckIn>().IgnoreQueryFilters().Where(c => c.WeddingId == wedding.Id)
-            .Select(c => c.PersonGuestId);
+            .Select(c => c.GuestId);
         Assert.Equal(3, await db.Set<Guest>().CountAsync(p => checkedInPeople.Contains(p.Id)));
-        var canonicalIds = await db.Set<GuestCheckIn>().IgnoreQueryFilters().Where(c => c.WeddingId == wedding.Id)
-            .Select(c => new { c.PlaceId, c.ParticipantId, c.PersonGuestId }).ToListAsync();
-        Assert.All(canonicalIds, c => Assert.Equal(((Guid?)c.PlaceId, (Guid?)c.PlaceId), (c.ParticipantId, c.PersonGuestId)));
         var place = await db.Set<GuestCheckIn>().IgnoreQueryFilters().FirstAsync(c => c.WeddingId == wedding.Id);
-        await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(root + $"/guest-planning/check-ins/{place.PersonGuestId}/void", new VoidCheckIn("Ghi nham mot nguoi")));
+        await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(root + $"/guest-planning/check-ins/{place.GuestId}/void", new VoidCheckIn("Ghi nham mot nguoi")));
         report = (await owner.GetFromJsonAsync<ArrivalPage>(path))!;
         Assert.Equal((3, 2, 2), (report.Summary.RecordedPeople, report.Summary.OfficialCheckedIn, Assert.Single(report.Items).OfficialCheckedIn));
     });

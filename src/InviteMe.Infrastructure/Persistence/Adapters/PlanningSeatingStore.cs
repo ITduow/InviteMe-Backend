@@ -433,7 +433,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                 else
                 {
                     var hasCheckedIn = await (from a in db.Set<SeatAssignment>()
-                                              join c in db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>() on (Guid?)a.PlaceId equals c.PersonGuestId
+                                              join c in db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>() on a.PlaceId equals c.GuestId
                                               where a.TableId == table.Id
                                               select a.PlaceId).AnyAsync(ct);
                     if (hasCheckedIn || hasArrivals)
@@ -517,8 +517,8 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                 var checkedInSet = allSeatPlaceIds.Length == 0
                     ? []
                     : await db.Set<GuestCheckIn>().AsNoTracking()
-                        .Where(c => c.PersonGuestId.HasValue && allSeatPlaceIds.Contains(c.PersonGuestId.Value))
-                        .Select(c => c.PersonGuestId!.Value)
+                        .Where(c => allSeatPlaceIds.Contains(c.GuestId))
+                        .Select(c => c.GuestId)
                         .ToHashSetAsync(ct);
                 if (!sourceAssignments.Any(a => checkedInSet.Contains(a.PlaceId)) && sourceArrivals.Count == 0)
                     throw Rule("MERGE_SOURCE_EMPTY", "Bàn nguồn chưa có khách đã check-in để gộp.");
@@ -590,7 +590,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                     throw Rule("SEATING_CROSS_GROUP_MOVE_DENIED", "Không thể xếp khách của nhóm khác vào khu vực này.");
             }
             var old = await db.Set<SeatAssignment>().Where(x => ids.Contains(x.PlaceId)).ToListAsync(ct);
-            if (table is null && await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().AnyAsync(x => x.PersonGuestId.HasValue && places.Contains(x.PersonGuestId.Value), ct))
+            if (table is null && await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().AnyAsync(x => places.Contains(x.GuestId), ct))
                 throw Rule("SEAT_CHECKED_IN_UNASSIGN_DENIED", "Không thể gỡ khách đã check-in ra khỏi sơ đồ bàn. Hãy chuyển sang bàn khác hoặc hủy check-in trước.");
             var releasedAssignments = new List<SeatAssignment>();
             if (table is not null && input.ReleasePlaceIds is { Count: > 0 } releaseIds)
@@ -605,7 +605,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                                                && person.AttendanceStatus == RsvpResponse.Declined
                                          select assignment).ToListAsync(ct);
                 var anyCheckedIn = await db.Set<GuestCheckIn>()
-                    .AnyAsync(c => c.PersonGuestId.HasValue && releaseIds.Contains(c.PersonGuestId.Value), ct);
+                    .AnyAsync(c => releaseIds.Contains(c.GuestId), ct);
                 if (releaseRows.Count != releaseIds.Count || anyCheckedIn)
                     throw Rule("RELEASE_DECLINED_ONLY", "Chỉ có thể giải phóng ghế của khách đã từ chối và chưa check-in tại bàn này.");
                 releasedAssignments.AddRange(releaseRows);
@@ -825,10 +825,10 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         var checkedInKeys = invitationIds.Length == 0
             ? []
             : (await db.Set<GuestCheckIn>().AsNoTracking()
-                .Where(c => c.WeddingId == weddingId && c.PersonGuestId.HasValue && invitationIds.Contains(c.GuestId))
-                .Select(c => new { PersonId = c.PersonGuestId!.Value, c.GuestId })
+                .Where(c => c.WeddingId == weddingId && invitationIds.Contains(c.Guest.ReceptionInvitationId))
+                .Select(c => new { PersonId = c.GuestId, InvitationId = c.Guest.ReceptionInvitationId })
                 .ToListAsync(ct))
-                .Select(x => (x.PersonId, x.GuestId))
+                .Select(x => (x.PersonId, x.InvitationId))
                 .ToHashSet();
         var places = guestRows
             .OrderBy(invitation => invitation.Id)

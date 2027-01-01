@@ -31,9 +31,9 @@ public sealed partial class RsvpStore
         var (confirm, maybe) = Headcount(input);
         var orders = members.Select(p => p.InvitationOrder).DefaultIfEmpty().Max();
         if (input.Note != DemoMarkers.Rsvp)
-            await db.Set<GuestCheckIn>().Where(c => c.GuestId == invitation.Id && c.ExceptionReason == DemoMarkers.CheckIn).ExecuteDeleteAsync(ct);
-        var checkedIn = await db.Set<GuestCheckIn>().Where(c => c.GuestId == invitation.Id && c.ExceptionReason != DemoMarkers.CheckIn && c.PersonGuestId.HasValue)
-            .Select(c => c.PersonGuestId!.Value).ToHashSetAsync(ct);
+            await db.Set<GuestCheckIn>().Where(c => c.Guest.ReceptionInvitationId == invitation.Id && c.ExceptionReason == DemoMarkers.CheckIn).ExecuteDeleteAsync(ct);
+        var checkedIn = await db.Set<GuestCheckIn>().Where(c => c.Guest.ReceptionInvitationId == invitation.Id && c.ExceptionReason != DemoMarkers.CheckIn)
+            .Select(c => c.GuestId).ToHashSetAsync(ct);
         if (input.Attendees is { } attendees)
         {
             var claimed = new HashSet<Guid>();

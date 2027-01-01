@@ -63,7 +63,7 @@ public sealed class ReceptionWalkInApiTests
         var added = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), extra));
         var cuongExtra = Assert.Single(added.Places);
         Assert.Equal((false, false, 3, "Bé Bi"), (added.NewGuest, added.OverCapacity, cuongExtra.Position, cuongExtra.PersonName));
-        Assert.Null((await db.Set<GuestCheckIn>().SingleAsync(x => x.PlaceId == cuongExtra.PlaceId)).ExceptionReason);
+        Assert.Null((await db.Set<GuestCheckIn>().SingleAsync(x => x.GuestId == cuongExtra.PlaceId)).ExceptionReason);
         var lookup = await Read<SeatLookupDto>(await owner.GetAsync(path + $"/seat-lookup?code={cuong.InvitationToken}"));
         Assert.Equal(new[] { null, null, CheckInKind.InvitedCompanion }, lookup.Seats.Select(x => x.CheckInKind));
         await Problem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path, Guid.NewGuid().ToString(), extra with { GuestId = Guid.NewGuid() }));
@@ -196,7 +196,7 @@ public sealed class ReceptionWalkInApiTests
             new CheckInGuests(null, g2.Id, [g2Places[1]], CapacityOverrideReason: "Khách RSVP chưa tới, còn bàn trống")));
         var overrideAudit = await db.AuditLogs.AsNoTracking().SingleAsync(x => x.EntityType == "guest_check_ins" && x.EntityId == g2Places[1] && x.Action == "GUEST_CHECKED_IN");
         Assert.Contains("còn bàn trống", overrideAudit.Metadata ?? "");
-        Assert.Null((await db.Set<GuestCheckIn>().AsNoTracking().SingleAsync(x => x.PlaceId == g2Places[1])).ExceptionReason);
+        Assert.Null((await db.Set<GuestCheckIn>().AsNoTracking().SingleAsync(x => x.GuestId == g2Places[1])).ExceptionReason);
 
         // Hard-cap zone (arrived 2/2 == MaxCapacity): Guest 3 (un-RSVPed) is blocked even WITH CapacityOverrideReason,
         // while Guest 1 (already ATTENDING) can still check in!

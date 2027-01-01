@@ -109,7 +109,7 @@ public sealed class PublicRsvpRosterTests
         var checkInPath = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/check-ins";
         var checkIn = await Read<CheckInResultDto>(await owner.PostAsJsonAsync(checkInPath, new CheckInGuests(null, created.Id, [arrived.Id])));
         Assert.Equal(arrived.Id, Assert.Single(checkIn.Places).PlaceId);
-        Assert.Equal(arrived.Id, (await db.Set<GuestCheckIn>().IgnoreQueryFilters().SingleAsync(c => c.GuestId == created.Id)).PersonGuestId);
+        Assert.Equal(arrived.Id, (await db.Set<GuestCheckIn>().IgnoreQueryFilters().SingleAsync(c => c.Guest.ReceptionInvitationId == created.Id)).GuestId);
         var blocked = await guest.PutAsJsonAsync(groomPath, new SubmitRsvp(again.Version, "DECLINED", Attendees: []));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, blocked.StatusCode);
         Assert.Contains("RSVP_ALREADY_CHECKED_IN", await blocked.Content.ReadAsStringAsync());

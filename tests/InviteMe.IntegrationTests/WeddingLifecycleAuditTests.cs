@@ -93,7 +93,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         output.WriteLine("05: Post-arrival cancellation is rejected (422) and retains actual4, seats4, reserved11, and the original RSVP history row.");
         output.WriteLine("06: Delivery/reminders are covered by separate stubbed worker tests. Completion cannot be simulated: no completion API/state.");
         async Task<int> Usage() => (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces;
-        Task<int> Arrivals() => db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id);
+        Task<int> Arrivals() => db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.Guest.ReceptionInvitationId == g.Id);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -109,14 +109,14 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var g = await Read<PlanningGuestDto>(await Post(owner, root + "/guest-planning/guests", new CreatePlanningGuest("Counter verified family", ExpectedPeople: 4).Named()));
         var places = await db.Set<Guest>().Where(x => x.ReceptionInvitationId == g.Id).OrderBy(x => x.InvitationOrder).Select(x => x.Id).ToArrayAsync();
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(root + "/guest-planning/check-ins", new CheckInGuests(null, g.Id, [places[3]])));
-        Assert.Equal(1, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id));
+        Assert.Equal(1, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.Guest.ReceptionInvitationId == g.Id));
         var input = new PlanningImport([new(2, g.RecipientName, ExpectedPeople: 2)],
             Decisions: [new(2, "UPDATE", g.Id, g.Version, ["expectedPeople"])]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", input));
         var response = await Post(owner, root + "/guest-planning/imports", input with { PreviewToken = preview.PreviewToken });
         output.WriteLine($"Shrink import HTTP {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");
         Assert.Contains(response.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.UnprocessableEntity });
-        var actual = await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id);
+        var actual = await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.Guest.ReceptionInvitationId == g.Id);
         output.WriteLine($"Actual attendance before=1; after={actual}; remaining places={await db.Set<Guest>().CountAsync(x => x.ReceptionInvitationId == g.Id)}");
         // Either reject the shrink or preserve checked-in places; never silently erase a real arrival.
         Assert.Equal(1, actual);
@@ -193,7 +193,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         Assert.Equal(2, await db.Set<Guest>().CountAsync(x => x.ReceptionInvitationId == g.Id));
         var addition = await Post(owner, root + "/guest-planning/walk-ins", new AddWalkIn(g.Id, null, 1, Names: ["Khách đi cùng thêm"]));
         Assert.Equal(HttpStatusCode.Forbidden, addition.StatusCode);
-        Assert.Equal(0, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.GuestId == g.Id));
+        Assert.Equal(0, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.Guest.ReceptionInvitationId == g.Id));
         output.WriteLine("Quota limit2/usage2; RSVP ATTENDING6 capped at 2 with EXTRA_PEOPLE request, reserved usage2 and places2; explicit extra arrival rejected403 with actual0.");
     });
 

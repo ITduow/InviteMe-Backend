@@ -57,7 +57,7 @@ public sealed class CheckInCapacityRuleTests
         await Refused(await desk.CheckIn(desk.Staff, mixed, ids, "Cố vào"), "CAPACITY_EXCEEDED");
         await desk.AdmitWalkIn("Người quen", "Khách Lạ Ba");
         await Refused(await desk.CheckIn(desk.Staff, mixed, ids, "Cố vào"), "CAPACITY_EXCEEDED");
-        Assert.Equal(0, await desk.Db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.GuestId == mixed.Id));
+        Assert.Equal(0, await desk.Db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.Guest.ReceptionInvitationId == mixed.Id));
         Assert.Equal(1, (await Read<CheckInResultDto>(await desk.CheckIn(desk.Staff, mixed, ids[..1]))).OverCapacityBy);
     });
 

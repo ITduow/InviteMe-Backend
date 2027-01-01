@@ -294,9 +294,9 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                 .ToListAsync(ct);
         // Walk-ins and counter-added companions are shown as checked in, not as pre-invited guests.
         var addedAtCounter = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-            .Where(c => c.WeddingId == weddingId && c.PersonGuestId != null &&
+            .Where(c => c.WeddingId == weddingId &&
                 (c.Kind == CheckInKind.WalkIn || c.Kind == CheckInKind.InvitedCompanion))
-            .Select(c => c.PersonGuestId!.Value)
+            .Select(c => c.GuestId)
             .ToListAsync(ct)).ToHashSet();
         var walkInOnly = slots.GroupBy(s => s.InvitationId).Where(g => g.All(s => addedAtCounter.Contains(s.Id))).Select(g => g.Key).ToHashSet();
         slots = slots.Where(s => !addedAtCounter.Contains(s.Id)).ToList();

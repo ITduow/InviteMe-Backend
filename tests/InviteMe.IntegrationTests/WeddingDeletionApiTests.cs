@@ -181,7 +181,7 @@ public sealed class WeddingDeletionApiTests
         ["history"] = await db.Set<RsvpResponseHistory>().CountAsync(x => db.Set<RsvpResponse>().Any(r => r.Id == x.RsvpId && r.WeddingId == wedding)),
         ["tables"] = await db.Set<SeatingTable>().CountAsync(x => x.WeddingId == wedding),
         ["seats"] = await db.Set<SeatAssignment>().CountAsync(x => db.Set<SeatingTable>().Any(t => t.Id == x.TableId && t.WeddingId == wedding)),
-        ["check-ins"] = await db.Set<GuestCheckIn>().CountAsync(x => db.Set<Guest>().Any(p => p.Id == x.PlaceId &&
+        ["check-ins"] = await db.Set<GuestCheckIn>().CountAsync(x => db.Set<Guest>().Any(p => p.Id == x.GuestId &&
             db.Set<ReceptionInvitation>().Any(g => g.Id == p.ReceptionInvitationId && g.WeddingId == wedding))),
         ["gift accounts"] = await db.Set<GiftBankAccount>().CountAsync(x => x.WeddingId == wedding),
         ["gifts"] = await db.Set<Gift>().CountAsync(x => x.WeddingId == wedding),

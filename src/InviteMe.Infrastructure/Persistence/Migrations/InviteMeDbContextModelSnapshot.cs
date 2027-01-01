@@ -879,15 +879,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasMaxLength(24)
                         .HasColumnType("character varying(24)");
 
-                    b.Property<Guid?>("ParticipantId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid?>("PersonGuestId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid>("PlaceId")
-                        .HasColumnType("uuid");
-
                     b.Property<Guid?>("ReceptionId")
                         .HasColumnType("uuid")
                         .HasColumnName("reception_id");
@@ -898,11 +889,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("GuestId")
-                        .HasDatabaseName("ix_planning_check_ins_guest");
-
-                    b.HasIndex("PlaceId")
                         .IsUnique()
-                        .HasDatabaseName("uq_planning_check_ins_place");
+                        .HasDatabaseName("uq_guest_check_ins_guest");
 
                     b.HasIndex("WeddingId")
                         .HasDatabaseName("ix_planning_check_ins_wedding");
@@ -5232,17 +5220,12 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasConstraintName("fk_planning_check_ins_user");
 
-                    b.HasOne("InviteMe.Domain.Guests.ReceptionInvitation", null)
+                    b.HasOne("InviteMe.Domain.Guests.Guest", "Guest")
                         .WithMany()
                         .HasForeignKey("GuestId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
-                        .HasConstraintName("fk_planning_check_ins_guest");
-
-                    b.HasOne("InviteMe.Domain.Guests.Guest", null)
-                        .WithMany()
-                        .HasForeignKey("PersonGuestId")
-                        .OnDelete(DeleteBehavior.SetNull);
+                        .HasConstraintName("fk_guest_check_ins_guest");
 
                     b.HasOne("InviteMe.Domain.Weddings.Wedding", null)
                         .WithMany()
@@ -5256,6 +5239,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasForeignKey("WeddingId", "ReceptionId")
                         .HasPrincipalKey("WeddingId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Guest");
                 });
 
             modelBuilder.Entity("InviteMe.Domain.CheckIn.ReceptionArrivalRecord", b =>
