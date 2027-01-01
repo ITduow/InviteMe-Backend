@@ -26,7 +26,7 @@ public sealed class ReceptionCheckInApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception");
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var policy = WeddingRsvpSettings.Create(wedding.Id);
-        policy.Update(0, WeddingRsvpSettings.CheckInOptional, false);
+        policy.Update(WeddingRsvpSettings.CheckInOptional, false);
         db.Add(policy);
         await db.SaveChangesAsync();
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")

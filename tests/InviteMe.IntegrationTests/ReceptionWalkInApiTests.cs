@@ -27,7 +27,7 @@ public sealed class ReceptionWalkInApiTests
         var account = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
         var wedding = Wedding.Create(account.Id, "Walk-in Wedding", "walk-in", 4);
         db.Weddings.Add(wedding);
-        var policy = WeddingRsvpSettings.Create(wedding.Id); policy.Update(0, WeddingRsvpSettings.CheckInRequired, true); db.Add(policy);
+        var policy = WeddingRsvpSettings.Create(wedding.Id); policy.Update(WeddingRsvpSettings.CheckInRequired, true); db.Add(policy);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
@@ -109,7 +109,7 @@ public sealed class ReceptionWalkInApiTests
         var account = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
         var wedding = Wedding.Create(account.Id, "Archived Walk-in Wedding", "walk-in-archived", 2);
         db.Weddings.Add(wedding);
-        var policy = WeddingRsvpSettings.Create(wedding.Id); policy.Update(0, WeddingRsvpSettings.CheckInRequired, true); db.Add(policy);
+        var policy = WeddingRsvpSettings.Create(wedding.Id); policy.Update(WeddingRsvpSettings.CheckInRequired, true); db.Add(policy);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
@@ -147,7 +147,7 @@ public sealed class ReceptionWalkInApiTests
         var wedding = Wedding.Create(account.Id, "Optional Cap Wedding", "optional-cap", 4);
         db.Weddings.Add(wedding);
         var policy = WeddingRsvpSettings.Create(wedding.Id);
-        policy.Update(0, WeddingRsvpSettings.CheckInOptional, true);
+        policy.Update(WeddingRsvpSettings.CheckInOptional, true);
         db.Add(policy);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
@@ -227,7 +227,7 @@ public sealed class ReceptionWalkInApiTests
         var wPolicy = Wedding.Create(account.Id, "Single Policy Wedding", "single-policy-lock", 10);
         db.Weddings.Add(wPolicy);
         var pPolicy = WeddingRsvpSettings.Create(wPolicy.Id);
-        pPolicy.Update(0, WeddingRsvpSettings.CheckInOptional, true);
+        pPolicy.Update(WeddingRsvpSettings.CheckInOptional, true);
         db.Add(pPolicy);
         await db.SaveChangesAsync();
         var wPath = $"/api/weddings/{wPolicy.Id}/guest-planning";
@@ -316,7 +316,7 @@ public sealed class ReceptionWalkInApiTests
         var wedding = Wedding.Create(account.Id, "Walk-in Rules", "walk-in-rules", 10);
         db.Weddings.Add(wedding);
         var policy = WeddingRsvpSettings.Create(wedding.Id);
-        policy.Update(0, WeddingRsvpSettings.CheckInRequired, allowWalkIns: false);
+        policy.Update(WeddingRsvpSettings.CheckInRequired, allowWalkIns: false);
         db.Add(policy);
         await db.SaveChangesAsync();
         await PlanApiTests.UseBasicPlan(db, wedding.Id);

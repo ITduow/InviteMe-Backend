@@ -43,7 +43,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         var now = clock.GetUtcNow();
         var row = WeddingReception.Create(weddingId, input.Name, now);
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
-            input.RsvpDeadline, input.MaxCapacity, now, 1, input.AllowAdditionalGuestRequests ?? true,
+            input.RsvpDeadline, input.MaxCapacity, now, input.AllowAdditionalGuestRequests ?? true,
             name: input.Name,
             invitationTitle: input.InvitationTitle, updateInvitationTitle: true,
             welcomeAt: input.WelcomeAt, updateWelcomeAt: true,
@@ -110,7 +110,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_REQUIRED",
                 "Không thể xóa sức chứa khi tiệc đã có khách được phân bổ.");
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
-            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), 1, input.AllowAdditionalGuestRequests ?? row.AllowExtraSlotRequests,
+            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), input.AllowAdditionalGuestRequests ?? row.AllowAdditionalGuestRequests,
             name: input.Name,
             invitationTitle: input.InvitationTitle, updateInvitationTitle: true,
             welcomeAt: input.WelcomeAt, updateWelcomeAt: true,
@@ -159,7 +159,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                             .Where(x => x.WeddingId == weddingId && EF.Property<Guid?>(x, "ReceptionId") == receptionId &&
                                 x.ExceptionReason == InviteMe.Domain.Common.DemoMarkers.CheckIn && x.OriginalRsvpStatus != InviteMe.Domain.Rsvps.RsvpResponse.Attending)
                             .ExecuteDeleteAsync(ct);
-                    policy.Update(policy.PlusOneLimit, nextPolicy, policy.AllowWalkIns || input.EnableWalkIns);
+                    policy.Update(nextPolicy, policy.AllowWalkIns || input.EnableWalkIns);
                     db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_rsvp_policies", receptionId, "RSVP_POLICY_CHANGED", actorId));
                 }
             }
@@ -534,7 +534,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
     private ReceptionDto Dto(WeddingReception row, int? weddingMaxCapacity = null, string? finalizedByName = null) =>
         new(row.Id, row.WeddingId, row.Name, row.Status,
             row.StartsAt, row.EndsAt, row.Timezone, row.VenueName, row.VenueAddress, row.RsvpDeadline, row.MaxCapacity, row.Version,
-            row.AllowExtraSlotRequests, row.RsvpOpensAt, row.RsvpLocked, row.RsvpPhase(clock.GetUtcNow()),
+            row.AllowAdditionalGuestRequests, row.RsvpOpensAt, row.RsvpLocked, row.RsvpPhase(clock.GetUtcNow()),
             row.FinalizedAt, row.FinalizedBy, finalizedByName, row.ReceptionStartedAt,
             row.InvitationTitle, row.WelcomeAt, row.MapUrl, string.IsNullOrWhiteSpace(row.InvitationTitle),
             ReadyForGuests: row.IsLegacy || row.MaxCapacity is > 0 || weddingMaxCapacity is > 0,

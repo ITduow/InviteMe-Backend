@@ -132,15 +132,13 @@ public sealed class InvitationRsvpLock
 }
 
 /// <summary>
-/// Wedding-wide RSVP rule set at wedding setup. PlusOneLimit = how many extra people an invitation may bring beyond the people
-/// invited on it before the couple is warned (1 = a one-person invitation may come as two, a family of 4 as five).
+/// Wedding-wide RSVP policy defaults (auto-approve extra guest threshold, check-in policy, walk-ins, and reminders).
 /// </summary>
 public sealed class WeddingRsvpSettings
 {
-    public const int MaxPlusOneLimit = 20, MaxPartySize = 50;
+    public const int MaxAutoApproveExtraLimit = 20, MaxPartySize = 50;
     public const string CheckInRequired = "REQUIRED", CheckInOptional = "OPTIONAL";
     public Guid WeddingId { get; private set; }
-    public int PlusOneLimit { get; private set; }
     public int AutoApproveExtraLimit { get; private set; }
     public int Version { get; private set; }
     /// <summary>Guest05: send the automatic reminders 3 days and 1 day before the RSVP deadline (on by default).</summary>
@@ -149,13 +147,11 @@ public sealed class WeddingRsvpSettings
     public bool AllowWalkIns { get; private set; }
     public static WeddingRsvpSettings Create(Guid weddingId) => new() { WeddingId = weddingId };
     public void SetAutoReminders(bool enabled) => AutoRemindersEnabled = enabled;
-    public void Update(int plusOneLimit, string rsvpCheckInPolicy, bool allowWalkIns, int? autoApproveExtraLimit = null)
+    public void Update(string rsvpCheckInPolicy, bool allowWalkIns, int? autoApproveExtraLimit = null)
     {
-        if (plusOneLimit is < 0 or > MaxPlusOneLimit) throw new ArgumentOutOfRangeException(nameof(plusOneLimit));
         var nextAutoApprove = autoApproveExtraLimit ?? AutoApproveExtraLimit;
-        if (nextAutoApprove is < 0 or > MaxPlusOneLimit) throw new ArgumentOutOfRangeException(nameof(autoApproveExtraLimit));
+        if (nextAutoApprove is < 0 or > MaxAutoApproveExtraLimit) throw new ArgumentOutOfRangeException(nameof(autoApproveExtraLimit));
         if (rsvpCheckInPolicy is not (CheckInRequired or CheckInOptional)) throw new ArgumentOutOfRangeException(nameof(rsvpCheckInPolicy));
-        PlusOneLimit = plusOneLimit;
         AutoApproveExtraLimit = nextAutoApprove;
         RsvpCheckInPolicy = rsvpCheckInPolicy;
         AllowWalkIns = allowWalkIns;

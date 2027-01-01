@@ -5,7 +5,6 @@ public sealed class ReceptionRsvpPolicy
 {
     public Guid ReceptionId { get; set; }
     public Guid WeddingId { get; set; }
-    public int PlusOneLimit { get; private set; }
     public int AutoApproveExtraLimit { get; private set; }
     public int Version { get; private set; }
     public bool AutoRemindersEnabled { get; set; } = true;
@@ -14,12 +13,11 @@ public sealed class ReceptionRsvpPolicy
     public bool CheckInPolicyLocked { get; private set; }
     public void LockCheckInPolicy() => CheckInPolicyLocked = true;
 
-    public void Update(int plusOneLimit, string policy, bool allowWalkIns, int? autoApproveExtraLimit = null)
+    public void Update(string policy, bool allowWalkIns, int? autoApproveExtraLimit = null)
     {
         var nextAutoApprove = autoApproveExtraLimit ?? AutoApproveExtraLimit;
         var validated = WeddingRsvpSettings.Create(WeddingId);
-        validated.Update(plusOneLimit, policy, allowWalkIns, nextAutoApprove);
-        PlusOneLimit = validated.PlusOneLimit;
+        validated.Update(policy, allowWalkIns, nextAutoApprove);
         AutoApproveExtraLimit = validated.AutoApproveExtraLimit;
         RsvpCheckInPolicy = validated.RsvpCheckInPolicy;
         AllowWalkIns = validated.AllowWalkIns;

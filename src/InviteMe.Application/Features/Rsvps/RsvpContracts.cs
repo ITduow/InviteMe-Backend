@@ -181,7 +181,7 @@ public sealed class SaveRsvpSettingsValidator : AbstractValidator<SaveRsvpSettin
     public SaveRsvpSettingsValidator()
     {
         RuleFor(x => x.ExpectedVersion).GreaterThanOrEqualTo(0);
-        RuleFor(x => x.AutoApproveExtraLimit).InclusiveBetween(0, WeddingRsvpSettings.MaxPlusOneLimit)
+        RuleFor(x => x.AutoApproveExtraLimit).InclusiveBetween(0, WeddingRsvpSettings.MaxAutoApproveExtraLimit)
             .When(x => x.AutoApproveExtraLimit.HasValue);
         RuleFor(x => x.RsvpCheckInPolicy).Must(x => x is null or WeddingRsvpSettings.CheckInRequired or WeddingRsvpSettings.CheckInOptional)
             .WithMessage("RSVP check-in policy must be REQUIRED or OPTIONAL.");

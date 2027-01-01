@@ -77,10 +77,10 @@ public sealed class RsvpValidationTests
     [InlineData(0, 2, 5, 0)] // never negative
     [InlineData(4, 2, 1, 4)] // per-invitation allowance beats lower policy limit
     public void AutoApprovalRemainingRespectsPolicyAllowanceAndAlreadyApprovedCount(
-        int invitationAllowance, int policyPlusOneLimit, int alreadyApproved, int expected)
+        int invitationAllowance, int policyAutoApproveLimit, int alreadyApproved, int expected)
     {
         Assert.Equal(expected, InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.RemainingAllowance(
-            invitationAllowance, policyPlusOneLimit, alreadyApproved));
+            invitationAllowance, policyAutoApproveLimit, alreadyApproved));
     }
 
     [Fact]
@@ -134,14 +134,13 @@ public sealed class RsvpValidationTests
     }
 
     [Fact]
-    public void LegacyPlusOneLimitDoesNotEnableAutoApprovalAndValidatorBoundsAutoApproveExtraLimit()
+    public void ReceptionPolicyDefaultsAutoApproveExtraLimitToZeroAndValidatorBoundsIt()
     {
         var receptionPolicy = new InviteMe.Domain.Rsvps.ReceptionRsvpPolicy { WeddingId = Guid.NewGuid(), ReceptionId = Guid.NewGuid() };
-        receptionPolicy.Update(plusOneLimit: 4, policy: InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired, allowWalkIns: false);
-        Assert.Equal(4, receptionPolicy.PlusOneLimit);
+        receptionPolicy.Update(policy: InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired, allowWalkIns: false);
         Assert.Equal(0, receptionPolicy.AutoApproveExtraLimit);
 
-        receptionPolicy.Update(plusOneLimit: 4, policy: InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired, allowWalkIns: false, autoApproveExtraLimit: 2);
+        receptionPolicy.Update(policy: InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired, allowWalkIns: false, autoApproveExtraLimit: 2);
         Assert.Equal(2, receptionPolicy.AutoApproveExtraLimit);
 
         var validator = new SaveRsvpSettingsValidator();

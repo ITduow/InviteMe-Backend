@@ -259,7 +259,7 @@ public sealed class RsvpApiTests
         // Cohost04 walk-ins are planning people with ATTENDING, so RSVP counts them (the old walk_ins table is not used).
         var w = await Wedding(db, ownerId, "rsvp-walkin-capacity", 5);
         var policy = InviteMe.Domain.Rsvps.WeddingRsvpSettings.Create(w);
-        policy.Update(0, InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInOptional, true);
+        policy.Update(InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInOptional, true);
         db.Add(policy);
         await db.SaveChangesAsync();
         var a = await Party(db, owner, w, "A", people: 2);
