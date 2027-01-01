@@ -45,7 +45,7 @@ public static class PlanningImportUpdates
         if (guest.InvitationSent && Changed("recipientName", "honorific")) Warn("recipientName", "INVITATION_CONTENT", "Tên/danh xưng đã đổi khi thiệp đã gửi hoặc đang chờ gửi. Kiểm tra nội dung thiệp.");
         // RSVP allows over-threshold answers; preserve them and flag review instead of rewriting attendance.
         if (Changed("expectedPeople") && guest.HasRsvp && after.ExpectedPeople < guest.ConfirmedPeople && errors.Count == 0)
-            Warn("expectedPeople", "RSVP", "Số người RSVP đang vượt số khách dự kiến. Kiểm tra lại RSVP.");
+            Warn("expectedPeople", "RSVP", "Số người RSVP đang vượt số khách hiện có của nhóm. Kiểm tra lại RSVP.");
         return new(guest, fields.Length == 0 ? guest : after, fields, errors, warnings);
     }
 }

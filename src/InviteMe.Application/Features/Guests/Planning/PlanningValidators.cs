@@ -120,7 +120,7 @@ public sealed class PlanningRowValidator : AbstractValidator<PlanningRow>
         RuleFor(x => x.DietaryNote).Must(PlanningText.ValidDietaryNote).WithErrorCode("INVALID_TEXT")
             .WithMessage(GuestPlanningLimits.DietaryNoteLimitMessage);
         RuleFor(x => x.ExpectedPeople).Must(x => (x ?? 1) is >= 1 and <= GuestPlanningLimits.MaxPartyPlacesPerReception).WithErrorCode("INVALID_EXPECTED_PEOPLE")
-            .WithMessage($"Tổng người dự kiến phải là số nguyên từ 1 đến {GuestPlanningLimits.MaxPartyPlacesPerReception}.")
+            .WithMessage($"Mỗi nhóm tối đa {GuestPlanningLimits.MaxPartyPlacesPerReception} khách tại một tiệc.")
             .Must((row, count) => !count.HasValue || count.Value >= 1 + (row.Members?.Count ?? 0))
             .WithErrorCode("EXPECTED_PEOPLE_BELOW_MEMBERS")
             .WithMessage("Số khách mời không được nhỏ hơn tổng số thành viên có tên trong nhóm.");
