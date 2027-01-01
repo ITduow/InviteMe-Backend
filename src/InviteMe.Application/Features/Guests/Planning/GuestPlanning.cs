@@ -28,8 +28,8 @@ public sealed record PlanningImportDecision(int RowNumber, string Action, Guid? 
     IReadOnlyList<PlanningImportMemberUpdate>? MemberUpdates = null);
 public sealed record PlanningSkippedRow(int RowNumber, string Action = "SKIP");
 public sealed record ImportIssue(int RowNumber, string Field, string Code, string Message);
-public sealed record PlanningImportedRow(int RowNumber, Guid GuestId, int ExpectedPeople, string Action = "CREATE_SEPARATE");
-public sealed record PlanningImportResult(Guid ImportId, int CreatedGuestCount, int CreatedPlaceCount,
+public sealed record PlanningImportedRow(int RowNumber, Guid GuestId, int GuestCount, string Action = "CREATE_SEPARATE");
+public sealed record PlanningImportResult(Guid ImportId, int CreatedGroupCount, int CreatedGuestCount,
     IReadOnlyList<PlanningImportedRow> Items, IReadOnlyList<ImportIssue> Warnings,
     int SkippedCount = 0, IReadOnlyList<PlanningSkippedRow>? Skipped = null,
     int UpdatedGuestCount = 0, int NoChangeCount = 0, IReadOnlyList<PlanningImportedRow>? Updated = null,

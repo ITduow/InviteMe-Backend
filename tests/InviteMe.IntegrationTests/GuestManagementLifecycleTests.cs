@@ -374,7 +374,7 @@ public sealed class GuestManagementLifecycleTests
         var path = $"/api/weddings/{wedding.Id}/receptions/{rec.Id}/guest-planning/imports";
         var input = new PlanningImport([new(2, "An", ExpectedPeople: null)], Decisions: [new(2, "CREATE_SEPARATE")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(path + "/check", input));
-        Assert.Equal(1, preview.ProposedPlaces); // named people only; the second default place is an allowance
+        Assert.Equal(1, preview.ProposedGuestCount); // named people only; the second default place is an allowance
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(input with { PreviewToken = preview.PreviewToken }) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var imported = await Read<PlanningImportResult>(await owner.SendAsync(request));

@@ -249,7 +249,7 @@ public sealed class GuestPlanningApiTests
         var response = await Import(body, key);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var result = (await response.Content.ReadFromJsonAsync<PlanningImportResult>())!;
-        Assert.Equal(2, result.CreatedGuestCount); Assert.Equal(2, result.CreatedPlaceCount);
+        Assert.Equal(2, result.CreatedGroupCount); Assert.Equal(2, result.CreatedGuestCount);
         var tokens = await db.Set<ReceptionInvitation>().AsNoTracking()
             .OrderBy(x => x.Id).Select(x => x.InvitationToken).ToArrayAsync();
         Assert.Equal(2, tokens.Length);

@@ -156,7 +156,7 @@ public sealed class GuestQaAuditRegressionTests
             {
                 importReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 var imported = await Read<PlanningImportResult>(await owner.SendAsync(importReq));
-                Assert.Equal(2, imported.CreatedGuestCount);
+                Assert.Equal(2, imported.CreatedGroupCount);
             }
             var recBPage = await Read<WeddingGuestListPage>(await owner.GetAsync($"{pathB}/wedding-guests"));
             var rtGroup = recBPage.Items.Single(x => x.PartyName == "Hội Đồng Hương");

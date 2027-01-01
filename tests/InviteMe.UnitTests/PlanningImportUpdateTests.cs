@@ -38,7 +38,7 @@ public sealed class PlanningImportUpdateTests
     }
     [Fact] public void RsvpAndProtectedPlacesBlockShrinkButGrowthWarnsAndPreservesAttendance()
     {
-        var guest = Guest() with { Seated = true, HasRsvp = true, ConfirmedPeople = 4, ProtectedPlaces = 4, InvitationSent = true };
+        var guest = Guest() with { Seated = true, HasRsvp = true, ConfirmedPeople = 4, ProtectedGuestCount = 4, InvitationSent = true };
         Assert.Contains(Plan(new(2, "An", ExpectedPeople: 3), guest, "expectedPeople").Errors, x => x.Code == "PEOPLE_CONFLICT");
         var grow = Plan(new(2, "An", ExpectedPeople: 6, Phone: "0988888888"), guest, "expectedPeople", "phone");
         Assert.Empty(grow.Errors); Assert.Equal(6, grow.After.ExpectedPeople); Assert.Equal(4, grow.After.ConfirmedPeople);

@@ -110,7 +110,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         };
         commitReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var imported = await Read<PlanningImportResult>(await owner.SendAsync(commitReq));
-        Assert.Equal(1, imported.CreatedGuestCount);
+        Assert.Equal(1, imported.CreatedGroupCount);
 
         // 5 independent ReceptionInvitation rows total (2 Groom + 2 Bride + 1 Joint)
         Assert.Equal(5, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id && g.ArchivedAt == null));

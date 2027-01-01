@@ -105,7 +105,7 @@ public sealed class CapacityAllocationTests
         var request = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/imports") { Content = JsonContent.Create(import with { PreviewToken = preview.PreviewToken }) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var result = await Read<PlanningImportResult>(await owner.SendAsync(request), HttpStatusCode.Created);
-        Assert.Equal((1, 0, 1), (result.CreatedGuestCount, result.UpdatedGuestCount, result.SkippedCount));
+        Assert.Equal((1, 0, 1), (result.CreatedGroupCount, result.UpdatedGuestCount, result.SkippedCount));
         var capacity = await owner.GetFromJsonAsync<PlanningCapacityDto>(root + "/guest-planning/capacity");
         Assert.Equal(3, capacity!.Allocated);
         Assert.Equal(0, capacity.Remaining);

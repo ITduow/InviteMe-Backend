@@ -55,7 +55,7 @@ public sealed class RsvpApiTests
         { Content = JsonContent.Create(new PlanningImport(rows)) };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var imported = await Read<PlanningImportResult>(await owner.SendCheckedImportAsync(import));
-        Assert.Equal((30, 70), (imported.CreatedGuestCount, imported.CreatedPlaceCount));
+        Assert.Equal((30, 70), (imported.CreatedGroupCount, imported.CreatedGuestCount));
         Assert.Equal(30, (await owner.GetFromJsonAsync<PlanningGuestPage>($"/api/weddings/{w}/guest-planning/guests?pageSize=50"))!.TotalItems);
 
         var family = await Seed(db, imported.Items[0].GuestId);

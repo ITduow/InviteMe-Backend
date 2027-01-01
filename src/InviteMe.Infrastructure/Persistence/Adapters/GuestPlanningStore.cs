@@ -453,7 +453,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var decisionByRow = input.Decisions?.Where(d => d is not null).ToDictionary(d => d.RowNumber) ?? [];
         var reusedByRow = reused.GroupBy(p => p.Row).ToDictionary(g => g.Key, g => g.Sum(p => Math.Max(0, p.Delta)));
         var updateByRow = updates.Plans.ToDictionary(u => u.Row, u => Math.Max(0, u.Plan.After.ExpectedPeople - u.Plan.Before.ExpectedPeople));
-        var proposedPlaces = input.Rows!.Where(x => x is not null).Sum(row =>
+        var proposedGuestCount = input.Rows!.Where(x => x is not null).Sum(row =>
         {
             var action = decisionByRow.TryGetValue(row!.RowNumber, out var dec) ? dec.Action : null;
             return action switch
@@ -466,7 +466,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             };
         });
         var result = new PlanningImportPreview(token, expires, checks, updates.Errors, remaining,
-            proposedPlaces, updates.Checks, await GuestCapacity.Remaining(db, weddingId, ct), receptionCapacities);
+            proposedGuestCount, updates.Checks, await GuestCapacity.Remaining(db, weddingId, ct), receptionCapacities);
         await tx.CommitAsync(ct);
         return result;
     }
@@ -1071,11 +1071,11 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 warnings.Add(warning);
             }
         }
-        var result = new PlanningImportResult(batch.Id, selected.Length, items.Sum(x => x.ExpectedPeople), items, warnings, skipped.Length, skipped,
+        var result = new PlanningImportResult(batch.Id, selected.Length, items.Sum(x => x.GuestCount), items, warnings, skipped.Length, skipped,
             updated.DistinctBy(x => x.RowNumber).Count(), unchanged.Where(x => updated.All(u => u.RowNumber != x.RowNumber)).DistinctBy(x => x.RowNumber).Count(), updated, unchanged, tasks);
         batch.ResultJson = JsonSerializer.Serialize(result);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "idempotency_receipts", batch.Id, "GUESTS_IMPORTED", actorId,
-            metadata: JsonSerializer.Serialize(new { guestCount = items.Count, expectedPeople = result.CreatedPlaceCount,
+            metadata: JsonSerializer.Serialize(new { groupCount = items.Count, guestCount = result.CreatedGuestCount,
                 warningCount = warnings.Count, skippedCount = skipped.Length,
                 rows = input.Decisions!.Select(x => new { x.RowNumber, x.Action }) })));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);

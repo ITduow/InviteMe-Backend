@@ -61,7 +61,7 @@ public sealed class PlanningImportUpdateApiTests
         var token = guest.InvitationToken;
         var body = await Checked(store, wedding.Id, [Row(), new PlanningRow(3, "Hoa", ExpectedPeople: 2).Named()], Update(guest), new(3, "CREATE_SEPARATE"));
         var key = Guid.NewGuid(); var result = (await store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default)).Result!;
-        Assert.Equal(1, result.CreatedGuestCount); Assert.Equal(1, result.UpdatedGuestCount);
+        Assert.Equal(1, result.CreatedGroupCount); Assert.Equal(1, result.UpdatedGuestCount);
         Assert.Equal(3, await db.Set<ReceptionInvitation>().SumAsync(x => x.Members.Count(s => s.ArchivedAt == null)));
         Assert.Equal(1, await db.Set<Guest>().CountAsync(x => x.ReceptionInvitationId == guest.Id));
         Assert.Equal(5, guest.AdditionalGuestAllowance); // six expected people, one of them named
@@ -172,7 +172,7 @@ public sealed class PlanningImportUpdateApiTests
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var response = await owner.SendAsync(request); Assert.Equal(System.Net.HttpStatusCode.Created, response.StatusCode);
         var result = await System.Net.Http.Json.HttpContentJsonExtensions.ReadFromJsonAsync<PlanningImportResult>(response.Content);
-        Assert.Equal(1, result!.UpdatedGuestCount); Assert.Equal(0, result.CreatedGuestCount);
+        Assert.Equal(1, result!.UpdatedGuestCount); Assert.Equal(0, result.CreatedGroupCount);
         Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await stranger.GetAsync(path + "/tasks")).StatusCode);
         using var anonymous = factory.CreateHttpsClient(); Assert.Equal(System.Net.HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path + "/tasks")).StatusCode);
         Assert.Equal(System.Net.HttpStatusCode.Forbidden, (await System.Net.Http.Json.HttpClientJsonExtensions.PostAsJsonAsync(stranger, path + "/check", input)).StatusCode);
