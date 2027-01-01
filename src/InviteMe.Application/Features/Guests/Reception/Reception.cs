@@ -26,7 +26,7 @@ public sealed record ReceptionGuestDto(Guid GuestId, string RecipientName, strin
 /// Confirm arrival of places of one invitation: Code (scanned QR link or token) or GuestId (found by search), not both.
 /// The BE always validates the latest per-place RSVP and wedding policy inside the write transaction.
 /// </summary>
-public sealed record CheckInGuests(string? Code, Guid? GuestId, IReadOnlyList<Guid> PlaceIds, string? CapacityOverrideReason = null);
+public sealed record CheckInGuests(string? Code, Guid? ReceptionInvitationId, IReadOnlyList<Guid> GuestIds, string? CapacityOverrideReason = null);
 public static class CheckInOutcome
 {
     public const string CheckedIn = "CHECKED_IN", AlreadyCheckedIn = "ALREADY_CHECKED_IN";
@@ -140,12 +140,12 @@ public sealed class CheckInGuestsValidator : AbstractValidator<CheckInGuests>
 {
     public CheckInGuestsValidator()
     {
-        RuleFor(x => x).Must(x => string.IsNullOrWhiteSpace(x.Code) != (x.GuestId is null))
-            .WithMessage("Send either the scanned code or the guest id.");
+        RuleFor(x => x).Must(x => string.IsNullOrWhiteSpace(x.Code) != (x.ReceptionInvitationId is null))
+            .WithMessage("Send either the scanned code or the reception invitation id.");
         RuleFor(x => x.Code).Must(x => x is null || GuestAccessHandler.TryReadToken(x, out _))
             .WithMessage("Scan the guest QR or paste the invitation link / token.");
-        RuleFor(x => x.PlaceIds).NotNull().Must(x => x is { Count: >= 1 and <= 50 } && x.Distinct().Count() == x.Count)
-            .WithMessage("Choose 1 to 50 different places.");
+        RuleFor(x => x.GuestIds).NotNull().Must(x => x is { Count: >= 1 and <= 50 } && x.Distinct().Count() == x.Count)
+            .WithMessage("Choose 1 to 50 different guests.");
         RuleFor(x => x.CapacityOverrideReason).Must(x => PlanningText.Valid(x, 500))
             .WithMessage("Reason is at most 500 characters.");
     }
@@ -187,11 +187,11 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
         await checkInValidation.ValidateAsync(input, ct);
         var actor = Actor();
         var guest = await Guest(weddingId, input, ct);
-        var inserted = await store.CheckInAsync(weddingId, guest.GuestId, input.PlaceIds, actor, input.CapacityOverrideReason, ct);
+        var inserted = await store.CheckInAsync(weddingId, guest.GuestId, input.GuestIds, actor, input.CapacityOverrideReason, ct);
         if (inserted.Count > 0) await changes.PublishAsync(weddingId, new("GuestCheckedIn", guest.GuestId), ct);
 
         var after = (await access.SeatsAsync(guest.GuestId, ct)).ToDictionary(x => x.PlaceId);
-        return new(guest.GuestId, guest.RecipientName, guest.Honorific, input.PlaceIds.Select(id => after[id]).Select(x => new CheckInPlaceResult(
+        return new(guest.GuestId, guest.RecipientName, guest.Honorific, input.GuestIds.Select(id => after[id]).Select(x => new CheckInPlaceResult(
             x.PlaceId, x.Position, x.PersonName, x.Status, x.Table, x.SeatNumber,
             inserted.Contains(x.PlaceId) ? CheckInOutcome.CheckedIn : CheckInOutcome.AlreadyCheckedIn, x.CheckedInAt!.Value,
             x.CheckInKind!, x.CheckInMethod, x.OriginalRsvpStatus)).ToList(),
@@ -285,7 +285,7 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
 
     private async Task<ReceptionGuest> Guest(Guid weddingId, CheckInGuests input, CancellationToken ct)
     {
-        if (input.GuestId is { } id)
+        if (input.ReceptionInvitationId is { } id)
             return await store.FindGuestAsync(weddingId, id, ct)
                 ?? throw new ApplicationProblemException(ProblemKind.NotFound, "GUEST_NOT_FOUND", "Guest is not in this wedding.");
         GuestAccessHandler.TryReadToken(input.Code, out var token);

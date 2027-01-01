@@ -118,11 +118,11 @@ public sealed class ReceptionTests
     }
 
     [Theory]
-    [InlineData("UTCID08", true, true, "one", "Send either the scanned code or the guest id.")]
-    [InlineData("UTCID09", false, false, "one", "Send either the scanned code or the guest id.")]
-    [InlineData("UTCID10", true, false, "none", "Choose 1 to 50 different places.")]
-    [InlineData("UTCID11", true, false, "twice", "Choose 1 to 50 different places.")]
-    [InlineData("UTCID12", true, false, "51", "Choose 1 to 50 different places.")]
+    [InlineData("UTCID08", true, true, "one", "Send either the scanned code or the reception invitation id.")]
+    [InlineData("UTCID09", false, false, "one", "Send either the scanned code or the reception invitation id.")]
+    [InlineData("UTCID10", true, false, "none", "Choose 1 to 50 different guests.")]
+    [InlineData("UTCID11", true, false, "twice", "Choose 1 to 50 different guests.")]
+    [InlineData("UTCID12", true, false, "51", "Choose 1 to 50 different guests.")]
     public async Task CheckInInputIsValidatedBeforeTheStore(string utcid, bool code, bool guestId, string places, string message)
     {
         Assert.NotEmpty(utcid);
