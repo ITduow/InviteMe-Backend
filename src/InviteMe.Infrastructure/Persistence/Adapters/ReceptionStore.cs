@@ -64,7 +64,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             var roster = await (from p in db.Set<Guest>().AsNoTracking()
                                 join i in guestQuery on p.ReceptionInvitationId equals i.Id
                                 where p.ArchivedAt == null
-                                join seat in db.Set<SeatAssignment>() on (Guid?)p.Id equals seat.PersonGuestId into seats
+                                join seat in db.Set<SeatAssignment>() on p.Id equals seat.GuestId into seats
                                 from seat in seats.DefaultIfEmpty()
                                 join table in db.Set<SeatingTable>() on seat.TableId equals table.Id into tables
                                 from table in tables.DefaultIfEmpty()
@@ -234,7 +234,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                                      CheckedIn = arrival != null, Kind = arrival == null ? null : arrival.Kind,
                                      Method = arrival == null ? null : arrival.CheckInMethod, Original = arrival == null ? null : arrival.OriginalRsvpStatus,
                                      Exception = arrival == null ? null : arrival.ExceptionReason,
-                                     Assigned = db.Set<SeatAssignment>().Any(a => a.PersonGuestId == p.Id) }).ToListAsync(ct);
+                                     Assigned = db.Set<SeatAssignment>().Any(a => a.GuestId == p.Id) }).ToListAsync(ct);
             return members.Select(p => new CheckInPlaceStats(p.Side,
                 RsvpPlaceStatus.Of(p.AttendanceStatus is Attending or "DECLINED", p.AttendanceStatus == Attending && p.SeatReleasedAt is null, p.AttendanceStatus == "DECLINED"),
                 p.CheckedIn, p.Kind == CheckInKind.WalkIn, p.Kind, p.Method, p.Original, p.Assigned,
@@ -282,7 +282,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
 
         var placeAssignments = await (from p in db.Set<Guest>().AsNoTracking()
                      where guestIds.Contains(p.ReceptionInvitationId) && p.ArchivedAt == null
-                     join assignment in db.Set<SeatAssignment>() on (Guid?)p.Id equals assignment.PersonGuestId
+                     join assignment in db.Set<SeatAssignment>() on p.Id equals assignment.GuestId
                      join table in db.Set<SeatingTable>() on assignment.TableId equals table.Id
                       select new { p.Id, InvitationId = p.ReceptionInvitationId, TableName = (string?)table.Name, SeatNumber = (int?)assignment.SeatNumber }).ToListAsync(ct);
 
@@ -566,9 +566,9 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         }
         var seated = await (from a in db.Set<SeatAssignment>().AsNoTracking()
                             join t in db.Set<SeatingTable>().AsNoTracking() on a.TableId equals t.Id
-                            where checkedInPlaceIds.Contains(a.PlaceId)
-                            select new { a.PlaceId, t.Name }).ToListAsync(ct);
-        var seatedSet = seated.Select(x => x.PlaceId).ToHashSet();
+                            where checkedInPlaceIds.Contains(a.GuestId)
+                            select new { a.GuestId, t.Name }).ToListAsync(ct);
+        var seatedSet = seated.Select(x => x.GuestId).ToHashSet();
         // A reception that does not arrange tables has no chair to look for.
         var unseated = await db.Set<SeatingTable>().AnyAsync(t => t.WeddingId == weddingId, ct)
             ? checkedInPlaceIds.Where(id => !seatedSet.Contains(id)).ToArray() : [];
@@ -648,12 +648,12 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             .AnyAsync(c => c.WeddingId == weddingId && c.ExceptionReason != DemoMarkers.CheckIn, ct);
         var now = clock.GetUtcNow();
         var ids = absent.Select(p => p.Id).ToArray();
-        var seats = await db.Set<SeatAssignment>().Where(a => ids.Contains(a.PlaceId)).ToListAsync(ct);
+        var seats = await db.Set<SeatAssignment>().Where(a => ids.Contains(a.GuestId)).ToListAsync(ct);
         foreach (var person in absent)
         {
             person.SeatReleasedAt = now;
             person.Version++;
-            var seat = seats.SingleOrDefault(a => a.PlaceId == person.Id);
+            var seat = seats.SingleOrDefault(a => a.GuestId == person.Id);
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guests", person.Id, "GUEST_SEAT_RELEASED", actor, null,
                 JsonSerializer.Serialize(new { guestId, placeId = person.Id, tableId = seat?.TableId, seat?.SeatNumber }, AuditJson)));
         }
@@ -698,7 +698,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         {
             var person = await db.Set<Guest>().SingleAsync(p => p.Id == row.GuestId && p.ReceptionInvitationId == guest.Id, ct);
             person.ArchivedAt = now; person.AttendanceStatus = "DECLINED"; person.Version++;
-            var assigned = await db.Set<SeatAssignment>().SingleOrDefaultAsync(a => a.PersonGuestId == person.Id, ct);
+            var assigned = await db.Set<SeatAssignment>().SingleOrDefaultAsync(a => a.GuestId == person.Id, ct);
             if (assigned is not null)
             {
                 db.Remove(assigned);

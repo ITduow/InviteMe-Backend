@@ -173,7 +173,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             var named = await (from person in db.Set<Guest>().AsNoTracking()
                                where effectiveGuestIds.Contains(person.ReceptionInvitationId)
                                      && person.ArchivedAt == null
-                               join assignment in db.Set<SeatAssignment>() on (Guid?)person.Id equals assignment.PersonGuestId into assignments
+                               join assignment in db.Set<SeatAssignment>() on person.Id equals assignment.GuestId into assignments
                                from assignment in assignments.DefaultIfEmpty()
                                join table in db.Set<SeatingTable>().IgnoreQueryFilters() on assignment.TableId equals table.Id into tables
                                from table in tables.DefaultIfEmpty()
@@ -306,7 +306,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
 
         var named = await (from person in db.Set<Guest>().AsNoTracking()
             where person.ReceptionInvitationId == invitationId && person.ArchivedAt == null
-            join assignment in db.Set<SeatAssignment>().AsNoTracking() on (Guid?)person.Id equals assignment.PersonGuestId into assignments
+            join assignment in db.Set<SeatAssignment>().AsNoTracking() on person.Id equals assignment.GuestId into assignments
             from assignment in assignments.DefaultIfEmpty()
             join table in db.Set<SeatingTable>().IgnoreQueryFilters().AsNoTracking() on assignment.TableId equals table.Id into tables
             from table in tables.DefaultIfEmpty()

@@ -264,7 +264,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                      orderby p.InvitationOrder, p.FullName
                      select new RsvpDashboardPerson(g.Id, "MEMBER", p.AttendanceStatus,
                          p.DietaryNote,
-                         db.Set<SeatAssignment>().Any(a => a.PersonGuestId == p.Id),
+                         db.Set<SeatAssignment>().Any(a => a.GuestId == p.Id),
                          p.FullName,
                          p.Id)).ToListAsync(ct))
             .ToLookup(x => x.GuestId);

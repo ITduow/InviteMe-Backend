@@ -3140,11 +3140,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("InviteMe.Domain.Seating.SeatAssignment", b =>
                 {
-                    b.Property<Guid>("PlaceId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid?>("PersonGuestId")
+                    b.Property<Guid>("GuestId")
                         .HasColumnType("uuid");
 
                     b.Property<int>("SeatNumber")
@@ -3153,7 +3149,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("TableId")
                         .HasColumnType("uuid");
 
-                    b.HasKey("PlaceId");
+                    b.HasKey("GuestId");
 
                     b.HasIndex("TableId", "SeatNumber")
                         .IsUnique();
@@ -5779,8 +5775,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                 {
                     b.HasOne("InviteMe.Domain.Guests.Guest", null)
                         .WithMany()
-                        .HasForeignKey("PersonGuestId")
-                        .OnDelete(DeleteBehavior.Cascade);
+                        .HasForeignKey("GuestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.HasOne("InviteMe.Domain.Seating.SeatingTable", null)
                         .WithMany()

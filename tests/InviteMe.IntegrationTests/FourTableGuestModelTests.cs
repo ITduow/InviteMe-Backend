@@ -103,7 +103,7 @@ public sealed class FourTableGuestModelTests
         var slots = await db.Set<Guest>().AsNoTracking().Where(s => s.ReceptionInvitationId == invitation.Id).OrderBy(s => s.InvitationOrder).ToArrayAsync();
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Anonymous seats", Capacity = 4 };
         db.Add(table);
-        for (var i = 0; i < slots.Length; i++) db.Add(new SeatAssignment { TableId = table.Id, PlaceId = slots[i].Id, PersonGuestId = slots[i].Id, SeatNumber = i + 1 });
+        for (var i = 0; i < slots.Length; i++) db.Add(new SeatAssignment { TableId = table.Id, GuestId = slots[i].Id, SeatNumber = i + 1 });
         await db.SaveChangesAsync();
         using var guest = factory.CreateHttpsClient();
         var path = $"/api/rsvp/{invitation.InvitationToken}";
@@ -152,6 +152,7 @@ public sealed class FourTableGuestModelTests
         Assert.Equal(participant, archivedId);
         var binding = await db.Database.SqlQuery<Guid>($"SELECT \"GuestId\" AS \"Value\" FROM inviteme.guest_check_ins WHERE \"Id\"={checkIn}").SingleAsync();
         Assert.Equal(person.Id, binding);
+        Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM information_schema.columns WHERE table_schema='inviteme' AND table_name='seat_assignments' AND column_name IN ('PlaceId','PersonGuestId')").SingleAsync());
         Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM information_schema.columns WHERE table_schema='inviteme' AND table_name='guest_check_ins' AND column_name IN ('PlaceId','ParticipantId','PersonGuestId','legacy_place_id','legacy_participant_id')").SingleAsync());
         Assert.Equal(1, await db.Set<Guest>().CountAsync());
         Assert.Equal(0, await db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM information_schema.columns WHERE table_schema='inviteme' AND table_name='reception_invitations' AND column_name='ExpectedPeople'").SingleAsync());
@@ -231,7 +232,7 @@ public sealed class FourTableGuestModelTests
         var occupied = await db.Set<Guest>().AsNoTracking().SingleAsync(s => s.Id == linh.Id);
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Family table", Capacity = 10 };
         db.Add(table); db.Entry(table).Property("ReceptionId").CurrentValue = groom.Id;
-        db.Add(new SeatAssignment { PlaceId = occupied.Id, PersonGuestId = occupied.Id, TableId = table.Id, SeatNumber = 1 });
+        db.Add(new SeatAssignment { GuestId = occupied.Id, TableId = table.Id, SeatNumber = 1 });
         await db.SaveChangesAsync();
         var refreshedHub = await Read<RsvpHubDto>(await guest.GetAsync(groomTokenPath + "/hub"));
         var groomReply = refreshedHub.Receptions.Single(r => r.ReceptionId == groom.Id).Rsvp;
@@ -249,7 +250,7 @@ public sealed class FourTableGuestModelTests
         var replaced = (await Read<RsvpHubDto>(await guest.GetAsync(groomTokenPath + "/hub"))).Receptions.Single(r => r.ReceptionId == groom.Id).Rsvp;
         Assert.Equal("ATTENDING", replaced.Participants.Single(p => p.Id == mai.Id).AttendanceStatus);
         Assert.Equal("DECLINED", replaced.Participants.Single(p => p.Id == linh.Id).AttendanceStatus);
-        Assert.Equal(linh.Id, (await db.Set<SeatAssignment>().AsNoTracking().SingleAsync(a => a.TableId == table.Id)).PersonGuestId);
+        Assert.Equal(linh.Id, (await db.Set<SeatAssignment>().AsNoTracking().SingleAsync(a => a.TableId == table.Id)).GuestId);
         var history = await db.Set<RsvpResponseHistory>().Select(h => h.NewSnapshot).ToListAsync();
         Assert.Contains(history, snapshot => snapshot != null && snapshot.Contains(mai.Id.ToString()));
         Assert.Equal(7, await db.Set<Guest>().CountAsync(s => s.ReceptionInvitationId == party.Id || s.ReceptionInvitationId == brideParty.Id));

@@ -76,7 +76,7 @@ public sealed partial class GuestPlanningStore
                 await EnsureLocalDuplicateConfirmedAsync(weddingId, invReceptionId ?? db.CurrentReceptionId, name,
                     input.Phone, input.Email, partyId, input.ConfirmDuplicate, groupScope, ct);
             if (member.Side != input.Side && await (from seat in db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters()
-                join slot in db.Set<Guest>() on seat.PersonGuestId equals (Guid?)slot.Id
+                join slot in db.Set<Guest>() on seat.GuestId equals slot.Id
                 where slot.ReceptionInvitationId == partyId && slot.WeddingId == weddingId && slot.Id == memberId select seat).AnyAsync(ct))
                 throw Rule("SEATED_SIDE_LOCKED", "Gỡ ghế đã xếp của khách trước khi đổi phía.");
             member.Side = input.Side;
@@ -112,7 +112,7 @@ public sealed partial class GuestPlanningStore
         if (person.ArchivedAt is not null) return;
         if (await GuestLifecyclePersistence.Phase(db, party, ct) == "CLOSED")
             throw Rule("RECEPTION_CLOSED", "Tiệc đã kết thúc. Không thể xóa thành viên khỏi nhóm.");
-        if (await db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.PersonGuestId == memberId, ct))
+        if (await db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.GuestId == memberId, ct))
             throw Rule("SEATED_PLACE_LOCKED", "Thành viên đang được xếp ghế. Hãy gỡ ghế trên sơ đồ trước khi xóa khỏi nhóm.");
         if (person.AttendanceStatus != "PENDING")
             throw Rule("MEMBER_ALREADY_RESPONDED", "Thành viên đã phản hồi RSVP. Hãy bỏ mời người này trước khi xóa khỏi nhóm.");

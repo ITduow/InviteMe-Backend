@@ -586,8 +586,8 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
             db.Entry(tableA06).Property("ReceptionId").CurrentValue = recA.Id;
             db.Entry(tableB12).Property("ReceptionId").CurrentValue = recB.Id;
             db.AddRange(
-                new SeatAssignment { TableId = tableA05.Id, PlaceId = slotA, PersonGuestId = slotA, SeatNumber = 1 },
-                new SeatAssignment { TableId = tableB12.Id, PlaceId = slotB, PersonGuestId = slotB, SeatNumber = 2 });
+                new SeatAssignment { TableId = tableA05.Id, GuestId = slotA, SeatNumber = 1 },
+                new SeatAssignment { TableId = tableB12.Id, GuestId = slotB, SeatNumber = 2 });
             await db.SaveChangesAsync();
 
             var lookupA = await ReadAsync<SeatLookupDto>(await owner.GetAsync($"{basePath}/receptions/{recA.Id}/guest-planning/seat-lookup?code={tokenMA}"));

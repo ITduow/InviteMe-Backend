@@ -220,13 +220,13 @@ public sealed class GuestManagementLifecycleTests
         var slot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking().SingleAsync(s => s.Id == nhi.Id);
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Family table", Capacity = 5 };
         db.Add(table); db.Entry(table).Property("ReceptionId").CurrentValue = groom.Id;
-        var seat = new SeatAssignment { PlaceId = slot.Id, PersonGuestId = slot.Id, TableId = table.Id, SeatNumber = 1 };
+        var seat = new SeatAssignment { GuestId = slot.Id, TableId = table.Id, SeatNumber = 1 };
         db.Add(seat);
         await db.SaveChangesAsync();
         // Somebody who has a seat has to leave it before they can be taken off the invitation.
         await Problem("SEATED_PLACE_LOCKED", await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(nhi.Id.ToString(), groom.Id, false)));
-        Assert.True(await db.Set<SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.PlaceId == slot.Id));
-        await db.Set<SeatAssignment>().IgnoreQueryFilters().Where(s => s.PlaceId == slot.Id).ExecuteDeleteAsync();
+        Assert.True(await db.Set<SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.GuestId == slot.Id));
+        await db.Set<SeatAssignment>().IgnoreQueryFilters().Where(s => s.GuestId == slot.Id).ExecuteDeleteAsync();
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(nhi.Id.ToString(), groom.Id, false)));
         Assert.Equal(1, row.GuestCount); // the place Nhi had filled goes with her
         groom = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}/rsvp-window", new SetReceptionRsvp(groom.Version, DateTimeOffset.UtcNow.AddDays(-2), null, false)));
@@ -277,7 +277,7 @@ public sealed class GuestManagementLifecycleTests
         Assert.True(await db.Set<Guest>().IgnoreQueryFilters().AnyAsync(g => g.Id == nhi.Id && g.ArchivedAt != null));
         Assert.True(await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(r => r.GuestId == created.Id));
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(row.Members.First().Key, groom.Id, false)));
-        await db.Set<SeatAssignment>().IgnoreQueryFilters().Where(s => s.PlaceId == slot.Id).ExecuteDeleteAsync();
+        await db.Set<SeatAssignment>().IgnoreQueryFilters().Where(s => s.GuestId == slot.Id).ExecuteDeleteAsync();
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/additional-guest-allowance", new SetAdditionalGuestAllowance(0, row.Version)));
         var zero = row.Receptions.Single(r => r.ReceptionId == groom.Id);
         Assert.NotNull(zero.ReceptionInvitationId);

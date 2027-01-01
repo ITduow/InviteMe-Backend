@@ -148,8 +148,8 @@ public sealed partial class RsvpStore
             x.ResolvedAt > response!.UpdatedAt, ct))
             response!.Reaffirm(now);
         var originalIds = original.Keys.ToArray();
-        var seatedIds = await db.Set<SeatAssignment>().Where(a => a.PersonGuestId.HasValue && originalIds.Contains(a.PersonGuestId.Value))
-            .Select(a => a.PersonGuestId!.Value).ToListAsync(ct);
+        var seatedIds = await db.Set<SeatAssignment>().Where(a => originalIds.Contains(a.GuestId))
+            .Select(a => a.GuestId).ToListAsync(ct);
         var attention = seatedIds.Where(id => original[id] != targets[id] && targets[id] != Attending).ToArray();
         foreach (var id in attention)
             db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "seat_assignments", id, "SEAT_NEEDS_ATTENTION", actor));

@@ -233,7 +233,7 @@ internal static class SeatingBaselinePersistence
             ? []
             : (await db.Set<SeatAssignment>().AsNoTracking()
                 .Where(a => tableIds.Contains(a.TableId))
-                .Select(a => new PlanningAssignmentDto(a.PlaceId, a.TableId, a.SeatNumber))
+                .Select(a => new PlanningAssignmentDto(a.GuestId, a.TableId, a.SeatNumber))
                 .ToListAsync(ct))
                 .Where(a => visiblePlaceIds.Contains(a.PlaceId))
                 .ToList();

@@ -24,7 +24,7 @@ public sealed class PlanningImportUpdateApiTests
         Assert.Equal(invitation.Id, protectedSlot.ReceptionInvitationId);
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Protected seat", Capacity = 4 };
         db.Add(table);
-        db.Add(new SeatAssignment { PlaceId = protectedSlot.Id, PersonGuestId = protectedSlot.Id, TableId = table.Id, SeatNumber = 1 });
+        db.Add(new SeatAssignment { GuestId = protectedSlot.Id, TableId = table.Id, SeatNumber = 1 });
         db.Add(InvitationRsvpLock.Create(wedding.Id, invitation.Id, wedding.OwnerUserId, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
         var row = Row(size: 3) with { Phone = invitation.Phone, Note = invitation.Note };
@@ -35,7 +35,7 @@ public sealed class PlanningImportUpdateApiTests
         db.ChangeTracker.Clear();
         Assert.Equal(4, await db.Set<Guest>().CountAsync(s => s.ReceptionInvitationId == invitation.Id));
         Assert.True(await db.Set<Guest>().AnyAsync(s => s.Id == protectedSlot.Id));
-        Assert.True(await db.Set<SeatAssignment>().AnyAsync(s => s.PlaceId == protectedSlot.Id));
+        Assert.True(await db.Set<SeatAssignment>().AnyAsync(s => s.GuestId == protectedSlot.Id));
     });
     private static GuestPlanningStore Store(InviteMeDbContext db, int max = 50) => new(db, new Quota(db, max), new EphemeralDataProtectionProvider());
     private static async Task<ReceptionInvitation> Seed(InviteMeDbContext db, GuestPlanningStore store, Guid wedding, Guid actor, bool named = false)
@@ -84,7 +84,7 @@ public sealed class PlanningImportUpdateApiTests
         var store = Store(db); var guest = await Seed(db, store, wedding.Id, wedding.OwnerUserId);
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "A", Capacity = 8 };
         db.Add(table); var place = await db.Set<Guest>().FirstAsync(x => x.ReceptionInvitationId == guest.Id);
-        db.Add(new SeatAssignment { PlaceId = place.Id, PersonGuestId = place.Id, TableId = table.Id, SeatNumber = 1 }); await db.SaveChangesAsync();
+        db.Add(new SeatAssignment { GuestId = place.Id, TableId = table.Id, SeatNumber = 1 }); await db.SaveChangesAsync();
         var body = await Checked(store, wedding.Id, [Row() with { Side = "GROOM" }, new PlanningRow(3, "Hoa", ExpectedPeople: 2).Named()], Update(guest, 2, "side"), new(3, "CREATE_SEPARATE"));
         var failed = await store.ImportAsync(wedding.Id, Guid.NewGuid(), body, wedding.OwnerUserId, default);
         Assert.Null(failed.Result); Assert.Contains(failed.Errors, x => x.Code == "SIDE_LOCKED_BY_SEATING");
@@ -103,7 +103,7 @@ public sealed class PlanningImportUpdateApiTests
         var store = Store(db); var guest = await Seed(db, store, wedding.Id, wedding.OwnerUserId, named: true);
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "A", Capacity = 4 }; db.Add(table);
         var places = await db.Set<Guest>().Where(x => x.ReceptionInvitationId == guest.Id).OrderBy(x => x.InvitationOrder).ToListAsync();
-        for (var i = 0; i < places.Count; i++) db.Add(new SeatAssignment { PlaceId = places[i].Id, PersonGuestId = places[i].Id, TableId = table.Id, SeatNumber = i + 1 });
+        for (var i = 0; i < places.Count; i++) db.Add(new SeatAssignment { GuestId = places[i].Id, TableId = table.Id, SeatNumber = i + 1 });
         await db.SaveChangesAsync();
         var body = await Checked(store, wedding.Id, [Row() with { Phone = "0901111111" }], Update(guest, 2, "expectedPeople"));
         await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION inviteme.fail_task() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'task failed'; END $$; CREATE TRIGGER fail_task BEFORE INSERT ON inviteme.guest_import_tasks FOR EACH ROW EXECUTE FUNCTION inviteme.fail_task();");
@@ -150,7 +150,7 @@ public sealed class PlanningImportUpdateApiTests
         var side = await Checked(store, wedding.Id, [Row() with { Side = "GROOM" }], Update(guest, 2, "side"));
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "A", Capacity = 4 }; db.Add(table);
         var place = await db.Set<Guest>().FirstAsync(x => x.ReceptionInvitationId == guest.Id);
-        var seat = new SeatAssignment { PlaceId = place.Id, PersonGuestId = place.Id, TableId = table.Id, SeatNumber = 1 }; db.Add(seat); await db.SaveChangesAsync();
+        var seat = new SeatAssignment { GuestId = place.Id, TableId = table.Id, SeatNumber = 1 }; db.Add(seat); await db.SaveChangesAsync();
         Assert.Equal("PREVIEW_STALE", (await Assert.ThrowsAsync<ApplicationProblemException>(() => store.ImportAsync(wedding.Id, Guid.NewGuid(), side, wedding.OwnerUserId, default))).Code);
         var locked = await Checked(store, wedding.Id, [Row() with { Side = "GROOM" }], Update(guest, 2, "side"));
         Assert.Contains((await store.ImportAsync(wedding.Id, Guid.NewGuid(), locked, wedding.OwnerUserId, default)).Errors, x => x.Code == "SIDE_LOCKED_BY_SEATING");

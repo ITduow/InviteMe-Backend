@@ -55,7 +55,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         var hall = await ReceptionGuestPersistence.HallUsageAsync(db, weddingId, ct);
         // Official people may have been moved on the seating plan since, so their table is read from there.
         var rowPeople = rows.SelectMany(r => r.OfficialPlaceIds).ToArray();
-        var seats = await db.Set<SeatAssignment>().AsNoTracking().Where(a => rowPeople.Contains(a.PlaceId)).ToListAsync(ct);
+        var seats = await db.Set<SeatAssignment>().AsNoTracking().Where(a => rowPeople.Contains(a.GuestId)).ToListAsync(ct);
         var people = from person in db.Set<Guest>().AsNoTracking()
                      join invitation in db.Set<ReceptionInvitation>() on person.ReceptionInvitationId equals (Guid?)invitation.Id
                      where invitation.WeddingId == weddingId && invitation.ArchivedAt == null && person.ArchivedAt == null
@@ -66,9 +66,9 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         var unanswered = await people.CountAsync(p => (p.AttendanceStatus == "PENDING" || p.AttendanceStatus == "MAYBE") &&
             p.SeatReleasedAt == null && !checkedIn.Contains(p.Id), ct);
         var declinedSeated = await people.CountAsync(p => p.AttendanceStatus == "DECLINED" && !checkedIn.Contains(p.Id) &&
-            db.Set<SeatAssignment>().Any(a => a.PlaceId == p.Id), ct);
+            db.Set<SeatAssignment>().Any(a => a.GuestId == p.Id), ct);
         var declinedByTable = await (from a in db.Set<SeatAssignment>().AsNoTracking()
-                                     join p in people on a.PlaceId equals p.Id
+                                     join p in people on a.GuestId equals p.Id
                                      where allTableIds.Contains(a.TableId) && p.AttendanceStatus == "DECLINED" && !checkedIn.Contains(p.Id)
                                      group a by a.TableId into g
                                      select new { Id = g.Key, Count = g.Count() })
@@ -93,7 +93,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         {
             var dto = Dto(r, officialIds.Count(id => r.OfficialPlaceIds.Contains(id)));
             if (r.Status != ReceptionArrivalRecord.Official) return dto;
-            var own = seats.Where(a => r.OfficialPlaceIds.Contains(a.PlaceId)).ToArray();
+            var own = seats.Where(a => r.OfficialPlaceIds.Contains(a.GuestId)).ToArray();
             return own.Select(a => a.TableId).Distinct().Count() == 1
                 ? dto with { TableId = own[0].TableId, SeatNumbers = own.Select(a => a.SeatNumber).Order().ToArray() }
                 : dto with { TableId = null, SeatNumbers = own.Select(a => a.SeatNumber).Order().ToArray() };
@@ -272,14 +272,14 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         var people = await Official(weddingId).Where(c => row.OfficialPlaceIds.Contains(c.GuestId) &&
                 (c.Kind == CheckInKind.WalkIn || c.Kind == CheckInKind.InvitedCompanion)).Select(c => c.GuestId).ToArrayAsync(ct);
         if (people.Length == 0) throw Rule("ARRIVAL_NOT_ADMITTED", "Nhóm này không còn ai đang check-in để bố trí bàn.");
-        var current = await db.Set<SeatAssignment>().Where(a => people.Contains(a.PlaceId)).ToListAsync(ct);
+        var current = await db.Set<SeatAssignment>().Where(a => people.Contains(a.GuestId)).ToListAsync(ct);
         if (current.Count == people.Length && current.All(a => a.TableId == input.TableId))
             return await Dto(row, ct);
         Version(row, input.ExpectedVersion);
         var table = await db.Set<SeatingTable>().SingleOrDefaultAsync(t => t.Id == input.TableId && t.WeddingId == weddingId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "TABLE_NOT_FOUND", "Không tìm thấy bàn trong tiệc này.");
         if (table.IsReserve && table.ReserveOpenedAt is null) throw Rule("RESERVE_TABLE_CLOSED", "Bàn dự phòng chưa mở.");
-        var assignedRows = await db.Set<SeatAssignment>().Where(a => a.TableId == table.Id && !people.Contains(a.PlaceId)).ToListAsync(ct);
+        var assignedRows = await db.Set<SeatAssignment>().Where(a => a.TableId == table.Id && !people.Contains(a.GuestId)).ToListAsync(ct);
         var occupied = assignedRows.Select(a => a.SeatNumber).ToHashSet();
         var needed = people.Length;
         var available = Enumerable.Range(1, table.Capacity).Where(n => !occupied.Contains(n)).Take(needed).ToArray();
@@ -287,7 +287,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         {
             var shortfall = needed - available.Length;
             var checkedInSet = await Official(weddingId).Select(c => c.GuestId).ToHashSetAsync(ct);
-            var candidatePlaceIds = assignedRows.Select(a => a.PlaceId).Where(pid => !checkedInSet.Contains(pid)).ToArray();
+            var candidatePlaceIds = assignedRows.Select(a => a.GuestId).Where(pid => !checkedInSet.Contains(pid)).ToArray();
             var declinedPlaceIds = candidatePlaceIds.Length == 0
                 ? []
                 : await db.Set<Guest>().AsNoTracking()
@@ -295,7 +295,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
                     .Select(p => p.Id)
                     .ToHashSetAsync(ct);
             var toRelease = assignedRows
-                .Where(a => declinedPlaceIds.Contains(a.PlaceId))
+                .Where(a => declinedPlaceIds.Contains(a.GuestId))
                 .OrderBy(a => a.SeatNumber)
                 .Take(shortfall)
                 .ToArray();
@@ -308,7 +308,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
                 foreach (var rel in toRelease)
                 {
                     occupied.Remove(rel.SeatNumber);
-                    db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "seat_assignments", rel.PlaceId, "DECLINED_SEAT_RELEASED_FOR_WALKIN", actor,
+                    db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "seat_assignments", rel.GuestId, "DECLINED_SEAT_RELEASED_FOR_WALKIN", actor,
                         metadata: JsonSerializer.Serialize(new { tableId = table.Id, seatNumber = rel.SeatNumber, arrivalId = row.Id })));
                 }
                 available = Enumerable.Range(1, table.Capacity).Where(n => !occupied.Contains(n)).Take(needed).ToArray();
@@ -319,7 +319,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         db.RemoveRange(current);
         await db.SaveChangesAsync(ct);
         db.AddRange(people.Select((person, index) => new SeatAssignment
-        { PlaceId = person, PersonGuestId = person, TableId = table.Id, SeatNumber = available[index] }));
+        { GuestId = person, TableId = table.Id, SeatNumber = available[index] }));
         row.TableId = table.Id;
         row.SeatNumbers = available;
         row.Version++;

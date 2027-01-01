@@ -155,7 +155,7 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
         var stillUnseatedCheckedInPlaces = noSeatPlaceIds.Length == 0
             ? new HashSet<Guid>()
             : (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-                .Where(c => noSeatPlaceIds.Contains(c.GuestId) && !db.Set<SeatAssignment>().IgnoreQueryFilters().Any(s => s.PlaceId == c.GuestId))
+                .Where(c => noSeatPlaceIds.Contains(c.GuestId) && !db.Set<SeatAssignment>().IgnoreQueryFilters().Any(s => s.GuestId == c.GuestId))
                 .Select(c => c.GuestId)
                 .Distinct()
                 .ToListAsync(ct)).ToHashSet();

@@ -69,7 +69,7 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
         var receipts = await Owned<IdempotencyReceipt>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var tasks = await Owned<GuestImportTask>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var participants = await db.Set<Guest>().AsNoTracking().Where(p => ids.Contains(p.ReceptionInvitationId)).OrderBy(p => p.Id).ToListAsync(ct);
-        var assignments = await db.Set<SeatAssignment>().AsNoTracking().Where(a => places.Select(p => p.Id).Contains(a.PlaceId)).OrderBy(a => a.PlaceId).ToListAsync(ct);
+        var assignments = await db.Set<SeatAssignment>().AsNoTracking().Where(a => places.Select(p => p.Id).Contains(a.GuestId)).OrderBy(a => a.GuestId).ToListAsync(ct);
         var plan = await entitlements.GetAsync(weddingId, ct);
         var arrivals = await Owned<InviteMe.Domain.CheckIn.ReceptionArrivalRecord>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var hash = Hash(JsonSerializer.Serialize(new { reception, arrivals, guests, tables, rsvps, jobs, thanks, gifts, invitation, places, checkIns, reminders, policy, requests, seating, receipts, tasks, participants, assignments,

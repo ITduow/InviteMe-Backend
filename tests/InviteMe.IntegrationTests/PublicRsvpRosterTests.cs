@@ -93,7 +93,7 @@ public sealed class PublicRsvpRosterTests
         Assert.Equal(empty.Version, noChange.Version);
         Assert.Equal(3, await db.Set<Guest>().CountAsync(x => x.ReceptionInvitationId == party.Id));
         Assert.Equal(5, await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == party.Id || p.ReceptionInvitationId == brideParty.Id));
-        Assert.True(await db.Set<SeatAssignment>().AnyAsync(x => x.PlaceId == seatedSlot && x.TableId == table.Id));
+        Assert.True(await db.Set<SeatAssignment>().AnyAsync(x => x.GuestId == seatedSlot && x.TableId == table.Id));
         var afterEmptyBrideHub = await Read<RsvpHubDto>(await guest.GetAsync(brideBasePath + "/hub"));
         var unchanged = afterEmptyBrideHub.Receptions.Single(x => x.ReceptionInvitationId == brideReply.GuestId).Rsvp;
         Assert.Equal(brideReply.Version, unchanged.Version);

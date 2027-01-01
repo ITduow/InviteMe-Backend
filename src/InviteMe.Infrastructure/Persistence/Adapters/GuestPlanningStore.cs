@@ -158,8 +158,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var activeRoster = roster.Where(p => allInvitationIds.Contains(p.ReceptionInvitationId) && p.ArchivedAt == null).ToArray();
         var guestKeys = activeRoster.Select(p => p.Id).ToArray();
         var seats = await db.Set<SeatAssignment>().IgnoreQueryFilters().AsNoTracking()
-            .Where(x => x.PersonGuestId.HasValue && guestKeys.Contains(x.PersonGuestId.Value)).OrderBy(x => x.PlaceId).ToListAsync(ct);
-        var seatedGuestIds = seats.Select(x => x.PersonGuestId!.Value).ToHashSet();
+            .Where(x => guestKeys.Contains(x.GuestId)).OrderBy(x => x.GuestId).ToListAsync(ct);
+        var seatedGuestIds = seats.Select(x => x.GuestId).ToHashSet();
         var partyIdsWithSeats = activeRoster.Where(p => seatedGuestIds.Contains(p.Id)).Select(p => p.PartyId).ToHashSet();
         var checkIns = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => guestKeys.Contains(x.GuestId)).Select(x => x.GuestId).ToListAsync(ct)).ToHashSet();
@@ -211,7 +211,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var snapshots = guests.Select(g => {
             var gp = activeRoster.Where(p => p.ReceptionInvitationId == g.Id).OrderBy(p => p.Id).ToArray();
             var memberIds = gp.Select(p => p.Id).ToHashSet();
-            var sp = seats.Where(s => s.PersonGuestId.HasValue && memberIds.Contains(s.PersonGuestId.Value)).ToArray();
+            var sp = seats.Where(s => memberIds.Contains(s.GuestId)).ToArray();
             var rsvp = rsvps.SingleOrDefault(x => x.GuestId == g.Id);
             var cp = gp.Where(p => checkIns.Contains(p.Id)).Select(p => p.Id).ToArray();
             var gj = jobs.Where(x => x.ReceptionInvitationId == g.Id).ToArray();
@@ -665,7 +665,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         guest.InvitationToken = null;
         guest.Version++;
         var placeIds = guest.Members.Select(p => p.Id).ToArray();
-        var assignments = placeIds.Length == 0 ? [] : await db.Set<SeatAssignment>().Where(x => placeIds.Contains(x.PlaceId)).ToListAsync(ct);
+        var assignments = placeIds.Length == 0 ? [] : await db.Set<SeatAssignment>().Where(x => placeIds.Contains(x.GuestId)).ToListAsync(ct);
         if (assignments.Count > 0)
         {
             db.RemoveRange(assignments);
@@ -788,7 +788,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         if (scopeIds is not null && input.Group != guest.Group && !scopeIds.Contains(input.Group))
             throw Missing("GUEST_NOT_FOUND");
         if (guest.Side != input.Side && await (from seat in db.Set<SeatAssignment>().IgnoreQueryFilters()
-            join slot in db.Set<Guest>() on seat.PersonGuestId equals (Guid?)slot.Id
+            join slot in db.Set<Guest>() on seat.GuestId equals slot.Id
             where slot.ReceptionInvitationId == guest.Id && slot.WeddingId == weddingId select seat).AnyAsync(ct))
             throw Rule("SEATED_SIDE_LOCKED", "Nhóm đã được xếp bàn. Hãy kiểm tra và gỡ các ghế đã xếp trước khi đổi phía khách mời.");
         var existingMembers = guest.Members.Where(p => p.ArchivedAt == null).ToList();
@@ -1861,7 +1861,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         }
         else
         {
-            if (await db.Set<SeatAssignment>().AnyAsync(a => a.PersonGuestId == person.Id, ct))
+            if (await db.Set<SeatAssignment>().AnyAsync(a => a.GuestId == person.Id, ct))
                 throw Rule("SEATED_PLACE_LOCKED", "Hãy gỡ ghế đã xếp trước khi bỏ mời khách này.");
             person.ArchivedAt = DateTimeOffset.UtcNow;
             person.InvitationOrder = 0;

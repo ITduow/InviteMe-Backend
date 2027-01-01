@@ -87,7 +87,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await guest.PutAsJsonAsync($"/api/rsvp/{token}", new SubmitRsvp(answer.Version, "DECLINED"))).StatusCode);
         Assert.Equal(4, await Arrivals());
-        Assert.Equal(4, await db.Set<SeatAssignment>().CountAsync(x => places.Contains(x.PlaceId)));
+        Assert.Equal(4, await db.Set<SeatAssignment>().CountAsync(x => places.Contains(x.GuestId)));
         Assert.Equal(11, await Usage());
         Assert.Equal(1, await db.Set<RsvpResponseHistory>().CountAsync(x => x.RsvpId == answer.RsvpId));
         output.WriteLine("05: Post-arrival cancellation is rejected (422) and retains actual4, seats4, reserved11, and the original RSVP history row.");

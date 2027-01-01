@@ -174,7 +174,7 @@ public sealed partial class ReceptionManagementStore
             ? []
             : await db.Set<SeatAssignment>().IgnoreQueryFilters().AsNoTracking()
                 .Where(a => tableIds.Contains(a.TableId))
-                .Select(a => new { a.TableId, a.PlaceId })
+                .Select(a => new { a.TableId, PlaceId = a.GuestId })
                 .ToListAsync(ct);
 
         var gifts = await db.Set<Gift>().AsNoTracking()

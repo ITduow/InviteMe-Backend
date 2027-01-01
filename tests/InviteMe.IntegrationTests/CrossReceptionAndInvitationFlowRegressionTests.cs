@@ -274,7 +274,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "Bàn VIP 1", Capacity = 10 };
         db.Add(table);
         db.Entry(table).Property("ReceptionId").CurrentValue = groom.Id;
-        db.Add(new SeatAssignment { TableId = table.Id, PlaceId = groomSlot.Id, PersonGuestId = groomSlot.Id, SeatNumber = 1 });
+        db.Add(new SeatAssignment { TableId = table.Id, GuestId = groomSlot.Id, SeatNumber = 1 });
         await db.SaveChangesAsync();
         Assert.Equal(HttpStatusCode.OK, (await owner.PostAsync($"{basePath}/receptions/{groom.Id}/guest-planning/seating-plan/publish", null)).StatusCode);
 
@@ -311,7 +311,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal(HttpStatusCode.OK, (await owner.DeleteAsync(
             $"{basePath}/receptions/{groom.Id}/guest-planning/guests/{created.Id}?expectedVersion={currentInvVersion}")).StatusCode);
         Assert.NotNull((await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == created.Id)).ArchivedAt);
-        Assert.False(await db.Set<SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.PlaceId == groomSlot.Id));
+        Assert.False(await db.Set<SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.GuestId == groomSlot.Id));
 
         // Under Option B, restoring with the archived version is idempotent; restoring again with the live version returns 409 Conflict (GUEST_NOT_ARCHIVED).
         var archivedRow = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == created.Id);

@@ -47,7 +47,7 @@ public sealed partial class GuestPlanningStore
             if (decision.SelectedFields is { Count: > 0 } && decision.SelectedFields.Contains("side") &&
                 !string.IsNullOrWhiteSpace(effectiveValues.Side) && effectiveValues.Side != party.Side &&
                 await (from seat in db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters()
-                       join slot in db.Set<Guest>() on seat.PersonGuestId equals (Guid?)slot.Id
+                       join slot in db.Set<Guest>() on seat.GuestId equals slot.Id
                        where slot.ReceptionInvitationId == party.Id && slot.WeddingId == weddingId
                        select seat).AnyAsync(ct))
             {
