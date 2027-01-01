@@ -157,38 +157,15 @@ public sealed partial class GuestPlanningStore
     }
 
     private static void CheckImportContacts(PlanningImport input, IReadOnlyList<ImportGuestSnapshot> guests,
-        UpdatePlans updates, IReadOnlyList<ReusedAllocation>? reused = null)
+        List<ImportIssue> errors)
     {
         var creates = (input.Decisions ?? []).Where(x => x.Action == "CREATE_SEPARATE")
             .Select(x => x.RowNumber).ToHashSet();
         var confirmedShared = (input.Decisions ?? []).Where(x => x.Action == "CREATE_SEPARATE" && x.AllowSharedContact)
             .Select(x => x.RowNumber).ToHashSet();
         var newRows = input.Rows!.OfType<PlanningRow>().Where(x => creates.Contains(x.RowNumber) && !confirmedShared.Contains(x.RowNumber)).ToArray();
-        var validUpdates = updates.Plans.Where(x => x.Plan.Errors.Count == 0)
-            .GroupBy(x => x.Plan.Before.Id!.Value).ToDictionary(x => x.Key, x => x.First());
-        var reusedContactRows = (reused ?? [])
-            .Where(x => x.SelectedFields is { Count: > 0 } && x.UpdateValues is not null)
-            .GroupBy(x => (x.Party.Id, x.Row))
-            .Select(g =>
-            {
-                var first = g.First();
-                var existingPhone = PartyContacts.UniquePhone(first.Party.Members);
-                var existingEmail = PartyContacts.UniqueEmail(first.Party.Members);
-                var phone = first.SelectedFields!.Contains("phone") ? first.UpdateValues!.Phone : existingPhone;
-                var email = first.SelectedFields!.Contains("email") ? first.UpdateValues!.Email : existingEmail;
-                return (PartyId: first.Party.Id, first.Row, Before: (existingPhone, existingEmail), After: (phone, email));
-            })
-            .ToArray();
-        var reusedPartyContacts = reusedContactRows
-            .GroupBy(x => x.PartyId)
-            .ToDictionary(g => g.Key, g => g.Last());
-        var finalKeys = guests.SelectMany(guest =>
-        {
-            if (guest.PartyId is { } pid && reusedPartyContacts.TryGetValue(pid, out var reusedUpdate))
-                return ContactKeys(reusedUpdate.After.phone, reusedUpdate.After.email);
-            var final = validUpdates.TryGetValue(guest.Id!.Value, out var update) ? update.Plan.After : guest;
-            return ContactKeys(final.Phone, final.Email);
-        }).Concat(newRows.SelectMany(row => ContactKeys(row.Phone, row.Email)))
+        var finalKeys = guests.SelectMany(guest => ContactKeys(guest.Phone, guest.Email))
+            .Concat(newRows.SelectMany(row => ContactKeys(row.Phone, row.Email)))
             .GroupBy(key => key).ToDictionary(group => group.Key, group => group.Count());
 
         var ownersByKey = new Dictionary<(string Field, string Key), List<(Guid? Id, Guid? PartyId, string Name)>>();
@@ -223,66 +200,12 @@ public sealed partial class GuestPlanningStore
         {
             foreach (var key in keys)
                 if (finalKeys.GetValueOrDefault(key) > 1)
-                    updates.Errors.Add(new(row, key.Field, "GUEST_CONTACT_IN_USE", FormatConflict(key.Field, key, selfPartyId, selfGuestId)));
+                    errors.Add(new(row, key.Field, "GUEST_CONTACT_IN_USE", FormatConflict(key.Field, key, selfPartyId, selfGuestId)));
         }
 
         foreach (var row in newRows) Check(row.RowNumber, ContactKeys(row.Phone, row.Email));
-        foreach (var update in validUpdates.Values)
-            Check(update.Row, ContactKeys(update.Plan.After.Phone, update.Plan.After.Email)
-                .Except(ContactKeys(update.Plan.Before.Phone, update.Plan.Before.Email)),
-                update.Plan.Before.PartyId, update.Plan.Before.Id);
-        foreach (var reusedUpdate in reusedContactRows)
-            Check(reusedUpdate.Row, ContactKeys(reusedUpdate.After.phone, reusedUpdate.After.email)
-                .Except(ContactKeys(reusedUpdate.Before.existingPhone, reusedUpdate.Before.existingEmail)),
-                reusedUpdate.PartyId);
     }
 
-    private sealed record UpdatePlans(List<(int Row, PlanningImportUpdatePlan Plan)> Plans,
-        List<PlanningImportUpdateCheck> Checks, List<ImportIssue> Errors);
-
-    private static UpdatePlans PlanUpdates(PlanningImport input, IReadOnlyList<ImportGuestSnapshot> guests, bool receptionScoped = false)
-    {
-        var result = new UpdatePlans([], [], []);
-        var targets = new HashSet<Guid>(); var rowIds = new HashSet<int>();
-        var rows = input.Rows!.ToDictionary(x => x!.RowNumber, x => x!);
-        var matches = PlanningImportChecks.Match(input.Rows!, guests, includeAdvisoryMatches: true).ToDictionary(x => x.RowNumber);
-        foreach (var decision in input.Decisions ?? [])
-        {
-            if (decision.Action != "UPDATE") continue;
-            if (!rows.TryGetValue(decision.RowNumber, out var row) || !rowIds.Add(decision.RowNumber))
-            { result.Errors.Add(new(decision.RowNumber, "rows", "INVALID_UPDATE_ROW", "Dòng cập nhật không hợp lệ hoặc trùng lặp.")); continue; }
-            var guest = guests.SingleOrDefault(x => x.Id == decision.TargetGuestId);
-            if (guest is null || !matches[row.RowNumber].Matches.Any(x => x.GuestId == guest.Id))
-            { result.Errors.Add(new(row.RowNumber, "targetGuestId", "INVALID_UPDATE_TARGET", "Chọn khách active trong danh sách nghi trùng của Wedding.")); continue; }
-            if (receptionScoped && !guest.InCurrentReception)
-            { result.Errors.Add(new(row.RowNumber, "targetGuestId", "TARGET_RECEPTION_MISMATCH", "Nhóm khách chưa có lời mời ở tiệc này. Hãy dùng chế độ Cùng nhóm để mời sang tiệc này.")); continue; }
-            if (!targets.Add(guest.Id!.Value))
-                result.Errors.Add(new(row.RowNumber, "targetGuestId", "DUPLICATE_UPDATE_TARGET", "Hai dòng cùng cập nhật một khách. Gộp thay đổi vào một dòng hoặc bỏ qua dòng này."));
-            var values = decision.UpdateValues is { } edited ? edited with { RowNumber = row.RowNumber } : row;
-            if (decision.UpdateValues is not null)
-            {
-                var validation = new PlanningRowValidator().Validate(values);
-                if (!validation.IsValid)
-                {
-                    result.Errors.AddRange(validation.Errors.Select(error => new ImportIssue(row.RowNumber,
-                        System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(error.PropertyName), error.ErrorCode, error.ErrorMessage)));
-                    continue;
-                }
-            }
-            var plan = PlanningImportUpdates.Plan(values, decision, guest);
-            if (guest.IsUnallocatedParty && plan.Fields.Contains("expectedPeople"))
-            {
-                var unallocatedError = new ImportIssue(row.RowNumber, "expectedPeople", "RECEPTION_REQUIRED", "Nhóm chưa được gán vào tiệc nào; hãy dùng chế độ Cùng nhóm để thêm khách vào tiệc.");
-                plan = plan with { Errors = plan.Errors.Concat([unallocatedError]).ToArray() };
-            }
-            result.Plans.Add((row.RowNumber, plan)); result.Errors.AddRange(plan.Errors);
-            result.Checks.Add(new(row.RowNumber, guest.Id.Value, plan.Fields, plan.Fields.Length == 0,
-                plan.After.GuestCount - guest.GuestCount, plan.Errors, plan.Warnings));
-        }
-        return result;
-    }
-
-    // The old single-person update endpoint can only edit a solo invitation.
     private async Task UpdateSoloMemberAsync(ReceptionInvitation invitation, string? recipientName = null, string? honorific = null, string? side = null, GuestGroupKind? group = null, string? note = null, string? phone = null, string? email = null, bool setName = false, bool setHonorific = false, bool setSide = false, bool setGroup = false, bool setNote = false, bool setPhone = false, bool setEmail = false, CancellationToken ct = default)
     {
         var members = await db.Set<Guest>().Where(x => x.WeddingId == invitation.WeddingId && x.ReceptionInvitationId == invitation.Id && x.ArchivedAt == null).Take(2).ToListAsync(ct);
@@ -296,47 +219,6 @@ public sealed partial class GuestPlanningStore
         if (setPhone) member.Phone = phone;
         if (setHonorific) member.Honorific = honorific;
         member.Version++;
-    }
-
-    private async Task ApplyImportUpdate(Guid weddingId, PlanningImportUpdatePlan plan, Guid actor, CancellationToken ct)
-    {
-        var invitationQuery = db.CurrentReceptionId.HasValue
-            ? db.Set<ReceptionInvitation>().Include(x => x.Members)
-            : db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(x => x.Members);
-        var guest = await invitationQuery
-            .SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == plan.Before.Id && x.ArchivedAt == null, ct)
-            ?? throw Rule("TARGET_RECEPTION_MISMATCH", "Use the existing-party allocation option to invite this party to another reception.");
-        if (guest.Version != plan.Before.Version) throw Conflict("GUEST_VERSION_CONFLICT");
-        var after = plan.After;
-        if (plan.Fields.Any(f => f is "recipientName" or "honorific") && await GuestLifecyclePersistence.Published(db, weddingId, guest.Id, ct)) throw GuestLifecyclePersistence.IdentityLocked();
-        if (plan.Fields.Contains("expectedPeople"))
-        {
-            if (guest.NamedGuestCount != after.GuestCount) throw Conflict("GUEST_VERSION_CONFLICT");
-            guest.AdditionalGuestAllowance = after.AdditionalGuestAllowance;
-        }
-        if (plan.Fields.Any(f => f is "recipientName" or "honorific" or "phone" or "email" or "side" or "group" or "note"))
-        {
-            await UpdateSoloMemberAsync(guest,
-                recipientName: after.RecipientName,
-                honorific: Optional(after.Honorific),
-                side: after.Side,
-                group: after.Group,
-                note: Optional(after.Note),
-                phone: Optional(after.Phone),
-                email: Optional(after.Email),
-                setName: plan.Fields.Contains("recipientName"),
-                setHonorific: plan.Fields.Contains("honorific"),
-                setSide: plan.Fields.Contains("side"),
-                setGroup: plan.Fields.Contains("group"),
-                setNote: plan.Fields.Contains("note"),
-                setPhone: plan.Fields.Contains("phone"),
-                setEmail: plan.Fields.Contains("email"),
-                ct: ct);
-        }
-        guest.Version++;
-        guest.UpdatedAt = DateTimeOffset.UtcNow;
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guest.Id, "GUEST_IMPORT_UPDATED", actor,
-            metadata: JsonSerializer.Serialize(new { previousVersion = plan.Before.Version, version = guest.Version, fields = plan.Fields })));
     }
 
     private static PlanningImportTaskDto TaskDto(GuestImportTask task, string name, Guid? receptionId = null)

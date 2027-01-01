@@ -205,11 +205,6 @@ public sealed class PrintedInvitationCardApiTests
         Assert.Equal("INVALID_DELIVERY_FILTER", invalidBody.GetProperty("code").GetString());
 
         // 6. Under InviteMe A+ (Sprint 5), legacy UPDATE import decisions are explicitly rejected (IMPORT_ACTION_NOT_SUPPORTED)
-        var currentVersion = await db.Set<ReceptionInvitation>()
-            .IgnoreQueryFilters()
-            .Where(x => x.Id == handPending.Id)
-            .Select(x => x.Version)
-            .SingleAsync();
         var reimportInput = new PlanningImport(
             Rows:
             [
@@ -225,12 +220,7 @@ public sealed class PrintedInvitationCardApiTests
             ],
             Decisions:
             [
-                new PlanningImportDecision(
-                    2,
-                    "UPDATE",
-                    TargetGuestId: handPending.Id,
-                    ExpectedVersion: currentVersion,
-                    SelectedFields: ["recipientName", "honorific"])
+                new PlanningImportDecision(2, "UPDATE")
             ]);
         var previewResponse = await owner.PostAsJsonAsync(
             $"{root}/receptions/{groom.Id}/guest-planning/imports/check",

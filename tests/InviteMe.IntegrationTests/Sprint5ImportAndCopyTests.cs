@@ -129,7 +129,7 @@ public sealed class Sprint5ImportAndCopyTests
 
             var legacyBypassCheck = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{importPathA}/check",
-                new PlanningImport(cleanRows, Decisions: [new(2, "UPDATE", cleanResultA.Items[0].GuestId), new(3, "SKIP")])));
+                new PlanningImport(cleanRows, Decisions: [new(2, "UPDATE"), new(3, "SKIP")])));
             Assert.Contains(legacyBypassCheck.Errors, e => e.Code == "IMPORT_ACTION_NOT_SUPPORTED");
 
             var skipReimportResult = await CommitImport(

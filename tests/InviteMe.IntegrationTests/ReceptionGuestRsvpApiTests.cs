@@ -62,7 +62,7 @@ public sealed class ReceptionGuestRsvpApiTests
         Assert.Equal(49, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id && x.ArchivedAt == null).SumAsync(x => x.Members.Count(s => s.ArchivedAt == null)));
         // Under A+ Sprint 5, reception-scoped import rejects UPDATE; slot resizing uses the party reception-slots endpoint.
         var retiredUpdate = new PlanningImport([new(2, restored.RecipientName, ExpectedPeople: 4)],
-            Decisions: [new(2, "UPDATE", restored.Id, restored.Version, ["expectedPeople"])]);
+            Decisions: [new(2, "UPDATE")]);
         var retiredCheck = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(own + "/imports/check", retiredUpdate), HttpStatusCode.OK);
         Assert.Contains(retiredCheck.Errors, e => e.Code == "IMPORT_ACTION_NOT_SUPPORTED");
 

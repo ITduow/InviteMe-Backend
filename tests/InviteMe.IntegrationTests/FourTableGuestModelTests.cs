@@ -41,10 +41,10 @@ public sealed class FourTableGuestModelTests
         var first = new PlanningImport([new PlanningRow(2, "An", ExpectedPeople: 4).Named()], Decisions: [new(2, "CREATE_SEPARATE")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(ScopedImportPath(groom.Id) + "/check", first));
         var firstImported = await Read<PlanningImportResult>(await Commit(groom.Id, first with { PreviewToken = preview.PreviewToken }, Guid.NewGuid()));
-        var groomInvId = Assert.Single(firstImported.Items).GuestId;
+        Assert.NotEqual(Guid.Empty, Assert.Single(firstImported.Items).GuestId);
 
         // Under A+ Sprint 5, ALLOCATE_EXISTING is retired in favor of independent per-reception parties.
-        var retiredAllocate = new PlanningImport([new PlanningRow(2, "An", ExpectedPeople: 2).Named()], Decisions: [new(2, "ALLOCATE_EXISTING", groomInvId)]);
+        var retiredAllocate = new PlanningImport([new PlanningRow(2, "An", ExpectedPeople: 2).Named()], Decisions: [new(2, "ALLOCATE_EXISTING")]);
         var retiredPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(ScopedImportPath(bride.Id) + "/check", retiredAllocate));
         Assert.Contains(retiredPreview.Errors, e => e.Code == "IMPORT_ACTION_NOT_SUPPORTED");
 

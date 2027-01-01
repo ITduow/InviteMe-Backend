@@ -111,7 +111,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(root + "/guest-planning/check-ins", new CheckInGuests(null, g.Id, [places[3]])));
         Assert.Equal(1, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.Guest.ReceptionInvitationId == g.Id));
         var input = new PlanningImport([new(2, g.RecipientName, ExpectedPeople: 2)],
-            Decisions: [new(2, "UPDATE", g.Id, g.Version, ["expectedPeople"])]);
+            Decisions: [new(2, "UPDATE")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", input));
         var response = await Post(owner, root + "/guest-planning/imports", input with { PreviewToken = preview.PreviewToken });
         output.WriteLine($"Shrink import HTTP {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync()}");

@@ -237,7 +237,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
 
     private async Task<IReadOnlyList<PlanningImportRowCheck>> MatchWithCompanionsAsync(Guid weddingId,
         IReadOnlyList<PlanningRow?> rows, IReadOnlyList<ImportGuestSnapshot> existing, CancellationToken ct,
-        IReadOnlyList<PlanningImportDecision>? decisions = null, IReadOnlyList<Guid>? defaultReceptionIds = null)
+        IReadOnlyList<Guid>? defaultReceptionIds = null)
     {
         var rowMap = rows.OfType<PlanningRow>().ToDictionary(r => r.RowNumber);
         var isReceptionScoped = db.CurrentReceptionId.HasValue;
@@ -321,13 +321,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var contacts = existing.Select(g => (g.Phone, g.Email, Id: g.Id)).ToList();
         var directRoster = roster.Select(x => (x.Person.Phone, x.Person.Email, Id: (Guid?)x.Person.Id));
         var imported = new List<(int Row, string Name, string? Phone, string? Email)>();
-        var decisionMap = (decisions ?? []).Where(d => d.RowNumber > 0).GroupBy(d => d.RowNumber).ToDictionary(g => g.Key, g => g.First());
         return baseChecks.Select(check =>
         {
-            if (!rowMap.TryGetValue(check.RowNumber, out var rawRow)) return check;
-            var row = decisionMap.TryGetValue(check.RowNumber, out var dec) && dec.UpdateValues is { } edited
-                ? edited with { RowNumber = rawRow.RowNumber, Members = edited.Members ?? rawRow.Members }
-                : rawRow;
+            if (!rowMap.TryGetValue(check.RowNumber, out var row)) return check;
             var reasons = check.Reasons.ToHashSet();
             var matches = check.Matches.ToList();
             var contactConflicts = new List<PlanningImportContactConflict>();
@@ -419,56 +415,30 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             PlanningImportChecks.RowsHash(input),
             PlanningImportChecks.SnapshotHash(guests, remaining) + ":" + await GuestCapacity.Remaining(db, weddingId, ct),
             expires, db.CurrentReceptionId, groupScopeHash)));
-        var isAPlusScoped = db.ReceptionContext?.Enabled == true && db.CurrentReceptionId.HasValue;
-        var updates = isAPlusScoped ? new UpdatePlans([], [], []) : PlanUpdates(input, guests, db.CurrentReceptionId.HasValue);
-        var checks = await MatchWithCompanionsAsync(weddingId, input.Rows!, guests, ct, input.Decisions, input.DefaultReceptionIds);
-        var reused = new List<ReusedAllocation>();
-        if (!isAPlusScoped)
+        var checks = await MatchWithCompanionsAsync(weddingId, input.Rows!, guests, ct, input.DefaultReceptionIds);
+        var errors = ValidateRowGroupScope(input, groupScope);
+        if (!db.CurrentReceptionId.HasValue)
         {
-            var sharedTargets = new HashSet<(Guid, Guid)>();
-            var sharedPartyEdits = new Dictionary<Guid, (IReadOnlyList<string> Fields, PlanningRow Values)>();
-            var sharedNewMembers = new Dictionary<Guid, List<Guest>>();
-            foreach (var decision in input.Decisions?.Where(d => d.Action == "ALLOCATE_EXISTING") ?? [])
-            {
-                try
-                {
-                    reused.AddRange(await PlanReusedAllocations(weddingId, input with { Decisions = [decision] }, checks, ct,
-                        sharedTargets, sharedPartyEdits, sharedNewMembers, input.Decisions));
-                }
-                catch (ApplicationProblemException error) { updates.Errors.Add(new(decision.RowNumber, "receptions", error.Code, error.Message)); }
-            }
-            CheckImportContacts(input, guests, updates, reused);
-            CheckIdentityDecisions(input, checks, updates.Errors);
-            updates.Checks.AddRange(reused.GroupBy(p => p.Row).Select(group => new PlanningImportUpdateCheck(group.Key, group.First().Party.Id,
-                ["receptions"], group.All(p => p.Delta == 0 && p.NewMembers.Count == 0 && !p.HasEntityUpdates), group.Sum(p => p.Delta), [], group.Where(p => p.Existing is not null)
-                    .Select(p => new ImportIssue(p.Row, "receptions", "IMPORT_ALREADY_INVITED", $"Nhóm đã có {p.Count} khách ở tiệc đích. Giữ nguyên lời mời hiện có.")).ToArray(),
-                group.ToDictionary(p => p.ReceptionId, p => p.Delta))));
+            CheckImportContacts(input, guests, errors);
+            CheckIdentityDecisions(input, checks, errors);
         }
-        else
+        foreach (var decision in input.Decisions ?? [])
         {
-            updates.Errors.AddRange(ValidateRowGroupScope(input, groupScope));
-            foreach (var decision in input.Decisions ?? [])
-            {
-                if (decision is not null && decision.Action is not ("CREATE_SEPARATE" or "SKIP"))
-                    updates.Errors.Add(new(decision.RowNumber, "action", "IMPORT_ACTION_NOT_SUPPORTED", "Nhập Excel theo tiệc chỉ hỗ trợ Tạo mới hoặc Bỏ qua."));
-            }
+            if (decision is not null && decision.Action is not ("CREATE_SEPARATE" or "SKIP"))
+                errors.Add(new(decision.RowNumber, "action", "IMPORT_ACTION_NOT_SUPPORTED", "Nhập Excel theo tiệc chỉ hỗ trợ Tạo mới hoặc Bỏ qua."));
         }
         var decisionByRow = input.Decisions?.Where(d => d is not null).ToDictionary(d => d.RowNumber) ?? [];
-        var reusedByRow = reused.GroupBy(p => p.Row).ToDictionary(g => g.Key, g => g.Sum(p => Math.Max(0, p.Delta)));
-        var updateByRow = updates.Plans.ToDictionary(u => u.Row, u => Math.Max(0, u.Plan.After.GuestCount - u.Plan.Before.GuestCount));
         var proposedGuestCount = input.Rows!.Where(x => x is not null).Sum(row =>
         {
             var action = decisionByRow.TryGetValue(row!.RowNumber, out var dec) ? dec.Action : null;
             return action switch
             {
                 "SKIP" => 0,
-                "ALLOCATE_EXISTING" => reusedByRow.GetValueOrDefault(row.RowNumber),
-                "UPDATE" => updateByRow.GetValueOrDefault(row.RowNumber),
                 _ => ResolveAllocations(row, input.DefaultReceptionIds).Sum(a => ImportedGuestCount(a, row)),
             };
         });
-        var result = new PlanningImportPreview(token, expires, checks, updates.Errors, remaining,
-            proposedGuestCount, updates.Checks, await GuestCapacity.Remaining(db, weddingId, ct), receptionCapacities);
+        var result = new PlanningImportPreview(token, expires, checks, errors, remaining,
+            proposedGuestCount, await GuestCapacity.Remaining(db, weddingId, ct), receptionCapacities);
         await tx.CommitAsync(ct);
         return result;
     }
@@ -490,13 +460,12 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var plan = await entitlements.GetAsync(weddingId, ct);
         int? remaining = plan.Limits.GuestPlaces.HasValue ? Math.Max(0, plan.Limits.GuestPlaces.Value - plan.Usage.GuestPlaces) : null;
         if (stamp.SnapshotHash != PlanningImportChecks.SnapshotHash(guests, remaining) + ":" + await GuestCapacity.Remaining(db, weddingId, ct)) throw Conflict("PREVIEW_STALE");
-        var checks = await MatchWithCompanionsAsync(weddingId, input.Rows!, guests, ct, input.Decisions, input.DefaultReceptionIds);
+        var checks = await MatchWithCompanionsAsync(weddingId, input.Rows!, guests, ct, input.DefaultReceptionIds);
         var rowNumbers = checks.Select(x => x.RowNumber).ToHashSet();
         var decisions = input.Decisions;
-        var isAPlusScoped = db.ReceptionContext?.Enabled == true && db.CurrentReceptionId.HasValue;
         if (decisions is null || decisions.Any(x => x is null) || decisions.Count != input.Rows!.Count || decisions.Select(x => x.RowNumber).Distinct().Count() != decisions.Count ||
-            decisions.Any(x => (isAPlusScoped ? x.Action is not ("SKIP" or "CREATE_SEPARATE") : x.Action is not ("SKIP" or "CREATE_SEPARATE" or "UPDATE" or "ALLOCATE_EXISTING")) || !rowNumbers.Contains(x.RowNumber)))
-            throw Rule("IMPORT_DECISION_REQUIRED", isAPlusScoped ? "Chọn tạo mới hoặc bỏ qua cho từng dòng." : "Chọn tạo riêng, cập nhật hoặc bỏ qua cho từng dòng.");
+            decisions.Any(x => x.Action is not ("SKIP" or "CREATE_SEPARATE") || !rowNumbers.Contains(x.RowNumber)))
+            throw Rule("IMPORT_DECISION_REQUIRED", "Chọn tạo mới hoặc bỏ qua cho từng dòng.");
         return checks;
     }
     public async Task<CreatePlanningGuestOutcome> CreateAsync(Guid weddingId, Guid key, CreatePlanningGuest input,
@@ -936,31 +905,20 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             return new(JsonSerializer.Deserialize<PlanningImportResult>(prior.ResultJson)!, [], true);
         }
         await db.RequirePreparationAsync(weddingId, ct);
+        var unsupported = input.Decisions?.FirstOrDefault(d => d.Action is not ("SKIP" or "CREATE_SEPARATE"));
+        if (unsupported is not null)
+            return new(null, [new(unsupported.RowNumber, "action", "IMPORT_ACTION_NOT_SUPPORTED", "Only create or skip is supported.")]);
         var groupIssues = ValidateRowGroupScope(input, groupScope);
         if (groupIssues.Count > 0) return new(null, groupIssues);
         var checks = (await ValidateImportPreview(weddingId, input, ct, groupScope)).ToDictionary(x => x.RowNumber);
         var decisions = input.Decisions!.ToDictionary(x => x.RowNumber, x => x.Action);
         var selected = input.Rows!.OfType<PlanningRow>().Where(x => decisions[x.RowNumber] == "CREATE_SEPARATE").ToArray();
-        var isAPlusScoped = db.ReceptionContext?.Enabled == true && db.CurrentReceptionId.HasValue;
-        var reused = new List<ReusedAllocation>();
-        UpdatePlans updates;
-        if (!isAPlusScoped)
+        if (!db.CurrentReceptionId.HasValue)
         {
-            try { reused = await PlanReusedAllocations(weddingId, input, checks.Values.ToArray(), ct); }
-            catch (ApplicationProblemException error)
-            {
-                var errRow = input.Decisions!.FirstOrDefault(d => d.Action == "ALLOCATE_EXISTING")?.RowNumber ?? 0;
-                return new(null, [new(errRow, "receptions", error.Code, error.Message)]);
-            }
             var guests = await ImportSnapshot(weddingId, ct, lockRows: false, groupScope);
-            updates = PlanUpdates(input, guests, db.CurrentReceptionId.HasValue);
-            CheckImportContacts(input, guests, updates, reused);
-            CheckIdentityDecisions(input, checks.Values, updates.Errors);
-            if (updates.Errors.Count > 0) return new(null, updates.Errors);
-        }
-        else
-        {
-            updates = new UpdatePlans([], [], []);
+            CheckImportContacts(input, guests, groupIssues);
+            CheckIdentityDecisions(input, checks.Values, groupIssues);
+            if (groupIssues.Count > 0) return new(null, groupIssues);
         }
 
         var rowAllocations = selected.ToDictionary(r => r!.RowNumber, r => ResolveAllocations(r!, input.DefaultReceptionIds));
@@ -979,25 +937,12 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var namedAllocations = selected.SelectMany(row => rowAllocations[row.RowNumber]
             .Select(allocation => (allocation.ReceptionId, Count: ImportedGuestCount(allocation, row)))).ToArray();
         var totalCreatedGuests = namedAllocations.Sum(a => a.Count);
-        var delta = totalCreatedGuests + updates.Plans.Sum(x => x.Plan.After.GuestCount - x.Plan.Before.GuestCount) + reused.Sum(p => p.Delta);
-        var reusedDeltas = reused.Select(p => (p.ReceptionId, p.Delta))
-            .Concat(namedAllocations.Select(a => (a.ReceptionId, Delta: a.Count)))
-            .GroupBy(p => p.ReceptionId).ToDictionary(g => g.Key, g => g.Sum(p => p.Delta));
-        var updateReceptionById = new Dictionary<Guid, Guid?>();
-        foreach (var update in updates.Plans)
-        {
-            if (update.Plan.Before.IsUnallocatedParty) continue;
-            var recId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == update.Plan.Before.Id)
-                .Select(g => EF.Property<Guid?>(g, "ReceptionId")).SingleAsync(ct);
-            updateReceptionById[update.Plan.Before.Id!.Value] = recId;
-            var bucket = recId ?? Guid.Empty;
-            reusedDeltas[bucket] = reusedDeltas.GetValueOrDefault(bucket) + update.Plan.After.GuestCount - update.Plan.Before.GuestCount;
-        }
-        foreach (var targetId in reusedDeltas.Keys.Where(id => id != Guid.Empty))
+        var counts = namedAllocations.GroupBy(p => p.ReceptionId).ToDictionary(g => g.Key, g => g.Sum(p => p.Count));
+        foreach (var targetId in counts.Keys.Where(id => id != Guid.Empty))
             await db.RequirePreparationAsync(weddingId, ct, targetId);
-        if (reusedDeltas.Remove(Guid.Empty, out var legacyReuseDelta)) await GuestCapacity.Require(db, weddingId, legacyReuseDelta, ct);
-        await GuestCapacity.RequireForReceptionsAsync(db, weddingId, reusedDeltas, ct, distinguishWeddingCapacity: true);
-        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, Math.Max(0, delta), ct);
+        if (counts.Remove(Guid.Empty, out var unscopedCount)) await GuestCapacity.Require(db, weddingId, unscopedCount, ct);
+        await GuestCapacity.RequireForReceptionsAsync(db, weddingId, counts, ct, distinguishWeddingCapacity: true);
+        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, totalCreatedGuests, ct);
         var batch = new IdempotencyReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
         var items = new List<PlanningImportedRow>();
@@ -1032,41 +977,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 warnings.Add(new(r.RowNumber, "recipientName", reason, "Đã tạo lời mời riêng theo lựa chọn của bạn."));
         }
         var skipped = input.Rows!.Where(x => decisions[x!.RowNumber] == "SKIP").Select(x => new PlanningSkippedRow(x!.RowNumber)).ToArray();
-        var updated = new List<PlanningImportedRow>(); var unchanged = new List<PlanningImportedRow>();
-        var tasks = new List<PlanningImportTaskDto>();
-        var appliedPartyRows = new HashSet<int>();
-        var appliedPartyUpdates = new HashSet<Guid>();
-        foreach (var allocation in reused)
-        {
-            var item = await ApplyReusedAllocationAsync(weddingId, allocation, appliedPartyRows, appliedPartyUpdates, ct);
-            if (item.Action == "NO_CHANGE") unchanged.Add(item);
-            else updated.Add(item);
-        }
-        foreach (var update in updates.Plans)
-        {
-            var plan = update.Plan;
-            var item = new PlanningImportedRow(update.Row, plan.Before.Id!.Value, plan.After.GuestCount, plan.Fields.Length == 0 ? "NO_CHANGE" : "UPDATE");
-            if (plan.Fields.Length == 0) { unchanged.Add(item); continue; }
-            await ApplyImportUpdate(weddingId, plan, actorId, ct);
-            updated.Add(item);
-            var taskReceptionId = plan.Before.IsUnallocatedParty ? null : updateReceptionById.GetValueOrDefault(item.GuestId);
-            foreach (var warning in plan.Warnings.GroupBy(x => x.Code).Select(x => x.First()))
-            {
-                var task = new GuestImportTask
-                {
-                    Id = Guid.NewGuid(), WeddingId = weddingId,
-                    ReceptionInvitationId = plan.Before.IsUnallocatedParty ? null : item.GuestId,
-                    ImportId = batch.Id, Kind = warning.Code, Reason = warning.Message
-                };
-                db.Add(task);
-                if (!db.CurrentReceptionId.HasValue)
-                    db.Entry(task).Property("ReceptionId").CurrentValue = taskReceptionId;
-                tasks.Add(TaskDto(task, plan.After.RecipientName, db.CurrentReceptionId ?? taskReceptionId));
-                warnings.Add(warning);
-            }
-        }
-        var result = new PlanningImportResult(batch.Id, selected.Length, items.Sum(x => x.GuestCount), items, warnings, skipped.Length, skipped,
-            updated.DistinctBy(x => x.RowNumber).Count(), unchanged.Where(x => updated.All(u => u.RowNumber != x.RowNumber)).DistinctBy(x => x.RowNumber).Count(), updated, unchanged, tasks);
+        var result = new PlanningImportResult(batch.Id, selected.Length, items.Sum(x => x.GuestCount), items, warnings, skipped.Length, skipped, Updated: [], NoChange: [], Tasks: []);
         batch.ResultJson = JsonSerializer.Serialize(result);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "idempotency_receipts", batch.Id, "GUESTS_IMPORTED", actorId,
             metadata: JsonSerializer.Serialize(new { groupCount = items.Count, guestCount = result.CreatedGuestCount,

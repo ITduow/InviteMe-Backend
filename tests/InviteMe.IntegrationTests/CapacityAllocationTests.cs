@@ -94,7 +94,7 @@ public sealed class CapacityAllocationTests
         // A+ Sprint 5 retired UPDATE in reception-scoped import (only CREATE_SEPARATE and SKIP are supported).
         var unsupportedUpdate = new PlanningImport(
             [new(2, "Original", ExpectedPeople: 1)],
-            Decisions: [new(2, "UPDATE", guest.Id, guest.Version, ["expectedPeople"])]);
+            Decisions: [new(2, "UPDATE")]);
         var unsupportedPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", unsupportedUpdate), HttpStatusCode.OK);
         Assert.Contains(unsupportedPreview.Errors, e => e.Code == "IMPORT_ACTION_NOT_SUPPORTED");
 
