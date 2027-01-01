@@ -608,14 +608,12 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
 
     private List<ReceptionInvitation> AddManualInvitations(Guid weddingId, CreatePlanningGuest input, ManualGuestInvitations manual)
     {
-        var sharedIdentity = manual.Receptions.Count > 1 ? Guid.NewGuid() : (Guid?)null;
         var invitations = new List<ReceptionInvitation>();
         foreach (var allocation in manual.Receptions)
         {
             var named = db.ReceptionContext?.Enabled == true ? 1 + allocation.CompanionIndexes.Count() : allocation.Places;
             var invitation = AddGuest(weddingId, input with { ExpectedPeople = named, Companions = null, MemberDetails = null });
             invitation.AdditionalGuestAllowance = Math.Max(0, allocation.Places - named);
-            invitation.ThankYouIdentityId = sharedIdentity;
             db.Entry(invitation).Property("ReceptionId").CurrentValue = allocation.ReceptionId;
             var companions = allocation.CompanionIndexes.Select(index => new Guest
             {
@@ -1856,19 +1854,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 await db.SaveChangesAsync(ct);
             }
             await tx.CommitAsync(ct);
-            if (wg.ArchivedAt is not null)
-        {
-            var archivedMembers = wg.Members.Where(p => p.ArchivedAt == null).OrderBy(p => p.FullName).ThenBy(p => p.Id)
-                .Select(p => new WeddingGuestMemberDto(p.Id.ToString(), p.FullName, "MEMBER",
-                    new Dictionary<Guid, string>(), p.Phone, p.Email, p.Honorific, p.Side, p.Group, p.Note)).ToArray();
-            return new WeddingGuestRowDto(
-                wg.Id, wg.Version, wg.RecipientName, wg.Honorific, wg.Side, wg.Group ?? GuestGroupKind.OTHER,
-                PartyContacts.Unique(archivedMembers.Select(m => m.Phone)),
-                PartyContacts.Unique(archivedMembers.Select(m => m.Email)),
-                wg.Note, 0, 0, [], archivedMembers, null, false, wg.PartyName);
-        }
-
-        return await PartyRow(weddingId, weddingGuestId, ct, groupScope, receptionScope);
+            return await PartyRow(weddingId, weddingGuestId, ct, groupScope, receptionScope);
         }
         if (desiredByRec.Any(a => a.Value == 0 && !existingByRec.ContainsKey(a.Key))) throw Rule("INVALID_ALLOCATION", "Chỉ có thể đặt 0 khách cho tiệc đã được mời; không tạo lời mời mới rỗng.");
         var published = await GuestLifecyclePersistence.Published(db, weddingId, weddingGuestId, ct);
