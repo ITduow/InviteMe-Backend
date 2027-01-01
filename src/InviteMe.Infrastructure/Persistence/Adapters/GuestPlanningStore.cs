@@ -596,7 +596,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         }
         foreach (var invitation in created)
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", invitation.Id, "GUEST_CREATED", actorId,
-                metadata: JsonSerializer.Serialize(new { invitation.ExpectedPeople, invitation.Side, Group = invitation.Group })));
+                metadata: JsonSerializer.Serialize(new { ExpectedPeople = invitation.NamedGuestCount, invitation.Side, Group = invitation.Group })));
         var guest = created[0];
         await db.SaveChangesAsync(ct);
         var result = await SingleGuestAsync(weddingId, guests.Where(x => x.WeddingId == weddingId && x.Id == guest.Id), ct);
@@ -1034,7 +1034,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     db.Remove(dropped);
                 guest.AdditionalGuestAllowance = 0;
                 AssignNamedMembers(guest, invited);
-                items.Add(new(r.RowNumber, guest.Id, guest.ExpectedPeople));
+                items.Add(new(r.RowNumber, guest.Id, guest.NamedGuestCount));
             }
             foreach (var reason in checks[r.RowNumber].Reasons)
                 warnings.Add(new(r.RowNumber, "recipientName", reason, "Đã tạo lời mời riêng theo lựa chọn của bạn."));
@@ -1407,7 +1407,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
     public async Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize,
         string? search, string? side, GuestGroupKind? group, Guid? receptionId, string? status,
         CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null,
-        string? delivery = null)
+        string? delivery = null, bool archivedOnly = false)
     {
         ValidateGuestFilters(side, status, delivery);
         side = string.IsNullOrWhiteSpace(side) ? null : side.Trim();
@@ -1425,7 +1425,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
 
         var targetRecFilter = db.CurrentReceptionId ?? receptionId;
         var wgQuery = db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(w => w.Members).AsNoTracking()
-            .Where(w => w.WeddingId == weddingId && w.ArchivedAt == null);
+            .Where(w => w.WeddingId == weddingId && (archivedOnly ? w.ArchivedAt != null : w.ArchivedAt == null));
         if (targetRecFilter is { } filterRecId)
         {
             wgQuery = wgQuery.Where(w => EF.Property<Guid?>(w, "ReceptionId") == filterRecId);
@@ -1481,10 +1481,10 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 var answer = yes > 0 ? "ATTENDING" : maybe > 0 ? "MAYBE" : declined > 0 ? "DECLINED" : rsvp is not null ? "PENDING" : null;
                 var phase = rec.RsvpPhase(DateTimeOffset.UtcNow);
                 if (phase == "OPEN" && locks.Contains(w.Id)) phase = "LOCKED";
-                return new WeddingGuestReceptionStatusDto(rec.Id, rec.Name, w.Id, roster.Count + w.AdditionalGuestAllowance, answer, yes, maybe,
+                return new WeddingGuestReceptionStatusDto(rec.Id, rec.Name, w.Id, roster.Count, answer, yes, maybe,
                     w.InvitationToken == null ? null : "/invite/" + w.InvitationToken, sentPgIds.Contains(w.Id), phase, rec.RsvpDeadline,
-                    0, 0, w.Version, locks.Contains(w.Id), declined,
-                    0, w.HandDeliveredAt != null, w.HandDeliveredAt, w.AdditionalGuestAllowance,
+                    w.Version, locks.Contains(w.Id), declined,
+                    w.HandDeliveredAt != null, w.HandDeliveredAt, w.AdditionalGuestAllowance,
                     w.DeliveryPreference, w.PrintedExportedAt, w.LinkSharedAt);
             }).ToArray();
 
@@ -1531,8 +1531,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
 
         var scopedGuests = identities.Where(p => scopedPgIds.Contains(p.ReceptionInvitationId) && MatchesMemberFilter(p)).ToList();
         var totalSlots = scopedGuests.Count;
-        // Match the individual rows shown in the guest list. Empty +1 reservations
-        // affect capacity only, even when a group response marks them declined.
+        // Match the individual named guests shown in the guest list (allowance is tracked separately).
         IEnumerable<string> MemberStatuses(WeddingGuestRowDto row) =>
             row.Members.Where(MatchesMemberDtoFilter).SelectMany(member => member.StatusByReception
                 .Where(pair => receptionId == null || pair.Key == receptionId)
@@ -1876,7 +1875,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         if (published && existingByRec.Keys.Except(desiredByRec.Keys).Any()) throw GuestLifecyclePersistence.IdentityLocked();
         var addedRecIds = desiredByRec.Keys.Except(existingByRec.Keys).ToArray();
         foreach (var targetId in desiredByRec.Keys.Union(existingByRec.Keys))
-            if (!existingByRec.TryGetValue(targetId, out var currentReception) || !desiredByRec.TryGetValue(targetId, out var nextSize) || nextSize != currentReception.ExpectedPeople)
+            if (!existingByRec.TryGetValue(targetId, out var currentReception) || !desiredByRec.TryGetValue(targetId, out var nextSize) || nextSize != currentReception.NamedGuestCount)
                 await db.RequirePreparationAsync(weddingId, ct, targetId);
         if (addedRecIds.Length > 0 && await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AnyAsync(r =>
             r.WeddingId == weddingId && addedRecIds.Contains(r.Id)
@@ -1885,9 +1884,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         foreach (var (recId, pg) in existingByRec)
         {
             if (input.ReceptionVersions?.TryGetValue(recId, out var expectedVersion) == true && pg.Version != expectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
-            if (!desiredByRec.TryGetValue(recId, out var count) || count < pg.ExpectedPeople)
+            if (!desiredByRec.TryGetValue(recId, out var count) || count < pg.NamedGuestCount)
                 await GuestLifecyclePersistence.RequireMemberEdit(db, pg, ct);
-            if (await GuestLifecyclePersistence.Phase(db, pg, ct) == "CLOSED" && (!desiredByRec.TryGetValue(recId, out var next) || next != pg.ExpectedPeople)) throw Rule("RECEPTION_CLOSED", "Không thể sửa danh sách khách của tiệc đã kết thúc.");
+            if (await GuestLifecyclePersistence.Phase(db, pg, ct) == "CLOSED" && (!desiredByRec.TryGetValue(recId, out var next) || next != pg.NamedGuestCount)) throw Rule("RECEPTION_CLOSED", "Không thể sửa danh sách khách của tiệc đã kết thúc.");
         }
 
 
@@ -1896,7 +1895,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var totalDelta = 0;
         foreach (var (recId, expected) in desiredByRec)
         {
-            var prev = existingByRec.TryGetValue(recId, out var oldPg) ? oldPg.ExpectedPeople : 0;
+            var prev = existingByRec.TryGetValue(recId, out var oldPg) ? oldPg.NamedGuestCount : 0;
             var diff = expected - prev;
             if (diff > 0)
             {
@@ -1949,7 +1948,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         {
             if (existingByRec.TryGetValue(recId, out var pg))
             {
-                if (pg.ExpectedPeople != expected)
+                if (pg.NamedGuestCount != expected)
                 {
                     var named = pg.Members.Count(p => p.ArchivedAt == null);
                     if (expected < named) throw Rule("PEOPLE_CONFLICT", "Không thể giảm dưới số khách đã có tên.");

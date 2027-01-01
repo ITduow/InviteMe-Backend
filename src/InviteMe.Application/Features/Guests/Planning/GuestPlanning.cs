@@ -106,7 +106,7 @@ public sealed record ManualGuestCapacityDto(int? WeddingRemaining, int? PlanRema
 
 public sealed record WeddingGuestReceptionStatusDto(Guid ReceptionId, string ReceptionType, Guid? ReceptionInvitationId,
     int ExpectedPeople, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, string? InvitationPath,
-    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0, int UnregisteredSlots = 0,
+    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0,
     bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null, int AdditionalGuestAllowance = 0,
     string DeliveryPreference = "UNASSIGNED", DateTimeOffset? PrintedExportedAt = null, DateTimeOffset? LinkSharedAt = null);
 public sealed record WeddingGuestMemberDto(string Key, string FullName, string Role, IReadOnlyDictionary<Guid, string> StatusByReception,
@@ -174,7 +174,7 @@ public interface IGuestPlanningStore
     Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize, string? search,
         string? side, GuestGroupKind? group, Guid? receptionId, string? status, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null,
-        string? delivery = null) => throw new NotSupportedException();
+        string? delivery = null, bool archivedOnly = false) => throw new NotSupportedException();
     Task<WeddingGuestRowDto> SetWeddingGuestReceptionsAsync(Guid weddingId, Guid weddingGuestId,
         SetWeddingGuestReceptions input, Guid actorId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
@@ -571,7 +571,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
 
     public async Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize,
         string? search, string? side, GuestGroupKind? group, Guid? receptionId, string? status, CancellationToken ct,
-        string? delivery = null)
+        string? delivery = null, bool archivedOnly = false)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
         if (page < 1) page = 1;
@@ -583,7 +583,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
             return new(new(0, 0, 0, 0, 0, 0, 0, 0), [], page, pageSize, 0);
         var effectiveGroup = scope.IsWeddingWide ? group : group ?? (scope.GroupIds.Count == 1 ? scope.GroupIds.Single() : null);
         var result = await store.ListWeddingGuestsAsync(weddingId, page, pageSize, search, side, effectiveGroup,
-            receptionId, status, ct, scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds, delivery);
+            receptionId, status, ct, scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds, delivery, archivedOnly);
         if (!await permissions.HasPermissionAsync(weddingId, WeddingPermission.INVITATION_SEND, ct))
             return result with
             {

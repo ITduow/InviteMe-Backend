@@ -42,11 +42,10 @@ public sealed record CheckInResultDto(Guid GuestId, string RecipientName, string
 
 /// <summary>
 /// Adds companion places to an existing invitation when GuestId is set, or creates a genuinely uninvited walk-in when it is null.
-/// People includes the recipient for a new walk-in. Each new place is checked in with the same transaction. Capacity is never
-/// overridden; the retained OverrideReason field is accepted for older clients but does not bypass the capacity limit.
+/// People includes the recipient for a new walk-in. Each new place is checked in with the same transaction. Capacity is never overridden.
 /// </summary>
 public sealed record AddWalkIn(Guid? GuestId, string? RecipientName, int People, string? Honorific = null, string? Side = null,
-    IReadOnlyList<string>? Names = null, string? OverrideReason = null, bool ConfirmDifferentPerson = false);
+    IReadOnlyList<string>? Names = null, bool ConfirmDifferentPerson = false);
 public sealed record WalkInResultDto(Guid GuestId, string RecipientName, string? Honorific, bool NewGuest, bool OverCapacity,
     IReadOnlyList<CheckInPlaceResult> Places);
 
@@ -122,7 +121,6 @@ public sealed class AddWalkInValidator : AbstractValidator<AddWalkIn>
         RuleFor(x => x).Must(x => (x.Names?.Count ?? 0) <= (x.GuestId is null ? x.People - 1 : x.People))
             .WithMessage("More names than walk-in people.");
         RuleForEach(x => x.Names).Must(x => PlanningText.Valid(x, 150, required: true)).WithMessage("Each name is 1 to 150 characters.");
-        RuleFor(x => x.OverrideReason).Must(x => PlanningText.Valid(x, 500)).WithMessage("Reason is at most 500 characters.");
     }
 }
 

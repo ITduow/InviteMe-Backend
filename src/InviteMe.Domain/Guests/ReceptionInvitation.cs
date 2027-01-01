@@ -42,8 +42,6 @@ public sealed class ReceptionInvitation
     public int AutoApprovedExtraCount { get; set; }
     [NotMapped] public int NamedGuestCount => Members.Count(p => p.ArchivedAt == null);
 
-    [NotMapped] public int ExpectedPeople => NamedGuestCount;
-
     public string? InvitationToken { get; set; }
     public string? GiftTransferCode { get; set; }
     public Guid? ThankYouIdentityId { get; set; }

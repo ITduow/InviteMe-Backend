@@ -309,7 +309,7 @@ public sealed partial class GuestPlanningStore
         if (guest.Version != plan.Before.Version) throw Conflict("GUEST_VERSION_CONFLICT");
         var after = plan.After;
         if (plan.Fields.Any(f => f is "recipientName" or "honorific") && await GuestLifecyclePersistence.Published(db, weddingId, guest.Id, ct)) throw GuestLifecyclePersistence.IdentityLocked();
-        if (after.ExpectedPeople < guest.ExpectedPeople) await GuestLifecyclePersistence.RequireMemberEdit(db, guest, ct);
+        if (after.ExpectedPeople < guest.NamedGuestCount) await GuestLifecyclePersistence.RequireMemberEdit(db, guest, ct);
         if (plan.Fields.Contains("expectedPeople"))
         {
             var named = await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == guest.Id && p.ArchivedAt == null, ct);

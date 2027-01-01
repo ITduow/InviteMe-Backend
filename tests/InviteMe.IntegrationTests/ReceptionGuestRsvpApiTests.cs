@@ -85,9 +85,9 @@ public sealed class ReceptionGuestRsvpApiTests
         Assert.Equal(49, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
         var retained = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.Id == legacyId)
-            .Select(x => new { x.ExpectedPeople, x.Version, x.InvitationToken, ReceptionId = EF.Property<Guid?>(x, "ReceptionId") })
+            .Select(x => new { NamedGuestCount = x.Members.Count(m => m.ArchivedAt == null), x.Version, x.InvitationToken, ReceptionId = EF.Property<Guid?>(x, "ReceptionId") })
             .SingleAsync();
-        Assert.Equal((46, 7, new string('b', 64)), (retained.ExpectedPeople, retained.Version, retained.InvitationToken));
+        Assert.Equal((46, 7, new string('b', 64)), (retained.NamedGuestCount, retained.Version, retained.InvitationToken));
         Assert.Null(retained.ReceptionId);
     });
 

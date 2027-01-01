@@ -66,8 +66,8 @@ internal static class GuestPlanningEndpoints
         g.MapGet("/wedding-guests", (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct,
             int page = 1, int pageSize = 20, string? search = null, string? side = null,
             InviteMe.Domain.Guests.GuestGroupKind? group = null, Guid? receptionId = null, string? status = null,
-            string? delivery = null) =>
-            handler.ListWeddingGuestsAsync(weddingId, page, pageSize, search, side, group, receptionId, status, ct, delivery));
+            string? delivery = null, bool archivedOnly = false) =>
+            handler.ListWeddingGuestsAsync(weddingId, page, pageSize, search, side, group, receptionId, status, ct, delivery, archivedOnly));
         g.MapPut("/wedding-guests/{weddingGuestId:guid}/receptions", (Guid weddingId, Guid weddingGuestId,
             SetWeddingGuestReceptions input, GuestPlanningHandler handler, CancellationToken ct) =>
             handler.SetWeddingGuestReceptionsAsync(weddingId, weddingGuestId, input, ct));

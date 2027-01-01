@@ -56,11 +56,9 @@ public sealed class ReceptionWalkInApiTests
         Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync(x => x.Members.Any(m => m.FullName.Contains("Phạm Thị Dung"))));
         await Problem(HttpStatusCode.Conflict, "IDEMPOTENCY_KEY_REUSED", await Send(owner, path, key, stranger with { People = 1, Names = null }));
 
-        // Physical capacity is hard: an old-client override reason cannot bypass it.
-        // Increase the venue capacity legitimately before adding the companion.
+        // Physical capacity is hard: increase the venue capacity legitimately before adding the companion.
         var extra = new AddWalkIn(cuong.Id, null, 1, Names: ["Bé Bi"]);
         await Problem(HttpStatusCode.UnprocessableEntity, "RECEPTION_CAPACITY_EXCEEDED", await Send(owner, path, Guid.NewGuid().ToString(), extra));
-        await Problem(HttpStatusCode.UnprocessableEntity, "RECEPTION_CAPACITY_EXCEEDED", await Send(owner, path, Guid.NewGuid().ToString(), extra with { OverrideReason = "Con của anh Cường" }));
         await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 5));
         var added = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), extra));
         var cuongExtra = Assert.Single(added.Places);

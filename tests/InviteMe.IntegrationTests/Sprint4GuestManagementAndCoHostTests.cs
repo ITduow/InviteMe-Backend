@@ -197,7 +197,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
                 $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/wedding-guests/{created3.PartyId}");
             Assert.Equal(3, partyRow!.Members.Count);
             Assert.Equal(3, partyRow.TotalSlots);
-            Assert.Equal(0, partyRow.Receptions.Single(r => r.ReceptionId == recA.Id).UnnamedSlots);
+            Assert.Equal(0, partyRow.Receptions.Single(r => r.ReceptionId == recA.Id).AdditionalGuestAllowance);
 
             // 2. Concurrent edit of same version from two tabs -> second tab gets 409 GUEST_VERSION_CONFLICT
             var partyPath = $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/wedding-guests/{created3.PartyId}";

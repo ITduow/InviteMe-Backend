@@ -468,7 +468,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             throw Rule("CAPACITY_EXCEEDED", $"Wedding capacity has {Math.Max(0, capacity!.Value - occupied)} places remaining.");
 
         var position = guest is null ? 0 : await db.Set<Guest>().Where(p => p.ReceptionInvitationId == guest.Id).MaxAsync(p => (int?)p.InvitationOrder, ct) ?? 0;
-        var previousExpected = guest?.ExpectedPeople ?? 0;
+        var previousExpected = guest?.NamedGuestCount ?? 0;
         if (previousExpected + input.People > 500) throw Rule("PARTY_SIZE_LIMIT", "Too many people on one invitation.");
         if (!receivingArrival)
             await GuestCapacity.Require(db, weddingId, input.People, ct);

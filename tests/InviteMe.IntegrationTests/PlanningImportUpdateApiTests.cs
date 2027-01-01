@@ -105,7 +105,7 @@ public sealed class PlanningImportUpdateApiTests
         var body = await Checked(store, wedding.Id, [Row() with { Phone = "0901111111" }], Update(guest, 2, "expectedPeople"));
         await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION inviteme.fail_task() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'task failed'; END $$; CREATE TRIGGER fail_task BEFORE INSERT ON inviteme.guest_import_tasks FOR EACH ROW EXECUTE FUNCTION inviteme.fail_task();");
         await Assert.ThrowsAsync<DbUpdateException>(() => store.ImportAsync(wedding.Id, Guid.NewGuid(), body, wedding.OwnerUserId, default));
-        db.ChangeTracker.Clear(); Assert.Equal(4, (await db.Set<ReceptionInvitation>().SingleAsync()).ExpectedPeople); Assert.Equal(4, await db.Set<Guest>().CountAsync());
+        db.ChangeTracker.Clear(); Assert.Equal(4, (await db.Set<ReceptionInvitation>().Include(x => x.Members).SingleAsync()).NamedGuestCount); Assert.Equal(4, await db.Set<Guest>().CountAsync());
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_task ON inviteme.guest_import_tasks; DROP FUNCTION inviteme.fail_task();");
         var key = Guid.NewGuid(); var result = (await store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default)).Result!;
         Assert.Single(result.Tasks!); Assert.Equal("SEATING", result.Tasks![0].Kind);
@@ -143,7 +143,7 @@ public sealed class PlanningImportUpdateApiTests
         Assert.Contains((await store.ImportAsync(wedding.Id, Guid.NewGuid(), version, wedding.OwnerUserId, default)).Errors, x => x.Code == "GUEST_VERSION_CONFLICT");
         var over = await Checked(store, wedding.Id, [Row(), new PlanningRow(3, "Hoa", ExpectedPeople: 5).Named()], Update(guest), new(3, "CREATE_SEPARATE"));
         Assert.Equal("PLAN_LIMIT_REACHED", (await Assert.ThrowsAsync<ApplicationProblemException>(() => store.ImportAsync(wedding.Id, Guid.NewGuid(), over, wedding.OwnerUserId, default))).Code);
-        Assert.Equal((1, 3), (guest.ExpectedPeople, guest.AdditionalGuestAllowance)); Assert.Equal("0901111111", guest.Phone);
+        Assert.Equal((1, 3), (guest.NamedGuestCount, guest.AdditionalGuestAllowance)); Assert.Equal("0901111111", guest.Phone);
         var side = await Checked(store, wedding.Id, [Row() with { Side = "GROOM" }], Update(guest, 2, "side"));
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = wedding.Id, Name = "A", Capacity = 4 }; db.Add(table);
         var place = await db.Set<Guest>().FirstAsync(x => x.ReceptionInvitationId == guest.Id);

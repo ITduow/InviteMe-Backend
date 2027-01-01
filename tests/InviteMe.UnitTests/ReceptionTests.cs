@@ -223,8 +223,7 @@ public sealed class ReceptionTests
         { "UTCID13", new(null, "A", 2, Names: ["B", "C"]), false }, // the recipient is one of the two
         { "UTCID14", new(Duc, null, 2, Names: ["B", "C"]), true },
         { "UTCID15", new(null, "A", 1, Side: "LEFT"), false },
-        { "UTCID16", new(null, new string('a', 151), 1), false },
-        { "UTCID17", new(null, "A", 1, OverrideReason: new string('r', 501)), false }
+        { "UTCID16", new(null, new string('a', 151), 1), false }
     };
 
     [Theory, MemberData(nameof(WalkIns))]
@@ -259,7 +258,7 @@ public sealed class ReceptionTests
         Assert.NotEmpty(utcid);
         var events = new RecordingChanges();
         await Problem(ProblemKind.BusinessRule, code, () => Handler(new Store { Refusal = code }, [WeddingPermission.WALK_IN_MANAGE], events)
-            .WalkInAsync(Wedding, Key, new(null, "A", 1, OverrideReason: "Họ hàng"), default));
+            .WalkInAsync(Wedding, Key, new(null, "A", 1), default));
         Assert.Empty(events.Types);
     }
 

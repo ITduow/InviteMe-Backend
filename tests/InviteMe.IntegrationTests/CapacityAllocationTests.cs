@@ -45,8 +45,8 @@ public sealed class CapacityAllocationTests
         Assert.Equal(5, accepted.Participants.Count(p => p.AttendanceStatus == "ATTENDING"));
         Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PutAsJsonAsync(root, new UpdateReception(reception.Version, reception.Name, null, null, "Asia/Ho_Chi_Minh", null, null, null, 4))).StatusCode);
-        var current = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == guest.Id);
-        Assert.Equal(5, current.ExpectedPeople);
+        var current = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(g => g.Members).AsNoTracking().SingleAsync(g => g.Id == guest.Id);
+        Assert.Equal(5, current.NamedGuestCount);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

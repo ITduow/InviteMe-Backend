@@ -193,7 +193,6 @@ public sealed partial class ReceptionManagementStore
         var slotCountByInvitation = slots.GroupBy(s => s.InvitationId).ToDictionary(g => g.Key, g => g.Count());
         var invitedPlaces = slots.Count;
         var namedInvitedPlaces = slots.Count(s => s.ParticipantId != null);
-        var unnamedInvitedPlaces = invitedPlaces - namedInvitedPlaces;
 
         var attendingPlaces = slots.Count(s => s.AttendanceStatus == "ATTENDING");
         var maybePlaces = slots.Count(s => s.AttendanceStatus == "MAYBE");
@@ -261,7 +260,6 @@ public sealed partial class ReceptionManagementStore
         var walkIn = checkIns.Count(c => c.Kind == CheckInKind.WalkIn);
         var methodCounterVerified = checkIns.Count(c => c.CheckInMethod == CheckInMethod.CounterVerified);
         var methodNormal = checkedInTotal - methodCounterVerified;
-        var unassignedSlotCheckIns = checkIns.Count(c => c.ParticipantId is null);
 
         var invitedCheckIns = checkIns.Where(c => c.Kind != CheckInKind.WalkIn && !addedAtCounter.Contains(c.PersonGuestId ?? c.PlaceId)).ToArray();
         var confirmedAndCheckedIn = invitedCheckIns.Count(c => c.OriginalRsvpStatus == "ATTENDING");
@@ -405,7 +403,6 @@ public sealed partial class ReceptionManagementStore
                 invitations.Count,
                 invitedPlaces,
                 namedInvitedPlaces,
-                unnamedInvitedPlaces,
                 attendingPlaces,
                 checkedInTotal,
                 exceptionAdmittedPeople,
@@ -442,7 +439,6 @@ public sealed partial class ReceptionManagementStore
                 invitedCompanion,
                 walkIn,
                 methodCounterVerified,
-                unassignedSlotCheckIns,
                 methodNormal,
                 methodCounterVerified,
                 convertedOfficialArrivalsExcluded,

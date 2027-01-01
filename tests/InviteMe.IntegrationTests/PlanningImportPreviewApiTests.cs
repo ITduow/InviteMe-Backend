@@ -99,7 +99,7 @@ public sealed class PlanningImportPreviewApiTests
         Assert.Equal(HttpStatusCode.UnprocessableEntity, missingDecisions.StatusCode);
         var changedResponse = await Send(Commit(changed, changedPreview, 2), Guid.NewGuid()); Assert.Equal(HttpStatusCode.Created, changedResponse.StatusCode);
         Assert.Equal(2, (await changedResponse.Content.ReadFromJsonAsync<PlanningImportResult>())!.CreatedPlaceCount);
-        Assert.Equal(4, (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == first.Items[0].GuestId)).ExpectedPeople);
+        Assert.Equal(4, (await db.Set<ReceptionInvitation>().Include(x => x.Members).SingleAsync(x => x.Id == first.Items[0].GuestId)).NamedGuestCount);
         // Preview becomes stale when another writer changes active guest data.
         var stale = await Check(input);
         var changedInvitation = first.Items[0].GuestId;
