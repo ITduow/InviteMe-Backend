@@ -353,11 +353,11 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             Assert.Contains(PlanRules.LimitReached, await coverRes.Content.ReadAsStringAsync());
         }
 
-        // 2. Create Groom (AllowExtraSlotRequests: false) & Bride receptions, open RSVP on both, and invite 1 shared Party to both
+        // 2. Create Groom (AllowAdditionalGuestRequests: false) & Bride receptions, open RSVP on both, and invite 1 shared Party to both
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception("Tiệc nhà trai", MaxCapacity: 20, AllowExtraSlotRequests: false)));
+            new CreateReception("Tiệc nhà trai", MaxCapacity: 20, AllowAdditionalGuestRequests: false)));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception("Tiệc nhà gái", MaxCapacity: 20, AllowExtraSlotRequests: false)));
+            new CreateReception("Tiệc nhà gái", MaxCapacity: 20, AllowAdditionalGuestRequests: false)));
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{groom.Id}/rsvp-settings", new SaveRsvpSettings(0, "OPTIONAL", true)));
 
         async Task<PlanningGuestDto> AddGuest(Guid recId, CreatePlanningGuest input)
@@ -398,7 +398,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             new SubmitRsvp(0, "ATTENDING", 2));
         Assert.Equal(HttpStatusCode.NotFound, crossSubmitAttempt.StatusCode);
 
-        // 4. Detailed RSVP with 2 ATTENDING companions + 1 DECLINED pre-bound leader on 2-slot invitation (AllowExtraSlotRequests: false) succeeds without EXTRA_REQUESTS_DISABLED or RSVP_EXTRA_PEOPLE!
+        // 4. Detailed RSVP with 2 ATTENDING companions + 1 DECLINED pre-bound leader on 2-slot invitation (AllowAdditionalGuestRequests: false) succeeds without EXTRA_REQUESTS_DISABLED or RSVP_EXTRA_PEOPLE!
         var familyMembers = await db.Set<Guest>().AsNoTracking()
             .Where(g => g.ReceptionInvitationId == groomGuest.Id && g.ArchivedAt == null)
             .OrderBy(g => g.Id == groomOnlyHub.Receptions[0].Rsvp.Participants[0].GuestId ? 1 : 0)

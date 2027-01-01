@@ -117,20 +117,20 @@ public sealed class RsvpValidationTests
     {
         // Reception disabled extra slot requests -> policyAutoApproveLimit (3) must NOT auto-approve extra companions
         Assert.Equal(0, InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.RemainingAllowance(
-            invitationAllowance: 0, policyAutoApproveLimit: 3, alreadyAutoApprovedCount: 0, allowExtraSlotRequests: false));
+            invitationAllowance: 0, policyAutoApproveLimit: 3, alreadyAutoApprovedCount: 0, allowAdditionalGuestRequests: false));
         Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
             additions: 1, invitationAllowance: 0, policyAutoApproveLimit: 3, alreadyAutoApprovedCount: 0,
-            requestedPeople: 2, maxPartyPlacesPerReception: 12, allowExtraSlotRequests: false));
+            requestedPeople: 2, maxPartyPlacesPerReception: 12, allowAdditionalGuestRequests: false));
 
         // Invitation's own pre-allocated unnamed slots still work even when extra slot requests are disabled
         Assert.Equal(2, InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.RemainingAllowance(
-            invitationAllowance: 2, policyAutoApproveLimit: 5, alreadyAutoApprovedCount: 0, allowExtraSlotRequests: false));
+            invitationAllowance: 2, policyAutoApproveLimit: 5, alreadyAutoApprovedCount: 0, allowAdditionalGuestRequests: false));
         Assert.False(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
             additions: 2, invitationAllowance: 2, policyAutoApproveLimit: 5, alreadyAutoApprovedCount: 0,
-            requestedPeople: 3, maxPartyPlacesPerReception: 12, allowExtraSlotRequests: false));
+            requestedPeople: 3, maxPartyPlacesPerReception: 12, allowAdditionalGuestRequests: false));
         Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
             additions: 3, invitationAllowance: 2, policyAutoApproveLimit: 5, alreadyAutoApprovedCount: 0,
-            requestedPeople: 4, maxPartyPlacesPerReception: 12, allowExtraSlotRequests: false));
+            requestedPeople: 4, maxPartyPlacesPerReception: 12, allowAdditionalGuestRequests: false));
     }
 
     [Fact]
@@ -267,6 +267,6 @@ public sealed class RsvpValidationTests
         Assert.Equal(["Bao", "Khoa"], RsvpDashboardMath.Filter(data, new RsvpDashboardFilter(Status: RsvpGuestStatus.Attending)).Select(g => g.RecipientName));
         Assert.Equal(["Mai"], RsvpDashboardMath.Filter(data, new RsvpDashboardFilter(Status: RsvpGuestStatus.Maybe)).Select(g => g.RecipientName));
         var row = RsvpDashboardMath.Row(data.Guests[0], contacts: false);
-        Assert.Equal((4, 3, true, true, (string?)null), (row.MaxPeople, row.People, row.OverLimit, row.NeedsAction, row.Phone));
+        Assert.Equal((4, 3, true, true, (string?)null), (row.MaxAllowedGuests, row.People, row.OverLimit, row.NeedsAction, row.Phone));
     }
 }

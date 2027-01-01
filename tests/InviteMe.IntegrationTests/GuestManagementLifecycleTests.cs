@@ -197,7 +197,7 @@ public sealed class GuestManagementLifecycleTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "guest-lifecycle-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "guest-lifecycle");
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 20, AllowExtraSlotRequests: false)));
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 20, AllowAdditionalGuestRequests: false)));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà gái", MaxCapacity: 20)));
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/guests") { Content = JsonContent.Create(new CreatePlanningGuest("An", AdditionalGuestAllowance: 1)) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
@@ -366,7 +366,7 @@ public sealed class GuestManagementLifecycleTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "default-slots-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "default-slots");
-        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", AllowExtraSlotRequests: false, MaxCapacity: 50)));
+        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", AllowAdditionalGuestRequests: false, MaxCapacity: 50)));
         var unscopedPath = $"/api/weddings/{wedding.Id}/guest-planning/imports";
         await Problem("RECEPTION_SCOPE_REQUIRED", await owner.PostAsJsonAsync(unscopedPath + "/check",
             new PlanningImport([new(2, "An", ExpectedPeople: null)], Decisions: [new(2, "CREATE_SEPARATE")])));
@@ -380,7 +380,7 @@ public sealed class GuestManagementLifecycleTests
         var imported = await Read<PlanningImportResult>(await owner.SendAsync(request));
         var id = Assert.Single(imported.Items).GuestId;
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(x => x.Members).AsNoTracking().SingleAsync(g => g.Id == id);
-        var updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{rec.Id}", new UpdateReception(rec.Version, rec.Name, null, null, rec.Timezone, null, null, null, 50, AllowExtraSlotRequests: false)));
+        var updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{rec.Id}", new UpdateReception(rec.Version, rec.Name, null, null, rec.Timezone, null, null, null, 50, AllowAdditionalGuestRequests: false)));
         Assert.Equal((1, 0), (invitation.NamedGuestCount, invitation.AdditionalGuestAllowance)); // import creates named guests only without silently minting allowance
         updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{rec.Id}/rsvp-window", new SetReceptionRsvp(updated.Version, DateTimeOffset.UtcNow, null, false)));
         using var guest = factory.CreateHttpsClient();
@@ -461,8 +461,8 @@ public sealed class GuestManagementLifecycleTests
         var other = await Read<ReceptionDto>(await owner.PostAsJsonAsync(weddingPath + "/receptions", new CreateReception("Tiệc nhà gái", RsvpDeadline: DateTimeOffset.UtcNow.AddDays(3), MaxCapacity: 50)));
         Assert.Null(rec.RsvpDeadline);
         var path = weddingPath + $"/receptions/{rec.Id}";
-        rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(path + "/rsvp-window", new SetReceptionRsvp(rec.Version, DateTimeOffset.UtcNow.AddDays(-2), null, true, AllowExtraSlotRequests: false)));
-        Assert.False(rec.AllowExtraSlotRequests);
+        rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(path + "/rsvp-window", new SetReceptionRsvp(rec.Version, DateTimeOffset.UtcNow.AddDays(-2), null, true, AllowAdditionalGuestRequests: false)));
+        Assert.False(rec.AllowAdditionalGuestRequests);
         var stale = rec;
         await SetCommon(DateTimeOffset.UtcNow.AddDays(6));
         rec = await Read<ReceptionDto>(await owner.GetAsync(path));
@@ -488,7 +488,7 @@ public sealed class GuestManagementLifecycleTests
         await SetCommon(DateTimeOffset.UtcNow.AddHours(-1));
         Assert.Equal("OPEN", (await Read<RsvpDto>(await guest.GetAsync(publicPath))).Phase);
         rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(path + "/rsvp-window", new SetReceptionRsvp(rec.Version, rec.RsvpOpensAt, DateTimeOffset.UtcNow.AddMinutes(-1), false)));
-        Assert.False(rec.AllowExtraSlotRequests);
+        Assert.False(rec.AllowAdditionalGuestRequests);
         Assert.Equal("EXPIRED", (await Read<RsvpDto>(await guest.GetAsync(publicPath))).Phase);
         Assert.Equal("EXPIRED", (await Read<ReceptionDto>(await owner.GetAsync(path))).RsvpPhase);
     });

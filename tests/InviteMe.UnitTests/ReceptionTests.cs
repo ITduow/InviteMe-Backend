@@ -327,7 +327,7 @@ public sealed class ReceptionTests
     {
         var store = new Store { Stats = Mixed };
         var s = await Handler(store).SummaryAsync(Wedding, default);
-        Assert.Equal((2, 4, 1, 1, 1, 1), (s.ExpectedPlaces, s.CheckedIn, s.CheckedInConfirmed, s.CheckedInWithoutRsvp, s.CheckedInExceptions, s.CheckedInWalkIns));
+        Assert.Equal((2, 4, 1, 1, 1, 1), (s.ExpectedGuestCount, s.CheckedIn, s.CheckedInConfirmed, s.CheckedInWithoutRsvp, s.CheckedInExceptions, s.CheckedInWalkIns));
         Assert.Equal((1, 0, 2), (s.CheckedInCounterVerified, s.CheckedInInvitedCompanions, s.CheckedInUnassigned));
         Assert.Null(store.AskedGroups); // every group
     }
@@ -348,7 +348,7 @@ public sealed class ReceptionTests
     public async Task SummaryOfAnEmptyWeddingIsZero()
     {
         var s = await Handler(new Store { Stats = [] }).SummaryAsync(Wedding, default);
-        Assert.Equal((0, 0, 0, 0), (s.ExpectedPlaces, s.CheckedIn, s.CheckedInWalkIns, s.CheckedInUnassigned));
+        Assert.Equal((0, 0, 0, 0), (s.ExpectedGuestCount, s.CheckedIn, s.CheckedInWalkIns, s.CheckedInUnassigned));
         Assert.Empty(s.BySide);
     }
 
@@ -356,7 +356,7 @@ public sealed class ReceptionTests
     public async Task SummaryListsTheSidesInOrder()
     {
         var s = await Handler(new Store { Stats = Mixed }).SummaryAsync(Wedding, default);
-        Assert.Equal([("BRIDE", 2, 2), ("GROOM", 0, 1), ("UNSPECIFIED", 0, 1)], s.BySide.Select(x => (x.Side, x.ExpectedPlaces, x.CheckedIn)));
+        Assert.Equal([("BRIDE", 2, 2), ("GROOM", 0, 1), ("UNSPECIFIED", 0, 1)], s.BySide.Select(x => (x.Side, x.ExpectedGuestCount, x.CheckedIn)));
     }
 
     [Fact] // UTCID06

@@ -79,7 +79,7 @@ public sealed class RsvpApiTests
         { s.RemoveAll<IPlanningChangePublisher>(); s.AddSingleton<IPlanningChangePublisher>(events); }));
         using var guest = app.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
         var initial = (await guest.GetFromJsonAsync<RsvpDto>(family.Url))!;
-        Assert.Equal((4, "PENDING", 4), (initial.Places.Count, initial.Status, initial.MaxPeople));
+        Assert.Equal((4, "PENDING", 4), (initial.Places.Count, initial.Status, initial.MaxAllowedGuests));
         var answered = await Created(await guest.PostAsJsonAsync(family.Url, await guest.AnswerFor(family.Url, 0, "ATTENDING", 3, note: "Gần lối đi")));
         Assert.Equal((3, "UNUSED", false), (answered.PartySize, answered.Places[3].Status, answered.OverLimit));
         Assert.Equal(["ATTENDING", "ATTENDING", "ATTENDING", "DECLINED"], answered.Participants.Select(p => p.AttendanceStatus));
@@ -131,7 +131,7 @@ public sealed class RsvpApiTests
 
         var initial = (await c.GetFromJsonAsync<RsvpDto>(a.Url))!;
         Assert.Equal(("PENDING", (Guid?)null, 0, 0, 2, false, (string?)null),
-            (initial.Status, initial.RsvpId, initial.Version, initial.PartySize, initial.MaxPeople, initial.Locked, initial.ThankYouMessage));
+            (initial.Status, initial.RsvpId, initial.Version, initial.PartySize, initial.MaxAllowedGuests, initial.Locked, initial.ThankYouMessage));
         Assert.Equal(new[] { RsvpPlaceStatus.Pending, RsvpPlaceStatus.Pending }, initial.Places.Select(p => p.Status).ToArray());
         Assert.Equal(("Anh Nam & Anh Nam – người 2", a.Main), (initial.RecipientName, initial.Participants[0].Id));
 
@@ -242,7 +242,7 @@ public sealed class RsvpApiTests
         Assert.Equal(1, seen.PartySize);
         Assert.NotNull(seen.PendingRequest);
         var approved = await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{pending.PendingRequest.Id}/approve", null));
-        Assert.Equal((2, 2), (approved.PartySize, approved.MaxPeople));
+        Assert.Equal((2, 2), (approved.PartySize, approved.MaxAllowedGuests));
         Assert.Null(approved.PendingRequest);
         var more = await Read<RsvpDto>(await c.PutAsJsonAsync(party.Url, await c.AnswerFor(party.Url, approved.Version, "ATTENDING", 4)));
         Assert.Equal(2, more.PartySize);
@@ -607,11 +607,11 @@ public sealed class RsvpApiTests
         var row = Assert.Single(notAnswered.Items);
         Assert.Equal((hoa.GuestId, "NOT_RESPONDED", "0901234567"), (row.GuestId, row.RsvpStatus, row.Phone));
         var namRow = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpGuestRowDto>>($"/api/weddings/{w}/rsvps/dashboard/guests?search=nam"))!.Items);
-        Assert.Equal((nam.GuestId, 2, 2, "Ăn chay"), (namRow.GuestId, namRow.People, namRow.MaxPeople, namRow.DietaryNote));
+        Assert.Equal((nam.GuestId, 2, 2, "Ăn chay"), (namRow.GuestId, namRow.People, namRow.MaxAllowedGuests, namRow.DietaryNote));
         var maiRow = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpGuestRowDto>>($"/api/weddings/{w}/rsvps/dashboard/guests?status=MAYBE"))!.Items);
         Assert.Equal((mai.GuestId, 3), (maiRow.GuestId, maiRow.MaybePeople));
         var hungRow = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpGuestRowDto>>($"/api/weddings/{w}/rsvps/dashboard/guests?status=NEEDS_ACTION"))!.Items);
-        Assert.Equal((hung.GuestId, 1, 1, false, true), (hungRow.GuestId, hungRow.People, hungRow.MaxPeople, hungRow.OverLimit, hungRow.NeedsAction));
+        Assert.Equal((hung.GuestId, 1, 1, false, true), (hungRow.GuestId, hungRow.People, hungRow.MaxAllowedGuests, hungRow.OverLimit, hungRow.NeedsAction));
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.GetAsync($"/api/weddings/{w}/rsvps/dashboard/guests?status=WAITING")).StatusCode);
 
         // A co-host with RSVP_VIEW but no GUEST_VIEW sees the numbers but not phone/email.
@@ -879,7 +879,7 @@ public sealed class RsvpApiTests
         var input = new RsvpAttendee[] { new(party.Main, "An", "ATTENDING"), new(companion, null, "MAYBE"), new(null, "Chi", "ATTENDING") };
         var extra = await Read<RsvpDto>(await guest.PostAsJsonAsync(party.Url, new SubmitRsvp(0, "ATTENDING", Attendees: input)));
         var approved = await Read<RsvpDto>(await owner.PostAsync($"/api/weddings/{w}/rsvps/requests/{extra.PendingRequest!.Id}/approve", null));
-        Assert.Equal((2, 1, 3), (approved.PartySize, approved.MaybePartySize, approved.MaxPeople));
+        Assert.Equal((2, 1, 3), (approved.PartySize, approved.MaybePartySize, approved.MaxAllowedGuests));
         Assert.Equal(3, approved.Participants.Count);
         Assert.Equal(extra.Response!.Attendees![1].ParticipantId, approved.Response!.Attendees![1].ParticipantId);
         Assert.Equal(3, approved.Response.Attendees.Select(p => p.ParticipantId).Distinct().Count());
@@ -925,7 +925,7 @@ public sealed class RsvpApiTests
         var version = await db.Set<ReceptionInvitation>().Where(g => g.Id == filler.GuestId).Select(g => g.Version).SingleAsync();
         Assert.True((await owner.DeleteAsync($"/api/weddings/{w}/guest-planning/guests/{filler.GuestId}?expectedVersion={version}")).IsSuccessStatusCode);
         var approved = await Read<RsvpDto>(await owner.PostAsync(approve, null));
-        Assert.Equal((3, 3, 3), (approved.PartySize, approved.MaxPeople, approved.Participants.Count));
+        Assert.Equal((3, 3, 3), (approved.PartySize, approved.MaxAllowedGuests, approved.Participants.Count));
         Assert.Equal(41, await db.Set<ReceptionInvitation>().Where(g => g.WeddingId == w && g.ArchivedAt == null).SumAsync(g => g.Members.Count(s => s.ArchivedAt == null)));
     });
 

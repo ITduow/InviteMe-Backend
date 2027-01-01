@@ -43,7 +43,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         var now = clock.GetUtcNow();
         var row = WeddingReception.Create(weddingId, input.Name, now);
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
-            input.RsvpDeadline, input.MaxCapacity, now, 1, input.AllowExtraSlotRequests ?? true,
+            input.RsvpDeadline, input.MaxCapacity, now, 1, input.AllowAdditionalGuestRequests ?? true,
             name: input.Name,
             invitationTitle: input.InvitationTitle, updateInvitationTitle: true,
             welcomeAt: input.WelcomeAt, updateWelcomeAt: true,
@@ -110,7 +110,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_REQUIRED",
                 "Không thể xóa sức chứa khi tiệc đã có khách được phân bổ.");
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
-            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), 1, input.AllowExtraSlotRequests ?? row.AllowExtraSlotRequests,
+            input.RsvpDeadline, input.MaxCapacity, clock.GetUtcNow(), 1, input.AllowAdditionalGuestRequests ?? row.AllowExtraSlotRequests,
             name: input.Name,
             invitationTitle: input.InvitationTitle, updateInvitationTitle: true,
             welcomeAt: input.WelcomeAt, updateWelcomeAt: true,
@@ -208,7 +208,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         if (row.Status == WeddingReceptionStatus.FINALIZED)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_FINALIZED", "Tiệc đã kết thúc; không thể thay đổi cài đặt RSVP.");
         if (row.Version != input.ExpectedVersion) throw new ApplicationProblemException(ProblemKind.Conflict, "RECEPTION_CONCURRENCY_CONFLICT", "Cài đặt tiệc đã thay đổi. Hãy tải lại trước khi lưu.");
-        try { row.ConfigureRsvp(input.OpensAt, input.Deadline, input.Locked, clock.GetUtcNow(), input.AllowExtraSlotRequests); }
+        try { row.ConfigureRsvp(input.OpensAt, input.Deadline, input.Locked, clock.GetUtcNow(), input.AllowAdditionalGuestRequests); }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
         { throw new ApplicationProblemException(ProblemKind.BusinessRule, "RSVP_WINDOW_INVALID", ex.Message); }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", row.Id, "RSVP_WINDOW_UPDATED", actorId));

@@ -177,10 +177,10 @@ public static class RsvpAutoApprovalPolicy
         int invitationAllowance,
         int policyAutoApproveLimit,
         int alreadyAutoApprovedCount,
-        bool allowExtraSlotRequests = true)
+        bool allowAdditionalGuestRequests = true)
     {
         var ownAllowance = Math.Max(0, invitationAllowance);
-        if (!allowExtraSlotRequests) return ownAllowance;
+        if (!allowAdditionalGuestRequests) return ownAllowance;
         var policyRemaining = Math.Max(0, Math.Max(0, policyAutoApproveLimit) - Math.Max(0, alreadyAutoApprovedCount));
         return Math.Max(ownAllowance, policyRemaining);
     }
@@ -192,10 +192,10 @@ public static class RsvpAutoApprovalPolicy
         int alreadyAutoApprovedCount,
         int requestedPeople,
         int maxPartyPlacesPerReception,
-        bool allowExtraSlotRequests = true)
+        bool allowAdditionalGuestRequests = true)
     {
         if (additions <= 0) return false;
         if (requestedPeople > maxPartyPlacesPerReception) return true;
-        return additions > RemainingAllowance(invitationAllowance, policyAutoApproveLimit, alreadyAutoApprovedCount, allowExtraSlotRequests);
+        return additions > RemainingAllowance(invitationAllowance, policyAutoApproveLimit, alreadyAutoApprovedCount, allowAdditionalGuestRequests);
     }
 }

@@ -57,11 +57,11 @@ public sealed record VoidCheckInResultDto(Guid GuestId, Guid PlaceId, DateTimeOf
 /// Actual attendance. Expected = places with status USED. Checked-in places are split into walk-ins and, for invited places,
 /// by their RSVP status (confirmed, without RSVP, exception = had said no).
 /// </summary>
-public sealed record CheckInSummaryDto(int ExpectedPlaces, int CheckedIn, int CheckedInConfirmed, int CheckedInWithoutRsvp,
+public sealed record CheckInSummaryDto(int ExpectedGuestCount, int CheckedIn, int CheckedInConfirmed, int CheckedInWithoutRsvp,
     int CheckedInExceptions, int CheckedInWalkIns, IReadOnlyList<CheckInSideStats> BySide,
     int CheckedInCounterVerified = 0, int CheckedInInvitedCompanions = 0, int CheckedInUnassigned = 0,
     int? CheckedInExpected = null);
-public sealed record CheckInSideStats(string Side, int ExpectedPlaces, int CheckedIn);
+public sealed record CheckInSideStats(string Side, int ExpectedGuestCount, int CheckedIn);
 
 public sealed record ReceptionGuest(Guid GuestId, string RecipientName, string? Honorific);
 public sealed record ReceptionCandidate(Guid GuestId, string RecipientName, string? Honorific, string Side, string? Phone,

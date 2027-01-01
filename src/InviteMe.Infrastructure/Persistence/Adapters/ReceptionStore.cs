@@ -577,7 +577,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             ? checkedInPlaceIds.Where(id => !seatedSet.Contains(id)).ToArray() : [];
         var tableName = seated.Select(x => x.Name).Distinct(StringComparer.Ordinal).FirstOrDefault();
 
-        var expectedPlaces = await (from p in db.Set<Guest>().AsNoTracking()
+        var expectedGuestCount = await (from p in db.Set<Guest>().AsNoTracking()
                                     join i in db.Set<ReceptionInvitation>().AsNoTracking() on p.ReceptionInvitationId equals (Guid?)i.Id
                                     where i.WeddingId == weddingId && i.ArchivedAt == null && p.ArchivedAt == null
                                           && p.AttendanceStatus != "DECLINED"
@@ -594,7 +594,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var alerts = ReceptionNotifications.ForCheckIn(new CheckInNotificationContext(
             db.CurrentReceptionId, receptionName, guestId, displayName, checkedInPlaceIds.Count,
             guestGroup, isFirstCheckIn, unseated, tableName, overCapacityBy,
-            previousArrived, currentArrived, expectedPlaces, isExceptionArrival));
+            previousArrived, currentArrived, expectedGuestCount, isExceptionArrival));
         foreach (var (type, data) in alerts)
         {
             IReadOnlyCollection<WeddingPermission> coHostPerms = type switch

@@ -116,7 +116,7 @@ public sealed class NotificationTests
         var alerts = ReceptionNotifications.ForCheckIn(new CheckInNotificationContext(
             receptionId, "Tiệc trưa", Guest, "Chú Sáu", 2, InviteMe.Domain.Guests.GuestGroupKind.FRIENDS,
             IsFirstCheckIn: false, UnseatedPlaceIds: [place1], TableName: null, OverCapacityBy: 0,
-            PreviousArrived: 48, CurrentArrived: 50, ExpectedPlaces: 100, IsExceptionArrival: true));
+            PreviousArrived: 48, CurrentArrived: 50, ExpectedGuestCount: 100, IsExceptionArrival: true));
 
         Assert.Contains(alerts, a => a.Type == NotificationTypes.ArrivalMilestone
             && a.Data.Milestone == 50 && a.Data.ArrivedCount == 50 && a.Data.ExpectedCount == 100);
