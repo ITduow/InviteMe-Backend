@@ -106,7 +106,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         if (input.MaxCapacity is { } limit && limit < allocated)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "CAPACITY_BELOW_ALLOCATED",
                 $"Không thể giảm sức chứa xuống {limit} vì tiệc hiện có {allocated} khách đã xếp vào tiệc. Vui lòng điều chỉnh danh sách khách trước khi giảm sức chứa.");
-        if (allocated > 0 && input.MaxCapacity is null && row.MaxCapacity is not null && wedding.MaxCapacity is null && !row.IsLegacy)
+        if (allocated > 0 && input.MaxCapacity is null && row.MaxCapacity is not null && wedding.MaxCapacity is null)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_REQUIRED",
                 "Không thể xóa sức chứa khi tiệc đã có khách được phân bổ.");
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
@@ -401,8 +401,8 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                 rec.VenueName,
                 rec.VenueAddress,
                 rec.MaxCapacity,
-                ReadyForGuests: rec.IsLegacy || rec.MaxCapacity is > 0 || weddingMaxCapacity is > 0,
-                ReadyForPublish: rec.IsLegacy || (rec.StartsAt.HasValue && !string.IsNullOrWhiteSpace(rec.VenueName)),
+                ReadyForGuests: rec.MaxCapacity is > 0 || weddingMaxCapacity is > 0,
+                ReadyForPublish: (rec.StartsAt.HasValue && !string.IsNullOrWhiteSpace(rec.VenueName)),
                 canGuest,
                 canRsvp,
                 canCheckIn,
@@ -537,8 +537,8 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             row.AllowAdditionalGuestRequests, row.RsvpOpensAt, row.RsvpLocked, row.RsvpPhase(clock.GetUtcNow()),
             row.FinalizedAt, row.FinalizedBy, finalizedByName, row.ReceptionStartedAt,
             row.InvitationTitle, row.WelcomeAt, row.MapUrl, string.IsNullOrWhiteSpace(row.InvitationTitle),
-            ReadyForGuests: row.IsLegacy || row.MaxCapacity is > 0 || weddingMaxCapacity is > 0,
-            ReadyForPublish: row.IsLegacy || (row.StartsAt.HasValue && !string.IsNullOrWhiteSpace(row.VenueName)),
+            ReadyForGuests: row.MaxCapacity is > 0 || weddingMaxCapacity is > 0,
+            ReadyForPublish: (row.StartsAt.HasValue && !string.IsNullOrWhiteSpace(row.VenueName)),
             NotifyOnReceptionStart: row.NotifyOnReceptionStart,
             NotifyOnVipArrival: row.NotifyOnVipArrival,
             NotifyOnCheckInExceptions: row.NotifyOnCheckInExceptions);

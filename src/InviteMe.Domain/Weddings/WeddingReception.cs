@@ -40,7 +40,6 @@ public sealed class WeddingReception
     public string Name { get; private set; } = "";
     public string? InvitationTitle { get; private set; }
     public string EffectiveInvitationTitle => string.IsNullOrWhiteSpace(InvitationTitle) ? Name : InvitationTitle;
-    public bool IsLegacy { get; private set; }
     public WeddingReceptionStatus Status { get; private set; } = WeddingReceptionStatus.ACTIVE;
     public DateTimeOffset? WelcomeAt { get; private set; }
     public DateTimeOffset? StartsAt { get; private set; }
@@ -97,22 +96,6 @@ public sealed class WeddingReception
         {
             Id = Guid.NewGuid(),
             WeddingId = weddingId,
-            Name = normalizedName,
-            CreatedAt = now.ToUniversalTime(),
-            UpdatedAt = now.ToUniversalTime()
-        };
-    }
-
-    // Reserved compatibility factory for historical records without an explicit reception classification.
-    public static WeddingReception CreateLegacy(Guid id, Guid weddingId, DateTimeOffset now, string? name = null)
-    {
-        if (id == Guid.Empty || weddingId == Guid.Empty) throw new ArgumentException("Reception and Wedding are required.");
-        var normalizedName = string.IsNullOrWhiteSpace(name) ? "Tiệc cưới" : NormalizeName(name);
-        return new()
-        {
-            Id = id,
-            WeddingId = weddingId,
-            IsLegacy = true,
             Name = normalizedName,
             CreatedAt = now.ToUniversalTime(),
             UpdatedAt = now.ToUniversalTime()

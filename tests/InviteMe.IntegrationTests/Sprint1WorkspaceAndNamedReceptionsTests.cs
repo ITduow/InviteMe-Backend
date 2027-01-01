@@ -260,7 +260,7 @@ public sealed class Sprint1WorkspaceAndNamedReceptionsTests
             await using var cmd = db.Database.GetDbConnection().CreateCommand();
             cmd.CommandText = """
                 SELECT count(*) FROM information_schema.columns
-                WHERE table_schema = 'inviteme' AND table_name = 'wedding_receptions' AND column_name = 'Type'
+                WHERE table_schema = 'inviteme' AND table_name = 'wedding_receptions' AND column_name IN ('Type', 'IsLegacy')
                 """;
             Assert.Equal(0L, (long)(await cmd.ExecuteScalarAsync())!);
         });

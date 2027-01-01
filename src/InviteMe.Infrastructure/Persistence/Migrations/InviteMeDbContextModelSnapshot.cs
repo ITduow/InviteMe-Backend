@@ -4275,9 +4275,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
-                    b.Property<bool>("IsLegacy")
-                        .HasColumnType("boolean");
-
                     b.Property<string>("MapUrl")
                         .HasMaxLength(2048)
                         .HasColumnType("character varying(2048)");
