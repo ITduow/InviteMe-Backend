@@ -1500,7 +1500,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 PartyContacts.Unique(members.Select(m => m.Phone)),
                 PartyContacts.Unique(members.Select(m => m.Email)),
                 w.Note,
-                recStatuses.Sum(r => r.ExpectedPeople),
+                recStatuses.Sum(r => r.GuestCount),
                 recStatuses.Sum(r => r.ConfirmedPartySize),
                 recStatuses,
                 members,
@@ -1528,24 +1528,22 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             (side == null || m.Side == side) && (!group.HasValue || m.Group == group);
 
         var scopedGuests = identities.Where(p => scopedPgIds.Contains(p.ReceptionInvitationId) && MatchesMemberFilter(p)).ToList();
-        var totalSlots = scopedGuests.Count;
+        var totalGuests = scopedGuests.Count;
         // Match the individual named guests shown in the guest list (allowance is tracked separately).
         IEnumerable<string> MemberStatuses(WeddingGuestRowDto row) =>
             row.Members.Where(MatchesMemberDtoFilter).SelectMany(member => member.StatusByReception
                 .Where(pair => receptionId == null || pair.Key == receptionId)
                 .Select(pair => pair.Value));
         var responses = scopedRows.SelectMany(MemberStatuses).CountBy(value => value).ToDictionary();
-        var confirmedSlots = scopedGuests.Count(p => p.AttendanceStatus == "ATTENDING");
+        var confirmedGuests = scopedGuests.Count(p => p.AttendanceStatus == "ATTENDING");
         var incompleteParties = scopedRows.Count(row => row.Receptions.Any(r => (receptionId == null || r.ReceptionId == receptionId) && IsIncompleteRsvp(r)));
         var incompleteIds = scopedReceptions.Where(IsIncompleteRsvp).Select(r => r.ReceptionInvitationId).ToHashSet();
-        var incompleteSlots = scopedGuests.Count(p => incompleteIds.Contains(p.ReceptionInvitationId));
-        var uniqueAttending = confirmedSlots;
+        var incompleteGuests = scopedGuests.Count(p => incompleteIds.Contains(p.ReceptionInvitationId));
+        var uniqueAttending = confirmedGuests;
         var summary = new WeddingGuestListSummaryDto(scopedRows.Count, scopedReceptions.Count(r => r.ReceptionInvitationId != null),
-            totalSlots, confirmedSlots, responses.GetValueOrDefault("ATTENDING"), responses.GetValueOrDefault("MAYBE"),
+            totalGuests, confirmedGuests, responses.GetValueOrDefault("ATTENDING"), responses.GetValueOrDefault("MAYBE"),
             responses.GetValueOrDefault("DECLINED"), responses.GetValueOrDefault("PENDING"),
-            scopedRows.Sum(r => receptionId is { } selectedReceptionId
-                ? r.Members.Count(m => MatchesMemberDtoFilter(m) && m.StatusByReception.ContainsKey(selectedReceptionId))
-                : r.Members.Count(MatchesMemberDtoFilter)), incompleteParties, incompleteSlots, uniqueAttending);
+            incompleteParties, incompleteGuests, uniqueAttending);
 
         IEnumerable<WeddingGuestRowDto> filtered = scopedRows;
         if (!string.IsNullOrWhiteSpace(status))
@@ -1591,7 +1589,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 || PlanningText.MatchesText(r.Email, folded));
         }
         var filteredList = filtered.ToList();
-        var filteredSlots = filteredList.Sum(row => receptionId is { } selectedRecId
+        var filteredGuests = filteredList.Sum(row => receptionId is { } selectedRecId
             ? row.Members.Count(m => MatchesMemberDtoFilter(m) && m.StatusByReception.ContainsKey(selectedRecId))
             : row.Members.Count(MatchesMemberDtoFilter));
         var archivedInvQuery = db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
@@ -1609,7 +1607,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             else { var scopedGroups = groupScope.ToArray(); archivedInvQuery = archivedInvQuery.Where(g => g.Members.All(person => person.ArchivedAt != null || scopedGroups.Contains(person.Group))); }
         }
         var archivedParties = await archivedInvQuery.CountAsync(ct);
-        summary = summary with { FilteredSlots = filteredSlots, ArchivedParties = archivedParties };
+        summary = summary with { FilteredGuests = filteredGuests, ArchivedParties = archivedParties };
         var paged = filteredList.Skip((page - 1) * pageSize).Take(pageSize).ToArray();
         return new(summary, paged, page, pageSize, filteredList.Count);
     }

@@ -40,7 +40,7 @@ public sealed record PlanningImportOutcome(PlanningImportResult? Result, IReadOn
 public sealed record PlanningPersonDto(Guid Id, string FullName, string Role, string AttendanceStatus);
 public sealed record PlanningPlaceDto(Guid Id, PlanningPersonDto? Person);
 public sealed record PlanningGuestDto(Guid Id, int Version, string RecipientName, string? Honorific,
-    int ExpectedPeople, string Side, GuestGroupKind Group, string? Phone, string? Note, string? Email = null,
+    int GuestCount, string Side, GuestGroupKind Group, string? Phone, string? Note, string? Email = null,
     string? InvitationPath = null, DateTimeOffset? ArchivedAt = null, bool PossibleDuplicate = false, string? RsvpStatus = null,
     Guid? ReceptionId = null, Guid? ThankYouIdentityId = null, string? ThankYouSendStatus = null, Guid? PartyId = null,
     bool InvitationSent = false, bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null,
@@ -67,9 +67,9 @@ public sealed record CreatePlanningGuest(string RecipientName, string? Honorific
     int? AdditionalGuestAllowance = null);
 public sealed record GuestContactInput(string FullName, string? Honorific = null, string? Phone = null, string? Email = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null, string? DietaryNote = null);
 public sealed record ManualGuestInvitations(IReadOnlyList<string> Companions, IReadOnlyList<ManualReceptionInvitation> Receptions);
-public sealed record ManualReceptionInvitation(Guid ReceptionId, IReadOnlyList<int> CompanionIndexes, int UnnamedPlaces)
+public sealed record ManualReceptionInvitation(Guid ReceptionId, IReadOnlyList<int> CompanionIndexes, int AdditionalGuestAllowance)
 {
-    public int Places => 1 + CompanionIndexes.Count + UnnamedPlaces;
+    public int Places => 1 + CompanionIndexes.Count + AdditionalGuestAllowance;
 }
 public sealed record CreatePlanningGuestOutcome(PlanningGuestDto Guest, bool Replayed = false);
 public sealed record ArchivePlanningGuestResult(Guid Id, int Version, DateTimeOffset ArchivedAt);
@@ -105,7 +105,7 @@ public sealed record PlanningCapacityDto(int? Remaining, int? Limit, int Allocat
 public sealed record ManualGuestCapacityDto(int? WeddingRemaining, int? PlanRemaining, IReadOnlyDictionary<Guid, int?> ReceptionRemaining);
 
 public sealed record WeddingGuestReceptionStatusDto(Guid ReceptionId, string ReceptionType, Guid? ReceptionInvitationId,
-    int ExpectedPeople, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, string? InvitationPath,
+    int GuestCount, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, string? InvitationPath,
     bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0,
     bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null, int AdditionalGuestAllowance = 0,
     string DeliveryPreference = "UNASSIGNED", DateTimeOffset? PrintedExportedAt = null, DateTimeOffset? LinkSharedAt = null);
@@ -113,14 +113,14 @@ public sealed record WeddingGuestMemberDto(string Key, string FullName, string R
     string? Phone = null, string? Email = null, string? Honorific = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null, string? DietaryNote = null);
 public sealed record WeddingGuestRowDto(Guid Id, int Version, string RecipientName, string? Honorific,
     string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
-    int TotalSlots, int TotalConfirmed,
+    int GuestCount, int TotalConfirmed,
     IReadOnlyList<WeddingGuestReceptionStatusDto> Receptions,
     IReadOnlyList<WeddingGuestMemberDto> Members,
     string? InvitationPath = null, bool Published = false, string? PartyName = null);
-public sealed record WeddingGuestListSummaryDto(int TotalGuests, int TotalInvitations, int TotalSlots,
-    int TotalConfirmed, int AttendingCount, int MaybeCount, int DeclinedCount, int PendingCount, int NamedGuests = 0,
-    int IncompleteRsvpParties = 0, int IncompleteRsvpSlots = 0, int UniqueAttendingGuests = 0,
-    int FilteredSlots = 0, int ArchivedParties = 0);
+public sealed record WeddingGuestListSummaryDto(int TotalParties, int TotalInvitations, int TotalGuests,
+    int TotalConfirmed, int AttendingCount, int MaybeCount, int DeclinedCount, int PendingCount,
+    int IncompleteRsvpParties = 0, int IncompleteRsvpGuests = 0, int UniqueAttendingGuests = 0,
+    int FilteredGuests = 0, int ArchivedParties = 0);
 public sealed record WeddingGuestListPage(WeddingGuestListSummaryDto Summary,
     IReadOnlyList<WeddingGuestRowDto> Items, int Page, int PageSize, int TotalItems);
 public sealed record SetWeddingGuestReceptions(IReadOnlyList<PlanningImportReceptionAllocation>? Allocations = null, int? ExpectedVersion = null, IReadOnlyDictionary<Guid, int>? ReceptionVersions = null, int? AdditionalGuestAllowance = null);
@@ -215,7 +215,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                 InvitationPath = null,
                 Receptions = allowedReceptions,
                 Members = members,
-                TotalSlots = allowedReceptions.Sum(r => r.ExpectedPeople),
+                GuestCount = allowedReceptions.Sum(r => r.GuestCount),
                 TotalConfirmed = allowedReceptions.Sum(r => r.ConfirmedPartySize)
             };
         }
@@ -397,7 +397,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                 throw new ValidationException([new("Invitations.Companions", "Nhóm có tối đa 50 thành viên và mỗi người cần họ tên.")]);
             if (invitations.Receptions is not { Count: > 0 and <= 3 } receptions
                 || receptions.Any(r => r is null || r.ReceptionId == Guid.Empty || r.CompanionIndexes is null
-                    || r.UnnamedPlaces is < 0 or >= GuestPlanningLimits.MaxPartyPlacesPerReception
+                    || r.AdditionalGuestAllowance is < 0 or >= GuestPlanningLimits.MaxPartyPlacesPerReception
                     || r.CompanionIndexes.Count >= GuestPlanningLimits.MaxPartyPlacesPerReception
                     || r.Places > GuestPlanningLimits.MaxPartyPlacesPerReception
                     || r.CompanionIndexes.Distinct().Count() != r.CompanionIndexes.Count
@@ -625,7 +625,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                 InvitationPath = null,
                 Receptions = allowedReceptions,
                 Members = members,
-                TotalSlots = allowedReceptions.Sum(r => r.ExpectedPeople),
+                GuestCount = allowedReceptions.Sum(r => r.GuestCount),
                 TotalConfirmed = allowedReceptions.Sum(r => r.ConfirmedPartySize)
             };
         }
@@ -664,7 +664,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                 InvitationPath = null,
                 Receptions = allowedReceptions,
                 Members = members,
-                TotalSlots = allowedReceptions.Sum(r => r.ExpectedPeople),
+                GuestCount = allowedReceptions.Sum(r => r.GuestCount),
                 TotalConfirmed = allowedReceptions.Sum(r => r.ConfirmedPartySize)
             };
         }

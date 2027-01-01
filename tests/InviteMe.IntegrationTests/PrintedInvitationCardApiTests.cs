@@ -440,7 +440,7 @@ public sealed class PrintedInvitationCardApiTests
         Assert.Equal("Anh", mintedCard.Honorific);
         Assert.Equal("An Nguyễn", mintedCard.RecipientName);
         Assert.Equal(GuestGroupKind.FRIENDS, mintedCard.Group);
-        Assert.Equal(1, mintedCard.ExpectedPeople);
+        Assert.Equal(1, mintedCard.GuestCount);
         Assert.False(mintedCard.OnlineSent);
         Assert.Null(mintedCard.HandDeliveredAt);
         Assert.Contains("/invite/", mintedCard.InvitationUrl, StringComparison.Ordinal);
@@ -449,7 +449,7 @@ public sealed class PrintedInvitationCardApiTests
 
         var onlineCard = exported.Cards.Single(c => c.GuestId == onlineGuest.Id);
         Assert.True(onlineCard.OnlineSent);
-        Assert.Equal(2, onlineCard.ExpectedPeople);
+        Assert.Equal(2, onlineCard.GuestCount);
         Assert.Null(onlineCard.HandDeliveredAt);
 
         var handCard = exported.Cards.Single(c => c.GuestId == handGuest.Id);
@@ -487,7 +487,7 @@ public sealed class PrintedInvitationCardApiTests
                 $"{root}/receptions/{groom.Id}/guest-planning/seat-lookup?code={Uri.EscapeDataString(card.InvitationUrl)}");
             var lookup = await Read<SeatLookupDto>(lookupResp, HttpStatusCode.OK);
             Assert.Equal(card.GuestId, lookup.GuestId);
-            Assert.Equal(card.ExpectedPeople, lookup.Seats.Count);
+            Assert.Equal(card.GuestCount, lookup.Seats.Count);
         }
 
         // 4. DeliveryFilter modes and foreign reception GuestId 404

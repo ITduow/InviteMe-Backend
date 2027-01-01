@@ -100,16 +100,16 @@ public sealed class GuestQaAuditRegressionTests
                 $"{pathA}/wedding-guests/{groupMinh.Id}/name", new RenameParty(groupMinh.Version, "Hội Đồng Hương")));
             Assert.Equal("Hội Đồng Hương", renamed.PartyName);
 
-            // 4. BUG-CRUD-08, BUG-NEW-07, BUG-K12: member order preserved (not alphabetical), totalSlots == filteredSlots, side=BRIDE counts only BRIDE members
+            // 4. BUG-CRUD-08, BUG-NEW-07, BUG-K12: member order preserved (not alphabetical), totalGuests == filteredGuests, side=BRIDE counts only BRIDE members
             var allPage = await Read<WeddingGuestListPage>(await owner.GetAsync($"{pathA}/wedding-guests"));
-            Assert.Equal(3, allPage.Summary.TotalSlots);
-            Assert.Equal(3, allPage.Summary.FilteredSlots);
+            Assert.Equal(3, allPage.Summary.TotalGuests);
+            Assert.Equal(3, allPage.Summary.FilteredGuests);
             var minhRow = allPage.Items.Single(x => x.Id == groupMinh.Id);
             Assert.Equal(["Trần Văn Minh", "Nguyễn Ngọc Lan"], minhRow.Members.Select(m => m.FullName).ToArray());
 
             var bridePage = await Read<WeddingGuestListPage>(await owner.GetAsync($"{pathA}/wedding-guests?side=BRIDE"));
-            Assert.Equal(2, bridePage.Summary.NamedGuests);
-            Assert.Equal(2, bridePage.Summary.FilteredSlots);
+            Assert.Equal(2, bridePage.Summary.TotalGuests);
+            Assert.Equal(2, bridePage.Summary.FilteredGuests);
 
             // 5. BUG-K17: invalid side / status / delivery consistently return 400
             Assert.Equal(HttpStatusCode.BadRequest, (await owner.GetAsync($"{pathA}/wedding-guests?side=UNKNOWN")).StatusCode);

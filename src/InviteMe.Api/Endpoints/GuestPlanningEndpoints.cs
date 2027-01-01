@@ -86,7 +86,7 @@ internal static class GuestPlanningEndpoints
             var detail = await handler.DetailAsync(weddingId, guestId, ct, includeArchived);
             var x = detail.Guest;
             return Results.Ok(new { x.Id, x.Version, x.RecipientName, x.Honorific,
-                x.ExpectedPeople, x.Side, x.Group, x.Phone, x.Note, x.Email, x.ArchivedAt, x.PossibleDuplicate, x.ReceptionId,
+                x.GuestCount, x.Side, x.Group, x.Phone, x.Note, x.Email, x.ArchivedAt, x.PossibleDuplicate, x.ReceptionId,
                 x.InvitationSent, x.HandDelivered, x.HandDeliveredAt, x.DeliveryPreference, x.PrintedExportedAt, x.LinkSharedAt, detail.Places });
         });
         g.MapPut("/guests/{guestId:guid}", async (Guid weddingId, Guid guestId, UpdatePlanningGuest input, GuestPlanningHandler handler, CancellationToken ct) =>

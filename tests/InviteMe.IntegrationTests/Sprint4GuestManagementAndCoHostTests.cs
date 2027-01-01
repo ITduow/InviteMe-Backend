@@ -107,7 +107,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             var maDetail = await owner.GetFromJsonAsync<PlanningGuestDto>(
                 $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/guests/{ma.Id}");
             Assert.Equal("0901234567", maDetail!.Phone);
-            Assert.Equal(1, maDetail.ExpectedPeople); // the second place has no name yet
+            Assert.Equal(1, maDetail.GuestCount); // the second place has no name yet
 
             var tokenA = ma.InvitationPath!.Split('/').Last();
             var hubA = await publicGuest.GetFromJsonAsync<RsvpHubDto>($"/api/rsvp/{tokenA}/hub");
@@ -186,7 +186,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
                     Companions: ["Nguyễn Thu Hà", "Phạm Gia Huy"]));
             Assert.Equal(HttpStatusCode.Created, create3Res.StatusCode);
             var created3 = (await create3Res.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
-            Assert.Equal(3, created3.ExpectedPeople);
+            Assert.Equal(3, created3.GuestCount);
 
             var capAfter3 = await owner.GetFromJsonAsync<PlanningCapacityDto>(
                 $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/capacity");
@@ -196,7 +196,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             var partyRow = await owner.GetFromJsonAsync<WeddingGuestRowDto>(
                 $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/wedding-guests/{created3.PartyId}");
             Assert.Equal(3, partyRow!.Members.Count);
-            Assert.Equal(3, partyRow.TotalSlots);
+            Assert.Equal(3, partyRow.GuestCount);
             Assert.Equal(0, partyRow.Receptions.Single(r => r.ReceptionId == recA.Id).AdditionalGuestAllowance);
 
             // 2. Concurrent edit of same version from two tabs -> second tab gets 409 GUEST_VERSION_CONFLICT

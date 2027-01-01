@@ -153,7 +153,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.NotEqual(cuongBride.PartyId, cuongGroom.PartyId);
         Assert.Equal("GROOM", cuongGroom.Side);
         Assert.Equal("Chú", cuongGroom.Honorific);
-        Assert.Equal(1, cuongGroom.ExpectedPeople);
+        Assert.Equal(1, cuongGroom.GuestCount);
         Assert.Equal(1, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == cuongGroom.Id)
             .Select(i => i.AdditionalGuestAllowance).SingleAsync());
     });
