@@ -15,7 +15,7 @@ public sealed class ReceptionArrivalConfiguration : IEntityTypeConfiguration<Rec
             t.HasCheckConstraint("ck_arrival_people", "\"PeopleCount\" BETWEEN 1 AND 50");
             t.HasCheckConstraint("ck_arrival_status", "\"Status\" IN ('WAITING','OFFICIAL','NOT_ADMITTED','EXCEPTION_ENTRY')");
             t.HasCheckConstraint("ck_arrival_exception", "\"Status\" <> 'EXCEPTION_ENTRY' OR (\"DecidedBy\" IS NOT NULL AND \"DecidedAt\" IS NOT NULL AND \"Note\" IS NOT NULL AND length(trim(\"Note\")) > 0)");
-            t.HasCheckConstraint("ck_arrival_official", "\"Status\" <> 'OFFICIAL' OR (\"LinkedGuestId\" IS NOT NULL AND cardinality(\"OfficialPlaceIds\") = \"PeopleCount\")");
+            t.HasCheckConstraint("ck_arrival_official", "\"Status\" <> 'OFFICIAL' OR (\"LinkedReceptionInvitationId\" IS NOT NULL AND cardinality(\"OfficialGuestIds\") = \"PeopleCount\")");
         });
         b.HasKey(x => x.Id);
         b.HasIndex(x => x.TableId);
@@ -28,6 +28,6 @@ public sealed class ReceptionArrivalConfiguration : IEntityTypeConfiguration<Rec
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<WeddingReception>().WithMany().HasForeignKey(x => new { x.WeddingId, x.ReceptionId })
             .HasPrincipalKey(x => new { x.WeddingId, x.Id }).OnDelete(DeleteBehavior.Restrict);
-        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.LinkedGuestId).OnDelete(DeleteBehavior.SetNull);
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.LinkedReceptionInvitationId).OnDelete(DeleteBehavior.SetNull);
     }
 }

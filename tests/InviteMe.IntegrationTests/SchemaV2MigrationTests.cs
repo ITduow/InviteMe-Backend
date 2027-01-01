@@ -21,7 +21,7 @@ public sealed class SchemaV2MigrationTests
         await db.Database.MigrateAsync();
         Assert.Equal("WEDDING_GUEST", await Scalar<string>(db, "SELECT actor_type FROM inviteme.audit_logs"));
         Assert.Equal(Guid.Parse("00000000-0000-0000-0000-000000000003"),
-            await Scalar<Guid>(db, "SELECT actor_guest_id FROM inviteme.audit_logs"));
+            await Scalar<Guid>(db, "SELECT legacy_actor_guest_id FROM inviteme.audit_logs"));
         Assert.Equal(1L, await Scalar<long>(db, "SELECT count(*) FROM inviteme.wedding_settings WHERE wedding_id='00000000-0000-0000-0000-000000000002'"));
         Assert.Equal(0L, await Scalar<long>(db, """
             SELECT count(*) FROM information_schema.tables WHERE table_schema='inviteme' AND table_name IN

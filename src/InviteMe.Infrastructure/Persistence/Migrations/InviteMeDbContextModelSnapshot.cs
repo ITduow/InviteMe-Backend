@@ -447,9 +447,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(100)")
                         .HasColumnName("action");
 
-                    b.Property<Guid?>("ActorGuestId")
+                    b.Property<Guid?>("LegacyActorGuestId")
                         .HasColumnType("uuid")
-                        .HasColumnName("actor_guest_id");
+                        .HasColumnName("legacy_actor_guest_id");
 
                     b.Property<string>("ActorType")
                         .IsRequired()
@@ -499,7 +499,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.ToTable("audit_logs", "inviteme", t =>
                         {
-                            t.HasCheckConstraint("ck_audit_logs_actor_shape", "( actor_type = 'USER' AND actor_user_id IS NOT NULL AND actor_guest_id IS NULL ) OR ( actor_type = 'WEDDING_GUEST' AND actor_guest_id IS NOT NULL AND actor_user_id IS NULL ) OR ( actor_type IN ('SYSTEM', 'AI') AND actor_user_id IS NULL AND actor_guest_id IS NULL )");
+                            t.HasCheckConstraint("ck_audit_logs_actor_shape", "( actor_type = 'USER' AND actor_user_id IS NOT NULL AND legacy_actor_guest_id IS NULL ) OR ( actor_type = 'WEDDING_GUEST' AND legacy_actor_guest_id IS NOT NULL AND actor_user_id IS NULL ) OR ( actor_type IN ('SYSTEM', 'AI') AND actor_user_id IS NULL AND legacy_actor_guest_id IS NULL )");
 
                             t.HasCheckConstraint("ck_audit_logs_actor_type", "actor_type IN ('USER', 'WEDDING_GUEST', 'SYSTEM', 'AI')");
                         });
@@ -930,7 +930,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasMaxLength(150)
                         .HasColumnType("character varying(150)");
 
-                    b.Property<Guid?>("LinkedGuestId")
+                    b.Property<Guid?>("LinkedReceptionInvitationId")
                         .HasColumnType("uuid");
 
                     b.PrimitiveCollection<string[]>("MemberNames")
@@ -941,7 +941,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
-                    b.PrimitiveCollection<Guid[]>("OfficialPlaceIds")
+                    b.PrimitiveCollection<Guid[]>("OfficialGuestIds")
                         .IsRequired()
                         .HasColumnType("uuid[]");
 
@@ -983,7 +983,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("ck_arrival_exception", "\"Status\" <> 'EXCEPTION_ENTRY' OR (\"DecidedBy\" IS NOT NULL AND \"DecidedAt\" IS NOT NULL AND \"Note\" IS NOT NULL AND length(trim(\"Note\")) > 0)");
 
-                            t.HasCheckConstraint("ck_arrival_official", "\"Status\" <> 'OFFICIAL' OR (\"LinkedGuestId\" IS NOT NULL AND cardinality(\"OfficialPlaceIds\") = \"PeopleCount\")");
+                            t.HasCheckConstraint("ck_arrival_official", "\"Status\" <> 'OFFICIAL' OR (\"LinkedReceptionInvitationId\" IS NOT NULL AND cardinality(\"OfficialGuestIds\") = \"PeopleCount\")");
 
                             t.HasCheckConstraint("ck_arrival_people", "\"PeopleCount\" BETWEEN 1 AND 50");
 
@@ -5240,7 +5240,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                 {
                     b.HasOne("InviteMe.Domain.Guests.ReceptionInvitation", null)
                         .WithMany()
-                        .HasForeignKey("LinkedGuestId")
+                        .HasForeignKey("LinkedReceptionInvitationId")
                         .OnDelete(DeleteBehavior.SetNull);
 
                     b.HasOne("InviteMe.Domain.Seating.SeatingTable", null)

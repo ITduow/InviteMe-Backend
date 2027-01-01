@@ -49,9 +49,9 @@ public sealed class WalkInDeskFlowTests
             Assert.Equal("OFFICIAL", (await Read<ArrivalDto>(await desk.Admit(desk.Staff, await desk.Waiting(name)))).Status);
         // A record that points at the refused invitation becomes an independent walk-in as well.
         var linked = await Read<ArrivalDto>(await desk.Staff.PostAsJsonAsync(desk.Arrivals,
-            new RecordArrival(Guid.NewGuid(), "Đỗ Hùng Con", 1, LinkedGuestId: whole.Id, MemberNames: ["Đỗ Hùng Con"])));
+            new RecordArrival(Guid.NewGuid(), "Đỗ Hùng Con", 1, LinkedReceptionInvitationId: whole.Id, MemberNames: ["Đỗ Hùng Con"])));
         linked = await Read<ArrivalDto>(await desk.Admit(desk.Staff, linked));
-        Assert.NotEqual(whole.Id, linked.LinkedGuestId);
+        Assert.NotEqual(whole.Id, linked.LinkedReceptionInvitationId);
         Assert.Equal("DECLINED", (await desk.Db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().SingleAsync(r => r.ReceptionInvitationId == whole.Id)).Status);
         Assert.Equal(1, await desk.Db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == whole.Id && p.ArchivedAt == null));
 
@@ -62,7 +62,7 @@ public sealed class WalkInDeskFlowTests
             new AdmitArrival(lan.Version, ConfirmDifferentPerson: true)));
         Assert.Equal("OFFICIAL", other.Status);
         Assert.Contains("confirmedDifferentPerson\": true", (await desk.Db.AuditLogs.SingleAsync(a =>
-            a.EntityId == other.LinkedGuestId && a.Action == "GUEST_WALK_IN")).Metadata);
+            a.EntityId == other.LinkedReceptionInvitationId && a.Action == "GUEST_WALK_IN")).Metadata);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -178,7 +178,7 @@ public sealed class WalkInDeskFlowTests
         {
             var row = await Read<ArrivalDto>(await desk.Admit(desk.Staff, await desk.Waiting(names)));
             Assert.Equal(("OFFICIAL", names.Length, names.Length), (row.Status, row.PeopleCount, row.OfficialCheckedIn));
-            var people = await desk.Db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId == row.LinkedGuestId)
+            var people = await desk.Db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId == row.LinkedReceptionInvitationId)
                 .OrderBy(p => p.InvitationOrder).Select(p => p.FullName).ToArrayAsync();
             Assert.Equal(people, row.MemberNames);
             Assert.Equal(people[0], row.GuestName);
@@ -233,8 +233,8 @@ public sealed class WalkInDeskFlowTests
         foreach (var (invitation, name) in new[] { (confirmed, "Bạn Của An"), (silent, "Bạn Của Lê") })
         {
             var row = await Read<ArrivalDto>(await desk.Staff.PostAsJsonAsync(desk.Arrivals,
-                new RecordArrival(Guid.NewGuid(), name, 1, LinkedGuestId: invitation.Id, MemberNames: [name])));
-            Assert.Equal(invitation.Id, (await Read<ArrivalDto>(await desk.Admit(desk.Staff, row))).LinkedGuestId);
+                new RecordArrival(Guid.NewGuid(), name, 1, LinkedReceptionInvitationId: invitation.Id, MemberNames: [name])));
+            Assert.Equal(invitation.Id, (await Read<ArrivalDto>(await desk.Admit(desk.Staff, row))).LinkedReceptionInvitationId);
         }
 
         await Read<ReceptionDto>(await desk.Owner.PostAsJsonAsync(desk.Root + "/finalize", new FinalizeReception((await desk.Reception()).Version)));
@@ -354,5 +354,5 @@ internal static class ArrivalTestExtensions
 {
     // The people created for an official arrival, in the order they were entered.
     public static Guid[] OfficialIds(this ArrivalDto row, InviteMe.Infrastructure.Persistence.InviteMeDbContext db) =>
-        db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking().Single(a => a.Id == row.Id).OfficialPlaceIds;
+        db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking().Single(a => a.Id == row.Id).OfficialGuestIds;
 }

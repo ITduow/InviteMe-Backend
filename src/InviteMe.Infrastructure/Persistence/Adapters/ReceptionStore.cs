@@ -356,7 +356,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var arrivalQuery = db.Set<ReceptionArrivalRecord>().AsNoTracking()
             .Where(a => a.WeddingId == weddingId && a.DeletedAt == null && a.Status != ReceptionArrivalRecord.Official);
         if (scopeIds is not null)
-            arrivalQuery = arrivalQuery.Where(a => a.LinkedGuestId != null && guestIds.Contains(a.LinkedGuestId.Value));
+            arrivalQuery = arrivalQuery.Where(a => a.LinkedReceptionInvitationId != null && guestIds.Contains(a.LinkedReceptionInvitationId.Value));
 
         var arrivals = await (from a in arrivalQuery
                               join staff in db.Users.AsNoTracking() on a.RecordedBy equals staff.Id into staffs

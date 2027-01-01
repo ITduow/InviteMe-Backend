@@ -39,7 +39,7 @@ public sealed class AuditReader(InviteMeDbContext db) : IAuditReader
             x.Log.ActorUserId,
             x.Email,
             x.FullName,
-            x.Log.ActorGuestId,
+            x.Log.LegacyActorGuestId,
             x.Log.Action,
             x.Log.EntityType,
             x.Log.EntityId,

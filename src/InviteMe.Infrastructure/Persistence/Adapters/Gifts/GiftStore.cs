@@ -196,7 +196,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (db.CurrentReceptionId is { } itemRecId)
             gift.RecordedAtReception(itemRecId);
         db.Add(gift);
-        // audit_logs.actor_guest_id points to the legacy guests table: the planning guest goes in the metadata.
+        // audit_logs.legacy_actor_guest_id points to the legacy guests table: the planning guest goes in the metadata.
         db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_ITEM_DECLARED", null, null,
             JsonSerializer.Serialize(new { guestId = guest.Id, gift.ItemName, gift.ItemQuantity }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
@@ -473,7 +473,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         db.Add(proof);
         gift.AttachProof(proof.Id);
         gift.Claim(now);
-        // audit_logs.actor_guest_id points to the legacy guests table: the planning guest goes in the metadata.
+        // audit_logs.legacy_actor_guest_id points to the legacy guests table: the planning guest goes in the metadata.
         db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_PROOF_SENT", null, null,
             JsonSerializer.Serialize(new { guestId = proofGuestId, proofId = proof.Id }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);

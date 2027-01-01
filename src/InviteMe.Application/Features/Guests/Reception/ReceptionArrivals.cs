@@ -8,12 +8,12 @@ using InviteMe.Domain.Weddings;
 
 namespace InviteMe.Application.Features.Guests.Reception;
 
-public sealed record RecordArrival(Guid Id, string GuestName, int PeopleCount, string? Note = null, Guid? LinkedGuestId = null, IReadOnlyList<string>? MemberNames = null);
+public sealed record RecordArrival(Guid Id, string GuestName, int PeopleCount, string? Note = null, Guid? LinkedReceptionInvitationId = null, IReadOnlyList<string>? MemberNames = null);
 public sealed record ChangeArrival(int ExpectedVersion, string Status, string? Reason, string? GuestName = null, int? PeopleCount = null);
 public sealed record AdmitArrival(int ExpectedVersion, Guid? ExistingGuestId = null, bool UseExistingPlaces = false, IReadOnlyList<string>? MemberNames = null,
     string? CapacityOverrideReason = null, bool ConfirmDifferentPerson = false);
 public sealed record ArrivalDto(Guid Id, string GuestName, int PeopleCount, DateTimeOffset ArrivedAt, string Status,
-    Guid RecordedBy, string? Note, Guid? LinkedGuestId, int OfficialCheckedIn, int Version, Guid? DecidedBy, DateTimeOffset? DecidedAt, Guid? TableId = null, int[]? SeatNumbers = null, string[]? MemberNames = null);
+    Guid RecordedBy, string? Note, Guid? LinkedReceptionInvitationId, int OfficialCheckedIn, int Version, Guid? DecidedBy, DateTimeOffset? DecidedAt, Guid? TableId = null, int[]? SeatNumbers = null, string[]? MemberNames = null);
 public sealed record ArrivalSummary(int RecordedPeople, int WaitingPeople, int NotAdmittedPeople, int ExceptionPeople,
     int OfficialCheckedIn, int ActualEntered, int WalkInAdmittedPeople = 0);
 public sealed record ArrivalReserveTable(Guid Id, string Name, int Capacity, int Occupied, bool IsOpen, bool IsExtraEmergency = false, string? EmergencyReserveReason = null);
@@ -94,8 +94,8 @@ public sealed class ReceptionArrivalHandler(IReceptionArrivalStore store, IWeddi
             input = input with { MemberNames = names.Select(name => PlanningText.Clean(name ?? "")).ToArray() };
         }
         var result = await store.AdmitAsync(weddingId, id, input, user.UserId!.Value, ct);
-        await changes.PublishAsync(weddingId, new("GuestCheckedIn", result.LinkedGuestId!.Value), ct);
-        await changes.PublishAsync(weddingId, new("PlanningWalkInAdded", result.LinkedGuestId.Value), ct);
+        await changes.PublishAsync(weddingId, new("GuestCheckedIn", result.LinkedReceptionInvitationId!.Value), ct);
+        await changes.PublishAsync(weddingId, new("PlanningWalkInAdded", result.LinkedReceptionInvitationId.Value), ct);
         await changes.PublishAsync(weddingId, new("ReceptionArrivalChanged", id), ct);
         return result;
     }

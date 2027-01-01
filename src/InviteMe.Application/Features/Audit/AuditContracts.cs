@@ -15,7 +15,7 @@ public sealed record AuditLogDto(
     Guid? ActorUserId,
     string? ActorEmail,
     string? ActorName,
-    Guid? ActorGuestId,
+    Guid? LegacyActorGuestId,
     string Action,
     string EntityType,
     Guid? EntityId,

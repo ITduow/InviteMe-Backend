@@ -16,8 +16,8 @@ public sealed class ReceptionArrivalRecord
     public Guid RecordedBy { get; set; }
     public string Status { get; set; } = Waiting;
     public string? Note { get; set; }
-    public Guid? LinkedGuestId { get; set; }
-    public Guid[] OfficialPlaceIds { get; set; } = [];
+    public Guid? LinkedReceptionInvitationId { get; set; }
+    public Guid[] OfficialGuestIds { get; set; } = [];
     public Guid? DecidedBy { get; set; }
     public DateTimeOffset? DecidedAt { get; set; }
     public DateTimeOffset? DeletedAt { get; set; }

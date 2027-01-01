@@ -101,8 +101,8 @@ public sealed class ReceptionFinalizationApiTests
             ArrivedAt = DateTimeOffset.UtcNow,
             RecordedBy = wedding.OwnerUserId,
             Status = ReceptionArrivalRecord.Official,
-            LinkedGuestId = inv.Id,
-            OfficialPlaceIds = [anPlaces[0]],
+            LinkedReceptionInvitationId = inv.Id,
+            OfficialGuestIds = [anPlaces[0]],
             DecidedBy = wedding.OwnerUserId,
             DecidedAt = DateTimeOffset.UtcNow,
         };

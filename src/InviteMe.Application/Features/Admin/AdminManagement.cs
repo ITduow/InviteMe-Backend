@@ -54,7 +54,7 @@ public sealed record AdminAccessControlDto(IReadOnlyList<AdminRoleDto> Roles, IR
 public sealed record UpdateAdminRolePermissionsInput(IReadOnlyList<string> Permissions);
 
 public sealed record AdminAuditLogDto(Guid Id, Guid? WeddingId, string? WeddingTitle, string ActorType,
-    Guid? ActorUserId, string? ActorEmail, string? ActorName, Guid? ActorGuestId, string Action,
+    Guid? ActorUserId, string? ActorEmail, string? ActorName, Guid? LegacyActorGuestId, string Action,
     string EntityType, Guid? EntityId, JsonElement? Metadata, DateTimeOffset CreatedAt);
 
 public interface IAdminStore

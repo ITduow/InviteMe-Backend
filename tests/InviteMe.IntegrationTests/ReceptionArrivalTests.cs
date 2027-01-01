@@ -45,7 +45,7 @@ public sealed class ReceptionArrivalTests
         Assert.Equal(0, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id));
         var results = await Task.WhenAll(owner.PostAsJsonAsync(path + $"/{row.Id}/admit", named), owner.PostAsJsonAsync(path + $"/{row.Id}/admit", named));
         var a = await Read<ArrivalDto>(results[0]); var b = await Read<ArrivalDto>(results[1]);
-        Assert.Equal(a.LinkedGuestId, b.LinkedGuestId); Assert.Equal("OFFICIAL", a.Status);
+        Assert.Equal(a.LinkedReceptionInvitationId, b.LinkedReceptionInvitationId); Assert.Equal("OFFICIAL", a.Status);
         Assert.Equal(3, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
         Assert.Equal(1, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id));
         var report = (await owner.GetFromJsonAsync<ArrivalPage>(path))!;
@@ -102,7 +102,7 @@ public sealed class ReceptionArrivalTests
         var path=root+"/guest-planning/arrivals";
         var row=await Read<ArrivalDto>(await owner.PostAsJsonAsync(path,new RecordArrival(Guid.NewGuid(),"Existing An",2)));
         row=await Read<ArrivalDto>(await owner.PostAsJsonAsync(path+$"/{row.Id}/admit",new AdmitArrival(row.Version,guest.Id,true)));
-        Assert.Equal(guest.Id,row.LinkedGuestId);Assert.Equal(2,row.OfficialCheckedIn);
+        Assert.Equal(guest.Id,row.LinkedReceptionInvitationId);Assert.Equal(2,row.OfficialCheckedIn);
         Assert.Equal(1,await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g=>g.WeddingId==wedding.Id));
         var duplicate=await Read<ArrivalDto>(await owner.PostAsJsonAsync(path,new RecordArrival(Guid.NewGuid(),"Existing An",2)));
         Assert.Equal(HttpStatusCode.UnprocessableEntity,(await owner.PostAsJsonAsync(path+$"/{duplicate.Id}/admit",new AdmitArrival(duplicate.Version,guest.Id,true))).StatusCode);
@@ -155,7 +155,7 @@ public sealed class ReceptionArrivalTests
         }
         var first = await Arrive("Nhóm một");
         var second = await Arrive("Nhóm hai");
-        Assert.NotNull(first.LinkedGuestId);
+        Assert.NotNull(first.LinkedReceptionInvitationId);
         Assert.Equal("OFFICIAL", first.Status);
         var afterStart = (await owner.GetFromJsonAsync<ArrivalPage>(arrivals))!;
         Assert.True(Assert.Single(afterStart.ReserveTables!).IsOpen);

@@ -802,7 +802,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
     }
 
     // Where the answer came from (committee Q6): the guest link, a host entering an answer received by phone/chat/in person,
-    // or a guest request approved by a host. audit_logs.actor_guest_id points at the legacy guests table, so a guest-link
+    // or a guest request approved by a host. audit_logs.legacy_actor_guest_id points at the legacy guests table, so a guest-link
     // change is logged as SYSTEM with the planning guest id.
     private static AuditLog Audit(Guid weddingId, Guid rsvpId, string action, Guid? actor, Guid guestId, SubmitRsvp input, RsvpChangeRequest? approved) =>
         AuditLog.ForEntity(weddingId, "rsvp_responses", rsvpId, action, actor, null, JsonSerializer.Serialize(new
