@@ -299,8 +299,9 @@ public sealed class InvitationRegressionTests
         }
         async Task Phone(Guid invitation, string name) => Assert.Equal(1, await desk.Db.Set<Guest>().IgnoreQueryFilters()
             .Where(p => p.ReceptionInvitationId == invitation && p.FullName == name).ExecuteUpdateAsync(s => s.SetProperty(p => p.Phone, "0912345678")));
-        async Task<string> Status() => (await Read<CopyGuestsPreviewDto>(await desk.Owner.PostAsJsonAsync(target + "/copy/preview",
-            new CopyGuestsRequest(desk.ReceptionId, [pair.Id], CopyMembers: true)))).Rows.Single().Status;
+        async Task<string> Status() => (await Read<PlanningImportPreview>(await desk.Owner.PostAsJsonAsync(target + "/imports/check",
+            new PlanningImport([new PlanningRow(2, "Tú", Phone: "0912345678", ExpectedPeople: 2,
+                Members: [new PlanningImportMember(3, "An", Phone: "0912345678")])])))).Rows.Single().Status;
 
         await Phone(pair.Id, "Tú");
         var family = await Create("Chi", "An");

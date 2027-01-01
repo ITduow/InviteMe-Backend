@@ -15,10 +15,10 @@ internal sealed class ApiExceptionHandler(IProblemDetailsService problems, ILogg
     {
         var (status, code, detail) = exception switch
         {
-            ValidationException => (400, "VALIDATION_FAILED", "One or more fields are invalid."),
-            BadHttpRequestException bad => (bad.StatusCode, "INVALID_REQUEST", "The request could not be read."),
+            ValidationException => (400, "VALIDATION_FAILED", "Một hoặc nhiều trường thông tin chưa hợp lệ. Vui lòng kiểm tra lại."),
+            BadHttpRequestException bad => (bad.StatusCode, "INVALID_REQUEST", "Yêu cầu không hợp lệ hoặc không thể đọc được dữ liệu."),
             ApplicationProblemException problem => (StatusFor(problem.Kind), problem.Code, problem.Message),
-            DbUpdateConcurrencyException => (409, "CONCURRENCY_CONFLICT", "Data changed. Refresh and retry."),
+            DbUpdateConcurrencyException => (409, "CONCURRENCY_CONFLICT", "Dữ liệu đã thay đổi ở nơi khác. Vui lòng tải lại rồi thử lại."),
             PostgresException { SqlState: PostgresErrorCodes.UniqueViolation }
                 => (409, "DUPLICATE_RECORD", "The record already exists."),
             DbUpdateException { InnerException: PostgresException { SqlState: PostgresErrorCodes.UniqueViolation } }

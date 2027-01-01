@@ -26,36 +26,114 @@ public static class PlanningText
             digits.Length is >= 7 and <= 15;
     }
 
+    public static bool ValidEmail(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return true;
+        var text = value.Trim();
+        if (text.Length > 254 || "=+@-".Contains(text[0]) || text.Any(char.IsWhiteSpace) || text.Contains("..", StringComparison.Ordinal))
+            return false;
+        return Regex.IsMatch(text, @"\A[^\s@]+@[^\s@.]+\.[^\s@]{2,}\z");
+    }
+
     public static string PhoneKey(string? value) => Regex.Replace(value ?? "", "[^0-9]", "");
+
+    public static string FoldSearch(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        var decomposed = value.Trim().Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(decomposed.Length);
+        foreach (var ch in decomposed)
+        {
+            if (global::System.Globalization.CharUnicodeInfo.GetUnicodeCategory(ch) == global::System.Globalization.UnicodeCategory.NonSpacingMark)
+                continue;
+            sb.Append(ch switch { 'đ' or 'Đ' => 'd', _ => char.ToLowerInvariant(ch) });
+        }
+        return Regex.Replace(sb.ToString(), @"\s+", " ").Trim();
+    }
+
+    public static bool MatchesText(string? target, string foldedQuery) =>
+        !string.IsNullOrEmpty(target) && FoldSearch(target).Contains(foldedQuery, StringComparison.Ordinal);
+
+    public static bool MatchesPhone(string? phone, string rawQuery)
+    {
+        if (string.IsNullOrWhiteSpace(phone) || string.IsNullOrWhiteSpace(rawQuery)) return false;
+        if (phone.Contains(rawQuery, StringComparison.OrdinalIgnoreCase)) return true;
+        if (!Regex.IsMatch(rawQuery.Trim(), @"\A[\d\s+\-.()]+\z")) return false;
+        var queryDigits = PhoneKey(rawQuery);
+        if (queryDigits.Length < 3) return false;
+        var phoneDigits = PhoneKey(phone);
+        if (phoneDigits.Length == 0) return false;
+        if (phoneDigits.Contains(queryDigits, StringComparison.Ordinal)) return true;
+        var localPhone = phoneDigits.StartsWith("84", StringComparison.Ordinal) && phoneDigits.Length >= 10
+            ? "0" + phoneDigits[2..]
+            : phoneDigits;
+        var localQuery = queryDigits.StartsWith("84", StringComparison.Ordinal) && queryDigits.Length >= 10
+            ? "0" + queryDigits[2..]
+            : queryDigits;
+        return localPhone.Contains(localQuery, StringComparison.Ordinal);
+    }
+}
+
+public sealed class PlanningImportMemberValidator : AbstractValidator<PlanningImportMember>
+{
+    public PlanningImportMemberValidator()
+    {
+        RuleFor(x => x.RowNumber).GreaterThan(0).WithErrorCode("INVALID_ROW_NUMBER")
+            .WithMessage("Số dòng không hợp lệ.");
+        RuleFor(x => x.FullName).Must(x => PlanningText.Valid(x, 150, required: true)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Họ và tên bắt buộc (1–150 ký tự) và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Danh xưng tối đa 50 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.Phone).Must(PlanningText.ValidPhone).WithErrorCode("INVALID_PHONE")
+            .WithMessage("SĐT cần 7–15 chữ số, có thể có dấu + ở đầu, khoảng trắng, dấu chấm, gạch nối hoặc ngoặc.");
+        RuleFor(x => x.Email).Must(PlanningText.ValidEmail).WithErrorCode("INVALID_EMAIL")
+            .WithMessage("Email không hợp lệ (tối đa 254 ký tự, không chứa khoảng trắng và cần có tên miền hợp lệ).");
+        RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE")
+            .WithMessage("Phía khách mời không hợp lệ.");
+        RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value)).WithErrorCode("INVALID_GROUP")
+            .WithMessage("Mối quan hệ không hợp lệ.");
+        RuleFor(x => x.Note).Must(x => PlanningText.Valid(x, 2000)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Ghi chú tối đa 2000 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.DietaryNote).Must(PlanningText.ValidDietaryNote).WithErrorCode("INVALID_TEXT")
+            .WithMessage(GuestPlanningLimits.DietaryNoteLimitMessage);
+    }
 }
 
 public sealed class PlanningRowValidator : AbstractValidator<PlanningRow>
 {
     public PlanningRowValidator()
     {
-        RuleFor(x => x.RowNumber).GreaterThan(0).WithErrorCode("INVALID_ROW_NUMBER");
-        RuleFor(x => x.RecipientName).Must(x => PlanningText.Valid(x, 150, required: true)).WithErrorCode("INVALID_TEXT");
-        RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithErrorCode("INVALID_TEXT");
+        RuleFor(x => x.RowNumber).GreaterThan(0).WithErrorCode("INVALID_ROW_NUMBER")
+            .WithMessage("Số dòng không hợp lệ.");
+        RuleFor(x => x.RecipientName).Must(x => PlanningText.Valid(x, 150, required: true)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Họ và tên bắt buộc (1–150 ký tự) và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Danh xưng tối đa 50 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.PartyName).Must(x => PlanningText.Valid(x, 150)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Tên nhóm nội bộ tối đa 150 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
         RuleFor(x => x.Phone).Must(PlanningText.ValidPhone).WithErrorCode("INVALID_PHONE")
             .WithMessage("SĐT cần 7–15 chữ số, có thể có dấu + ở đầu, khoảng trắng, dấu chấm, gạch nối hoặc ngoặc.");
-        RuleFor(x => x.Email).Cascade(CascadeMode.Stop)
-            .MaximumLength(254).WithErrorCode("INVALID_EMAIL")
-            .EmailAddress().WithErrorCode("INVALID_EMAIL")
-            .Must(x => PlanningText.Valid(x, 254)).WithErrorCode("INVALID_EMAIL")
-            .When(x => !string.IsNullOrWhiteSpace(x.Email));
-        RuleFor(x => x.Note).Must(x => PlanningText.Valid(x, 2000)).WithErrorCode("INVALID_TEXT");
+        RuleFor(x => x.Email).Must(PlanningText.ValidEmail).WithErrorCode("INVALID_EMAIL")
+            .WithMessage("Email không hợp lệ (tối đa 254 ký tự, không chứa khoảng trắng và cần có tên miền hợp lệ).");
+        RuleFor(x => x.Note).Must(x => PlanningText.Valid(x, 2000)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Ghi chú tối đa 2000 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.DietaryNote).Must(PlanningText.ValidDietaryNote).WithErrorCode("INVALID_TEXT")
+            .WithMessage(GuestPlanningLimits.DietaryNoteLimitMessage);
         RuleFor(x => x.ExpectedPeople).Must(x => (x ?? 1) is >= 1 and <= GuestPlanningLimits.MaxPartyPlacesPerReception).WithErrorCode("INVALID_EXPECTED_PEOPLE")
             .WithMessage($"Tổng người dự kiến phải là số nguyên từ 1 đến {GuestPlanningLimits.MaxPartyPlacesPerReception}.")
             .Must((row, count) => !count.HasValue || count.Value >= 1 + (row.Members?.Count ?? 0))
             .WithErrorCode("EXPECTED_PEOPLE_BELOW_MEMBERS")
             .WithMessage("Số khách mời không được nhỏ hơn tổng số thành viên có tên trong nhóm.");
-        RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE");
-        RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value)).WithErrorCode("INVALID_GROUP");
-        RuleFor(x => x.Members).Must(members => members is null || members.All(m => m is not null && m.RowNumber > 0 &&
-            PlanningText.Valid(m.FullName, 150, required: true) && PlanningText.Valid(m.Honorific, 50) && PlanningText.ValidPhone(m.Phone) &&
-            PlanningText.ValidSide(m.Side) && (!m.Group.HasValue || Enum.IsDefined(m.Group.Value)) && PlanningText.Valid(m.Note, 2000) &&
-            (string.IsNullOrWhiteSpace(m.Email) || PlanningText.Valid(m.Email, 254) && Regex.IsMatch(m.Email, "^[^@]+@[^@]+$"))))
-            .WithErrorCode("INVALID_IMPORT_MEMBER").WithMessage("Kiểm tra họ tên, SĐT và email của thành viên.");
+        RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE")
+            .WithMessage("Phía khách mời không hợp lệ.");
+        RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value)).WithErrorCode("INVALID_GROUP")
+            .WithMessage("Mối quan hệ không hợp lệ.");
+        When(x => x.Members is not null, () =>
+        {
+            RuleForEach(x => x.Members!).NotNull().WithErrorCode("INVALID_IMPORT_MEMBER")
+                .WithMessage("Thông tin thành viên không hợp lệ.")
+                .SetValidator(new PlanningImportMemberValidator()!);
+        });
         When(x => x.ReceptionAllocations is not null, () =>
         {
             RuleFor(x => x.ReceptionAllocations!)
@@ -79,12 +157,14 @@ public sealed class PlanningImportValidator : AbstractValidator<PlanningImport>
     {
         When(x => x.Decisions is not null, () => {
             RuleFor(x => x.Decisions).Must(x => x!.Count <= 500 && x.All(d => d is not null && d.Action is "SKIP" or "CREATE_SEPARATE" or "UPDATE" or "ALLOCATE_EXISTING"))
-                .WithErrorCode("INVALID_DECISIONS");
+                .WithErrorCode("INVALID_DECISIONS")
+                .WithMessage("Danh sách quyết định xử lý trùng không hợp lệ.");
         });
-        RuleFor(x => x.Rows).Must(x => x is { Count: >= 1 and <= 500 }).WithErrorCode("INVALID_ROWS");
+        RuleFor(x => x.Rows).Must(x => x is { Count: >= 1 and <= 500 }).WithErrorCode("INVALID_ROWS")
+            .WithMessage("Mỗi file cần từ 1 đến 500 dòng khách.");
         When(x => x.Rows is { Count: >= 1 and <= 500 }, () =>
         {
-            RuleForEach(x => x.Rows).NotNull().WithErrorCode("INVALID_ROW");
+            RuleForEach(x => x.Rows).NotNull().WithErrorCode("INVALID_ROW").WithMessage("Dòng khách không hợp lệ.");
             RuleForEach(x => x.Rows).SetValidator(new PlanningRowValidator()!);
             RuleFor(x => x.Rows).Custom((rows, context) =>
             {
@@ -102,6 +182,17 @@ public sealed class PlanningImportValidator : AbstractValidator<PlanningImport>
     public static IReadOnlyList<ImportIssue> Issues(PlanningImport input, IEnumerable<ValidationFailure> failures) =>
         failures.Select(f =>
         {
+            var memberMatch = Regex.Match(f.PropertyName, @"Rows\[(\d+)\]\.Members\[(\d+)\](?:\.(\w+))?$");
+            if (memberMatch.Success)
+            {
+                var rowIndex = int.Parse(memberMatch.Groups[1].Value);
+                var memberIndex = int.Parse(memberMatch.Groups[2].Value);
+                var parentRow = rowIndex >= 0 && rowIndex < input.Rows?.Count ? input.Rows[rowIndex] : null;
+                var member = memberIndex >= 0 && memberIndex < parentRow?.Members?.Count ? parentRow.Members[memberIndex] : null;
+                var prop = memberMatch.Groups[3].Success ? memberMatch.Groups[3].Value : "Members";
+                var memberField = char.ToLowerInvariant(prop[0]) + prop[1..];
+                return new ImportIssue(member?.RowNumber ?? parentRow?.RowNumber ?? 0, memberField, f.ErrorCode, f.ErrorMessage);
+            }
             var match = Regex.Match(f.PropertyName, @"Rows\[(\d+)\](?:\.(\w+))?$");
             var index = match.Success ? int.Parse(match.Groups[1].Value) : -1;
             var row = index >= 0 && index < input.Rows?.Count ? input.Rows[index] : null;
@@ -115,11 +206,34 @@ public sealed class PlanningGuestQueryValidator : AbstractValidator<PlanningGues
 {
     public PlanningGuestQueryValidator()
     {
-        RuleFor(x => x.Page).InclusiveBetween(1, 100000);
-        RuleFor(x => x.PageSize).InclusiveBetween(1, 100);
-        RuleFor(x => x.Search).MaximumLength(200);
-        RuleFor(x => x.Side).Must(PlanningText.ValidSide);
-        RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value));
+        RuleFor(x => x.Page).InclusiveBetween(1, 100000).WithMessage("Số trang không hợp lệ.");
+        RuleFor(x => x.PageSize).InclusiveBetween(1, 100).WithMessage("Kích thước trang phải từ 1 đến 100.");
+        RuleFor(x => x.Search).MaximumLength(200).WithMessage("Từ khóa tìm kiếm tối đa 200 ký tự.");
+        RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithMessage("Phía khách mời không hợp lệ.");
+        RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value)).WithMessage("Mối quan hệ không hợp lệ.");
+    }
+}
+
+public sealed class GuestContactInputValidator : AbstractValidator<GuestContactInput>
+{
+    public GuestContactInputValidator()
+    {
+        RuleFor(x => x.FullName).Must(x => PlanningText.Valid(x, 150, required: true)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Họ và tên thành viên bắt buộc (1–150 ký tự) và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Danh xưng tối đa 50 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.Phone).Must(PlanningText.ValidPhone).WithErrorCode("INVALID_PHONE")
+            .WithMessage("SĐT cần 7–15 chữ số, có thể có dấu + ở đầu, khoảng trắng, dấu chấm, gạch nối hoặc ngoặc.");
+        RuleFor(x => x.Email).Must(PlanningText.ValidEmail).WithErrorCode("INVALID_EMAIL")
+            .WithMessage("Email không hợp lệ (tối đa 254 ký tự, không chứa khoảng trắng và cần có tên miền hợp lệ).");
+        RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE")
+            .WithMessage("Phía khách mời không hợp lệ.");
+        RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value)).WithErrorCode("INVALID_GROUP")
+            .WithMessage("Mối quan hệ không hợp lệ.");
+        RuleFor(x => x.Note).Must(x => PlanningText.Valid(x, 2000)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Ghi chú tối đa 2000 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.DietaryNote).Must(PlanningText.ValidDietaryNote).WithErrorCode("INVALID_TEXT")
+            .WithMessage(GuestPlanningLimits.DietaryNoteLimitMessage);
     }
 }
 
@@ -127,23 +241,29 @@ public sealed class CreatePlanningGuestValidator : AbstractValidator<CreatePlann
 {
     public CreatePlanningGuestValidator()
     {
-        RuleFor(x => x.RecipientName).Must(x => PlanningText.Valid(x, 150, required: true)).WithErrorCode("INVALID_TEXT");
-        RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithErrorCode("INVALID_TEXT");
+        RuleFor(x => x.RecipientName).Must(x => PlanningText.Valid(x, 150, required: true)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Họ và tên bắt buộc (1–150 ký tự) và không được bắt đầu bằng =, +, @ hoặc -.");
+        RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Danh xưng tối đa 50 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
         RuleFor(x => x.ExpectedPeople).InclusiveBetween(0, GuestPlanningLimits.MaxPartyPlacesPerReception).WithErrorCode("INVALID_EXPECTED_PEOPLE")
             .WithMessage(GuestPlanningLimits.PartyPlacesLimitMessage);
-        RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE");
-        RuleFor(x => x.Group).IsInEnum().WithErrorCode("INVALID_GROUP");
+        RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE")
+            .WithMessage("Phía khách mời không hợp lệ.");
+        RuleFor(x => x.Group).IsInEnum().WithErrorCode("INVALID_GROUP")
+            .WithMessage("Mối quan hệ không hợp lệ.");
         RuleFor(x => x.Phone).Must(PlanningText.ValidPhone).WithErrorCode("INVALID_PHONE")
             .WithMessage("SĐT cần 7–15 chữ số, có thể có dấu + ở đầu, khoảng trắng, dấu chấm, gạch nối hoặc ngoặc.");
-        RuleFor(x => x.Email).Cascade(CascadeMode.Stop)
-            .MaximumLength(254).WithErrorCode("INVALID_EMAIL")
-            .EmailAddress().WithErrorCode("INVALID_EMAIL")
-            .Must(x => PlanningText.Valid(x, 254)).WithErrorCode("INVALID_EMAIL")
-            .When(x => !string.IsNullOrWhiteSpace(x.Email));
-        RuleFor(x => x.Note).Must(x => PlanningText.Valid(x, 2000)).WithErrorCode("INVALID_TEXT");
+        RuleFor(x => x.Email).Must(PlanningText.ValidEmail).WithErrorCode("INVALID_EMAIL")
+            .WithMessage("Email không hợp lệ (tối đa 254 ký tự, không chứa khoảng trắng và cần có tên miền hợp lệ).");
+        RuleFor(x => x.Note).Must(x => PlanningText.Valid(x, 2000)).WithErrorCode("INVALID_TEXT")
+            .WithMessage("Ghi chú tối đa 2000 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
         RuleFor(x => x.DietaryNote).Must(PlanningText.ValidDietaryNote).WithErrorCode("INVALID_TEXT")
             .WithMessage(GuestPlanningLimits.DietaryNoteLimitMessage);
-        RuleForEach(x => x.MemberDetails).Must(x => PlanningText.ValidDietaryNote(x?.DietaryNote)).WithErrorCode("INVALID_TEXT")
-            .WithMessage(GuestPlanningLimits.DietaryNoteLimitMessage);
+        When(x => x.MemberDetails is not null, () =>
+        {
+            RuleForEach(x => x.MemberDetails!).NotNull().WithErrorCode("INVALID_TEXT")
+                .WithMessage("Thông tin thành viên không hợp lệ.")
+                .SetValidator(new GuestContactInputValidator()!);
+        });
     }
 }
