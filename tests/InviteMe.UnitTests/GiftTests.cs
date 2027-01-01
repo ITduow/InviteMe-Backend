@@ -98,7 +98,7 @@ public sealed class GiftTests
         Assert.False(validator.Validate(new RecordGift(Gift.Item, 100_000, GiverName: "A", ItemName: "Tranh")).IsValid);
         Assert.True(validator.Validate(new RecordGift(Gift.Cash, GiverName: "A")).IsValid); // sealed envelope: counted later
         Assert.False(validator.Validate(new RecordGift(Gift.Transfer, GiverName: "A")).IsValid); // a transfer has an amount
-        Assert.False(validator.Validate(new RecordGift(Gift.Cash, GiverName: "A", ParticipantId: Guid.NewGuid())).IsValid); // person needs their invitation
+        Assert.False(validator.Validate(new RecordGift(Gift.Cash, GiverName: "A", GiverGuestId: Guid.NewGuid())).IsValid); // person needs their invitation
         var summary = GiftBook.Summarize([new(Guid.NewGuid(), null, "A", Gift.Item, Gift.Paid, Gift.Manual, null, null, null,
             false, null, false, null, Now, null, Now, "Tranh", 3, 2_000_000)], 0, 0);
         Assert.Equal((0L, 1, 3), (summary.TotalReceived, summary.ItemCount, summary.ItemQuantity));

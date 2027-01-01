@@ -62,22 +62,22 @@ public sealed record SetGiftAccountDisplay(bool? ShowInInvitation, string? Label
 
 /// <summary>
 /// Method CASH (envelope), TRANSFER or ITEM (a present handed over at the wedding: ItemName and Quantity, optional EstimatedValue,
-/// no Amount). GiverName is required without GuestId. TRANSFER by the owner = seen in the bank app (received); TRANSFER by a
+/// no Amount). GiverName is required without ReceptionInvitationId. TRANSFER by the owner = seen in the bank app (received); TRANSFER by a
 /// co-host = shown at the reception desk, waits for the couple to confirm the money (ProofId, a photo uploaded first, is optional).
 /// CASH without Amount = a sealed envelope: the couple enters the amount when they confirm it.
-/// ParticipantId is the Guest.Id of the giver. GuestId is the corresponding invitation ID.
+/// GiverGuestId is the Guest.Id of the giver. ReceptionInvitationId is the corresponding invitation ID.
 /// FromDesk = recorded on the reception desk screen: a transfer there is only what the guest's phone shows, so it waits for the
 /// couple to confirm the money even when the owner records it.
 /// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record RecordGift(string Method, long? Amount = null, Guid? GuestId = null, string? GiverName = null, string? Message = null,
+public sealed record RecordGift(string Method, long? Amount = null, Guid? ReceptionInvitationId = null, string? GiverName = null, string? Message = null,
     DateTimeOffset? ReceivedAt = null, string? ItemName = null, int? Quantity = null, long? EstimatedValue = null, Guid? ProofId = null,
-    Guid? ParticipantId = null, bool FromDesk = false);
+    Guid? GiverGuestId = null, bool FromDesk = false);
 
 /// <summary>A transfer photo uploaded at the reception desk, to put in RecordGift.ProofId.</summary>
 public sealed record GiftProofDto(Guid Id);
 
-public sealed record GiftDeskGuestSearchDto(Guid GuestId, string RecipientName, string? Honorific, string Side, Guid? ParticipantId = null);
+public sealed record GiftDeskGuestSearchDto(Guid ReceptionInvitationId, string RecipientName, string? Honorific, string Side, Guid? GiverGuestId = null);
 
 public sealed record GiftProofFile(byte[] Content, string ContentType);
 
@@ -99,17 +99,17 @@ public interface IGiftProofStorage
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ConfirmGift(long? Amount = null);
 
-/// <summary>Attach a bank transfer to an existing gift (GiftId) or record it as a new gift from GuestId / GiverName.</summary>
+/// <summary>Attach a bank transfer to an existing gift (GiftId) or record it as a new gift from ReceptionInvitationId / GiverName.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record AssignGiftTransaction(Guid? GiftId = null, Guid? GuestId = null, string? GiverName = null, string? Message = null);
+public sealed record AssignGiftTransaction(Guid? GiftId = null, Guid? ReceptionInvitationId = null, string? GiverName = null, string? Message = null);
 
-public sealed record GiftLedgerFilter(string? Status = null, string? Method = null, string? Search = null, Guid? GuestId = null,
+public sealed record GiftLedgerFilter(string? Status = null, string? Method = null, string? Search = null, Guid? ReceptionInvitationId = null,
     Guid? ReceptionId = null, bool UnassignedReceptionOnly = false);
 
-public sealed record GiftDto(Guid Id, Guid? GuestId, string GiverName, string Method, string Status, string? Confirmation, string? Code,
+public sealed record GiftDto(Guid Id, Guid? ReceptionInvitationId, string GiverName, string Method, string Status, string? Confirmation, string? Code,
     long? AmountExpected, long? AmountReceived, bool AmountMismatch, string? Message, bool MessagePublic, Guid? AccountId,
     DateTimeOffset CreatedAt, DateTimeOffset? ClaimedAt, DateTimeOffset? PaidAt, string? ItemName = null, int? ItemQuantity = null,
-    long? ItemValue = null, bool HasProof = false, Guid? ParticipantId = null, bool DeclaredByGuest = false, string? Note = null,
+    long? ItemValue = null, bool HasProof = false, Guid? GiverGuestId = null, bool DeclaredByGuest = false, string? Note = null,
     Guid? ReceptionId = null, string? ReceptionName = null, int? DeskNumber = null);
 
 /// <summary>
@@ -328,11 +328,11 @@ public sealed class RecordGiftValidator : AbstractValidator<RecordGift>
                 .WithMessage("ItemName, Quantity and EstimatedValue are only for ITEM.");
         });
         RuleFor(x => x.ProofId).Must(x => x is null || x != Guid.Empty);
-        RuleFor(x => x.ParticipantId).Must(x => x is null || x != Guid.Empty);
-        RuleFor(x => x).Must(x => x.ParticipantId is null || x.GuestId is not null).WithMessage("Chọn thiệp của người mừng (GuestId).");
+        RuleFor(x => x.GiverGuestId).Must(x => x is null || x != Guid.Empty);
+        RuleFor(x => x).Must(x => x.GiverGuestId is null || x.ReceptionInvitationId is not null).WithMessage("Chọn thiệp của người mừng (ReceptionInvitationId).");
         RuleFor(x => x).Must(x => x.ProofId is null || x.Method == Gift.Transfer).WithMessage("Ảnh chuyển khoản chỉ dùng cho TRANSFER.");
-        RuleFor(x => x.GuestId).Must(x => x is null || x != Guid.Empty);
-        RuleFor(x => x).Must(x => x.GuestId is not null || !string.IsNullOrWhiteSpace(x.GiverName)).WithMessage("Choose a guest or enter the giver name.");
+        RuleFor(x => x.ReceptionInvitationId).Must(x => x is null || x != Guid.Empty);
+        RuleFor(x => x).Must(x => x.ReceptionInvitationId is not null || !string.IsNullOrWhiteSpace(x.GiverName)).WithMessage("Choose a guest or enter the giver name.");
         RuleFor(x => x.GiverName).MaximumLength(Gift.GiverNameMaxLength);
         RuleFor(x => x.Message).MaximumLength(Gift.MessageMaxLength);
     }
@@ -347,9 +347,9 @@ public sealed class AssignGiftTransactionValidator : AbstractValidator<AssignGif
 {
     public AssignGiftTransactionValidator()
     {
-        RuleFor(x => x).Must(x => x.GiftId is not null || x.GuestId is not null || !string.IsNullOrWhiteSpace(x.GiverName))
+        RuleFor(x => x).Must(x => x.GiftId is not null || x.ReceptionInvitationId is not null || !string.IsNullOrWhiteSpace(x.GiverName))
             .WithMessage("Choose a gift, a guest or enter the giver name.");
-        RuleFor(x => x).Must(x => x.GiftId is null || (x.GuestId is null && x.GiverName is null)).WithMessage("Use either giftId or guest details.");
+        RuleFor(x => x).Must(x => x.GiftId is null || (x.ReceptionInvitationId is null && x.GiverName is null)).WithMessage("Use either giftId or guest details.");
         RuleFor(x => x.GiverName).MaximumLength(Gift.GiverNameMaxLength);
         RuleFor(x => x.Message).MaximumLength(Gift.MessageMaxLength);
     }

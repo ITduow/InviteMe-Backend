@@ -82,12 +82,12 @@ public sealed class AdditionalGuestAllowanceTests
             Assert.Equal(invitation.Id, member.ReceptionInvitationId);
             Assert.Equal("ATTENDING", member.AttendanceStatus);
             var found = await Read<List<GiftDeskGuestSearchDto>>(await owner.GetAsync(route + "/gifts/guests/search?q=Mai"));
-            Assert.Equal(member.Id, Assert.Single(found).ParticipantId);
-            var envelope = new RecordGift(Gift.Cash, GuestId: invitation.Id, ParticipantId: member.Id, FromDesk: true);
+            Assert.Equal(member.Id, Assert.Single(found).GiverGuestId);
+            var envelope = new RecordGift(Gift.Cash, ReceptionInvitationId: invitation.Id, GiverGuestId: member.Id, FromDesk: true);
             using var giftRequest = new HttpRequestMessage(HttpMethod.Post, route + "/gifts") { Content = JsonContent.Create(envelope) };
             giftRequest.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             var gift = await Read<GiftDto>(await owner.SendAsync(giftRequest));
-            Assert.Equal(member.Id, gift.ParticipantId);
+            Assert.Equal(member.Id, gift.GiverGuestId);
             Assert.Equal("Trần Ngọc Mai", gift.GiverName);
             Assert.Equal(2, (await Read<PlanningCapacityDto>(await owner.GetAsync(planning + "/capacity"))).Allocated);
 

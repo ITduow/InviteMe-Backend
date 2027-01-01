@@ -295,12 +295,12 @@ public sealed class GiftApiTests
         db.Add(hoa);
         hoa.ReceptionInvitationId = invitation.Id; hoa.InvitationOrder = 99;
         await db.SaveChangesAsync();
-        var sealedEnvelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(Gift.Cash, GuestId: guests["Lan"].Id,
-            ParticipantId: hoa.Id), "desk-5"), HttpStatusCode.Created);
+        var sealedEnvelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(Gift.Cash, ReceptionInvitationId: guests["Lan"].Id,
+            GiverGuestId: hoa.Id), "desk-5"), HttpStatusCode.Created);
         Assert.Equal(("Chị Hoa", (Guid?)hoa.Id, guests["Lan"].Id, Gift.Claimed, (long?)null),
-            (sealedEnvelope.GiverName, sealedEnvelope.ParticipantId, sealedEnvelope.GuestId!.Value, sealedEnvelope.Status, sealedEnvelope.AmountReceived));
+            (sealedEnvelope.GiverName, sealedEnvelope.GiverGuestId, sealedEnvelope.ReceptionInvitationId!.Value, sealedEnvelope.Status, sealedEnvelope.AmountReceived));
         await AssertProblem(HttpStatusCode.NotFound, "PARTICIPANT_NOT_FOUND", await Send(desk, path,
-            new RecordGift(Gift.Cash, GuestId: guests["Lan"].Id, ParticipantId: Guid.NewGuid()), "desk-6"));
+            new RecordGift(Gift.Cash, ReceptionInvitationId: guests["Lan"].Id, GiverGuestId: Guid.NewGuid()), "desk-6"));
         Assert.Equal(1, (await owner.GetFromJsonAsync<GiftSummaryDto>(path + "/summary"))!.EnvelopesToCount);
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_AMOUNT_REQUIRED",
             await owner.PostAsJsonAsync($"{path}/{sealedEnvelope.Id}/confirm", new ConfirmGift()));
@@ -409,7 +409,7 @@ public sealed class GiftApiTests
         await CoHostPermissionTests.AddCoHostAsync(owner, desk, w, "GIFT_RECORD");
         var atDesk = Assert.Single((await desk.GetFromJsonAsync<List<GiftDto>>(path + "/reception"))!); // the withdrawn one is not there
         Assert.Equal((blanket.Id, guests["An"].Id, Gift.Pending, true, (string?)null),
-            (atDesk.Id, atDesk.GuestId!.Value, atDesk.Status, atDesk.DeclaredByGuest, atDesk.Message));
+            (atDesk.Id, atDesk.ReceptionInvitationId!.Value, atDesk.Status, atDesk.DeclaredByGuest, atDesk.Message));
         var received = await Read<GiftDto>(await desk.PostAsync($"{path}/{blanket.Id}/receive", null), HttpStatusCode.OK);
         Assert.Equal((Gift.Paid, (string?)null), (received.Status, received.Message));
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_CLOSED", await desk.PostAsync($"{path}/{blanket.Id}/receive", null)); // second desk

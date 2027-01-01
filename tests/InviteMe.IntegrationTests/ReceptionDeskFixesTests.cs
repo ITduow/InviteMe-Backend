@@ -33,7 +33,7 @@ public sealed class ReceptionDeskFixesTests
             await Rejected(await Send(staff, gifts, new RecordGift(Gift.Cash, GiverName: "Chú Bảy", FromDesk: true), key),
                 HttpStatusCode.Conflict, "IDEMPOTENCY_KEY_REUSED");
             var guest = await Guest(owner, root, "Khách " + Guid.NewGuid().ToString("N")[..6]);
-            await Rejected(await Send(staff, gifts, new RecordGift(Gift.Cash, GuestId: guest.Id, FromDesk: true), key),
+            await Rejected(await Send(staff, gifts, new RecordGift(Gift.Cash, ReceptionInvitationId: guest.Id, FromDesk: true), key),
                 HttpStatusCode.Conflict, "IDEMPOTENCY_KEY_REUSED");
         }
     });

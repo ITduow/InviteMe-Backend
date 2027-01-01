@@ -395,11 +395,11 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(weddingId, ct);
-        if (db.CurrentReceptionId is not null && input.GuestId is not null && !await db.Set<ReceptionInvitation>().AnyAsync(g =>
-            g.Id == input.GuestId && g.WeddingId == weddingId && g.ArchivedAt == null, ct))
+        if (db.CurrentReceptionId is not null && input.ReceptionInvitationId is not null && !await db.Set<ReceptionInvitation>().AnyAsync(g =>
+            g.Id == input.ReceptionInvitationId && g.WeddingId == weddingId && g.ArchivedAt == null, ct))
             throw Missing("GUEST_NOT_FOUND");
         var effectiveReceptionId = db.CurrentReceptionId;
-        if (effectiveReceptionId is null && input.GuestId is { } targetGuestId)
+        if (effectiveReceptionId is null && input.ReceptionInvitationId is { } targetGuestId)
         {
             effectiveReceptionId = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
                 .Where(g => g.Id == targetGuestId && g.WeddingId == weddingId)
@@ -409,12 +409,12 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var key = string.IsNullOrWhiteSpace(idempotencyKey) ? null : "H:" + idempotencyKey;
         var itemName = input.Method == Gift.Item ? GiftRules.Clean(input.ItemName) : null;
         if (key is not null && await db.Set<Gift>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.IdempotencyKey == key, ct) is { } prior)
-            return prior.ReceptionId == effectiveReceptionId && (prior.ReceptionInvitationId ?? prior.SourceGuestId) == input.GuestId
-                   && (input.GuestId is not null || prior.GiverName == GiftRules.Clean(input.GiverName)) && prior.Method == input.Method && (prior.AmountReceived ?? prior.AmountExpected) == input.Amount && prior.ItemName == itemName
-                   && prior.GiverGuestId == input.ParticipantId && prior.ProofId == input.ProofId
+            return prior.ReceptionId == effectiveReceptionId && (prior.ReceptionInvitationId ?? prior.SourceGuestId) == input.ReceptionInvitationId
+                   && (input.ReceptionInvitationId is not null || prior.GiverName == GiftRules.Clean(input.GiverName)) && prior.Method == input.Method && (prior.AmountReceived ?? prior.AmountExpected) == input.Amount && prior.ItemName == itemName
+                   && prior.GiverGuestId == input.GiverGuestId && prior.ProofId == input.ProofId
                    && prior.ItemQuantity == (itemName is null ? null : input.Quantity ?? 1) ? Dto(prior, clock.GetUtcNow())
                 : throw new ApplicationProblemException(ProblemKind.Conflict, "IDEMPOTENCY_KEY_REUSED", "This Idempotency-Key was used for a different gift.");
-        var giver = await GiverName(weddingId, input.GuestId, input.GiverName, ct, input.ParticipantId);
+        var giver = await GiverName(weddingId, input.ReceptionInvitationId, input.GiverName, ct, input.GiverGuestId);
         var now = clock.GetUtcNow();
         // The photo must be one this person uploaded for this wedding and not used yet.
         var proof = input.ProofId is not { } proofId ? null : await db.Set<GiftProof>()
@@ -424,14 +424,14 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         // A present is handed over at the wedding: it is received when recorded. A transfer shown at the desk, with or without a
         // photo, waits for the couple to see the money arrive.
         var gift = itemName is not null
-            ? Gift.ForItem(weddingId, input.GuestId, giver, itemName, input.Quantity ?? 1, input.EstimatedValue, message, actor,
+            ? Gift.ForItem(weddingId, input.ReceptionInvitationId, giver, itemName, input.Quantity ?? 1, input.EstimatedValue, message, actor,
                 input.ReceivedAt ?? now, now, key)
             : input.Method == Gift.Cash && input.Amount is null
-                ? Gift.Envelope(weddingId, input.GuestId, giver, message, actor, now, key)
+                ? Gift.Envelope(weddingId, input.ReceptionInvitationId, giver, message, actor, now, key)
             : atReception && input.Method == Gift.Transfer
-                ? Gift.FromHallTransfer(weddingId, input.GuestId, giver, input.Amount!.Value, message, proof?.Id, actor, now, key)
-                : Gift.Recorded(weddingId, input.GuestId, giver, input.Method, input.Amount!.Value, message, actor, input.ReceivedAt ?? now, now, key);
-        gift.GivenBy(input.ParticipantId).RecordedAtReception(effectiveReceptionId);
+                ? Gift.FromHallTransfer(weddingId, input.ReceptionInvitationId, giver, input.Amount!.Value, message, proof?.Id, actor, now, key)
+                : Gift.Recorded(weddingId, input.ReceptionInvitationId, giver, input.Method, input.Amount!.Value, message, actor, input.ReceivedAt ?? now, now, key);
+        gift.GivenBy(input.GiverGuestId).RecordedAtReception(effectiveReceptionId);
         if (atReception) gift.NumberAtDesk(await NextDeskNumber(weddingId, effectiveReceptionId, ct));
         if (proof is not null)
         {
@@ -586,11 +586,11 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         }
         else
         {
-            var giver = await GiverName(weddingId, input.GuestId, input.GiverName, ct);
-            var guestRecId = input.GuestId is null ? null : await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                .Where(g => g.WeddingId == weddingId && g.Id == input.GuestId.Value)
+            var giver = await GiverName(weddingId, input.ReceptionInvitationId, input.GiverName, ct);
+            var guestRecId = input.ReceptionInvitationId is null ? null : await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
+                .Where(g => g.WeddingId == weddingId && g.Id == input.ReceptionInvitationId.Value)
                 .Select(g => EF.Property<Guid?>(g, "ReceptionId")).SingleOrDefaultAsync(ct);
-            gift = Gift.FromBankTransfer(weddingId, input.GuestId, giver, transaction.Amount, GiftRules.Clean(input.Message), actor,
+            gift = Gift.FromBankTransfer(weddingId, input.ReceptionInvitationId, giver, transaction.Amount, GiftRules.Clean(input.Message), actor,
                 transaction.TransactionAt, now).RecordedAtReception(guestRecId);
             db.Add(gift);
         }

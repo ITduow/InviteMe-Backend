@@ -78,9 +78,9 @@ public sealed class CoHostReceptionScopeTests
         Assert.Equal(HttpStatusCode.NotFound, (await cohost.GetAsync(
             Path(bride.Id) + $"/guest-planning/seat-lookup?code={foreignToken}")).StatusCode);
         Assert.Equal(HttpStatusCode.Created, (await cohost.PostAsJsonAsync(Path(bride.Id) + "/gifts",
-            new RecordGift("CASH", GuestId: friend.Id))).StatusCode);
+            new RecordGift("CASH", ReceptionInvitationId: friend.Id))).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await cohost.PostAsJsonAsync(Path(bride.Id) + "/gifts",
-            new RecordGift("CASH", GuestId: groomGuest.Id))).StatusCode);
+            new RecordGift("CASH", ReceptionInvitationId: groomGuest.Id))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await cohost.GetAsync(basePath + "/gifts/reception")).StatusCode);
 
         var memberPath = $"{basePath}/co-hosts/{account.GetProperty("id").GetGuid()}/scopes";

@@ -462,9 +462,9 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal(HttpStatusCode.NotFound, (await anon.GetAsync($"/api/guest-invitations/{walkInToken}")).StatusCode);
         Assert.Equal(0, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(s => s.ReceptionInvitationId == walkIn.GuestId && s.ArchivedAt == null));
 
-        // 7. Walk-in sealed cash envelope at reception counter (GuestId == null, Amount == null) succeeds + multi-reception Thank-You deduplicates Party & sums PAID gifts across Groom + Bride!
+        // 7. Walk-in sealed cash envelope at reception counter (ReceptionInvitationId == null, Amount == null) succeeds + multi-reception Thank-You deduplicates Party & sums PAID gifts across Groom + Bride!
         using (var walkInGiftReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/gifts")
-        { Content = JsonContent.Create(new InviteMe.Application.Features.Gifts.RecordGift("CASH", Amount: null, GuestId: null, GiverName: "Bác Vãng Lai")) })
+        { Content = JsonContent.Create(new InviteMe.Application.Features.Gifts.RecordGift("CASH", Amount: null, ReceptionInvitationId: null, GiverName: "Bác Vãng Lai")) })
         {
             walkInGiftReq.Headers.Add("Idempotency-Key", "walkin-gift-1");
             var walkInGiftRes = await owner.SendAsync(walkInGiftReq);
@@ -475,7 +475,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         foreach (var (invId, amt, key) in new[] { (groomGuest.Id, 1_000_000L, "g-gift"), (brideGuest.Id, 2_000_000L, "b-gift") })
         {
             using var gReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/gifts")
-            { Content = JsonContent.Create(new InviteMe.Application.Features.Gifts.RecordGift("CASH", amt, GuestId: invId)) };
+            { Content = JsonContent.Create(new InviteMe.Application.Features.Gifts.RecordGift("CASH", amt, ReceptionInvitationId: invId)) };
             gReq.Headers.Add("Idempotency-Key", key);
             Assert.Equal(HttpStatusCode.Created, (await owner.SendAsync(gReq)).StatusCode);
         }
@@ -488,9 +488,9 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             await owner.GetAsync($"{basePath}/receptions/{bride.Id}/gifts/reception"));
         Assert.Equal(2, groomDeskGifts.Count);
         Assert.Contains(groomDeskGifts, g => g.GiverName == "Bác Vãng Lai" && g.Method == "CASH");
-        Assert.Contains(groomDeskGifts, g => g.GuestId == groomGuest.Id && g.AmountReceived == 1_000_000L);
+        Assert.Contains(groomDeskGifts, g => g.ReceptionInvitationId == groomGuest.Id && g.AmountReceived == 1_000_000L);
         Assert.Single(brideDeskGifts);
-        Assert.Equal(brideGuest.Id, brideDeskGifts[0].GuestId);
+        Assert.Equal(brideGuest.Id, brideDeskGifts[0].ReceptionInvitationId);
         Assert.Equal(2_000_000L, brideDeskGifts[0].AmountReceived);
 
         // 7b-search. Reception Gift Desk guest search (/receptions/{receptionId}/gifts/guests/search) scopes strictly to that reception
@@ -501,7 +501,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
 
         var groomDeskSearch = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDeskGuestSearchDto>>(
             await owner.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/guests/search?q=nam"));
-        Assert.Equal([groomGuest.Id], groomDeskSearch.Select(x => x.GuestId).Distinct()); // one line per member of the family
+        Assert.Equal([groomGuest.Id], groomDeskSearch.Select(x => x.ReceptionInvitationId).Distinct()); // one line per member of the family
         var groomSearchBrideOnly = await Read<IReadOnlyList<InviteMe.Application.Features.Gifts.GiftDeskGuestSearchDto>>(
             await owner.GetAsync($"{basePath}/receptions/{groom.Id}/gifts/guests/search?q=Khách Riêng"));
         Assert.Empty(groomSearchBrideOnly);
