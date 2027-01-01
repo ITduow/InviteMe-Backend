@@ -26,7 +26,7 @@ public sealed class ReceptionArrivalTests
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow)); await db.SaveChangesAsync();
         var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 3 }));
         var root = $"/api/weddings/{wedding.Id}/receptions/{rec.Id}"; var path = root + "/guest-planning/arrivals";
-        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(root + "/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
+        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(root + "/rsvp-settings", new SaveRsvpSettings(0, "OPTIONAL", true)));
         var input = new RecordArrival(Guid.NewGuid(), "", 3);
         var row = await Read<ArrivalDto>(await owner.PostAsJsonAsync(path, input));
         Assert.Equal(row.Id, (await Read<ArrivalDto>(await owner.PostAsJsonAsync(path, input))).Id);

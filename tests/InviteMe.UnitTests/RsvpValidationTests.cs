@@ -145,10 +145,10 @@ public sealed class RsvpValidationTests
         Assert.Equal(2, receptionPolicy.AutoApproveExtraLimit);
 
         var validator = new SaveRsvpSettingsValidator();
-        Assert.True(validator.Validate(new SaveRsvpSettings(0, 0, AutoApproveExtraLimit: 0)).IsValid);
-        Assert.True(validator.Validate(new SaveRsvpSettings(0, 0, AutoApproveExtraLimit: 20)).IsValid);
-        Assert.False(validator.Validate(new SaveRsvpSettings(0, 0, AutoApproveExtraLimit: -1)).IsValid);
-        Assert.False(validator.Validate(new SaveRsvpSettings(0, 0, AutoApproveExtraLimit: 21)).IsValid);
+        Assert.True(validator.Validate(new SaveRsvpSettings(0, AutoApproveExtraLimit: 0)).IsValid);
+        Assert.True(validator.Validate(new SaveRsvpSettings(0, AutoApproveExtraLimit: 20)).IsValid);
+        Assert.False(validator.Validate(new SaveRsvpSettings(0, AutoApproveExtraLimit: -1)).IsValid);
+        Assert.False(validator.Validate(new SaveRsvpSettings(0, AutoApproveExtraLimit: 21)).IsValid);
     }
 
     [Fact]
@@ -185,13 +185,13 @@ public sealed class RsvpValidationTests
     public void RulesSettingsAndLocksAreValidated()
     {
         var settings = new SaveRsvpSettingsValidator();
-        Assert.True(settings.Validate(new SaveRsvpSettings(0, 0)).IsValid);
-        Assert.True(settings.Validate(new SaveRsvpSettings(3, 20)).IsValid);
-        Assert.False(settings.Validate(new SaveRsvpSettings(0, 21)).IsValid);
-        Assert.False(settings.Validate(new SaveRsvpSettings(-1, 1)).IsValid);
-        Assert.True(settings.Validate(new SaveRsvpSettings(0, 0, "REQUIRED", true)).IsValid);
-        Assert.True(settings.Validate(new SaveRsvpSettings(0, 0, "OPTIONAL")).IsValid);
-        Assert.False(settings.Validate(new SaveRsvpSettings(0, 0, "ALWAYS")).IsValid);
+        Assert.True(settings.Validate(new SaveRsvpSettings(0)).IsValid);
+        Assert.True(settings.Validate(new SaveRsvpSettings(3, AutoApproveExtraLimit: 20)).IsValid);
+        Assert.False(settings.Validate(new SaveRsvpSettings(0, AutoApproveExtraLimit: 21)).IsValid);
+        Assert.False(settings.Validate(new SaveRsvpSettings(-1)).IsValid);
+        Assert.True(settings.Validate(new SaveRsvpSettings(0, "REQUIRED", true)).IsValid);
+        Assert.True(settings.Validate(new SaveRsvpSettings(0, "OPTIONAL")).IsValid);
+        Assert.False(settings.Validate(new SaveRsvpSettings(0, "ALWAYS")).IsValid);
         var locks = new LockRsvpsValidator();
         Assert.True(locks.Validate(new LockRsvps(true, [A])).IsValid);
         Assert.True(locks.Validate(new LockRsvps(false, Group: InviteMe.Domain.Guests.GuestGroupKind.RELATIVES)).IsValid);

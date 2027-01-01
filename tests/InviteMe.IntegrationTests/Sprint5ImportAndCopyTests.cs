@@ -56,10 +56,10 @@ public sealed class Sprint5ImportAndCopyTests
 
             var recA = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
                 $"{basePath}/receptions",
-                new CreateReception("Lễ Vu Quy", MaxCapacity: 60, DefaultPartySlots: 2)));
+                new CreateReception("Lễ Vu Quy", MaxCapacity: 60)));
             var recB = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
                 $"{basePath}/receptions",
-                new CreateReception("Tiệc Tân Hôn", MaxCapacity: 60, DefaultPartySlots: 1)));
+                new CreateReception("Tiệc Tân Hôn", MaxCapacity: 60)));
 
             var importPathA = $"{basePath}/receptions/{recA.Id}/guest-planning/imports";
             var importPathB = $"{basePath}/receptions/{recB.Id}/guest-planning/imports";
@@ -235,10 +235,10 @@ public sealed class Sprint5ImportAndCopyTests
 
             var recA = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
                 $"{basePath}/receptions",
-                new CreateReception("Tiệc A", MaxCapacity: 5, DefaultPartySlots: 1)));
+                new CreateReception("Tiệc A", MaxCapacity: 5)));
             var recB = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
                 $"{basePath}/receptions",
-                new CreateReception("Tiệc B", MaxCapacity: 6, DefaultPartySlots: 1)));
+                new CreateReception("Tiệc B", MaxCapacity: 6)));
 
             // 1. Unscoped import endpoint requires reception scope (422 RECEPTION_SCOPE_REQUIRED)
             var unscopedRes = await owner.PostAsJsonAsync(

@@ -31,9 +31,9 @@ public sealed class GuestQaAuditRegressionTests
             await db.SaveChangesAsync();
 
             var recA = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
-                $"{basePath}/receptions", new CreateReception("Tiệc A", MaxCapacity: 50, DefaultPartySlots: 1)));
+                $"{basePath}/receptions", new CreateReception("Tiệc A", MaxCapacity: 50)));
             var recB = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
-                $"{basePath}/receptions", new CreateReception("Tiệc B", MaxCapacity: 50, DefaultPartySlots: 1)));
+                $"{basePath}/receptions", new CreateReception("Tiệc B", MaxCapacity: 50)));
             var pathA = $"{basePath}/receptions/{recA.Id}/guest-planning";
             var pathB = $"{basePath}/receptions/{recB.Id}/guest-planning";
 
@@ -200,11 +200,11 @@ public sealed class GuestQaAuditRegressionTests
             // 12. Copy endpoint removed cleanly -> 404
             Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync($"{pathA}/copy/preview", new { sourceReceptionId = recB.Id })).StatusCode);
 
-            // 13. Legacy D4: Updating allowance via SetWeddingGuestReceptions increments Version by exactly +1 (not +2)
+            // 13. Legacy D4 & Part 3: Updating allowance directly via AdditionalGuestAllowance increments Version by exactly +1 (not +2)
             var manhBefore = await Read<WeddingGuestRowDto>(await owner.GetAsync($"{pathA}/wedding-guests/{manh.Id}"));
             var manhAfter = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(
                 $"{pathA}/wedding-guests/{manh.Id}/receptions",
-                new SetWeddingGuestReceptions([new(recA.Id, 3)], manhBefore.Version)));
+                new SetWeddingGuestReceptions(ExpectedVersion: manhBefore.Version, AdditionalGuestAllowance: 2)));
             Assert.Equal(manhBefore.Version + 1, manhAfter.Version);
             Assert.Equal(2, manhAfter.Receptions.Single(r => r.ReceptionId == recA.Id).AdditionalGuestAllowance);
 

@@ -148,7 +148,7 @@ public sealed class CheckInCapacityRuleTests
         var guest = (await desk.Db.Set<Guest>().AsNoTracking().SingleAsync(g => g.Id == early[0])).ReceptionInvitationId;
         await Read<CheckInResultDto>(await desk.Staff.PostAsJsonAsync(desk.Planning + "/check-ins", new CheckInGuests(null, guest, [early[0]])));
         async Task<RsvpSettingsDto> Settings() => (await desk.Owner.GetFromJsonAsync<RsvpSettingsDto>(desk.Root + "/rsvp-settings"))!;
-        async Task<HttpResponseMessage> Save(string policy) => await desk.Owner.PutAsJsonAsync(desk.Root + "/rsvp-settings", new SaveRsvpSettings((await Settings()).Version, 0, policy, false));
+        async Task<HttpResponseMessage> Save(string policy) => await desk.Owner.PutAsJsonAsync(desk.Root + "/rsvp-settings", new SaveRsvpSettings((await Settings()).Version, policy, false));
         Assert.True((await Save("OPTIONAL")).IsSuccessStatusCode);
         Assert.True((await Save("REQUIRED")).IsSuccessStatusCode);
 

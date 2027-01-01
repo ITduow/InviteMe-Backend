@@ -105,7 +105,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "audit-import-arrival");
         var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
-        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(root + "/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", false)));
+        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(root + "/rsvp-settings", new SaveRsvpSettings(0, "OPTIONAL", false)));
         var g = await Read<PlanningGuestDto>(await Post(owner, root + "/guest-planning/guests", new CreatePlanningGuest("Counter verified family", ExpectedPeople: 4).Named()));
         var places = await db.Set<Guest>().Where(x => x.ReceptionInvitationId == g.Id).OrderBy(x => x.InvitationOrder).Select(x => x.Id).ToArrayAsync();
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(root + "/guest-planning/check-ins", new CheckInGuests(null, g.Id, [places[3]])));

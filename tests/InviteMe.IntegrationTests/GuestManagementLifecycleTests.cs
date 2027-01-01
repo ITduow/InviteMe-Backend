@@ -196,12 +196,12 @@ public sealed class GuestManagementLifecycleTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "guest-lifecycle-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "guest-lifecycle");
-        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
-        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà gái", MaxCapacity: 20, DefaultPartySlots: 3)));
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/guests") { Content = JsonContent.Create(new CreatePlanningGuest("An")) };
+        var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 20, AllowExtraSlotRequests: false)));
+        var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà gái", MaxCapacity: 20)));
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/guests") { Content = JsonContent.Create(new CreatePlanningGuest("An", AdditionalGuestAllowance: 1)) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
-        Assert.Equal(1, created.ExpectedPeople); // the default of two is one named person and one place left to fill
+        Assert.Equal(1, created.ExpectedPeople); // one named person plus explicit allowance of 1
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == created.Id);
         var root = $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.Id}";
         async Task<WeddingGuestRowDto> Get() => await Read<WeddingGuestRowDto>(await owner.GetAsync(root));
@@ -363,7 +363,7 @@ public sealed class GuestManagementLifecycleTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration: new Dictionary<string, string?> { ["MultiReception:Enabled"] = "true" });
         using var owner = await CoHostPermissionTests.SignIn(factory, "default-slots-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "default-slots");
-        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", DefaultPartySlots: 2, AllowExtraSlotRequests: false, MaxCapacity: 50)));
+        var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", AllowExtraSlotRequests: false, MaxCapacity: 50)));
         var unscopedPath = $"/api/weddings/{wedding.Id}/guest-planning/imports";
         await Problem("RECEPTION_SCOPE_REQUIRED", await owner.PostAsJsonAsync(unscopedPath + "/check",
             new PlanningImport([new(2, "An", ExpectedPeople: null)], Decisions: [new(2, "CREATE_SEPARATE")])));
@@ -377,9 +377,8 @@ public sealed class GuestManagementLifecycleTests
         var imported = await Read<PlanningImportResult>(await owner.SendAsync(request));
         var id = Assert.Single(imported.Items).GuestId;
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == id);
-        var updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{rec.Id}", new UpdateReception(rec.Version, rec.Name, null, null, rec.Timezone, null, null, null, 50, DefaultPartySlots: 4, AllowExtraSlotRequests: false)));
-        Assert.Equal(4, updated.DefaultPartySlots);
-        Assert.Equal((1, 1), (invitation.ExpectedPeople, invitation.AdditionalGuestAllowance)); // a new default does not change old invitations
+        var updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{rec.Id}", new UpdateReception(rec.Version, rec.Name, null, null, rec.Timezone, null, null, null, 50, AllowExtraSlotRequests: false)));
+        Assert.Equal((1, 0), (invitation.ExpectedPeople, invitation.AdditionalGuestAllowance)); // import creates named guests only without silently minting allowance
         updated = await Read<ReceptionDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/receptions/{rec.Id}/rsvp-window", new SetReceptionRsvp(updated.Version, DateTimeOffset.UtcNow, null, false)));
         using var guest = factory.CreateHttpsClient();
         await Problem("RSVP_EXTRA_PEOPLE", await guest.PostAsJsonAsync($"/api/rsvp/{invitation.InvitationToken}",

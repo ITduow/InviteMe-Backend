@@ -120,9 +120,9 @@ public sealed class ReceptionGuestRsvpApiTests
         wrongPreview.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Conflict, (await owner.SendAsync(wrongPreview)).StatusCode);
         var groomPolicyPath = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/rsvp-settings";
-        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(groomPolicyPath, new SaveRsvpSettings(0, 5)), HttpStatusCode.OK);
+        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(groomPolicyPath, new SaveRsvpSettings(0)), HttpStatusCode.OK);
         var bridePolicy = (await owner.GetFromJsonAsync<RsvpSettingsDto>($"/api/weddings/{wedding.Id}/receptions/{bride.Id}/rsvp-settings"))!;
-        Assert.Equal((0, bride.Id), (bridePolicy.PlusOneLimit, bridePolicy.ReceptionId));
+        Assert.Equal((0, bride.Id), (bridePolicy.AutoApproveExtraLimit, bridePolicy.ReceptionId));
         Assert.Equal(0, await db.Set<InviteMe.Domain.Rsvps.WeddingRsvpSettings>().CountAsync());
         var tokens = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id)
             .ToDictionaryAsync(x => x.Id, x => x.InvitationToken!);

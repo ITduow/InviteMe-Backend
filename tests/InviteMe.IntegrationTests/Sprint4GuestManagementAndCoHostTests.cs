@@ -55,12 +55,12 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             await PlanApiTests.SetReceptionLimit(db, Plan.Basic, 5);
 
             var recARes = await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",
-                new CreateReception("Tiệc ở quê", InvitationTitle: "Lễ Vu Quy", MaxCapacity: 100, DefaultPartySlots: 2));
+                new CreateReception("Tiệc ở quê", InvitationTitle: "Lễ Vu Quy", MaxCapacity: 100));
             Assert.Equal(HttpStatusCode.Created, recARes.StatusCode);
             var recA = (await recARes.Content.ReadFromJsonAsync<ReceptionDto>())!;
 
             var recBRes = await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",
-                new CreateReception("Tiệc báo hỷ", InvitationTitle: "Tiệc Báo Hỷ", MaxCapacity: 100, DefaultPartySlots: 2));
+                new CreateReception("Tiệc báo hỷ", InvitationTitle: "Tiệc Báo Hỷ", MaxCapacity: 100));
             Assert.Equal(HttpStatusCode.Created, recBRes.StatusCode);
             var recB = (await recBRes.Content.ReadFromJsonAsync<ReceptionDto>())!;
 
@@ -171,7 +171,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             await PlanApiTests.UseBasicPlan(db, wedding.Id);
 
             var recARes = await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",
-                new CreateReception("Tiệc Sảnh Chính", MaxCapacity: 4, DefaultPartySlots: 2));
+                new CreateReception("Tiệc Sảnh Chính", MaxCapacity: 4));
             Assert.Equal(HttpStatusCode.Created, recARes.StatusCode);
             var recA = (await recARes.Content.ReadFromJsonAsync<ReceptionDto>())!;
 
@@ -249,9 +249,9 @@ public sealed class Sprint4GuestManagementAndCoHostTests
                 new CreateReception("Tiệc W2", MaxCapacity: 50))).Content.ReadFromJsonAsync<ReceptionDto>();
 
             var recA = await (await owner.PostAsJsonAsync($"/api/weddings/{w1.Id}/receptions",
-                new CreateReception("Tiệc A", MaxCapacity: 7, DefaultPartySlots: 1))).Content.ReadFromJsonAsync<ReceptionDto>();
+                new CreateReception("Tiệc A", MaxCapacity: 7))).Content.ReadFromJsonAsync<ReceptionDto>();
             var recB = await (await owner.PostAsJsonAsync($"/api/weddings/{w1.Id}/receptions",
-                new CreateReception("Tiệc B", MaxCapacity: 50, DefaultPartySlots: 1))).Content.ReadFromJsonAsync<ReceptionDto>();
+                new CreateReception("Tiệc B", MaxCapacity: 50))).Content.ReadFromJsonAsync<ReceptionDto>();
 
             // Seed secret RELATIVES guest in RecA, FRIENDS guest in RecA, and FRIENDS guest in RecB
             var secretRelatives = await (await CreateGuestRawAsync(owner, w1.Id, recA!.Id,

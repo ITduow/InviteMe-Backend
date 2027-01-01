@@ -63,7 +63,8 @@ public sealed record CreatePlanningGuest(string RecipientName, string? Honorific
     string? Note = null, string? Email = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ManualGuestInvitations? Invitations = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Companions = null,
-    bool ConfirmDuplicate = false, IReadOnlyList<GuestContactInput>? MemberDetails = null, string? DietaryNote = null);
+    bool ConfirmDuplicate = false, IReadOnlyList<GuestContactInput>? MemberDetails = null, string? DietaryNote = null,
+    int? AdditionalGuestAllowance = null);
 public sealed record GuestContactInput(string FullName, string? Honorific = null, string? Phone = null, string? Email = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null, string? DietaryNote = null);
 public sealed record ManualGuestInvitations(IReadOnlyList<string> Companions, IReadOnlyList<ManualReceptionInvitation> Receptions);
 public sealed record ManualReceptionInvitation(Guid ReceptionId, IReadOnlyList<int> CompanionIndexes, int UnnamedPlaces)
@@ -122,7 +123,7 @@ public sealed record WeddingGuestListSummaryDto(int TotalGuests, int TotalInvita
     int FilteredSlots = 0, int ArchivedParties = 0);
 public sealed record WeddingGuestListPage(WeddingGuestListSummaryDto Summary,
     IReadOnlyList<WeddingGuestRowDto> Items, int Page, int PageSize, int TotalItems);
-public sealed record SetWeddingGuestReceptions(IReadOnlyList<PlanningImportReceptionAllocation> Allocations, int? ExpectedVersion = null, IReadOnlyDictionary<Guid, int>? ReceptionVersions = null);
+public sealed record SetWeddingGuestReceptions(IReadOnlyList<PlanningImportReceptionAllocation>? Allocations = null, int? ExpectedVersion = null, IReadOnlyDictionary<Guid, int>? ReceptionVersions = null, int? AdditionalGuestAllowance = null);
 public sealed record ToggleMemberReception(string MemberKey, Guid ReceptionId, bool Invited, string? AttendanceStatus = null, int? ExpectedVersion = null);
 
 public sealed record RenameParty(int ExpectedVersion, string? Name);
@@ -599,10 +600,13 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         SetWeddingGuestReceptions input, CancellationToken ct)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
-        if (input.Allocations.Any(a => a is null || a.ReceptionId == Guid.Empty || a.ExpectedPeople is < 0 or > 500) ||
-            input.Allocations.Select(a => a.ReceptionId).Distinct().Count() != input.Allocations.Count)
+        var allocations = input.Allocations ?? [];
+        if (input.AdditionalGuestAllowance is { } directAllowance && (directAllowance < 0 || directAllowance >= GuestPlanningLimits.MaxPartyPlacesPerReception))
+            throw new ValidationException([new("AdditionalGuestAllowance", GuestPlanningLimits.PartyPlacesLimitMessage)]);
+        if (!input.AdditionalGuestAllowance.HasValue && (allocations.Any(a => a is null || a.ReceptionId == Guid.Empty || a.ExpectedPeople is < 0 or > 500) ||
+            allocations.Select(a => a.ReceptionId).Distinct().Count() != allocations.Count))
             throw new ValidationException([new("Allocations", "Phân bổ tiệc không hợp lệ (số khách từ 0 đến 500, không trùng tiệc).")]);
-        if (scope.IsReceptionRestricted && input.Allocations.Any(a => !scope.AllowsReception(a.ReceptionId)))
+        if (scope.IsReceptionRestricted && allocations.Any(a => !scope.AllowsReception(a.ReceptionId)))
             throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
                 InviteMe.Application.Common.Errors.ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Reception was not found.");
         var actorId = current.UserId ?? throw new InviteMe.Application.Common.Errors.ApplicationProblemException(

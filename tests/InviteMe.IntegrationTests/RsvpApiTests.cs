@@ -232,7 +232,7 @@ public sealed class RsvpApiTests
     public Task AdditionalPeopleWaitForApprovalEvenWithinTheLegacyPlusOneThreshold() => WithApi(async (db, factory, owner, ownerId) =>
     {
         var w = await Wedding(db, ownerId, "rsvp-plus-one", 100);
-        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0, 1)));
+        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0)));
         var party = await Party(db, owner, w, "Lan");
         using var c = factory.CreateHttpsClient();
         var pending = await Read<RsvpDto>(await c.PostAsJsonAsync(party.Url, await c.AnswerFor(party.Url, 0, "ATTENDING", 2)));
@@ -636,7 +636,7 @@ public sealed class RsvpApiTests
     {
         // Main-sheet edge case: a seated guest later brings more people → the new place has no seat and the couple is warned.
         var w = await Wedding(db, ownerId, "rsvp-grow", 10); var a = await Party(db, owner, w, "A");
-        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0, 1)));
+        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0)));
         using var c = factory.CreateHttpsClient();
         var first = await Created(await c.PostAsJsonAsync(a.Url, new SubmitRsvp(0, "ATTENDING", 1)));
         var table = new SeatingTable { Id = Guid.NewGuid(), WeddingId = w, Name = "Bàn 1", Capacity = 10 }; db.Add(table);
@@ -670,7 +670,7 @@ public sealed class RsvpApiTests
             Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync(read)).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PutAsJsonAsync(url, body)).StatusCode); // needs GUEST_EDIT
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PostAsync(url + "/acknowledge", null)).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0, 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await viewer.PutAsJsonAsync($"/api/weddings/{w}/rsvps/locks", new LockRsvps(true, [a.GuestId]))).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await outsider.GetAsync(url)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(url)).StatusCode);

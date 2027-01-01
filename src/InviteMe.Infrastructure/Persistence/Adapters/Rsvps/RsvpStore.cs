@@ -225,12 +225,12 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         {
             var policy = await db.Set<ReceptionRsvpPolicy>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.ReceptionId == receptionId, ct);
             var allowExtra = await AllowExtraSlotRequestsAsync(weddingId, ct);
-            return new(weddingId, policy?.PlusOneLimit ?? 0, policy?.Version ?? 0, await Deadline(weddingId, ct),
+            return new(weddingId, policy?.Version ?? 0, await Deadline(weddingId, ct),
                 policy?.RsvpCheckInPolicy ?? WeddingRsvpSettings.CheckInRequired, policy?.AllowWalkIns ?? false, receptionId,
                 policy?.AutoApproveExtraLimit ?? 0, allowExtra);
         }
         var settings = await db.Set<WeddingRsvpSettings>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
-        return new(weddingId, settings?.PlusOneLimit ?? 0, settings?.Version ?? 0, await Deadline(weddingId, ct),
+        return new(weddingId, settings?.Version ?? 0, await Deadline(weddingId, ct),
             settings?.RsvpCheckInPolicy ?? WeddingRsvpSettings.CheckInRequired, settings?.AllowWalkIns ?? false,
             AutoApproveExtraLimit: settings?.AutoApproveExtraLimit ?? 0, AllowExtraSlotRequests: true);
     }
@@ -628,7 +628,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                 await db.ReceptionHasStartedAsync(weddingId, ct) &&
                 (policy.CheckInPolicyLocked || await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId && x.ExceptionReason != DemoMarkers.CheckIn, ct)))
                 throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
-            policy.Update(input.PlusOneLimit, scopedNextPolicy, scopedNextWalkIns, input.AutoApproveExtraLimit);
+            policy.Update(0, scopedNextPolicy, scopedNextWalkIns, input.AutoApproveExtraLimit);
             if (oldScopedPolicy == WeddingRsvpSettings.CheckInOptional && scopedNextPolicy == WeddingRsvpSettings.CheckInRequired)
             {
                 await db.Set<GuestCheckIn>()
@@ -653,7 +653,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                  (((x.EntityType == "guest_check_ins" || x.EntityType == "planning_check_ins") && x.Action == "GUEST_CHECKED_IN") ||
                   ((x.EntityType == "reception_invitations" || x.EntityType == "planning_guests") && (x.Action == "GUEST_WALK_IN" || x.Action == "INVITED_COMPANIONS_ADDED"))), ct)))
             throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
-        settings.Update(input.PlusOneLimit, nextPolicy, nextWalkIns, input.AutoApproveExtraLimit);
+        settings.Update(0, nextPolicy, nextWalkIns, input.AutoApproveExtraLimit);
         if (oldPolicy == WeddingRsvpSettings.CheckInOptional && nextPolicy == WeddingRsvpSettings.CheckInRequired)
         {
             await db.Set<GuestCheckIn>()
@@ -664,7 +664,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_rsvp_settings", weddingId, "CHECKIN_POLICY_CHANGED", actor, null,
                 JsonSerializer.Serialize(new { oldPolicy, newPolicy = nextPolicy, oldWalkIns, newWalkIns = nextWalkIns }, SnapshotJson)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return new(weddingId, settings.PlusOneLimit, settings.Version, await Deadline(weddingId, ct), settings.RsvpCheckInPolicy, settings.AllowWalkIns,
+        return new(weddingId, settings.Version, await Deadline(weddingId, ct), settings.RsvpCheckInPolicy, settings.AllowWalkIns,
             AutoApproveExtraLimit: settings.AutoApproveExtraLimit, AllowExtraSlotRequests: true);
     }
 

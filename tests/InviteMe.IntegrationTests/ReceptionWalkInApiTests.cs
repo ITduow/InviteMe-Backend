@@ -236,7 +236,7 @@ public sealed class ReceptionWalkInApiTests
         var walkIn = await Read<WalkInResultDto>(await Send(owner, wPath, Guid.NewGuid().ToString(), new AddWalkIn(null, "Khách Mở Màn", 1)));
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(wPath + $"/check-ins/{walkIn.Places[0].PlaceId}/void", new VoidCheckIn("Hủy mở màn")));
         await Problem(HttpStatusCode.UnprocessableEntity, "CHECKIN_POLICY_LOCKED",
-            await owner.PutAsJsonAsync($"/api/weddings/{wPolicy.Id}/rsvp-settings", new SaveRsvpSettings(pPolicy.Version, 0, WeddingRsvpSettings.CheckInRequired, false)));
+            await owner.PutAsJsonAsync($"/api/weddings/{wPolicy.Id}/rsvp-settings", new SaveRsvpSettings(pPolicy.Version, WeddingRsvpSettings.CheckInRequired, false)));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -328,7 +328,7 @@ public sealed class ReceptionWalkInApiTests
             await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(null, "Nguyễn Minh Khôi", 1)));
 
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvp-settings",
-            new SaveRsvpSettings(policy.Version, 0, WeddingRsvpSettings.CheckInRequired, AllowWalkIns: true)));
+            new SaveRsvpSettings(policy.Version, WeddingRsvpSettings.CheckInRequired, AllowWalkIns: true)));
 
         // CHECKIN_MANAGE alone cannot create walk-ins; WALK_IN_MANAGE opens the endpoint.
         var cohostAccount = (await cohost.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;

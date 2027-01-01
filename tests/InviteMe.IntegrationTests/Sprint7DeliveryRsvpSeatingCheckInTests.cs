@@ -554,8 +554,8 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
 
             var recA = await ReadAsync<ReceptionDto>(await owner.PostAsJsonAsync($"{basePath}/receptions", new { name = "Tiệc ở quê", maxCapacity = 150 }));
             var recB = await ReadAsync<ReceptionDto>(await owner.PostAsJsonAsync($"{basePath}/receptions", new { name = "Tiệc bạn bè", maxCapacity = 150 }));
-            await ReadAsync<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{recA.Id}/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
-            await ReadAsync<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{recB.Id}/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
+            await ReadAsync<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{recA.Id}/rsvp-settings", new SaveRsvpSettings(0, "OPTIONAL", true)));
+            await ReadAsync<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{recB.Id}/rsvp-settings", new SaveRsvpSettings(0, "OPTIONAL", true)));
 
             // Grant staffB ONLY CHECKIN_MANAGE on Reception B via standard co-host invitation flow
             var staffAccount = await staffB.GetFromJsonAsync<JsonElement>("/api/auth/me");
