@@ -14,8 +14,7 @@ internal static class ReceptionExpansion
     public static void Configure(ModelBuilder model)
     {
         var reception = model.Entity<WeddingReception>();
-        reception.Property(r => r.DefaultPartySlots).HasDefaultValue(1).ValueGeneratedNever();
-        reception.Property(r => r.AllowExtraSlotRequests).HasDefaultValue(true).ValueGeneratedNever();
+        reception.Property(r => r.AllowAdditionalGuestRequests).HasDefaultValue(true).ValueGeneratedNever();
         reception.Property(r => r.NotifyOnReceptionStart).HasDefaultValue(true).ValueGeneratedNever();
         reception.Property(r => r.NotifyOnVipArrival).HasDefaultValue(true).ValueGeneratedNever();
         reception.Property(r => r.NotifyOnCheckInExceptions).HasDefaultValue(true).ValueGeneratedNever();
@@ -44,7 +43,7 @@ internal static class ReceptionExpansion
 
         var policy = model.Entity<ReceptionRsvpPolicy>();
         policy.ToTable("reception_rsvp_policies", table => table.HasCheckConstraint("ck_reception_rsvp_policy",
-            "\"PlusOneLimit\" BETWEEN 0 AND 20 AND \"AutoApproveExtraLimit\" BETWEEN 0 AND 20 AND \"RsvpCheckInPolicy\" IN ('REQUIRED','OPTIONAL')"));
+            "\"AutoApproveExtraLimit\" BETWEEN 0 AND 20 AND \"RsvpCheckInPolicy\" IN ('REQUIRED','OPTIONAL')"));
         policy.HasKey(x => x.ReceptionId);
         policy.Property(x => x.AutoApproveExtraLimit).HasDefaultValue(0);
         policy.Property(x => x.Version).IsConcurrencyToken();

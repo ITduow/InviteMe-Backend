@@ -252,7 +252,7 @@ public sealed class PrintedInvitationCardStore(
                 Honorific: recipient.Honorific,
                 RecipientName: recipient.RecipientName,
                 Group: g.Group ?? GuestGroupKind.OTHER,
-                ExpectedPeople: g.Members.Count(p => p.ArchivedAt == null),
+                GuestCount: g.Members.Count(p => p.ArchivedAt == null),
                 OnlineSent: IsOnlineSent(g),
                 HandDeliveredAt: g.HandDeliveredAt,
                 InvitationUrl: invitationUrl,

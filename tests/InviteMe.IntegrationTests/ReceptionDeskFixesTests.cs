@@ -124,7 +124,7 @@ public sealed class ReceptionDeskFixesTests
             var place = await db.Set<Domain.Guests.Guest>().Where(p => p.ReceptionInvitationId == guest.Id).Select(p => p.Id).SingleAsync();
             await Read<CheckInResultDto>(await owner.PostAsJsonAsync(at + "/guest-planning/check-ins", new CheckInGuests(null, guest.Id, [place])));
         }
-        var optional = await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(settings, new SaveRsvpSettings(0, 0, WeddingRsvpSettings.CheckInOptional, false)));
+        var optional = await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(settings, new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, false)));
         await CheckInEarly(root);
 
         // Starting the reception can still open walk-ins; the RSVP rule every desk follows stays locked.
@@ -132,18 +132,18 @@ public sealed class ReceptionDeskFixesTests
         await Read<ReceptionDto>(await owner.PostAsJsonAsync(root + "/start-reception", new StartReception(rec.Version, EnableWalkIns: true)));
         var now = (await owner.GetFromJsonAsync<RsvpSettingsDto>(settings))!;
         Assert.Equal((true, WeddingRsvpSettings.CheckInOptional), (now.AllowWalkIns, now.RsvpCheckInPolicy));
-        await Rejected(await owner.PutAsJsonAsync(settings, new SaveRsvpSettings(now.Version, 0, WeddingRsvpSettings.CheckInRequired, true)),
+        await Rejected(await owner.PutAsJsonAsync(settings, new SaveRsvpSettings(now.Version, WeddingRsvpSettings.CheckInRequired, true)),
             HttpStatusCode.UnprocessableEntity, "CHECKIN_POLICY_LOCKED");
-        await Rejected(await owner.PutAsJsonAsync(settings, new SaveRsvpSettings(now.Version, 0, WeddingRsvpSettings.CheckInOptional, false)),
+        await Rejected(await owner.PutAsJsonAsync(settings, new SaveRsvpSettings(now.Version, WeddingRsvpSettings.CheckInOptional, false)),
             HttpStatusCode.UnprocessableEntity, "CHECKIN_POLICY_LOCKED");
 
         // Same from the settings screen.
         var other = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 10 }));
         var otherRoot = $"/api/weddings/{wedding.Id}/receptions/{other.Id}";
-        var saved = await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(otherRoot + "/rsvp-settings", new SaveRsvpSettings(0, 0, WeddingRsvpSettings.CheckInOptional, false)));
+        var saved = await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(otherRoot + "/rsvp-settings", new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, false)));
         await CheckInEarly(otherRoot);
         Assert.True((await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(otherRoot + "/rsvp-settings",
-            new SaveRsvpSettings(saved.Version, 0, WeddingRsvpSettings.CheckInOptional, true)))).AllowWalkIns);
+            new SaveRsvpSettings(saved.Version, WeddingRsvpSettings.CheckInOptional, true)))).AllowWalkIns);
     });
 
     private static Task WithReception(Func<InviteMeDbContext, HttpClient, HttpClient, HttpClient, Wedding, string, Task> test) =>

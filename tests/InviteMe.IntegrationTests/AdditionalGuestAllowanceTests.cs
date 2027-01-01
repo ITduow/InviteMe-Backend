@@ -35,11 +35,38 @@ public sealed class AdditionalGuestAllowanceTests
             var quotaBefore = await Read<PlanningCapacityDto>(await owner.GetAsync(planning + "/capacity"));
             Assert.Equal(1, quotaBefore.Allocated);
 
+            var partyPath = planning + $"/wedding-guests/{invitation.Id}";
+            var allowancePath = partyPath + "/additional-guest-allowance";
+            foreach (var payload in new object[] { new { }, new { expectedVersion = invitation.Version },
+                new { additionalGuestAllowance = 0 }, new { allocations = Array.Empty<object>() },
+                new { allocations = Array.Empty<object>(), additionalGuestAllowance = 0, expectedVersion = invitation.Version } })
+            {
+                var rejected = await owner.PutAsJsonAsync(allowancePath, payload);
+                Assert.Equal(System.Net.HttpStatusCode.BadRequest, rejected.StatusCode);
+            }
+            var unchanged = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == guest.Id);
+            Assert.Null(unchanged.ArchivedAt);
+            Assert.Equal(invitation.InvitationToken, unchanged.InvitationToken);
+            Assert.Equal(2, unchanged.AdditionalGuestAllowance);
+            Assert.Equal(invitation.Version, unchanged.Version);
+            var reset = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(allowancePath,
+                new SetAdditionalGuestAllowance(0, invitation.Version)));
+            Assert.Single(reset.Members);
+            Assert.Equal(0, Assert.Single(reset.Receptions).AdditionalGuestAllowance);
             var party = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(
-                planning + $"/wedding-guests/{invitation.Id}/receptions",
-                new SetWeddingGuestReceptions([new(reception.Id, 5)])));
+                planning + $"/wedding-guests/{invitation.Id}/additional-guest-allowance",
+                new SetAdditionalGuestAllowance(4, reset.Version)));
             Assert.Equal(4, Assert.Single(party.Receptions).AdditionalGuestAllowance);
             Assert.Equal(1, (await Read<PlanningCapacityDto>(await owner.GetAsync(planning + "/capacity"))).Allocated);
+            var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(planning + "/imports/check",
+                new PlanningImport([new(2, "Nguyễn Minh An")])));
+            var candidate = Assert.Single(Assert.Single(preview.Rows).Matches, m => m.GuestId == invitation.Id);
+            var snapshot = Assert.IsType<ImportGuestSnapshot>(candidate.Guest);
+            Assert.Equal((1, 4), (snapshot.GuestCount, snapshot.AdditionalGuestAllowance));
+            var existingReception = Assert.Single(snapshot.ExistingReceptions!);
+            Assert.Equal((1, 4), (existingReception.GuestCount, existingReception.AdditionalGuestAllowance));
+            Assert.DoesNotContain(candidate.Differences, difference => difference.Field == "guestCount");
+
             var original = await db.Set<Guest>().AsNoTracking().SingleAsync(p => p.ReceptionInvitationId == invitation.Id);
 
             await ReceptionRsvpFixture.Open(owner, wedding.Id, reception.Id);
@@ -71,6 +98,7 @@ public sealed class AdditionalGuestAllowanceTests
                      new(null, "Lê Thanh Hà", "ATTENDING")])));
             Assert.Equal("EXTRA_PEOPLE", queued.PendingRequest?.Reason);
             Assert.Equal(2, queued.PartySize);
+            Assert.Equal("Lê Thanh Hà", Assert.Single(queued.PendingRequest!.ExtraAttendees!).FullName);
             Assert.Equal(2, await db.Set<Guest>().CountAsync(g => g.ReceptionInvitationId == invitation.Id));
             Assert.Equal(2, await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == invitation.Id));
             Assert.Equal(2, (await Read<PlanningCapacityDto>(await owner.GetAsync(planning + "/capacity"))).Allocated);

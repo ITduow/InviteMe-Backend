@@ -121,7 +121,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 throw Rule(rsvp?.Status == RsvpResponse.Declined ? "RSVP_DECLINED" : "RSVP_PLACE_NOT_ATTENDING",
                     rsvp?.Status == RsvpResponse.Declined
                         ? "Khách đã báo không tham dự trước đó. Nếu khách vẫn đến, hãy ghi nhận phát sinh tại quầy đón khách để xếp ghế."
-                        : "Chỗ mời này chưa xác nhận tham dự nên chưa thể check-in chính thức.");
+                        : "Khách mời này chưa xác nhận tham dự nên chưa thể check-in chính thức.");
             if (status == RsvpPlaceStatus.Pending && policy == WeddingRsvpSettings.CheckInRequired)
                 throw Rule("RSVP_CONFIRMATION_REQUIRED", "This wedding requires an RSVP response before check-in.");
             toCheckIn.Add((place.Id, place.ParticipantId, place.GuestId, status, place.HasDemoCheckIn, place.Released));
@@ -232,13 +232,13 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                                        (scopeIds == null || i.Members.All(x => x.ArchivedAt != null || scopeIds.Contains(x.Group)))
                                  join c in db.Set<GuestCheckIn>() on (Guid?)p.Id equals c.PersonGuestId into arrivals
                                  from arrival in arrivals.DefaultIfEmpty()
-                                 select new { p.Side, p.AttendanceStatus,
+                                 select new { p.Side, p.AttendanceStatus, p.SeatReleasedAt,
                                      CheckedIn = arrival != null, Kind = arrival == null ? null : arrival.Kind,
                                      Method = arrival == null ? null : arrival.CheckInMethod, Original = arrival == null ? null : arrival.OriginalRsvpStatus,
                                      Exception = arrival == null ? null : arrival.ExceptionReason,
                                      Assigned = db.Set<SeatAssignment>().Any(a => a.PersonGuestId == p.Id) }).ToListAsync(ct);
             return members.Select(p => new CheckInPlaceStats(p.Side,
-                RsvpPlaceStatus.Of(p.AttendanceStatus is Attending or "DECLINED", p.AttendanceStatus == Attending, p.AttendanceStatus == "DECLINED"),
+                RsvpPlaceStatus.Of(p.AttendanceStatus is Attending or "DECLINED", p.AttendanceStatus == Attending && p.SeatReleasedAt is null, p.AttendanceStatus == "DECLINED"),
                 p.CheckedIn, p.Kind == CheckInKind.WalkIn, p.Kind, p.Method, p.Original, p.Assigned,
                 p.Exception is not null && p.Exception != DemoMarkers.CheckIn)).ToList();
     }
@@ -465,10 +465,10 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var occupied = (int)await ReceptionGuestPersistence.CommittedCountAsync(db, weddingId, ct);
         var overCapacity = !receivingArrival && capacity is { } max && occupied + input.People > max;
         if (overCapacity)
-            throw Rule("CAPACITY_EXCEEDED", $"Wedding capacity has {Math.Max(0, capacity!.Value - occupied)} places remaining.");
+            throw Rule("CAPACITY_EXCEEDED", $"Sức chứa của tiệc chỉ còn {Math.Max(0, capacity!.Value - occupied)} chỗ.");
 
         var position = guest is null ? 0 : await db.Set<Guest>().Where(p => p.ReceptionInvitationId == guest.Id).MaxAsync(p => (int?)p.InvitationOrder, ct) ?? 0;
-        var previousExpected = guest?.ExpectedPeople ?? 0;
+        var previousExpected = guest?.NamedGuestCount ?? 0;
         if (previousExpected + input.People > 500) throw Rule("PARTY_SIZE_LIMIT", "Too many people on one invitation.");
         if (!receivingArrival)
             await GuestCapacity.Require(db, weddingId, input.People, ct);
@@ -577,7 +577,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             ? checkedInPlaceIds.Where(id => !seatedSet.Contains(id)).ToArray() : [];
         var tableName = seated.Select(x => x.Name).Distinct(StringComparer.Ordinal).FirstOrDefault();
 
-        var expectedPlaces = await (from p in db.Set<Guest>().AsNoTracking()
+        var expectedGuestCount = await (from p in db.Set<Guest>().AsNoTracking()
                                     join i in db.Set<ReceptionInvitation>().AsNoTracking() on p.ReceptionInvitationId equals (Guid?)i.Id
                                     where i.WeddingId == weddingId && i.ArchivedAt == null && p.ArchivedAt == null
                                           && p.AttendanceStatus != "DECLINED"
@@ -594,7 +594,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var alerts = ReceptionNotifications.ForCheckIn(new CheckInNotificationContext(
             db.CurrentReceptionId, receptionName, guestId, displayName, checkedInPlaceIds.Count,
             guestGroup, isFirstCheckIn, unseated, tableName, overCapacityBy,
-            previousArrived, currentArrived, expectedPlaces, isExceptionArrival));
+            previousArrived, currentArrived, expectedGuestCount, isExceptionArrival));
         foreach (var (type, data) in alerts)
         {
             IReadOnlyCollection<WeddingPermission> coHostPerms = type switch

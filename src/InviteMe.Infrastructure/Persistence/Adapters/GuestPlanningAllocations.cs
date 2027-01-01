@@ -10,7 +10,7 @@ public sealed partial class GuestPlanningStore
     private sealed record PlannedMemberUpdate(Guest Member, IReadOnlyList<string> SelectedFields, string? FullName, string? Phone, string? Email);
     private sealed record ReusedAllocation(int Row, ReceptionInvitation Party, Guid ReceptionId, int Count, ReceptionInvitation? Existing, IReadOnlyList<Guest> People, IReadOnlyList<Guest> NewMembers, IReadOnlyList<string>? SelectedFields = null, PlanningRow? UpdateValues = null, IReadOnlyList<PlannedMemberUpdate>? MemberUpdates = null, bool HasEntityUpdates = false)
     {
-        public int Delta => Count - (Existing?.ExpectedPeople ?? 0);
+        public int Delta => Count - (Existing?.NamedGuestCount ?? 0);
     }
 
     private async Task<List<ReusedAllocation>> PlanReusedAllocations(Guid weddingId, PlanningImport input,
@@ -51,7 +51,7 @@ public sealed partial class GuestPlanningStore
                        where slot.ReceptionInvitationId == party.Id && slot.WeddingId == weddingId
                        select seat).AnyAsync(ct))
             {
-                throw Rule("SIDE_LOCKED_BY_SEATING", "Nhóm đã được xếp bàn. Hãy kiểm tra và gỡ các chỗ đã xếp trước khi đổi phía khách mời.");
+                throw Rule("SIDE_LOCKED_BY_SEATING", "Nhóm đã được xếp bàn. Hãy kiểm tra và gỡ các ghế đã xếp trước khi đổi phía khách mời.");
             }
             var roster = await db.Set<Guest>().Where(g => g.WeddingId == weddingId && g.ReceptionInvitationId == party.Id && g.ArchivedAt == null).ToListAsync(ct);
             if (!plannedMembersByParty.TryGetValue(party.Id, out var partyPlannedMembers))
@@ -171,7 +171,7 @@ public sealed partial class GuestPlanningStore
                         plannedMemberUpdates.Add(new(targetMember, mu.SelectedFields, mu.FullName, mu.Phone, mu.Email));
                     }
                 }
-                result.Add(new(row.RowNumber, party, allocation.ReceptionId, existing?.ExpectedPeople ?? allocation.ExpectedPeople, existing, selected, newMembers, decision.SelectedFields, effectiveValues, plannedMemberUpdates, hasPartyDiff || hasMemberDiff));
+                result.Add(new(row.RowNumber, party, allocation.ReceptionId, existing?.NamedGuestCount ?? allocation.ExpectedPeople, existing, selected, newMembers, decision.SelectedFields, effectiveValues, plannedMemberUpdates, hasPartyDiff || hasMemberDiff));
             }
         }
         return result;
@@ -253,6 +253,6 @@ public sealed partial class GuestPlanningStore
         invitation.AdditionalGuestAllowance = Math.Max(0, plan.Count - named);
         db.Entry(invitation).Property("ReceptionId").CurrentValue = plan.ReceptionId == Guid.Empty ? null : plan.ReceptionId;
         AssignNamedMembers(invitation, plan.People);
-        return new(plan.Row, invitation.Id, invitation.ExpectedPeople, plan.Existing is null || rowUpdated ? "UPDATE" : "NO_CHANGE");
+        return new(plan.Row, invitation.Id, invitation.NamedGuestCount, plan.Existing is null || rowUpdated ? "UPDATE" : "NO_CHANGE");
     }
 }

@@ -354,7 +354,7 @@ public sealed class InvitationRegressionTests
         // A reception that takes no extra people still saves the invited person's answer and refuses the others.
         var rec = await desk.Reception();
         await Read<ReceptionDto>(await desk.Owner.PutAsJsonAsync(desk.Root + "/rsvp-window",
-            new SetReceptionRsvp(rec.Version, rec.RsvpOpensAt, null, false, AllowExtraSlotRequests: false)));
+            new SetReceptionRsvp(rec.Version, rec.RsvpOpensAt, null, false, AllowAdditionalGuestRequests: false)));
         await Refused(await desk.Anon.PostAsJsonAsync($"{Link(second)}/receptions/{second.Id}", new SubmitRsvp(0, "ATTENDING", Attendees:
             [new(null, null, "ATTENDING", (await desk.People(second)).Single()), new(null, null, "ATTENDING", stolen.Id)])), "RSVP_EXTRA_PEOPLE");
         Assert.Equal(2, await desk.Db.Set<Guest>().CountAsync(p => p.WeddingId == desk.WeddingId));

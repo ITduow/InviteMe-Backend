@@ -49,7 +49,7 @@ public sealed class PlanningImportPreviewApiTests
         var commit = await owner.SendAsync(request);
         Assert.Equal(HttpStatusCode.Created, commit.StatusCode);
         var result = (await commit.Content.ReadFromJsonAsync<PlanningImportResult>())!;
-        Assert.Equal(1, result.CreatedGuestCount);
+        Assert.Equal(1, result.CreatedGroupCount);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -72,13 +72,13 @@ public sealed class PlanningImportPreviewApiTests
         var input = new PlanningImport(Five());
         var preview = await Check(input);
         Assert.Equal(5, preview.Rows.Count); Assert.Empty(preview.Errors);
-        Assert.Equal(11, preview.ProposedPlaces); Assert.Empty(await db.Set<ReceptionInvitation>().ToListAsync());
+        Assert.Equal(11, preview.ProposedGuestCount); Assert.Empty(await db.Set<ReceptionInvitation>().ToListAsync());
         var missingCheck = await Send(input, Guid.NewGuid());
         Assert.True(missingCheck.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.UnprocessableEntity);
         var key = Guid.NewGuid(); var body = Commit(input, preview);
         var response = await Send(body, key); Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var first = (await response.Content.ReadFromJsonAsync<PlanningImportResult>())!;
-        Assert.Equal((5, 11), (first.CreatedGuestCount, first.CreatedPlaceCount));
+        Assert.Equal((5, 11), (first.CreatedGroupCount, first.CreatedGuestCount));
         Assert.Equal(5, await db.Set<ReceptionInvitation>().CountAsync()); Assert.Equal(11, await db.Set<Guest>().CountAsync());
         var replay = await Send(body, key); Assert.Equal(HttpStatusCode.OK, replay.StatusCode);
         Assert.Equal(first.Items.Select(x => x.GuestId), (await replay.Content.ReadFromJsonAsync<PlanningImportResult>())!.Items.Select(x => x.GuestId));
@@ -88,7 +88,7 @@ public sealed class PlanningImportPreviewApiTests
         var skipped = await Send(Commit(input, again, 2, 3, 4, 5, 6), Guid.NewGuid());
         Assert.True(skipped.IsSuccessStatusCode);
         var skipResult = (await skipped.Content.ReadFromJsonAsync<PlanningImportResult>())!;
-        Assert.Equal((0, 5, 0), (skipResult.CreatedGuestCount, skipResult.SkippedCount, skipResult.CreatedPlaceCount));
+        Assert.Equal((0, 5, 0), (skipResult.CreatedGroupCount, skipResult.SkippedCount, skipResult.CreatedGuestCount));
         Assert.Equal(5, await db.Set<ReceptionInvitation>().CountAsync());
         var changed = new PlanningImport([Five()[0] with { ExpectedPeople = 5, Note = "Ngồi gần cửa" }, new PlanningRow(9, "Khách mới", ExpectedPeople: 2).Named()]);
         var changedPreview = await Check(changed);
@@ -98,8 +98,8 @@ public sealed class PlanningImportPreviewApiTests
         var missingDecisions = await Send(Commit(changed, changedPreview) with { Decisions = [] }, Guid.NewGuid());
         Assert.Equal(HttpStatusCode.UnprocessableEntity, missingDecisions.StatusCode);
         var changedResponse = await Send(Commit(changed, changedPreview, 2), Guid.NewGuid()); Assert.Equal(HttpStatusCode.Created, changedResponse.StatusCode);
-        Assert.Equal(2, (await changedResponse.Content.ReadFromJsonAsync<PlanningImportResult>())!.CreatedPlaceCount);
-        Assert.Equal(4, (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == first.Items[0].GuestId)).ExpectedPeople);
+        Assert.Equal(2, (await changedResponse.Content.ReadFromJsonAsync<PlanningImportResult>())!.CreatedGuestCount);
+        Assert.Equal(4, (await db.Set<ReceptionInvitation>().Include(x => x.Members).SingleAsync(x => x.Id == first.Items[0].GuestId)).NamedGuestCount);
         // Preview becomes stale when another writer changes active guest data.
         var stale = await Check(input);
         var changedInvitation = first.Items[0].GuestId;
@@ -141,7 +141,7 @@ public sealed class PlanningImportPreviewApiTests
         Assert.Equal("PLAN_LIMIT_REACHED", quotaError.Code);
         Assert.Equal(0, await db.Set<ReceptionInvitation>().CountAsync());
         var result = await store.ImportAsync(wedding.Id, Guid.NewGuid(), Commit(input, preview, 2), wedding.OwnerUserId, default);
-        Assert.Equal(2, result.Result!.CreatedPlaceCount);
+        Assert.Equal(2, result.Result!.CreatedGuestCount);
         var next = new PlanningImport([new(8, "Cùng một khách", ExpectedPeople: 1)]);
         var before = await store.CheckImportAsync(wedding.Id, next, default);
         var commit = Commit(next, before);
@@ -204,7 +204,7 @@ public sealed class PlanningImportPreviewApiTests
         Assert.Equal(existingSlots, await db.Set<Guest>().IgnoreQueryFilters().Select(s => s.Id).OrderBy(id => id).ToArrayAsync());
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER test_fail_import ON inviteme.guests; DROP FUNCTION inviteme.test_fail_import();");
         var successful = await store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default);
-        Assert.Equal(2, successful.Result!.CreatedGuestCount);
+        Assert.Equal(2, successful.Result!.CreatedGroupCount);
         Assert.Equal("invalid old", (await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == bad.Id)).Phone);
     });
 

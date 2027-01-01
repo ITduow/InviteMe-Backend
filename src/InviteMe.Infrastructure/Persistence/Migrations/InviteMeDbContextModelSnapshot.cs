@@ -2749,9 +2749,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<bool>("CheckInPolicyLocked")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("PlusOneLimit")
-                        .HasColumnType("integer");
-
                     b.Property<string>("RsvpCheckInPolicy")
                         .IsRequired()
                         .HasMaxLength(16)
@@ -2768,7 +2765,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.ToTable("reception_rsvp_policies", "inviteme", t =>
                         {
-                            t.HasCheckConstraint("ck_reception_rsvp_policy", "\"PlusOneLimit\" BETWEEN 0 AND 20 AND \"AutoApproveExtraLimit\" BETWEEN 0 AND 20 AND \"RsvpCheckInPolicy\" IN ('REQUIRED','OPTIONAL')");
+                            t.HasCheckConstraint("ck_reception_rsvp_policy", "\"AutoApproveExtraLimit\" BETWEEN 0 AND 20 AND \"RsvpCheckInPolicy\" IN ('REQUIRED','OPTIONAL')");
                         });
                 });
 
@@ -3124,10 +3121,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(true)
                         .HasColumnName("auto_reminders_enabled");
 
-                    b.Property<int>("PlusOneLimit")
-                        .HasColumnType("integer")
-                        .HasColumnName("plus_one_limit");
-
                     b.Property<Guid?>("ReceptionId")
                         .HasColumnType("uuid")
                         .HasColumnName("reception_id");
@@ -3154,8 +3147,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("ck_planning_rsvp_settings_auto_approve_extra", "auto_approve_extra_limit BETWEEN 0 AND 20");
 
                             t.HasCheckConstraint("ck_planning_rsvp_settings_checkin_policy", "rsvp_check_in_policy IN ('REQUIRED','OPTIONAL')");
-
-                            t.HasCheckConstraint("ck_planning_rsvp_settings_plus_one", "plus_one_limit BETWEEN 0 AND 20");
                         });
                 });
 
@@ -4280,16 +4271,12 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<bool>("AllowExtraSlotRequests")
+                    b.Property<bool>("AllowAdditionalGuestRequests")
                         .HasColumnType("boolean")
                         .HasDefaultValue(true);
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
-
-                    b.Property<int>("DefaultPartySlots")
-                        .HasColumnType("integer")
-                        .HasDefaultValue(1);
 
                     b.Property<DateTimeOffset?>("EndsAt")
                         .HasColumnType("timestamp with time zone");

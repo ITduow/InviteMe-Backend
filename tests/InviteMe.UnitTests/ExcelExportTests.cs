@@ -86,9 +86,9 @@ public sealed class ExcelExportTests
     {
         var now = new DateTimeOffset(2026, 12, 4, 11, 0, 0, TimeSpan.Zero);
         var summary = new CheckInSummaryDto(
-            ExpectedPlaces: 5, CheckedIn: 4, CheckedInConfirmed: 2, CheckedInWithoutRsvp: 0,
+            ConfirmedGuestCount: 5, CheckedIn: 4, CheckedInConfirmed: 2, CheckedInWithoutRsvp: 0,
             CheckedInExceptions: 1, CheckedInWalkIns: 1,
-            BySide: [new("GROOM", 5, 4)],
+            BySide: [new("GROOM", 5, 4, 2)], ConfirmedGuestsCheckedIn: 2,
             CheckedInCounterVerified: 0, CheckedInInvitedCompanions: 0, CheckedInUnassigned: 1);
 
         var data = new CheckInExportData(

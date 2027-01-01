@@ -85,7 +85,7 @@ public sealed class DemoRealDataPrecedenceTests
         var currentSettings = await Read<RsvpSettingsDto>(await owner.GetAsync(groomRoot + "/rsvp-settings"), HttpStatusCode.OK);
         var updatedSettings = await Read<RsvpSettingsDto>(
             await owner.PutAsJsonAsync(groomRoot + "/rsvp-settings",
-                new SaveRsvpSettings(currentSettings.Version, currentSettings.PlusOneLimit, currentSettings.RsvpCheckInPolicy, AllowWalkIns: true)),
+                new SaveRsvpSettings(currentSettings.Version, currentSettings.RsvpCheckInPolicy, AllowWalkIns: true)),
             HttpStatusCode.OK);
         Assert.True(updatedSettings.AllowWalkIns);
 
@@ -112,7 +112,7 @@ public sealed class DemoRealDataPrecedenceTests
         await Read<ReceptionDto>(await owner.PostAsJsonAsync(groomRoot + "/start-reception", new StartReception(current.Version)), HttpStatusCode.OK);
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "CHECKIN_POLICY_LOCKED",
             await owner.PutAsJsonAsync(groomRoot + "/rsvp-settings",
-                new SaveRsvpSettings(updatedSettings.Version, updatedSettings.PlusOneLimit, WeddingRsvpSettings.CheckInOptional, updatedSettings.AllowWalkIns)));
+                new SaveRsvpSettings(updatedSettings.Version, WeddingRsvpSettings.CheckInOptional, updatedSettings.AllowWalkIns)));
 
         // 5. Upgrading a NOT_RESPONDED demo check-in under OPTIONAL policy at MaxCapacity == 1 does NOT double-count capacity.
         var bride = await Read<ReceptionDto>(
@@ -122,7 +122,7 @@ public sealed class DemoRealDataPrecedenceTests
         var brideRoot = $"/api/weddings/{wedding.Id}/receptions/{bride.Id}";
         await Read<RsvpSettingsDto>(
             await owner.PutAsJsonAsync(brideRoot + "/rsvp-settings",
-                new SaveRsvpSettings(0, 0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
             HttpStatusCode.OK);
 
         var unconfirmed = await CreateGuest(owner, wedding.Id, bride.Id, new("Lê Thu Hà", ExpectedPeople: 1, Side: "BRIDE"));
@@ -220,7 +220,7 @@ public sealed class DemoRealDataPrecedenceTests
             HttpStatusCode.OK);
         var optionalSettings = await Read<RsvpSettingsDto>(
             await owner.PutAsJsonAsync(groomRoot + "/rsvp-settings",
-                new SaveRsvpSettings(0, 0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
             HttpStatusCode.OK);
 
         var unconfirmedGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Đặng Văn Nam", ExpectedPeople: 1, Side: "GROOM"));
@@ -243,7 +243,7 @@ public sealed class DemoRealDataPrecedenceTests
 
         var requiredSettings = await Read<RsvpSettingsDto>(
             await owner.PutAsJsonAsync(groomRoot + "/rsvp-settings",
-                new SaveRsvpSettings(optionalSettings.Version, 0, WeddingRsvpSettings.CheckInRequired, AllowWalkIns: false)),
+                new SaveRsvpSettings(optionalSettings.Version, WeddingRsvpSettings.CheckInRequired, AllowWalkIns: false)),
             HttpStatusCode.OK);
         Assert.Equal(WeddingRsvpSettings.CheckInRequired, requiredSettings.RsvpCheckInPolicy);
         Assert.False(await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
@@ -318,7 +318,7 @@ public sealed class DemoRealDataPrecedenceTests
                 HttpStatusCode.OK);
             await Read<RsvpSettingsDto>(
                 await owner.PutAsJsonAsync(root + "/rsvp-settings",
-                    new SaveRsvpSettings(0, 0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                    new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
                 HttpStatusCode.OK);
 
             var guestA = await CreateGuest(owner, wedding.Id, reception.Id,

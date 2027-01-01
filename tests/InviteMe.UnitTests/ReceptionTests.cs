@@ -223,8 +223,7 @@ public sealed class ReceptionTests
         { "UTCID13", new(null, "A", 2, Names: ["B", "C"]), false }, // the recipient is one of the two
         { "UTCID14", new(Duc, null, 2, Names: ["B", "C"]), true },
         { "UTCID15", new(null, "A", 1, Side: "LEFT"), false },
-        { "UTCID16", new(null, new string('a', 151), 1), false },
-        { "UTCID17", new(null, "A", 1, OverrideReason: new string('r', 501)), false }
+        { "UTCID16", new(null, new string('a', 151), 1), false }
     };
 
     [Theory, MemberData(nameof(WalkIns))]
@@ -259,7 +258,7 @@ public sealed class ReceptionTests
         Assert.NotEmpty(utcid);
         var events = new RecordingChanges();
         await Problem(ProblemKind.BusinessRule, code, () => Handler(new Store { Refusal = code }, [WeddingPermission.WALK_IN_MANAGE], events)
-            .WalkInAsync(Wedding, Key, new(null, "A", 1, OverrideReason: "Họ hàng"), default));
+            .WalkInAsync(Wedding, Key, new(null, "A", 1), default));
         Assert.Empty(events.Types);
     }
 
@@ -328,7 +327,7 @@ public sealed class ReceptionTests
     {
         var store = new Store { Stats = Mixed };
         var s = await Handler(store).SummaryAsync(Wedding, default);
-        Assert.Equal((2, 4, 1, 1, 1, 1), (s.ExpectedPlaces, s.CheckedIn, s.CheckedInConfirmed, s.CheckedInWithoutRsvp, s.CheckedInExceptions, s.CheckedInWalkIns));
+        Assert.Equal((2, 4, 1, 1, 1, 1), (s.ConfirmedGuestCount, s.CheckedIn, s.CheckedInConfirmed, s.CheckedInWithoutRsvp, s.CheckedInExceptions, s.CheckedInWalkIns));
         Assert.Equal((1, 0, 2), (s.CheckedInCounterVerified, s.CheckedInInvitedCompanions, s.CheckedInUnassigned));
         Assert.Null(store.AskedGroups); // every group
     }
@@ -349,7 +348,7 @@ public sealed class ReceptionTests
     public async Task SummaryOfAnEmptyWeddingIsZero()
     {
         var s = await Handler(new Store { Stats = [] }).SummaryAsync(Wedding, default);
-        Assert.Equal((0, 0, 0, 0), (s.ExpectedPlaces, s.CheckedIn, s.CheckedInWalkIns, s.CheckedInUnassigned));
+        Assert.Equal((0, 0, 0, 0), (s.ConfirmedGuestCount, s.CheckedIn, s.CheckedInWalkIns, s.CheckedInUnassigned));
         Assert.Empty(s.BySide);
     }
 
@@ -357,7 +356,21 @@ public sealed class ReceptionTests
     public async Task SummaryListsTheSidesInOrder()
     {
         var s = await Handler(new Store { Stats = Mixed }).SummaryAsync(Wedding, default);
-        Assert.Equal([("BRIDE", 2, 2), ("GROOM", 0, 1), ("UNSPECIFIED", 0, 1)], s.BySide.Select(x => (x.Side, x.ExpectedPlaces, x.CheckedIn)));
+        Assert.Equal([("BRIDE", 2, 2), ("GROOM", 0, 1), ("UNSPECIFIED", 0, 1)], s.BySide.Select(x => (x.Side, x.ConfirmedGuestCount, x.CheckedIn)));
+    }
+
+    [Fact]
+    public async Task ProgressCountsOnlyArrivalsAmongConfirmedGuestsOnEachSide()
+    {
+        var summary = await Handler(new Store { Stats = [
+            Stat("BRIDE", RsvpPlaceStatus.Used, true, CheckInKind.Invited),
+            Stat("BRIDE", RsvpPlaceStatus.Used, true, CheckInKind.Invited),
+            Stat("BRIDE", RsvpPlaceStatus.Pending, true, CheckInKind.Invited),
+            Stat("GROOM", RsvpPlaceStatus.Used, true, CheckInKind.InvitedCompanion)
+        ] }).SummaryAsync(Wedding, default);
+        Assert.Equal((2, 2, 4), (summary.ConfirmedGuestCount, summary.ConfirmedGuestsCheckedIn, summary.CheckedIn));
+        Assert.Equal([("BRIDE", 2, 2, 3), ("GROOM", 0, 0, 1)], summary.BySide.Select(x =>
+            (x.Side, x.ConfirmedGuestCount, x.ConfirmedGuestsCheckedIn, x.CheckedIn)));
     }
 
     [Fact] // UTCID06

@@ -27,7 +27,7 @@ public sealed class ReceptionWalkInApiTests
         var account = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
         var wedding = Wedding.Create(account.Id, "Walk-in Wedding", "walk-in", 4);
         db.Weddings.Add(wedding);
-        var policy = WeddingRsvpSettings.Create(wedding.Id); policy.Update(0, WeddingRsvpSettings.CheckInRequired, true); db.Add(policy);
+        var policy = WeddingRsvpSettings.Create(wedding.Id); policy.Update(WeddingRsvpSettings.CheckInRequired, true); db.Add(policy);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
@@ -56,11 +56,9 @@ public sealed class ReceptionWalkInApiTests
         Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync(x => x.Members.Any(m => m.FullName.Contains("Phạm Thị Dung"))));
         await Problem(HttpStatusCode.Conflict, "IDEMPOTENCY_KEY_REUSED", await Send(owner, path, key, stranger with { People = 1, Names = null }));
 
-        // Physical capacity is hard: an old-client override reason cannot bypass it.
-        // Increase the venue capacity legitimately before adding the companion.
+        // Physical capacity is hard: increase the venue capacity legitimately before adding the companion.
         var extra = new AddWalkIn(cuong.Id, null, 1, Names: ["Bé Bi"]);
         await Problem(HttpStatusCode.UnprocessableEntity, "RECEPTION_CAPACITY_EXCEEDED", await Send(owner, path, Guid.NewGuid().ToString(), extra));
-        await Problem(HttpStatusCode.UnprocessableEntity, "RECEPTION_CAPACITY_EXCEEDED", await Send(owner, path, Guid.NewGuid().ToString(), extra with { OverrideReason = "Con của anh Cường" }));
         await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 5));
         var added = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), extra));
         var cuongExtra = Assert.Single(added.Places);
@@ -71,7 +69,7 @@ public sealed class ReceptionWalkInApiTests
         await Problem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path, Guid.NewGuid().ToString(), extra with { GuestId = Guid.NewGuid() }));
 
         var summary = await Read<CheckInSummaryDto>(await owner.GetAsync(path + "/check-ins/summary"));
-        Assert.Equal((1, 3, 2, 0, 1), (summary.ExpectedPlaces, summary.CheckedIn, summary.CheckedInWalkIns, summary.CheckedInConfirmed, summary.CheckedInInvitedCompanions));
+        Assert.Equal((1, 3, 2, 0, 1), (summary.ConfirmedGuestCount, summary.CheckedIn, summary.CheckedInWalkIns, summary.CheckedInConfirmed, summary.CheckedInInvitedCompanions));
 
         // Undo: a reason is required; a walk-in person stops attending and frees the capacity; voiding twice is 404.
         var na = dung.Places[1].PlaceId;
@@ -111,7 +109,7 @@ public sealed class ReceptionWalkInApiTests
         var account = (await owner.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
         var wedding = Wedding.Create(account.Id, "Archived Walk-in Wedding", "walk-in-archived", 2);
         db.Weddings.Add(wedding);
-        var policy = WeddingRsvpSettings.Create(wedding.Id); policy.Update(0, WeddingRsvpSettings.CheckInRequired, true); db.Add(policy);
+        var policy = WeddingRsvpSettings.Create(wedding.Id); policy.Update(WeddingRsvpSettings.CheckInRequired, true); db.Add(policy);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
@@ -149,7 +147,7 @@ public sealed class ReceptionWalkInApiTests
         var wedding = Wedding.Create(account.Id, "Optional Cap Wedding", "optional-cap", 4);
         db.Weddings.Add(wedding);
         var policy = WeddingRsvpSettings.Create(wedding.Id);
-        policy.Update(0, WeddingRsvpSettings.CheckInOptional, true);
+        policy.Update(WeddingRsvpSettings.CheckInOptional, true);
         db.Add(policy);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
@@ -229,14 +227,14 @@ public sealed class ReceptionWalkInApiTests
         var wPolicy = Wedding.Create(account.Id, "Single Policy Wedding", "single-policy-lock", 10);
         db.Weddings.Add(wPolicy);
         var pPolicy = WeddingRsvpSettings.Create(wPolicy.Id);
-        pPolicy.Update(0, WeddingRsvpSettings.CheckInOptional, true);
+        pPolicy.Update(WeddingRsvpSettings.CheckInOptional, true);
         db.Add(pPolicy);
         await db.SaveChangesAsync();
         var wPath = $"/api/weddings/{wPolicy.Id}/guest-planning";
         var walkIn = await Read<WalkInResultDto>(await Send(owner, wPath, Guid.NewGuid().ToString(), new AddWalkIn(null, "Khách Mở Màn", 1)));
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(wPath + $"/check-ins/{walkIn.Places[0].PlaceId}/void", new VoidCheckIn("Hủy mở màn")));
         await Problem(HttpStatusCode.UnprocessableEntity, "CHECKIN_POLICY_LOCKED",
-            await owner.PutAsJsonAsync($"/api/weddings/{wPolicy.Id}/rsvp-settings", new SaveRsvpSettings(pPolicy.Version, 0, WeddingRsvpSettings.CheckInRequired, false)));
+            await owner.PutAsJsonAsync($"/api/weddings/{wPolicy.Id}/rsvp-settings", new SaveRsvpSettings(pPolicy.Version, WeddingRsvpSettings.CheckInRequired, false)));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -318,7 +316,7 @@ public sealed class ReceptionWalkInApiTests
         var wedding = Wedding.Create(account.Id, "Walk-in Rules", "walk-in-rules", 10);
         db.Weddings.Add(wedding);
         var policy = WeddingRsvpSettings.Create(wedding.Id);
-        policy.Update(0, WeddingRsvpSettings.CheckInRequired, allowWalkIns: false);
+        policy.Update(WeddingRsvpSettings.CheckInRequired, allowWalkIns: false);
         db.Add(policy);
         await db.SaveChangesAsync();
         await PlanApiTests.UseBasicPlan(db, wedding.Id);
@@ -328,7 +326,7 @@ public sealed class ReceptionWalkInApiTests
             await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(null, "Nguyễn Minh Khôi", 1)));
 
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/rsvp-settings",
-            new SaveRsvpSettings(policy.Version, 0, WeddingRsvpSettings.CheckInRequired, AllowWalkIns: true)));
+            new SaveRsvpSettings(policy.Version, WeddingRsvpSettings.CheckInRequired, AllowWalkIns: true)));
 
         // CHECKIN_MANAGE alone cannot create walk-ins; WALK_IN_MANAGE opens the endpoint.
         var cohostAccount = (await cohost.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;

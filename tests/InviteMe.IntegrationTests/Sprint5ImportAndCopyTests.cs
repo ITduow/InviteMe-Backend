@@ -56,10 +56,10 @@ public sealed class Sprint5ImportAndCopyTests
 
             var recA = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
                 $"{basePath}/receptions",
-                new CreateReception("Lễ Vu Quy", MaxCapacity: 60, DefaultPartySlots: 2)));
+                new CreateReception("Lễ Vu Quy", MaxCapacity: 60)));
             var recB = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
                 $"{basePath}/receptions",
-                new CreateReception("Tiệc Tân Hôn", MaxCapacity: 60, DefaultPartySlots: 1)));
+                new CreateReception("Tiệc Tân Hôn", MaxCapacity: 60)));
 
             var importPathA = $"{basePath}/receptions/{recA.Id}/guest-planning/imports";
             var importPathB = $"{basePath}/receptions/{recB.Id}/guest-planning/imports";
@@ -109,7 +109,7 @@ public sealed class Sprint5ImportAndCopyTests
                 new PlanningImport(cleanRows)));
             Assert.NotNull(cleanPreviewA.PreviewToken);
             Assert.Empty(cleanPreviewA.Errors);
-            Assert.Equal(4, cleanPreviewA.ProposedPlaces);
+            Assert.Equal(4, cleanPreviewA.ProposedGuestCount);
             Assert.All(cleanPreviewA.Rows, r => Assert.NotEqual("NEED_DECISION", r.Status));
 
             var cleanResultA = await CommitImport(
@@ -119,7 +119,7 @@ public sealed class Sprint5ImportAndCopyTests
                     cleanRows,
                     cleanPreviewA.PreviewToken,
                     [new(2, "CREATE_SEPARATE"), new(3, "CREATE_SEPARATE")]));
-            Assert.Equal((2, 4, 0, 0), (cleanResultA.CreatedGuestCount, cleanResultA.CreatedPlaceCount, cleanResultA.UpdatedGuestCount, cleanResultA.SkippedCount));
+            Assert.Equal((2, 4, 0, 0), (cleanResultA.CreatedGroupCount, cleanResultA.CreatedGuestCount, cleanResultA.UpdatedGuestCount, cleanResultA.SkippedCount));
 
             // 3. Re-importing same file into RecA flags NEED_DECISION, never updates, and blocks legacy UPDATE/ALLOCATE_EXISTING payloads
             var recheckA = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
@@ -139,7 +139,7 @@ public sealed class Sprint5ImportAndCopyTests
                     cleanRows,
                     recheckA.PreviewToken,
                     [new(2, "SKIP"), new(3, "SKIP")]));
-            Assert.Equal((0, 0, 2), (skipReimportResult.CreatedGuestCount, skipReimportResult.CreatedPlaceCount, skipReimportResult.SkippedCount));
+            Assert.Equal((0, 0, 2), (skipReimportResult.CreatedGroupCount, skipReimportResult.CreatedGuestCount, skipReimportResult.SkippedCount));
 
             // 4. Importing the EXACT SAME file into RecB has ZERO cross-reception duplicate matches and creates separate Party records!
             var cleanPreviewB = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
@@ -152,7 +152,7 @@ public sealed class Sprint5ImportAndCopyTests
                 Assert.Empty(r.Matches);
             });
             // RecB has DefaultPartySlots = 1, so row 2 -> 1 place, row 3 (3 named members) -> 3 places = 4 places
-            Assert.Equal(4, cleanPreviewB.ProposedPlaces);
+            Assert.Equal(4, cleanPreviewB.ProposedGuestCount);
 
             var cleanResultB = await CommitImport(
                 owner,
@@ -161,7 +161,7 @@ public sealed class Sprint5ImportAndCopyTests
                     cleanRows,
                     cleanPreviewB.PreviewToken,
                     [new(2, "CREATE_SEPARATE"), new(3, "CREATE_SEPARATE")]));
-            Assert.Equal((2, 4), (cleanResultB.CreatedGuestCount, cleanResultB.CreatedPlaceCount));
+            Assert.Equal((2, 4), (cleanResultB.CreatedGroupCount, cleanResultB.CreatedGuestCount));
 
             var partiesA = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(p => p.WeddingId == wedding.Id && EF.Property<Guid?>(p, "ReceptionId") == recA.Id).Select(p => p.Id).ToListAsync();
             var partiesB = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().Where(p => p.WeddingId == wedding.Id && EF.Property<Guid?>(p, "ReceptionId") == recB.Id).Select(p => p.Id).ToListAsync();
@@ -189,7 +189,7 @@ public sealed class Sprint5ImportAndCopyTests
                     dupInFileRows,
                     dupFilePreview.PreviewToken,
                     [new(10, "CREATE_SEPARATE"), new(11, "CREATE_SEPARATE")]));
-            Assert.Equal((2, 4), (createBothResult.CreatedGuestCount, createBothResult.CreatedPlaceCount));
+            Assert.Equal((2, 4), (createBothResult.CreatedGroupCount, createBothResult.CreatedGuestCount));
 
             // 6. One incoming row matching TWO profiles in RecA + another row sharing phone with different name (WARNING, non-blocking)
             var mixedRows = new[]
@@ -212,7 +212,7 @@ public sealed class Sprint5ImportAndCopyTests
                     mixedRows,
                     mixedPreview.PreviewToken,
                     [new(20, "SKIP"), new(21, "CREATE_SEPARATE")]));
-            Assert.Equal((1, 1, 1), (mixedCommit.CreatedGuestCount, mixedCommit.CreatedPlaceCount, mixedCommit.SkippedCount));
+            Assert.Equal((1, 1, 1), (mixedCommit.CreatedGroupCount, mixedCommit.CreatedGuestCount, mixedCommit.SkippedCount));
         });
 
     [PostgreSqlFact]
@@ -235,10 +235,10 @@ public sealed class Sprint5ImportAndCopyTests
 
             var recA = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
                 $"{basePath}/receptions",
-                new CreateReception("Tiệc A", MaxCapacity: 5, DefaultPartySlots: 1)));
+                new CreateReception("Tiệc A", MaxCapacity: 5)));
             var recB = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
                 $"{basePath}/receptions",
-                new CreateReception("Tiệc B", MaxCapacity: 6, DefaultPartySlots: 1)));
+                new CreateReception("Tiệc B", MaxCapacity: 6)));
 
             // 1. Unscoped import endpoint requires reception scope (422 RECEPTION_SCOPE_REQUIRED)
             var unscopedRes = await owner.PostAsJsonAsync(
@@ -392,7 +392,7 @@ public sealed class Sprint5ImportAndCopyTests
                 owner,
                 $"{basePath}/receptions/{recB.Id}/guest-planning/imports",
                 new PlanningImport(exactQuotaRows, exactQuotaPreview.PreviewToken, [new(2, "CREATE_SEPARATE")]));
-            Assert.Equal(2, exactCommit.CreatedPlaceCount);
+            Assert.Equal(2, exactCommit.CreatedGuestCount);
 
             var overQuotaRows = new[] { new PlanningRow(2, "Vượt Quota 1 Suất", ExpectedPeople: 1) };
             var overQuotaPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(

@@ -15,7 +15,7 @@ namespace InviteMe.Application.Features.Rsvps;
 public sealed record RsvpDashboardPerson(Guid GuestId, string Role, string AttendanceStatus, string? DietaryNote, bool HasAssignedSeat = false, string? FullName = null, Guid? PersonId = null);
 public sealed record RsvpGuestPersonDto(Guid? PersonId, string FullName, string AttendanceStatus, string? DietaryNote, bool HasAssignedSeat);
 public sealed record RsvpDashboardGuest(Guid Id, string RecipientName, string Side, InviteMe.Domain.Guests.GuestGroupKind? Group, string? GroupName,
-    string? Phone, string? Email, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, int MaxPeople, bool OverLimit, string? Note,
+    string? Phone, string? Email, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, int MaxAllowedGuests, bool OverLimit, string? Note,
     DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, bool Locked, bool PendingRequest, IReadOnlyList<RsvpDashboardPerson> People, int RemindersSent = 0, DateTimeOffset? LastRemindedAt = null, string? LastReminderStatus = null,
     bool OnlineSent = false, bool HandDelivered = false, int SendCount = 0);
 public sealed record RsvpDashboardData(Guid WeddingId, int? Capacity, long Occupied, DateTimeOffset? RsvpDeadline, IReadOnlyList<RsvpDashboardGuest> Guests, long? Allocated = null);
@@ -51,12 +51,12 @@ public sealed record RsvpDashboardDto(Guid WeddingId, DateTimeOffset GeneratedAt
     IReadOnlyList<RsvpSideStats> BySide, RsvpSeatStats? Seats = null, RsvpDeliveryStats? Delivery = null);
 
 /// <summary>
-/// One invitation in the couple's list. MaxPeople = the invitation's threshold; People = people coming; OverLimit = over the threshold
+/// One invitation in the couple's list. MaxAllowedGuests = the invitation's threshold; People = people coming; OverLimit = over the threshold
 /// and not marked as seen. Phone/Email are only filled for users who may view guests (GUEST_VIEW).
 /// Guest05: RemindersSent (of at most 3), when the last reminder went out and the status of the latest one.
 /// </summary>
 public sealed record RsvpGuestRowDto(Guid GuestId, string RecipientName, string Side, InviteMe.Domain.Guests.GuestGroupKind? Group, string? GroupName, string? Phone, string? Email,
-    string RsvpStatus, int MaxPeople, int People, int MaybePeople, bool OverLimit, bool NeedsAction, bool PendingRequest, bool Locked,
+    string RsvpStatus, int MaxAllowedGuests, int People, int MaybePeople, bool OverLimit, bool NeedsAction, bool PendingRequest, bool Locked,
     string? DietaryNote, string? Note, DateTimeOffset? RespondedAt, DateTimeOffset? UpdatedAt, int RemindersSent, DateTimeOffset? LastRemindedAt,
     string? LastReminderStatus, IReadOnlyList<RsvpGuestPersonDto>? Members = null,
     bool OnlineSent = false, bool HandDelivered = false, int SendCount = 0);
@@ -191,7 +191,7 @@ public static class RsvpDashboardMath
 
     public static RsvpGuestRowDto Row(RsvpDashboardGuest g, bool contacts) =>
         new(g.Id, g.RecipientName, g.Side, g.Group, g.GroupName, contacts ? g.Phone : null, contacts ? g.Email : null, RsvpGuestStatus.Of(g),
-            g.MaxPeople, g.People.Count(p => p.AttendanceStatus == "ATTENDING"), g.MaybePartySize, g.OverLimit, RsvpGuestStatus.WaitsForCouple(g),
+            g.MaxAllowedGuests, g.People.Count(p => p.AttendanceStatus == "ATTENDING"), g.MaybePartySize, g.OverLimit, RsvpGuestStatus.WaitsForCouple(g),
             g.PendingRequest, g.Locked, Dietary(g), g.Note, g.SubmittedAt, g.UpdatedAt, g.RemindersSent, g.LastRemindedAt, g.LastReminderStatus,
             g.People.Select(p => new RsvpGuestPersonDto(p.PersonId, p.FullName ?? "", p.AttendanceStatus, p.DietaryNote, p.HasAssignedSeat)).ToList(),
             g.OnlineSent, g.HandDelivered, g.SendCount);
@@ -209,7 +209,7 @@ public static class RsvpDashboardMath
         {
             var cells = new List<string?> { g.RecipientName, g.Side, g.GroupName };
             if (contacts) cells.AddRange([g.Phone, g.Email]);
-            cells.AddRange([RsvpGuestStatus.Of(g), Number(g.MaxPeople), Number(g.People.Count(p => p.AttendanceStatus == "ATTENDING")),
+            cells.AddRange([RsvpGuestStatus.Of(g), Number(g.MaxAllowedGuests), Number(g.People.Count(p => p.AttendanceStatus == "ATTENDING")),
                 Number(g.MaybePartySize), g.OverLimit ? "Có" : "", Dietary(g), g.Note,
                 g.SubmittedAt?.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture), Number(g.RemindersSent),
                 g.LastRemindedAt?.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)]);

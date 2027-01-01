@@ -66,11 +66,11 @@ internal static class GuestPlanningEndpoints
         g.MapGet("/wedding-guests", (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct,
             int page = 1, int pageSize = 20, string? search = null, string? side = null,
             InviteMe.Domain.Guests.GuestGroupKind? group = null, Guid? receptionId = null, string? status = null,
-            string? delivery = null) =>
-            handler.ListWeddingGuestsAsync(weddingId, page, pageSize, search, side, group, receptionId, status, ct, delivery));
-        g.MapPut("/wedding-guests/{weddingGuestId:guid}/receptions", (Guid weddingId, Guid weddingGuestId,
-            SetWeddingGuestReceptions input, GuestPlanningHandler handler, CancellationToken ct) =>
-            handler.SetWeddingGuestReceptionsAsync(weddingId, weddingGuestId, input, ct));
+            string? delivery = null, bool archivedOnly = false) =>
+            handler.ListWeddingGuestsAsync(weddingId, page, pageSize, search, side, group, receptionId, status, ct, delivery, archivedOnly));
+        g.MapPut("/wedding-guests/{weddingGuestId:guid}/additional-guest-allowance", (Guid weddingId, Guid weddingGuestId,
+            SetAdditionalGuestAllowance input, GuestPlanningHandler handler, CancellationToken ct) =>
+            handler.SetAdditionalGuestAllowanceAsync(weddingId, weddingGuestId, input, ct));
         g.MapPut("/wedding-guests/{weddingGuestId:guid}/member-reception", (Guid weddingId, Guid weddingGuestId,
             ToggleMemberReception input, GuestPlanningHandler handler, CancellationToken ct) =>
             handler.ToggleMemberReceptionAsync(weddingId, weddingGuestId, input, ct));
@@ -86,7 +86,7 @@ internal static class GuestPlanningEndpoints
             var detail = await handler.DetailAsync(weddingId, guestId, ct, includeArchived);
             var x = detail.Guest;
             return Results.Ok(new { x.Id, x.Version, x.RecipientName, x.Honorific,
-                x.ExpectedPeople, x.Side, x.Group, x.Phone, x.Note, x.Email, x.ArchivedAt, x.PossibleDuplicate, x.ReceptionId,
+                x.GuestCount, x.Side, x.Group, x.Phone, x.Note, x.Email, x.ArchivedAt, x.PossibleDuplicate, x.ReceptionId,
                 x.InvitationSent, x.HandDelivered, x.HandDeliveredAt, x.DeliveryPreference, x.PrintedExportedAt, x.LinkSharedAt, detail.Places });
         });
         g.MapPut("/guests/{guestId:guid}", async (Guid weddingId, Guid guestId, UpdatePlanningGuest input, GuestPlanningHandler handler, CancellationToken ct) =>

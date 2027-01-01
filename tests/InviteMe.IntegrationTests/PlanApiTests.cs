@@ -489,7 +489,7 @@ public sealed class PlanApiTests
         await UseBasicPlan(db, w);
 
         var planning = $"/api/weddings/{w}/guest-planning";
-        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)), HttpStatusCode.OK);
+        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"/api/weddings/{w}/rsvp-settings", new SaveRsvpSettings(0, "OPTIONAL", true)), HttpStatusCode.OK);
         var invited = await Read<PlanningGuestDto>(await AddGuest(owner, w, 1), HttpStatusCode.Created);
         var token = await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => x.Id == invited.Id).Select(x => x.InvitationToken!).SingleAsync();
 

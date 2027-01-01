@@ -145,7 +145,7 @@ public sealed class WalkInDeskFlowTests
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task PeopleAddedBeforeTheReceptionStartsStillUseThePlan() => Desk("desk-loophole", 10, 2, async desk =>
     {
-        await Read<RsvpSettingsDto>(await desk.Owner.PutAsJsonAsync(desk.Root + "/rsvp-settings", new SaveRsvpSettings(0, 0, "REQUIRED", true)));
+        await Read<RsvpSettingsDto>(await desk.Owner.PutAsJsonAsync(desk.Root + "/rsvp-settings", new SaveRsvpSettings(0, "REQUIRED", true)));
         async Task<HttpResponseMessage> Add(string name)
         {
             var request = new HttpRequestMessage(HttpMethod.Post, desk.Planning + "/walk-ins") { Content = JsonContent.Create(new AddWalkIn(null, name, 1)) };
@@ -222,7 +222,7 @@ public sealed class WalkInDeskFlowTests
     {
         var (confirmed, ids) = await desk.Confirm("Nguyễn Văn An", "Trần Thị Hoa");
         var silent = await desk.Invite("Lê Chưa Trả Lời");
-        await Read<RsvpSettingsDto>(await desk.Owner.PutAsJsonAsync(desk.Root + "/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
+        await Read<RsvpSettingsDto>(await desk.Owner.PutAsJsonAsync(desk.Root + "/rsvp-settings", new SaveRsvpSettings(0, "OPTIONAL", true)));
         var early = new HttpRequestMessage(HttpMethod.Post, desk.Planning + "/walk-ins") { Content = JsonContent.Create(new AddWalkIn(null, "Vãng Lai Đến Sớm", 1)) };
         early.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.True((await desk.Owner.SendAsync(early)).IsSuccessStatusCode);

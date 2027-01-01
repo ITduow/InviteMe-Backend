@@ -28,7 +28,7 @@ public sealed class ReceptionFinalizationApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "finalize-wedding");
 
         var policy = WeddingRsvpSettings.Create(wedding.Id);
-        policy.Update(0, WeddingRsvpSettings.CheckInOptional, false);
+        policy.Update(WeddingRsvpSettings.CheckInOptional, false);
         db.Add(policy);
         await db.SaveChangesAsync();
 

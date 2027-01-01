@@ -9,11 +9,11 @@ public sealed class ReceptionRsvpWindowTests
     public void MissingDeadlineStaysOpenUntilLockedAndExtraRequestsAreIndependent()
     {
         var reception = WeddingReception.Create(Guid.NewGuid(), "Tiệc nhà gái", Now);
-        reception.ConfigureRsvp(Now.AddDays(-2), null, true, Now, allowExtraSlotRequests: false);
+        reception.ConfigureRsvp(Now.AddDays(-2), null, true, Now, allowAdditionalGuestRequests: false);
         Assert.Null(reception.RsvpDeadline);
         Assert.Equal("LOCKED", reception.RsvpPhase(Now));
         reception.ConfigureRsvp(reception.RsvpOpensAt, null, false, Now);
-        Assert.False(reception.AllowExtraSlotRequests);
+        Assert.False(reception.AllowAdditionalGuestRequests);
         Assert.Equal("OPEN", reception.RsvpPhase(Now.AddDays(1)));
     }
     [Fact]

@@ -499,7 +499,7 @@ public sealed class DemoRsvpJobTests
 
             await Read<RsvpSettingsDto>(
                 await owner.PutAsJsonAsync(optRoot + "/rsvp-settings",
-                    new SaveRsvpSettings(0, 0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: true)),
+                    new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: true)),
                 HttpStatusCode.OK);
 
             var optGuests = new List<PlanningGuestDto>();
@@ -635,7 +635,7 @@ public sealed class DemoRsvpJobTests
 
             await Read<RsvpSettingsDto>(
                 await owner.PutAsJsonAsync(root + "/rsvp-settings",
-                    new SaveRsvpSettings(0, 0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                    new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
                 HttpStatusCode.OK);
 
             // 30 invitations x 2 places = 60 places; NonAttendingCounts(30) => (1 DECLINED, 1 MAYBE) + 28 ATTENDING (several with partySize = 1).
@@ -712,7 +712,7 @@ public sealed class DemoRsvpJobTests
                 HttpStatusCode.OK);
             var optSettings = await Read<RsvpSettingsDto>(
                 await owner.PutAsJsonAsync(root + "/rsvp-settings",
-                    new SaveRsvpSettings(0, 0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                    new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
                 HttpStatusCode.OK);
 
             var created = new List<PlanningGuestDto>();
@@ -758,7 +758,7 @@ public sealed class DemoRsvpJobTests
             // Mid-run change 3: owner switches RsvpCheckInPolicy from OPTIONAL -> REQUIRED while remaining unanswered guests are still queued.
             await Read<RsvpSettingsDto>(
                 await owner.PutAsJsonAsync(root + "/rsvp-settings",
-                    new SaveRsvpSettings(optSettings.Version, 0, WeddingRsvpSettings.CheckInRequired, AllowWalkIns: false)),
+                    new SaveRsvpSettings(optSettings.Version, WeddingRsvpSettings.CheckInRequired, AllowWalkIns: false)),
                 HttpStatusCode.OK);
 
             var finished = await Wait<DemoCheckInProgress>(owner, root + "/demo-check-in", p => p.Status, p => p.ErrorCode);

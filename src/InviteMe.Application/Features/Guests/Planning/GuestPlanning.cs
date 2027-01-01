@@ -28,8 +28,8 @@ public sealed record PlanningImportDecision(int RowNumber, string Action, Guid? 
     IReadOnlyList<PlanningImportMemberUpdate>? MemberUpdates = null);
 public sealed record PlanningSkippedRow(int RowNumber, string Action = "SKIP");
 public sealed record ImportIssue(int RowNumber, string Field, string Code, string Message);
-public sealed record PlanningImportedRow(int RowNumber, Guid GuestId, int ExpectedPeople, string Action = "CREATE_SEPARATE");
-public sealed record PlanningImportResult(Guid ImportId, int CreatedGuestCount, int CreatedPlaceCount,
+public sealed record PlanningImportedRow(int RowNumber, Guid GuestId, int GuestCount, string Action = "CREATE_SEPARATE");
+public sealed record PlanningImportResult(Guid ImportId, int CreatedGroupCount, int CreatedGuestCount,
     IReadOnlyList<PlanningImportedRow> Items, IReadOnlyList<ImportIssue> Warnings,
     int SkippedCount = 0, IReadOnlyList<PlanningSkippedRow>? Skipped = null,
     int UpdatedGuestCount = 0, int NoChangeCount = 0, IReadOnlyList<PlanningImportedRow>? Updated = null,
@@ -40,7 +40,7 @@ public sealed record PlanningImportOutcome(PlanningImportResult? Result, IReadOn
 public sealed record PlanningPersonDto(Guid Id, string FullName, string Role, string AttendanceStatus);
 public sealed record PlanningPlaceDto(Guid Id, PlanningPersonDto? Person);
 public sealed record PlanningGuestDto(Guid Id, int Version, string RecipientName, string? Honorific,
-    int ExpectedPeople, string Side, GuestGroupKind Group, string? Phone, string? Note, string? Email = null,
+    int GuestCount, string Side, GuestGroupKind Group, string? Phone, string? Note, string? Email = null,
     string? InvitationPath = null, DateTimeOffset? ArchivedAt = null, bool PossibleDuplicate = false, string? RsvpStatus = null,
     Guid? ReceptionId = null, Guid? ThankYouIdentityId = null, string? ThankYouSendStatus = null, Guid? PartyId = null,
     bool InvitationSent = false, bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null,
@@ -63,12 +63,13 @@ public sealed record CreatePlanningGuest(string RecipientName, string? Honorific
     string? Note = null, string? Email = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ManualGuestInvitations? Invitations = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<string>? Companions = null,
-    bool ConfirmDuplicate = false, IReadOnlyList<GuestContactInput>? MemberDetails = null, string? DietaryNote = null);
+    bool ConfirmDuplicate = false, IReadOnlyList<GuestContactInput>? MemberDetails = null, string? DietaryNote = null,
+    int? AdditionalGuestAllowance = null);
 public sealed record GuestContactInput(string FullName, string? Honorific = null, string? Phone = null, string? Email = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null, string? DietaryNote = null);
 public sealed record ManualGuestInvitations(IReadOnlyList<string> Companions, IReadOnlyList<ManualReceptionInvitation> Receptions);
-public sealed record ManualReceptionInvitation(Guid ReceptionId, IReadOnlyList<int> CompanionIndexes, int UnnamedPlaces)
+public sealed record ManualReceptionInvitation(Guid ReceptionId, IReadOnlyList<int> CompanionIndexes, int AdditionalGuestAllowance)
 {
-    public int Places => 1 + CompanionIndexes.Count + UnnamedPlaces;
+    public int Places => 1 + CompanionIndexes.Count + AdditionalGuestAllowance;
 }
 public sealed record CreatePlanningGuestOutcome(PlanningGuestDto Guest, bool Replayed = false);
 public sealed record ArchivePlanningGuestResult(Guid Id, int Version, DateTimeOffset ArchivedAt);
@@ -104,25 +105,27 @@ public sealed record PlanningCapacityDto(int? Remaining, int? Limit, int Allocat
 public sealed record ManualGuestCapacityDto(int? WeddingRemaining, int? PlanRemaining, IReadOnlyDictionary<Guid, int?> ReceptionRemaining);
 
 public sealed record WeddingGuestReceptionStatusDto(Guid ReceptionId, string ReceptionType, Guid? ReceptionInvitationId,
-    int ExpectedPeople, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, string? InvitationPath,
-    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int UnnamedSlots = 0, int UnnamedConfirmed = 0, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0, int UnregisteredSlots = 0,
+    int GuestCount, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, string? InvitationPath,
+    bool InvitationSent = false, string Phase = "NOT_OPEN", DateTimeOffset? RsvpDeadline = null, int Version = 0, bool LockedSeparately = false, int DeclinedPartySize = 0,
     bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null, int AdditionalGuestAllowance = 0,
     string DeliveryPreference = "UNASSIGNED", DateTimeOffset? PrintedExportedAt = null, DateTimeOffset? LinkSharedAt = null);
 public sealed record WeddingGuestMemberDto(string Key, string FullName, string Role, IReadOnlyDictionary<Guid, string> StatusByReception,
     string? Phone = null, string? Email = null, string? Honorific = null, string? Side = null, GuestGroupKind? Group = null, string? Note = null, string? DietaryNote = null);
 public sealed record WeddingGuestRowDto(Guid Id, int Version, string RecipientName, string? Honorific,
     string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
-    int TotalSlots, int TotalConfirmed,
+    int GuestCount, int TotalConfirmed,
     IReadOnlyList<WeddingGuestReceptionStatusDto> Receptions,
     IReadOnlyList<WeddingGuestMemberDto> Members,
     string? InvitationPath = null, bool Published = false, string? PartyName = null);
-public sealed record WeddingGuestListSummaryDto(int TotalGuests, int TotalInvitations, int TotalSlots,
-    int TotalConfirmed, int AttendingCount, int MaybeCount, int DeclinedCount, int PendingCount, int NamedGuests = 0,
-    int IncompleteRsvpParties = 0, int IncompleteRsvpSlots = 0, int UniqueAttendingGuests = 0,
-    int FilteredSlots = 0, int ArchivedParties = 0);
+public sealed record WeddingGuestListSummaryDto(int TotalParties, int TotalInvitations, int TotalGuests,
+    int TotalConfirmed, int AttendingCount, int MaybeCount, int DeclinedCount, int PendingCount,
+    int IncompleteRsvpParties = 0, int IncompleteRsvpGuests = 0, int UniqueAttendingGuests = 0,
+    int FilteredGuests = 0, int ArchivedParties = 0);
 public sealed record WeddingGuestListPage(WeddingGuestListSummaryDto Summary,
     IReadOnlyList<WeddingGuestRowDto> Items, int Page, int PageSize, int TotalItems);
-public sealed record SetWeddingGuestReceptions(IReadOnlyList<PlanningImportReceptionAllocation> Allocations, int? ExpectedVersion = null, IReadOnlyDictionary<Guid, int>? ReceptionVersions = null);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SetAdditionalGuestAllowance(
+    [property: JsonRequired] int AdditionalGuestAllowance, [property: JsonRequired] int ExpectedVersion, Guid? ReceptionId = null);
 public sealed record ToggleMemberReception(string MemberKey, Guid ReceptionId, bool Invited, string? AttendanceStatus = null, int? ExpectedVersion = null);
 
 public sealed record RenameParty(int ExpectedVersion, string? Name);
@@ -173,9 +176,9 @@ public interface IGuestPlanningStore
     Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize, string? search,
         string? side, GuestGroupKind? group, Guid? receptionId, string? status, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null,
-        string? delivery = null) => throw new NotSupportedException();
-    Task<WeddingGuestRowDto> SetWeddingGuestReceptionsAsync(Guid weddingId, Guid weddingGuestId,
-        SetWeddingGuestReceptions input, Guid actorId, CancellationToken ct,
+        string? delivery = null, bool archivedOnly = false) => throw new NotSupportedException();
+    Task<WeddingGuestRowDto> SetAdditionalGuestAllowanceAsync(Guid weddingId, Guid weddingGuestId,
+        SetAdditionalGuestAllowance input, Guid actorId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
     Task<WeddingGuestRowDto> ToggleMemberReceptionAsync(Guid weddingId, Guid weddingGuestId,
         ToggleMemberReception input, Guid actorId, CancellationToken ct,
@@ -214,7 +217,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                 InvitationPath = null,
                 Receptions = allowedReceptions,
                 Members = members,
-                TotalSlots = allowedReceptions.Sum(r => r.ExpectedPeople),
+                GuestCount = allowedReceptions.Sum(r => r.GuestCount),
                 TotalConfirmed = allowedReceptions.Sum(r => r.ConfirmedPartySize)
             };
         }
@@ -396,7 +399,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                 throw new ValidationException([new("Invitations.Companions", "Nhóm có tối đa 50 thành viên và mỗi người cần họ tên.")]);
             if (invitations.Receptions is not { Count: > 0 and <= 3 } receptions
                 || receptions.Any(r => r is null || r.ReceptionId == Guid.Empty || r.CompanionIndexes is null
-                    || r.UnnamedPlaces is < 0 or >= GuestPlanningLimits.MaxPartyPlacesPerReception
+                    || r.AdditionalGuestAllowance is < 0 or >= GuestPlanningLimits.MaxPartyPlacesPerReception
                     || r.CompanionIndexes.Count >= GuestPlanningLimits.MaxPartyPlacesPerReception
                     || r.Places > GuestPlanningLimits.MaxPartyPlacesPerReception
                     || r.CompanionIndexes.Distinct().Count() != r.CompanionIndexes.Count
@@ -570,7 +573,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
 
     public async Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize,
         string? search, string? side, GuestGroupKind? group, Guid? receptionId, string? status, CancellationToken ct,
-        string? delivery = null)
+        string? delivery = null, bool archivedOnly = false)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
         if (page < 1) page = 1;
@@ -582,7 +585,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
             return new(new(0, 0, 0, 0, 0, 0, 0, 0), [], page, pageSize, 0);
         var effectiveGroup = scope.IsWeddingWide ? group : group ?? (scope.GroupIds.Count == 1 ? scope.GroupIds.Single() : null);
         var result = await store.ListWeddingGuestsAsync(weddingId, page, pageSize, search, side, effectiveGroup,
-            receptionId, status, ct, scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds, delivery);
+            receptionId, status, ct, scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds, delivery, archivedOnly);
         if (!await permissions.HasPermissionAsync(weddingId, WeddingPermission.INVITATION_SEND, ct))
             return result with
             {
@@ -595,19 +598,15 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         return result;
     }
 
-    public async Task<WeddingGuestRowDto> SetWeddingGuestReceptionsAsync(Guid weddingId, Guid weddingGuestId,
-        SetWeddingGuestReceptions input, CancellationToken ct)
+    public async Task<WeddingGuestRowDto> SetAdditionalGuestAllowanceAsync(Guid weddingId, Guid weddingGuestId,
+        SetAdditionalGuestAllowance input, CancellationToken ct)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
-        if (input.Allocations.Any(a => a is null || a.ReceptionId == Guid.Empty || a.ExpectedPeople is < 0 or > 500) ||
-            input.Allocations.Select(a => a.ReceptionId).Distinct().Count() != input.Allocations.Count)
-            throw new ValidationException([new("Allocations", "Phân bổ tiệc không hợp lệ (số khách từ 0 đến 500, không trùng tiệc).")]);
-        if (scope.IsReceptionRestricted && input.Allocations.Any(a => !scope.AllowsReception(a.ReceptionId)))
-            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
-                InviteMe.Application.Common.Errors.ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Reception was not found.");
+        if (input.ExpectedVersion < 1)
+            throw new ValidationException([new("ExpectedVersion", "ExpectedVersion must be positive.")]);
         var actorId = current.UserId ?? throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
             InviteMe.Application.Common.Errors.ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Sign in first.");
-        var result = await store.SetWeddingGuestReceptionsAsync(weddingId, weddingGuestId, input, actorId, ct,
+        var result = await store.SetAdditionalGuestAllowanceAsync(weddingId, weddingGuestId, input, actorId, ct,
             scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds);
         if (scope.IsReceptionRestricted)
         {
@@ -621,7 +620,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                 InvitationPath = null,
                 Receptions = allowedReceptions,
                 Members = members,
-                TotalSlots = allowedReceptions.Sum(r => r.ExpectedPeople),
+                GuestCount = allowedReceptions.Sum(r => r.GuestCount),
                 TotalConfirmed = allowedReceptions.Sum(r => r.ConfirmedPartySize)
             };
         }
@@ -660,7 +659,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                 InvitationPath = null,
                 Receptions = allowedReceptions,
                 Members = members,
-                TotalSlots = allowedReceptions.Sum(r => r.ExpectedPeople),
+                GuestCount = allowedReceptions.Sum(r => r.GuestCount),
                 TotalConfirmed = allowedReceptions.Sum(r => r.ConfirmedPartySize)
             };
         }

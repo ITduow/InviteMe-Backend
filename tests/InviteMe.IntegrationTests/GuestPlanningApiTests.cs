@@ -42,7 +42,7 @@ public sealed class GuestPlanningApiTests
         var guest = (await created.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
         Assert.Equal("mai@example.test", guest.Email);
         Assert.Equal(GuestGroupKind.FAMILY, guest.Group);
-        Assert.Equal(1, guest.ExpectedPeople);
+        Assert.Equal(1, guest.GuestCount);
         Assert.NotNull(guest.InvitationPath);
         // One known person; the two places without a name are only an allowance.
         Assert.Equal(2, await db.Set<ReceptionInvitation>().Where(x => x.Id == guest.Id).Select(x => x.AdditionalGuestAllowance).SingleAsync());
@@ -249,7 +249,7 @@ public sealed class GuestPlanningApiTests
         var response = await Import(body, key);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var result = (await response.Content.ReadFromJsonAsync<PlanningImportResult>())!;
-        Assert.Equal(2, result.CreatedGuestCount); Assert.Equal(2, result.CreatedPlaceCount);
+        Assert.Equal(2, result.CreatedGroupCount); Assert.Equal(2, result.CreatedGuestCount);
         var tokens = await db.Set<ReceptionInvitation>().AsNoTracking()
             .OrderBy(x => x.Id).Select(x => x.InvitationToken).ToArrayAsync();
         Assert.Equal(2, tokens.Length);

@@ -142,8 +142,8 @@ public sealed class FourTableGuestModelTests
               VALUES ({checkIn},{wedding},{invitation},{place},{participant},CURRENT_TIMESTAMP,{owner},'INVITED');
             """);
         await db.Database.MigrateAsync();
-        var migrated = await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == invitation);
-        Assert.Equal(1, migrated.ExpectedPeople);
+        var migrated = await db.Set<ReceptionInvitation>().Include(x => x.Members).SingleAsync(x => x.Id == invitation);
+        Assert.Equal(1, migrated.NamedGuestCount);
         Assert.Equal(4, await db.Database.SqlQuery<int>($"SELECT count(*)::integer AS \"Value\" FROM inviteme.archived_invitation_slots WHERE \"InvitationId\" = {invitation}").SingleAsync());
         var person = await db.Set<Guest>().SingleAsync();
         Assert.Equal("0901234567", person.Phone);
@@ -172,8 +172,8 @@ public sealed class FourTableGuestModelTests
         { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 3)) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
-        var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == created.Id);
-        Assert.Equal((1, 2), (invitation.ExpectedPeople, invitation.AdditionalGuestAllowance));
+        var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(x => x.Members).SingleAsync(x => x.Id == created.Id);
+        Assert.Equal((1, 2), (invitation.NamedGuestCount, invitation.AdditionalGuestAllowance));
         Assert.Equal(1, await db.Set<Guest>().CountAsync(g => g.ReceptionInvitationId == invitation.Id));
         using var brideRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{bride.Id}/guest-planning/guests")
         { Content = JsonContent.Create(new CreatePlanningGuest("An", ExpectedPeople: 3)) };

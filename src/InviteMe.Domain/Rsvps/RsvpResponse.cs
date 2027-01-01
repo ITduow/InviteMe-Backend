@@ -132,15 +132,13 @@ public sealed class InvitationRsvpLock
 }
 
 /// <summary>
-/// Wedding-wide RSVP rule set at wedding setup. PlusOneLimit = how many extra people an invitation may bring beyond the people
-/// invited on it before the couple is warned (1 = a one-person invitation may come as two, a family of 4 as five).
+/// Wedding-wide RSVP policy defaults (auto-approve extra guest threshold, check-in policy, walk-ins, and reminders).
 /// </summary>
 public sealed class WeddingRsvpSettings
 {
-    public const int MaxPlusOneLimit = 20, MaxPartySize = 50;
+    public const int MaxAutoApproveExtraLimit = 20, MaxPartySize = 50;
     public const string CheckInRequired = "REQUIRED", CheckInOptional = "OPTIONAL";
     public Guid WeddingId { get; private set; }
-    public int PlusOneLimit { get; private set; }
     public int AutoApproveExtraLimit { get; private set; }
     public int Version { get; private set; }
     /// <summary>Guest05: send the automatic reminders 3 days and 1 day before the RSVP deadline (on by default).</summary>
@@ -149,21 +147,16 @@ public sealed class WeddingRsvpSettings
     public bool AllowWalkIns { get; private set; }
     public static WeddingRsvpSettings Create(Guid weddingId) => new() { WeddingId = weddingId };
     public void SetAutoReminders(bool enabled) => AutoRemindersEnabled = enabled;
-    public void Update(int plusOneLimit, string rsvpCheckInPolicy, bool allowWalkIns, int? autoApproveExtraLimit = null)
+    public void Update(string rsvpCheckInPolicy, bool allowWalkIns, int? autoApproveExtraLimit = null)
     {
-        if (plusOneLimit is < 0 or > MaxPlusOneLimit) throw new ArgumentOutOfRangeException(nameof(plusOneLimit));
         var nextAutoApprove = autoApproveExtraLimit ?? AutoApproveExtraLimit;
-        if (nextAutoApprove is < 0 or > MaxPlusOneLimit) throw new ArgumentOutOfRangeException(nameof(autoApproveExtraLimit));
+        if (nextAutoApprove is < 0 or > MaxAutoApproveExtraLimit) throw new ArgumentOutOfRangeException(nameof(autoApproveExtraLimit));
         if (rsvpCheckInPolicy is not (CheckInRequired or CheckInOptional)) throw new ArgumentOutOfRangeException(nameof(rsvpCheckInPolicy));
-        PlusOneLimit = plusOneLimit;
         AutoApproveExtraLimit = nextAutoApprove;
         RsvpCheckInPolicy = rsvpCheckInPolicy;
         AllowWalkIns = allowWalkIns;
         Version++;
     }
-
-    /// <summary>Threshold ("ngưỡng") of one invitation: the people invited on it + the wedding plus-one limit.</summary>
-    public static int Threshold(int invitedPeople, int plusOneLimit) => Math.Max(1, invitedPeople) + plusOneLimit;
 }
 
 /// <summary>
@@ -180,10 +173,10 @@ public static class RsvpAutoApprovalPolicy
         int invitationAllowance,
         int policyAutoApproveLimit,
         int alreadyAutoApprovedCount,
-        bool allowExtraSlotRequests = true)
+        bool allowAdditionalGuestRequests = true)
     {
         var ownAllowance = Math.Max(0, invitationAllowance);
-        if (!allowExtraSlotRequests) return ownAllowance;
+        if (!allowAdditionalGuestRequests) return ownAllowance;
         var policyRemaining = Math.Max(0, Math.Max(0, policyAutoApproveLimit) - Math.Max(0, alreadyAutoApprovedCount));
         return Math.Max(ownAllowance, policyRemaining);
     }
@@ -195,10 +188,10 @@ public static class RsvpAutoApprovalPolicy
         int alreadyAutoApprovedCount,
         int requestedPeople,
         int maxPartyPlacesPerReception,
-        bool allowExtraSlotRequests = true)
+        bool allowAdditionalGuestRequests = true)
     {
         if (additions <= 0) return false;
         if (requestedPeople > maxPartyPlacesPerReception) return true;
-        return additions > RemainingAllowance(invitationAllowance, policyAutoApproveLimit, alreadyAutoApprovedCount, allowExtraSlotRequests);
+        return additions > RemainingAllowance(invitationAllowance, policyAutoApproveLimit, alreadyAutoApprovedCount, allowAdditionalGuestRequests);
     }
 }

@@ -59,7 +59,7 @@ public static class CheckInExcelExport
         var invitedGuests = data.Guests.Where(g => !g.IsWalkInGuest).ToList();
         var walkInGuestsCount = data.Guests.Count(g => g.IsWalkInGuest);
         var totalExpectedPeople = invitedGuests.Sum(g => g.ExpectedPeople);
-        var notArrivedConfirmed = Math.Max(0, summary.ExpectedPlaces - summary.CheckedInConfirmed);
+        var notArrivedConfirmed = Math.Max(0, summary.ConfirmedGuestCount - summary.ConfirmedGuestsCheckedIn);
         var arrivalWaiting = data.PendingOrExceptionArrivals.Where(a => a.Status == ReceptionArrivalRecord.Waiting).Sum(a => a.PeopleCount);
         var arrivalNotAdmitted = data.PendingOrExceptionArrivals.Where(a => a.Status == ReceptionArrivalRecord.NotAdmitted).Sum(a => a.PeopleCount);
         var arrivalExceptions = data.PendingOrExceptionArrivals.Where(a => a.Status == ReceptionArrivalRecord.ExceptionEntry).Sum(a => a.PeopleCount);
@@ -83,8 +83,8 @@ public static class CheckInExcelExport
 
         AddMetric("Tổng số lời mời (Guest)", invitedGuests.Count,
             walkInGuestsCount > 0 ? $"Ngoài ra có {walkInGuestsCount} khách vãng lai (Walk-in)" : "Không tính khách vãng lai");
-        AddMetric("Tổng số người được mời (ExpectedPeople)", totalExpectedPeople, "Tổng số khách mời dự kiến của các lời mời");
-        AddMetric("Số người xác nhận tham dự (RSVP Attending)", summary.ExpectedPlaces, "Số khách đã xác nhận tham dự (USED)");
+        AddMetric("Tổng số khách đã mời", totalExpectedPeople, "Tổng số khách có tên trong danh sách mời");
+        AddMetric("Số người xác nhận tham dự (RSVP Attending)", summary.ConfirmedGuestCount, "Số khách đã xác nhận tham dự (USED)");
         AddMetric("Số người đã check-in thực tế (Official)", summary.CheckedIn,
             $"Xác nhận RSVP: {summary.CheckedInConfirmed} · Chưa RSVP: {summary.CheckedInWithoutRsvp}");
         AddMetric("Số người chưa đến (đã xác nhận RSVP)", notArrivedConfirmed, "Số người xác nhận tham dự nhưng chưa check-in");

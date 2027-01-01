@@ -31,7 +31,7 @@ public sealed class ReceptionCounterScopeTests
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 5 }));
         string Root(Guid reception) => $"/api/weddings/{wedding.Id}/receptions/{reception}";
         foreach (var id in new[] { groom.Id, bride.Id })
-            await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(Root(id) + "/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
+            await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(Root(id) + "/rsvp-settings", new SaveRsvpSettings(0, "OPTIONAL", true)));
         async Task<HttpResponseMessage> Post(Guid reception, string suffix, object input)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, Root(reception) + "/guest-planning/" + suffix) { Content = JsonContent.Create(input) };
@@ -75,7 +75,7 @@ public sealed class ReceptionCounterScopeTests
         await Read<VoidCheckInResultDto>(await Post(groom.Id, $"check-ins/{places[0]}/void", new VoidCheckIn("Wrong scan")));
         // The rule is only locked once the reception is receiving guests.
         await Read<ReceptionDto>(await owner.PostAsJsonAsync(Root(groom.Id) + "/start-reception", new StartReception(groom.Version)));
-        var locked = await owner.PutAsJsonAsync(Root(groom.Id) + "/rsvp-settings", new SaveRsvpSettings(1, 0, "REQUIRED", true));
+        var locked = await owner.PutAsJsonAsync(Root(groom.Id) + "/rsvp-settings", new SaveRsvpSettings(1, "REQUIRED", true));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, locked.StatusCode);
         var all = await owner.GetFromJsonAsync<PlanningGuestPage>($"/api/weddings/{wedding.Id}/ai/thank-you-messages/recipients");
         Assert.Equal(3, all!.Items.Count);

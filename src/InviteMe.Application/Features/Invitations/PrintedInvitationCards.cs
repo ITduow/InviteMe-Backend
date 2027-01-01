@@ -37,7 +37,7 @@ public sealed record PrintedInvitationCardDto(
     string? Honorific,
     string RecipientName,
     GuestGroupKind Group,
-    int ExpectedPeople,
+    int GuestCount,
     bool OnlineSent,
     DateTimeOffset? HandDeliveredAt,
     string InvitationUrl,

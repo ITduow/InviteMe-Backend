@@ -56,7 +56,7 @@ public sealed class WeddingReception
         : RsvpDeadline <= now ? "EXPIRED" : RsvpLocked ? "LOCKED"
         : RsvpOpensAt is null || RsvpOpensAt > now ? "NOT_OPEN" : "OPEN";
 
-    public void ConfigureRsvp(DateTimeOffset? opensAt, DateTimeOffset? deadline, bool locked, DateTimeOffset now, bool? allowExtraSlotRequests = null)
+    public void ConfigureRsvp(DateTimeOffset? opensAt, DateTimeOffset? deadline, bool locked, DateTimeOffset now, bool? allowAdditionalGuestRequests = null)
     {
         RequireActive();
         // PostgreSQL timestamps preserve microseconds; keep API round trips stable at that precision.
@@ -67,12 +67,11 @@ public sealed class WeddingReception
         if (opensAt.HasValue && deadline.HasValue && opensAt >= deadline) throw new ArgumentException("Giờ mở phải trước hạn phản hồi.");
         if (deadline.HasValue && StartsAt.HasValue && deadline > StartsAt) throw new ArgumentException("Hạn phản hồi phải trước hoặc bằng giờ bắt đầu tiệc.");
         if (RsvpLocked && !locked && (deadline <= now || opensAt is null || opensAt > now)) throw new InvalidOperationException("Chỉ có thể mở lại khi đã đến giờ mở và chưa hết hạn RSVP. Hãy điều chỉnh lịch trước.");
-        if (allowExtraSlotRequests.HasValue) AllowExtraSlotRequests = allowExtraSlotRequests.Value;
+        if (allowAdditionalGuestRequests.HasValue) AllowAdditionalGuestRequests = allowAdditionalGuestRequests.Value;
         RsvpOpensAt = opensAt?.ToUniversalTime(); RsvpDeadline = deadline?.ToUniversalTime(); RsvpLocked = locked; Advance(now);
     }
     public int? MaxCapacity { get; private set; }
-    public int DefaultPartySlots { get; private set; } = 1;
-    public bool AllowExtraSlotRequests { get; private set; } = true;
+    public bool AllowAdditionalGuestRequests { get; private set; } = true;
     public bool NotifyOnReceptionStart { get; private set; } = true;
     public bool NotifyOnVipArrival { get; private set; } = true;
     public bool NotifyOnCheckInExceptions { get; private set; } = true;
@@ -122,7 +121,7 @@ public sealed class WeddingReception
 
     public void Configure(DateTimeOffset? startsAt, DateTimeOffset? endsAt, string timezone,
         string? venueName, string? venueAddress, DateTimeOffset? deadline, int? maxCapacity, DateTimeOffset now,
-        int? defaultPartySlots = null, bool? allowExtraSlotRequests = null,
+        bool? allowAdditionalGuestRequests = null,
         string? name = null, string? invitationTitle = null, bool updateInvitationTitle = false,
         DateTimeOffset? welcomeAt = null, bool updateWelcomeAt = false,
         string? mapUrl = null, bool updateMapUrl = false,
@@ -149,9 +148,7 @@ public sealed class WeddingReception
         if (venueName?.Trim().Length > 200 || venueAddress?.Trim().Length > 2000) throw new ArgumentException("Venue is too long.");
         if (updateMapUrl && !LegacyReceptionLabel.IsSafeMapUrl(mapUrl))
             throw new ArgumentException("Đường dẫn bản đồ phải là URL http/https hợp lệ.", nameof(mapUrl));
-        if (defaultPartySlots is < 1 or > 10) throw new ArgumentOutOfRangeException(nameof(defaultPartySlots));
-        if (defaultPartySlots.HasValue) DefaultPartySlots = defaultPartySlots.Value;
-        if (allowExtraSlotRequests.HasValue) AllowExtraSlotRequests = allowExtraSlotRequests.Value;
+        if (allowAdditionalGuestRequests.HasValue) AllowAdditionalGuestRequests = allowAdditionalGuestRequests.Value;
         if (notifyOnReceptionStart.HasValue) NotifyOnReceptionStart = notifyOnReceptionStart.Value;
         if (notifyOnVipArrival.HasValue) NotifyOnVipArrival = notifyOnVipArrival.Value;
         if (notifyOnCheckInExceptions.HasValue) NotifyOnCheckInExceptions = notifyOnCheckInExceptions.Value;

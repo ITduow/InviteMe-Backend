@@ -304,8 +304,7 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
                     deadline: null,
                     maxCapacity: recInput.MaxCapacity,
                     now: now,
-                    defaultPartySlots: 1,
-                    allowExtraSlotRequests: true,
+                    allowAdditionalGuestRequests: true,
                     name: recInput.Name,
                     welcomeAt: recInput.WelcomeAt,
                     updateWelcomeAt: recInput.WelcomeAt.HasValue);

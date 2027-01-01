@@ -47,8 +47,8 @@ public static class NotificationBusinessStatuses
         Superseded = "SUPERSEDED", Paid = "PAID", Cancelled = "CANCELLED", Resolved = "RESOLVED";
 }
 
-/// <summary>RSVP notification data: who answered, the answer and how many people (MaxPeople = the invitation's threshold).</summary>
-public sealed record RsvpNotificationData(Guid GuestId, string GuestName, string Decision, int People, int MaxPeople,
+/// <summary>RSVP notification data: who answered, the answer and how many people (MaxAllowedGuests = the invitation's threshold).</summary>
+public sealed record RsvpNotificationData(Guid GuestId, string GuestName, string Decision, int People, int MaxAllowedGuests,
     Guid? ReceptionId = null, string? ReceptionName = null, Guid? RequestId = null);
 
 /// <summary>Gift notification data: the gift, who gave it, how and how much (null = not counted yet), or the present a guest declared.
@@ -89,7 +89,7 @@ public sealed record CheckInNotificationContext(
     int OverCapacityBy,
     int PreviousArrived = 0,
     int CurrentArrived = 0,
-    int ExpectedPlaces = 0,
+    int ExpectedGuestCount = 0,
     bool IsExceptionArrival = false);
 
 public sealed record ReceptionNotificationSettings(
@@ -124,11 +124,11 @@ public static class ReceptionNotifications
         group is InviteMe.Domain.Guests.GuestGroupKind.VIP or InviteMe.Domain.Guests.GuestGroupKind.FAMILY;
 
     /// <summary>Returns the highest milestone (25/50/75/90/100%) newly crossed by this check-in, or null if none.</summary>
-    public static int? CrossedMilestone(int previousArrived, int currentArrived, int expectedPlaces)
+    public static int? CrossedMilestone(int previousArrived, int currentArrived, int expectedGuestCount)
     {
-        if (expectedPlaces <= 0 || currentArrived <= previousArrived) return null;
-        var prevPct = Math.Max(0, previousArrived) * 100 / expectedPlaces;
-        var currPct = Math.Max(0, currentArrived) * 100 / expectedPlaces;
+        if (expectedGuestCount <= 0 || currentArrived <= previousArrived) return null;
+        var prevPct = Math.Max(0, previousArrived) * 100 / expectedGuestCount;
+        var currPct = Math.Max(0, currentArrived) * 100 / expectedGuestCount;
         int? crossed = null;
         foreach (var m in ArrivalMilestones)
         {
@@ -173,11 +173,11 @@ public static class ReceptionNotifications
                 ReceptionId: ctx.ReceptionId, ReceptionName: ctx.ReceptionName,
                 GuestId: ctx.GuestId, GuestName: ctx.GuestName, OverCapacityBy: ctx.OverCapacityBy)));
         }
-        if (CrossedMilestone(ctx.PreviousArrived, ctx.CurrentArrived, ctx.ExpectedPlaces) is { } milestone)
+        if (CrossedMilestone(ctx.PreviousArrived, ctx.CurrentArrived, ctx.ExpectedGuestCount) is { } milestone)
         {
             list.Add((NotificationTypes.ArrivalMilestone, new(
                 ReceptionId: ctx.ReceptionId, ReceptionName: ctx.ReceptionName,
-                Milestone: milestone, ArrivedCount: ctx.CurrentArrived, ExpectedCount: ctx.ExpectedPlaces)));
+                Milestone: milestone, ArrivedCount: ctx.CurrentArrived, ExpectedCount: ctx.ExpectedGuestCount)));
         }
         return list;
     }
@@ -239,10 +239,10 @@ public static class RsvpNotifications
         var rsvp = result.Rsvp;
         if (result.Queued)
             return (NotificationTypes.RsvpChangeRequested,
-                new(rsvp.GuestId, rsvp.RecipientName, decision, decision == "DECLINED" ? 0 : people ?? 1, rsvp.MaxPeople,
+                new(rsvp.GuestId, rsvp.RecipientName, decision, decision == "DECLINED" ? 0 : people ?? 1, rsvp.MaxAllowedGuests,
                     rsvp.ReceptionId, receptionName, rsvp.PendingRequest?.Id));
         if (rsvp.Version == previousVersion) return null;
-        var data = new RsvpNotificationData(rsvp.GuestId, rsvp.RecipientName, rsvp.Status, rsvp.PartySize, rsvp.MaxPeople,
+        var data = new RsvpNotificationData(rsvp.GuestId, rsvp.RecipientName, rsvp.Status, rsvp.PartySize, rsvp.MaxAllowedGuests,
             rsvp.ReceptionId, receptionName);
         if (result.OverLimit) return (NotificationTypes.RsvpOverLimit, data);
         return (previousVersion == 0 ? NotificationTypes.RsvpSubmitted : NotificationTypes.RsvpUpdated, data);

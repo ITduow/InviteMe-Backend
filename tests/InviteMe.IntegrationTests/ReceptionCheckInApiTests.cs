@@ -26,7 +26,7 @@ public sealed class ReceptionCheckInApiTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reception");
         var path = $"/api/weddings/{wedding.Id}/guest-planning";
         var policy = WeddingRsvpSettings.Create(wedding.Id);
-        policy.Update(0, WeddingRsvpSettings.CheckInOptional, false);
+        policy.Update(WeddingRsvpSettings.CheckInOptional, false);
         db.Add(policy);
         await db.SaveChangesAsync();
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
@@ -121,9 +121,9 @@ public sealed class ReceptionCheckInApiTests
 
         // Summary: 3 confirmed places expected; 4 arrived = 3 confirmed + 1 without RSVP, no exceptions.
         var summary = await Read<CheckInSummaryDto>(await owner.GetAsync(path + "/check-ins/summary"));
-        Assert.Equal((3, 4, 3, 1, 0), (summary.ExpectedPlaces, summary.CheckedIn, summary.CheckedInConfirmed, summary.CheckedInWithoutRsvp,
+        Assert.Equal((3, 4, 3, 1, 0), (summary.ConfirmedGuestCount, summary.CheckedIn, summary.CheckedInConfirmed, summary.CheckedInWithoutRsvp,
             summary.CheckedInExceptions));
-        Assert.Equal(new[] { ("BRIDE", 3, 3), ("GROOM", 0, 1) }, summary.BySide.Select(x => (x.Side, x.ExpectedPlaces, x.CheckedIn)));
+        Assert.Equal(new[] { ("BRIDE", 3, 3), ("GROOM", 0, 1) }, summary.BySide.Select(x => (x.Side, x.ConfirmedGuestCount, x.CheckedIn)));
 
         // Permissions: CHECKIN_MANAGE works wedding-wide; guest management alone, strangers and anonymous callers do not.
         using var staff = await CoHostPermissionTests.SignIn(factory, "reception-staff");

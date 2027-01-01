@@ -298,8 +298,8 @@ public sealed partial class DemoRsvpJob(
                 throw Problem("DEMO_GUESTS_INVALID", "Import guests with valid invitation tokens first.");
 
             var settings = await rsvps.SettingsAsync(weddingId, ct);
-            if (reception.RsvpPhase(DateTimeOffset.UtcNow) != "OPEN" || guests.All(x => x.ExpectedPeople < 1))
-                throw Problem("DEMO_RSVP_NOT_OPEN", "Reception RSVP must be open and guests must have allocated places.");
+            if (reception.RsvpPhase(DateTimeOffset.UtcNow) != "OPEN" || guests.All(x => x.NamedGuestCount < 1))
+                throw Problem("DEMO_RSVP_NOT_OPEN", "Cần mở cổng RSVP của tiệc và có ít nhất một khách mời trước khi chạy dữ liệu mẫu.");
 
             var ids = guests.Select(x => x.Id).ToArray();
 
@@ -329,7 +329,7 @@ public sealed partial class DemoRsvpJob(
             {
                 var token = guest.InvitationToken;
                 if (string.IsNullOrWhiteSpace(token)
-                    || guest.ExpectedPeople < 1
+                    || guest.NamedGuestCount < 1
                     || lockedIds.Contains(guest.Id)
                     || pendingIds.Contains(guest.Id)
                     || realCheckInIds.Contains(guest.Id))
@@ -389,7 +389,7 @@ public sealed partial class DemoRsvpJob(
                     {
                         RsvpResponse.Declined => 0,
                         RsvpResponse.Maybe => 1,
-                        _ => AttendingPartySize(i, guest.ExpectedPeople)
+                        _ => AttendingPartySize(i, guest.NamedGuestCount)
                     };
                     manifest.Add(new(
                         guest.Id,

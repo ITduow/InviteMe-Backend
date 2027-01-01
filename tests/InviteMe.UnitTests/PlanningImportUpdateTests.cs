@@ -14,7 +14,7 @@ public sealed class PlanningImportUpdateTests
     {
         var row = new PlanningRow(2, "An", ExpectedPeople: 6, Phone: "0988888888", Note: "New");
         var plan = Plan(row, null, "phone");
-        Assert.Empty(plan.Errors); Assert.Equal(4, plan.After.ExpectedPeople); Assert.Equal("Có trẻ nhỏ", plan.After.Note);
+        Assert.Empty(plan.Errors); Assert.Equal(4, plan.After.GuestCount); Assert.Equal("Có trẻ nhỏ", plan.After.Note);
         Assert.Equal("0988888888", plan.After.Phone); Assert.Equal(["phone"], plan.Fields);
         foreach (var field in new[] { "group", "side", "expectedPeople", "phone", "note" })
         {
@@ -38,10 +38,10 @@ public sealed class PlanningImportUpdateTests
     }
     [Fact] public void RsvpAndProtectedPlacesBlockShrinkButGrowthWarnsAndPreservesAttendance()
     {
-        var guest = Guest() with { Seated = true, HasRsvp = true, ConfirmedPeople = 4, ProtectedPlaces = 4, InvitationSent = true };
+        var guest = Guest() with { Seated = true, HasRsvp = true, ConfirmedPeople = 4, ProtectedGuestCount = 4, InvitationSent = true };
         Assert.Contains(Plan(new(2, "An", ExpectedPeople: 3), guest, "expectedPeople").Errors, x => x.Code == "PEOPLE_CONFLICT");
         var grow = Plan(new(2, "An", ExpectedPeople: 6, Phone: "0988888888"), guest, "expectedPeople", "phone");
-        Assert.Empty(grow.Errors); Assert.Equal(6, grow.After.ExpectedPeople); Assert.Equal(4, grow.After.ConfirmedPeople);
+        Assert.Empty(grow.Errors); Assert.Equal(4, grow.After.GuestCount); Assert.Equal(2, grow.After.AdditionalGuestAllowance); Assert.Equal(4, grow.After.ConfirmedPeople);
         Assert.Contains(grow.Warnings, x => x.Code == "SEATING"); Assert.Contains(grow.Warnings, x => x.Code == "INVITATION");
     }
     [Theory] [InlineData("invitationToken")] [InlineData("participants")] [InlineData("tableId")]

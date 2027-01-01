@@ -61,17 +61,17 @@ public sealed record RsvpRequestDto(Guid Id, Guid GuestId, string RecipientName,
 /// <summary>
 /// Current RSVP of one invitation (planning guest). Status: PENDING (no selected answer), ATTENDING, MAYBE, DECLINED.
 /// RsvpId/SubmittedAt distinguish an unsubmitted invitation from an explicitly submitted empty selection.
-/// PartySize = people coming (ATTENDING) or who may come (MAYBE); 0 otherwise. MaxPeople = the invitation's threshold
+/// PartySize = people coming (ATTENDING) or who may come (MAYBE); 0 otherwise. MaxAllowedGuests = the invitation's threshold
 /// (allocated invited places). Additional requested people appear in PendingRequest, not in PartySize.
 /// ChangeRejected = the guest's last change was not accepted and no newer answer was saved; ReceiptNotice tells them.
 /// ThankYouMessage = the text the form shows after a saved answer; Message = extra information (over the threshold / locked).
 /// </summary>
-public sealed record RsvpDto(Guid GuestId, string RecipientName, int Version, Guid? RsvpId, string Status, int PartySize, int MaxPeople,
+public sealed record RsvpDto(Guid GuestId, string RecipientName, int Version, Guid? RsvpId, string Status, int PartySize, int MaxAllowedGuests,
     bool OverLimit, string? ThankYouMessage, string? Message, string? Note, string? DietaryNote, IReadOnlyList<RsvpPlaceDto> Places,
     IReadOnlyList<RsvpParticipantDto> Participants, bool Locked, DateTimeOffset? RsvpDeadline, RsvpRequestDto? PendingRequest,
     DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, Guid? ReceptionId = null,
     SubmitRsvp? Response = null, DateTimeOffset? ResponseReceivedAt = null, string? ReceiptNotice = null, int MaybePartySize = 0, string Phase = "OPEN",
-    bool ChangeRejected = false, int AutoApproveExtraRemaining = 0, bool AllowExtraSlotRequests = true);
+    bool ChangeRejected = false, int AutoApproveExtraRemaining = 0, bool AllowAdditionalGuestRequests = true);
 
 /// <summary>
 /// Store result: the wedding is needed for the realtime notification but never shown to the guest.
@@ -95,13 +95,13 @@ public static class RsvpMessages
         " Bạn vui lòng liên hệ gia đình nếu cần trao đổi thêm.";
 
     /// <summary>Over the threshold: the answer is saved, the couple is told and may contact the guest.</summary>
-    public static string OverLimit(int maxPeople) =>
-        $"Thiệp này dự kiến tối đa {maxPeople} người. Cô dâu chú rể đã nhận được số người của bạn và sẽ liên hệ nếu cần sắp xếp thêm.";
+    public static string OverLimit(int maxAllowedGuests) =>
+        $"Thiệp này được mời tối đa {maxAllowedGuests} người. Cô dâu chú rể đã nhận được số người của bạn và sẽ liên hệ nếu cần sắp xếp thêm.";
 
     /// <summary>Polite receipt when extra companions exceed the auto-approve threshold and need couple review.</summary>
     public static string ExtraPeopleReceived(int extraCount) =>
         extraCount > 0
-            ? $"Cảm ơn bạn đã chia sẻ thông tin {extraCount} người đi cùng bổ sung. Vì số lượng khách đi cùng tăng thêm so với dự kiến ban đầu của thiệp, thông tin đã được chuyển tới cô dâu chú rể để sắp xếp bàn tiệc chu đáo nhất. Gia đình sẽ liên hệ để thống nhất việc đón tiếp."
+            ? $"Cảm ơn bạn đã chia sẻ thông tin {extraCount} người đi cùng bổ sung. Vì số lượng khách đi cùng vượt quá số khách hiện có của thiệp, thông tin đã được chuyển tới cô dâu chú rể để sắp xếp bàn tiệc chu đáo nhất. Gia đình sẽ liên hệ để thống nhất việc đón tiếp."
             : "Đã nhận thông tin người đi cùng bổ sung. Gia đình sẽ liên hệ để thống nhất việc đón tiếp.";
 
     /// <summary>Polite text after a saved answer (meeting 26/10: "lời cảm ơn lịch sự, tinh tế"). Times are shown in Vietnam time.</summary>
@@ -120,12 +120,12 @@ public static class RsvpMessages
 public enum RsvpWriteMode { Create, Replace, Upsert }
 
 /// <summary>Wedding RSVP rules. RsvpDeadline is set by wedding setup and shown read-only here.</summary>
-public sealed record RsvpSettingsDto(Guid WeddingId, int PlusOneLimit, int Version, DateTimeOffset? RsvpDeadline,
+public sealed record RsvpSettingsDto(Guid WeddingId, int Version, DateTimeOffset? RsvpDeadline,
     string RsvpCheckInPolicy = WeddingRsvpSettings.CheckInRequired, bool AllowWalkIns = false, Guid? ReceptionId = null,
-    int AutoApproveExtraLimit = 0, bool AllowExtraSlotRequests = true);
+    int AutoApproveExtraLimit = 0, bool AllowAdditionalGuestRequests = true);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record SaveRsvpSettings(int ExpectedVersion, int PlusOneLimit, string? RsvpCheckInPolicy = null, bool? AllowWalkIns = null,
+public sealed record SaveRsvpSettings(int ExpectedVersion, string? RsvpCheckInPolicy = null, bool? AllowWalkIns = null,
     int? AutoApproveExtraLimit = null);
 
 /// <summary>Lock or unlock RSVP changes for some guests and/or every guest of a planning group.</summary>
@@ -181,8 +181,7 @@ public sealed class SaveRsvpSettingsValidator : AbstractValidator<SaveRsvpSettin
     public SaveRsvpSettingsValidator()
     {
         RuleFor(x => x.ExpectedVersion).GreaterThanOrEqualTo(0);
-        RuleFor(x => x.PlusOneLimit).InclusiveBetween(0, WeddingRsvpSettings.MaxPlusOneLimit);
-        RuleFor(x => x.AutoApproveExtraLimit).InclusiveBetween(0, WeddingRsvpSettings.MaxPlusOneLimit)
+        RuleFor(x => x.AutoApproveExtraLimit).InclusiveBetween(0, WeddingRsvpSettings.MaxAutoApproveExtraLimit)
             .When(x => x.AutoApproveExtraLimit.HasValue);
         RuleFor(x => x.RsvpCheckInPolicy).Must(x => x is null or WeddingRsvpSettings.CheckInRequired or WeddingRsvpSettings.CheckInOptional)
             .WithMessage("RSVP check-in policy must be REQUIRED or OPTIONAL.");

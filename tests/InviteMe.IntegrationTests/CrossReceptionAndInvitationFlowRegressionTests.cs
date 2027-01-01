@@ -36,11 +36,11 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         var basePath = $"/api/weddings/{wedding.Id}";
 
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception("Tiệc nhà trai", MaxCapacity: 30, DefaultPartySlots: 2)));
+            new CreateReception("Tiệc nhà trai", MaxCapacity: 30)));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception("Tiệc nhà gái", MaxCapacity: 30, DefaultPartySlots: 2)));
+            new CreateReception("Tiệc nhà gái", MaxCapacity: 30)));
         var joint = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception("Tiệc chung", MaxCapacity: 30, DefaultPartySlots: 1)));
+            new CreateReception("Tiệc chung", MaxCapacity: 30)));
 
         async Task<HttpResponseMessage> ManualAddResponse(Guid receptionId, CreatePlanningGuest input)
         {
@@ -110,7 +110,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         };
         commitReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var imported = await Read<PlanningImportResult>(await owner.SendAsync(commitReq));
-        Assert.Equal(1, imported.CreatedGuestCount);
+        Assert.Equal(1, imported.CreatedGroupCount);
 
         // 5 independent ReceptionInvitation rows total (2 Groom + 2 Bride + 1 Joint)
         Assert.Equal(5, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id && g.ArchivedAt == null));
@@ -118,8 +118,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         // 5. Groom party remains PARTY_IDENTITY_LOCKED if trying to remove its open Groom invitation
         var partyPath = $"{basePath}/receptions/{groom.Id}/guest-planning/wedding-guests/{anGroom.Id}";
         var partyRow = await Read<WeddingGuestRowDto>(await owner.GetAsync(partyPath));
-        var removePublished = await owner.PutAsJsonAsync(partyPath + "/receptions",
-            new SetWeddingGuestReceptions([], partyRow.Version));
+        var removePublished = await owner.DeleteAsync($"{basePath}/receptions/{groom.Id}/guest-planning/guests/{anGroom.Id}?expectedVersion={partyRow.Version}");
         Assert.Equal(HttpStatusCode.UnprocessableEntity, removePublished.StatusCode);
         Assert.Contains("PARTY_IDENTITY_LOCKED", await removePublished.Content.ReadAsStringAsync());
 
@@ -153,7 +152,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.NotEqual(cuongBride.PartyId, cuongGroom.PartyId);
         Assert.Equal("GROOM", cuongGroom.Side);
         Assert.Equal("Chú", cuongGroom.Honorific);
-        Assert.Equal(1, cuongGroom.ExpectedPeople);
+        Assert.Equal(1, cuongGroom.GuestCount);
         Assert.Equal(1, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == cuongGroom.Id)
             .Select(i => i.AdditionalGuestAllowance).SingleAsync());
     });
@@ -183,7 +182,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
 
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
-        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{groom.Id}/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
+        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{groom.Id}/rsvp-settings", new SaveRsvpSettings(0, "OPTIONAL", true)));
 
         using var createReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/guests")
         {
@@ -353,12 +352,12 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             Assert.Contains(PlanRules.LimitReached, await coverRes.Content.ReadAsStringAsync());
         }
 
-        // 2. Create Groom (AllowExtraSlotRequests: false) & Bride receptions, open RSVP on both, and invite 1 shared Party to both
+        // 2. Create Groom (AllowAdditionalGuestRequests: false) & Bride receptions, open RSVP on both, and invite 1 shared Party to both
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception("Tiệc nhà trai", MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
+            new CreateReception("Tiệc nhà trai", MaxCapacity: 20, AllowAdditionalGuestRequests: false)));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync(basePath + "/receptions",
-            new CreateReception("Tiệc nhà gái", MaxCapacity: 20, DefaultPartySlots: 2, AllowExtraSlotRequests: false)));
-        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{groom.Id}/rsvp-settings", new SaveRsvpSettings(0, 0, "OPTIONAL", true)));
+            new CreateReception("Tiệc nhà gái", MaxCapacity: 20, AllowAdditionalGuestRequests: false)));
+        await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync($"{basePath}/receptions/{groom.Id}/rsvp-settings", new SaveRsvpSettings(0, "OPTIONAL", true)));
 
         async Task<PlanningGuestDto> AddGuest(Guid recId, CreatePlanningGuest input)
         {
@@ -398,7 +397,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             new SubmitRsvp(0, "ATTENDING", 2));
         Assert.Equal(HttpStatusCode.NotFound, crossSubmitAttempt.StatusCode);
 
-        // 4. Detailed RSVP with 2 ATTENDING companions + 1 DECLINED pre-bound leader on 2-slot invitation (AllowExtraSlotRequests: false) succeeds without EXTRA_REQUESTS_DISABLED or RSVP_EXTRA_PEOPLE!
+        // 4. Detailed RSVP with 2 ATTENDING companions + 1 DECLINED pre-bound leader on 2-slot invitation (AllowAdditionalGuestRequests: false) succeeds without EXTRA_REQUESTS_DISABLED or RSVP_EXTRA_PEOPLE!
         var familyMembers = await db.Set<Guest>().AsNoTracking()
             .Where(g => g.ReceptionInvitationId == groomGuest.Id && g.ArchivedAt == null)
             .OrderBy(g => g.Id == groomOnlyHub.Receptions[0].Rsvp.Participants[0].GuestId ? 1 : 0)

@@ -31,9 +31,9 @@ public sealed class GuestQaAuditRegressionTests
             await db.SaveChangesAsync();
 
             var recA = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
-                $"{basePath}/receptions", new CreateReception("Tiệc A", MaxCapacity: 50, DefaultPartySlots: 1)));
+                $"{basePath}/receptions", new CreateReception("Tiệc A", MaxCapacity: 50)));
             var recB = await Read<ReceptionDto>(await owner.PostAsJsonAsync(
-                $"{basePath}/receptions", new CreateReception("Tiệc B", MaxCapacity: 50, DefaultPartySlots: 1)));
+                $"{basePath}/receptions", new CreateReception("Tiệc B", MaxCapacity: 50)));
             var pathA = $"{basePath}/receptions/{recA.Id}/guest-planning";
             var pathB = $"{basePath}/receptions/{recB.Id}/guest-planning";
 
@@ -100,16 +100,16 @@ public sealed class GuestQaAuditRegressionTests
                 $"{pathA}/wedding-guests/{groupMinh.Id}/name", new RenameParty(groupMinh.Version, "Hội Đồng Hương")));
             Assert.Equal("Hội Đồng Hương", renamed.PartyName);
 
-            // 4. BUG-CRUD-08, BUG-NEW-07, BUG-K12: member order preserved (not alphabetical), totalSlots == filteredSlots, side=BRIDE counts only BRIDE members
+            // 4. BUG-CRUD-08, BUG-NEW-07, BUG-K12: member order preserved (not alphabetical), totalGuests == filteredGuests, side=BRIDE counts only BRIDE members
             var allPage = await Read<WeddingGuestListPage>(await owner.GetAsync($"{pathA}/wedding-guests"));
-            Assert.Equal(3, allPage.Summary.TotalSlots);
-            Assert.Equal(3, allPage.Summary.FilteredSlots);
+            Assert.Equal(3, allPage.Summary.TotalGuests);
+            Assert.Equal(3, allPage.Summary.FilteredGuests);
             var minhRow = allPage.Items.Single(x => x.Id == groupMinh.Id);
             Assert.Equal(["Trần Văn Minh", "Nguyễn Ngọc Lan"], minhRow.Members.Select(m => m.FullName).ToArray());
 
             var bridePage = await Read<WeddingGuestListPage>(await owner.GetAsync($"{pathA}/wedding-guests?side=BRIDE"));
-            Assert.Equal(2, bridePage.Summary.NamedGuests);
-            Assert.Equal(2, bridePage.Summary.FilteredSlots);
+            Assert.Equal(2, bridePage.Summary.TotalGuests);
+            Assert.Equal(2, bridePage.Summary.FilteredGuests);
 
             // 5. BUG-K17: invalid side / status / delivery consistently return 400
             Assert.Equal(HttpStatusCode.BadRequest, (await owner.GetAsync($"{pathA}/wedding-guests?side=UNKNOWN")).StatusCode);
@@ -156,7 +156,7 @@ public sealed class GuestQaAuditRegressionTests
             {
                 importReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 var imported = await Read<PlanningImportResult>(await owner.SendAsync(importReq));
-                Assert.Equal(2, imported.CreatedGuestCount);
+                Assert.Equal(2, imported.CreatedGroupCount);
             }
             var recBPage = await Read<WeddingGuestListPage>(await owner.GetAsync($"{pathB}/wedding-guests"));
             var rtGroup = recBPage.Items.Single(x => x.PartyName == "Hội Đồng Hương");
@@ -199,6 +199,28 @@ public sealed class GuestQaAuditRegressionTests
 
             // 12. Copy endpoint removed cleanly -> 404
             Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync($"{pathA}/copy/preview", new { sourceReceptionId = recB.Id })).StatusCode);
+
+            // 13. Legacy D4 & Part 3: Updating allowance directly via AdditionalGuestAllowance increments Version by exactly +1 (not +2)
+            var manhBefore = await Read<WeddingGuestRowDto>(await owner.GetAsync($"{pathA}/wedding-guests/{manh.Id}"));
+            var manhAfter = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(
+                $"{pathA}/wedding-guests/{manh.Id}/additional-guest-allowance",
+                new SetAdditionalGuestAllowance(ExpectedVersion: manhBefore.Version, AdditionalGuestAllowance: 2)));
+            Assert.Equal(manhBefore.Version + 1, manhAfter.Version);
+            Assert.Equal(2, manhAfter.Receptions.Single(r => r.ReceptionId == recA.Id).AdditionalGuestAllowance);
+
+            // 14. Legacy D5: PostReceptionSummary counts per-Guest AttendanceStatus so PENDING in partial response is NOT miscounted as DECLINED
+            var recBParty = recBPage.Items.Single(x => x.PartyName == "Hội Đồng Hương");
+            var firstMemberId = Guid.Parse(recBParty.Members[0].Key);
+            await db.Set<Guest>().Where(g => g.Id == firstMemberId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.AttendanceStatus, "ATTENDING"));
+            var partialRsvp = InviteMe.Domain.Rsvps.RsvpResponse.Create(wedding.Id, recBParty.Id, DateTimeOffset.UtcNow);
+            partialRsvp.Submit("ATTENDING", 1, 0, DateTimeOffset.UtcNow);
+            db.Add(partialRsvp);
+            await db.SaveChangesAsync();
+            var summaryB = await Read<PostReceptionSummaryDto>(await owner.GetAsync($"{basePath}/receptions/{recB.Id}/summary"));
+            Assert.Equal(1, summaryB.RsvpAnalysis.AttendingPlaces);
+            Assert.Equal(0, summaryB.RsvpAnalysis.DeclinedPlaces);
+            Assert.Equal(2, summaryB.RsvpAnalysis.NotRespondedPlaces);
         });
 
     private static async Task<T> Read<T>(HttpResponseMessage response)

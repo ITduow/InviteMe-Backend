@@ -42,11 +42,10 @@ public sealed record CheckInResultDto(Guid GuestId, string RecipientName, string
 
 /// <summary>
 /// Adds companion places to an existing invitation when GuestId is set, or creates a genuinely uninvited walk-in when it is null.
-/// People includes the recipient for a new walk-in. Each new place is checked in with the same transaction. Capacity is never
-/// overridden; the retained OverrideReason field is accepted for older clients but does not bypass the capacity limit.
+/// People includes the recipient for a new walk-in. Each new place is checked in with the same transaction. Capacity is never overridden.
 /// </summary>
 public sealed record AddWalkIn(Guid? GuestId, string? RecipientName, int People, string? Honorific = null, string? Side = null,
-    IReadOnlyList<string>? Names = null, string? OverrideReason = null, bool ConfirmDifferentPerson = false);
+    IReadOnlyList<string>? Names = null, bool ConfirmDifferentPerson = false);
 public sealed record WalkInResultDto(Guid GuestId, string RecipientName, string? Honorific, bool NewGuest, bool OverCapacity,
     IReadOnlyList<CheckInPlaceResult> Places);
 
@@ -58,11 +57,11 @@ public sealed record VoidCheckInResultDto(Guid GuestId, Guid PlaceId, DateTimeOf
 /// Actual attendance. Expected = places with status USED. Checked-in places are split into walk-ins and, for invited places,
 /// by their RSVP status (confirmed, without RSVP, exception = had said no).
 /// </summary>
-public sealed record CheckInSummaryDto(int ExpectedPlaces, int CheckedIn, int CheckedInConfirmed, int CheckedInWithoutRsvp,
+public sealed record CheckInSummaryDto(int ConfirmedGuestCount, int CheckedIn, int CheckedInConfirmed, int CheckedInWithoutRsvp,
     int CheckedInExceptions, int CheckedInWalkIns, IReadOnlyList<CheckInSideStats> BySide,
     int CheckedInCounterVerified = 0, int CheckedInInvitedCompanions = 0, int CheckedInUnassigned = 0,
-    int? CheckedInExpected = null);
-public sealed record CheckInSideStats(string Side, int ExpectedPlaces, int CheckedIn);
+    int ConfirmedGuestsCheckedIn = 0);
+public sealed record CheckInSideStats(string Side, int ConfirmedGuestCount, int CheckedIn, int ConfirmedGuestsCheckedIn);
 
 public sealed record ReceptionGuest(Guid GuestId, string RecipientName, string? Honorific);
 public sealed record ReceptionCandidate(Guid GuestId, string RecipientName, string? Honorific, string Side, string? Phone,
@@ -122,7 +121,6 @@ public sealed class AddWalkInValidator : AbstractValidator<AddWalkIn>
         RuleFor(x => x).Must(x => (x.Names?.Count ?? 0) <= (x.GuestId is null ? x.People - 1 : x.People))
             .WithMessage("More names than walk-in people.");
         RuleForEach(x => x.Names).Must(x => PlanningText.Valid(x, 150, required: true)).WithMessage("Each name is 1 to 150 characters.");
-        RuleFor(x => x.OverrideReason).Must(x => PlanningText.Valid(x, 500)).WithMessage("Reason is at most 500 characters.");
     }
 }
 
@@ -254,20 +252,21 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
         var places = await store.PlaceStatsScopedAsync(weddingId, ct, scope.IsWeddingWide ? null : scope.GroupIds);
         static bool IsCounterAdded(CheckInPlaceStats p) =>
             p.WalkIn || p.Kind == InviteMe.Domain.CheckIn.CheckInKind.InvitedCompanion;
-        int Expected(IEnumerable<CheckInPlaceStats> x) => x.Count(p => !IsCounterAdded(p) && p.Status == RsvpPlaceStatus.Used);
+        int Confirmed(IEnumerable<CheckInPlaceStats> x) => x.Count(p => !IsCounterAdded(p) && p.Status == RsvpPlaceStatus.Used);
         int Arrived(IEnumerable<CheckInPlaceStats> x) => x.Count(p => p.CheckedIn);
         int Snapshot(string status, string legacyStatus) => places.Count(p => p.CheckedIn && !IsCounterAdded(p) &&
             (p.OriginalRsvpStatus == status || p.OriginalRsvpStatus is null && p.Status == legacyStatus));
-        return new(Expected(places), Arrived(places), Snapshot("ATTENDING", RsvpPlaceStatus.Used),
+        return new(Confirmed(places), Arrived(places), Snapshot("ATTENDING", RsvpPlaceStatus.Used),
             places.Count(p => p.CheckedIn && !IsCounterAdded(p) && (p.OriginalRsvpStatus is "MAYBE" or "NOT_RESPONDED" ||
                 p.OriginalRsvpStatus is null && p.Status == RsvpPlaceStatus.Pending)),
             places.Count(p => p.CheckedIn && !IsCounterAdded(p) && (p.OriginalRsvpStatus == "DECLINED" || p.HasLegacyReason)),
             places.Count(p => p.CheckedIn && p.WalkIn),
-            places.GroupBy(x => x.Side).OrderBy(x => x.Key, StringComparer.Ordinal).Select(x => new CheckInSideStats(x.Key, Expected(x), Arrived(x))).ToList(),
+            places.GroupBy(x => x.Side).OrderBy(x => x.Key, StringComparer.Ordinal)
+                .Select(x => new CheckInSideStats(x.Key, Confirmed(x), Arrived(x), Confirmed(x.Where(p => p.CheckedIn)))).ToList(),
             places.Count(p => p.CheckedIn && p.CheckInMethod == InviteMe.Domain.CheckIn.CheckInMethod.CounterVerified),
             places.Count(p => p.CheckedIn && p.Kind == InviteMe.Domain.CheckIn.CheckInKind.InvitedCompanion),
             places.Count(p => p.CheckedIn && !p.Assigned),
-            Expected(places.Where(p => p.CheckedIn)));
+            Confirmed(places.Where(p => p.CheckedIn)));
     }
 
     public async Task<CheckInExportFile> ExportExcelAsync(Guid weddingId, CancellationToken ct)

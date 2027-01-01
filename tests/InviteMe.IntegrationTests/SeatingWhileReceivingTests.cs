@@ -20,7 +20,7 @@ public sealed class SeatingWhileReceivingTests
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task AWalkInGroupIsNamedOnce() => Desk("seat-names", 20, 20, async desk =>
     {
-        await Read<RsvpSettingsDto>(await desk.Owner.PutAsJsonAsync(desk.Root + "/rsvp-settings", new SaveRsvpSettings(0, 0, "REQUIRED", true)));
+        await Read<RsvpSettingsDto>(await desk.Owner.PutAsJsonAsync(desk.Root + "/rsvp-settings", new SaveRsvpSettings(0, "REQUIRED", true)));
         using var request = new HttpRequestMessage(HttpMethod.Post, desk.Planning + "/walk-ins")
         { Content = JsonContent.Create(new AddWalkIn(null, "Khách Lạ Một", 2, Names: ["Khách Lạ Hai"])) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());

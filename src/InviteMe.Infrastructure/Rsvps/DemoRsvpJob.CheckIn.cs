@@ -168,7 +168,7 @@ public sealed partial class DemoRsvpJob
                 .OrderBy(x => x.Id)
                 .ToListAsync(ct);
             if (guests.Count == 0 || guests.All(x => x.Members.All(s => s.ArchivedAt != null)))
-                throw Problem("DEMO_GUESTS_INVALID", "Import guests with allocated places into this reception first.");
+                throw Problem("DEMO_GUESTS_INVALID", "Cần nhập danh sách khách mời vào buổi tiệc này trước khi chạy dữ liệu mẫu.");
 
             var ids = guests.Select(x => x.Id).ToArray();
             var responses = await db.Set<RsvpResponse>().AsNoTracking()
