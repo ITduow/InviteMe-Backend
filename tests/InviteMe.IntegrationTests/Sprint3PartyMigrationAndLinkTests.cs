@@ -42,8 +42,8 @@ public sealed class Sprint3PartyMigrationAndLinkTests
 
             // 1. API attempt to allocate Party A onto Reception B MUST fail with 422 CROSS_RECEPTION_PARTY_FORBIDDEN
             var crossApiRes = await owner.PutAsJsonAsync(
-                $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyAId}/receptions",
-                new SetWeddingGuestReceptions([new(recA.Id, 2), new(recB!.Id, 2)], 1));
+                $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{partyAId}/additional-guest-allowance",
+                new SetAdditionalGuestAllowance(0, 1, recB!.Id));
             Assert.Equal(HttpStatusCode.UnprocessableEntity, crossApiRes.StatusCode);
             Assert.Contains("CROSS_RECEPTION_PARTY_FORBIDDEN", await crossApiRes.Content.ReadAsStringAsync());
 

@@ -173,7 +173,7 @@ public sealed class ReceptionArrivalTests
         Assert.Equal(10, overview.CheckedIn);
         Assert.Equal(10, overview.CheckedInWalkIns);
         Assert.Equal(5, overview.CheckedInUnassigned);
-        Assert.Equal(0, overview.CheckedInExpected);
+        Assert.Equal(0, overview.ConfirmedGuestsCheckedIn);
         Assert.Equal(5, Assert.Single((await owner.GetFromJsonAsync<ArrivalPage>(arrivals))!.ReserveTables!).Occupied);
 
         await Read<ReceptionDto>(await owner.PostAsJsonAsync($"{root}/{rec.Id}/finalize", new FinalizeReception(rec.Version)));

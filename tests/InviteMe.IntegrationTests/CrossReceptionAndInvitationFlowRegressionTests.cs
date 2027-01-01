@@ -118,8 +118,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         // 5. Groom party remains PARTY_IDENTITY_LOCKED if trying to remove its open Groom invitation
         var partyPath = $"{basePath}/receptions/{groom.Id}/guest-planning/wedding-guests/{anGroom.Id}";
         var partyRow = await Read<WeddingGuestRowDto>(await owner.GetAsync(partyPath));
-        var removePublished = await owner.PutAsJsonAsync(partyPath + "/receptions",
-            new SetWeddingGuestReceptions([], partyRow.Version));
+        var removePublished = await owner.DeleteAsync($"{basePath}/receptions/{groom.Id}/guest-planning/guests/{anGroom.Id}?expectedVersion={partyRow.Version}");
         Assert.Equal(HttpStatusCode.UnprocessableEntity, removePublished.StatusCode);
         Assert.Contains("PARTY_IDENTITY_LOCKED", await removePublished.Content.ReadAsStringAsync());
 

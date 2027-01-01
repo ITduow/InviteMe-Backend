@@ -57,14 +57,17 @@ public sealed class PlanningImportUpdateApiTests
     public Task MixedBatchPartialFieldsDeltaQuotaNoChangeAndReplay() => CoHostPermissionTests.WithApi(async (db, factory) => {
         using var owner = await CoHostPermissionTests.SignIn(factory, "update-mixed");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "update-mixed");
-        var store = Store(db, 8); var guest = await Seed(db, store, wedding.Id, wedding.OwnerUserId);
+        var guest = await Seed(db, Store(db), wedding.Id, wedding.OwnerUserId);
+        // The import has room for exactly two new names, regardless of the allowance increase.
+        var store = Store(db, 3);
         var token = guest.InvitationToken;
         var body = await Checked(store, wedding.Id, [Row(), new PlanningRow(3, "Hoa", ExpectedPeople: 2).Named()], Update(guest), new(3, "CREATE_SEPARATE"));
         var key = Guid.NewGuid(); var result = (await store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default)).Result!;
         Assert.Equal(1, result.CreatedGroupCount); Assert.Equal(1, result.UpdatedGuestCount);
         Assert.Equal(3, await db.Set<ReceptionInvitation>().SumAsync(x => x.Members.Count(s => s.ArchivedAt == null)));
         Assert.Equal(1, await db.Set<Guest>().CountAsync(x => x.ReceptionInvitationId == guest.Id));
-        Assert.Equal(5, guest.AdditionalGuestAllowance); // six expected people, one of them named
+        Assert.Equal(5, guest.AdditionalGuestAllowance);
+        Assert.Equal(1, Assert.Single(result.Updated!).GuestCount);
         Assert.Equal("Có trẻ nhỏ", guest.Note); Assert.Equal(token, guest.InvitationToken); Assert.Equal(2, guest.Version);
         Assert.Equal("0988888888", guest.Phone);
         Assert.True((await store.ImportAsync(wedding.Id, key, body, wedding.OwnerUserId, default)).Replayed);

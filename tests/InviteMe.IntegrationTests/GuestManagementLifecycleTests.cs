@@ -71,8 +71,8 @@ public sealed class GuestManagementLifecycleTests
         Assert.Equal(12, row.GuestCount);
         Assert.Equal(12, row.Receptions.Single(r => r.ReceptionId == bride.Id).GuestCount);
 
-        await Problem("PARTY_SIZE_LIMIT", await owner.PutAsJsonAsync(partyPath + "/receptions",
-            new SetWeddingGuestReceptions([new(bride.Id, 13)], row.Version)));
+        await Problem("PARTY_SIZE_LIMIT", await owner.PutAsJsonAsync(partyPath + "/additional-guest-allowance",
+            new SetAdditionalGuestAllowance(1, row.Version)));
         await Problem("PARTY_SIZE_LIMIT", await owner.PostAsJsonAsync(partyPath + "/members", new CreatePartyMember(Guid.NewGuid(), "Member 13")));
         var latest = (await owner.GetFromJsonAsync<WeddingGuestRowDto>(partyPath))!;
         Assert.Equal(12, latest.Members.Count);
@@ -164,12 +164,11 @@ public sealed class GuestManagementLifecycleTests
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == created.Id);
         var root = $"/api/weddings/{wedding.Id}/guest-planning/wedding-guests/{invitation.Id}";
         var row = await Read<WeddingGuestRowDto>(await owner.GetAsync(root));
-        var slots = new SetWeddingGuestReceptions([new(reception.Id, 2)], row.Version,
-            row.Receptions.ToDictionary(r => r.ReceptionId, r => r.Version));
-        var updated = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/receptions", slots));
+        var allowance = new SetAdditionalGuestAllowance(1, row.Version);
+        var updated = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/additional-guest-allowance", allowance));
         Assert.Equal(1, updated.GuestCount);
         Assert.Equal(1, updated.Receptions.Single(r => r.ReceptionId == reception.Id).AdditionalGuestAllowance);
-        var conflict = await owner.PutAsJsonAsync(root + "/receptions", slots);
+        var conflict = await owner.PutAsJsonAsync(root + "/additional-guest-allowance", allowance);
         Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
         Assert.Contains("GUEST_VERSION_CONFLICT", await conflict.Content.ReadAsStringAsync());
         // Capacity counts named people: one is on the list, so two more do not fit in a reception for two.
@@ -213,8 +212,8 @@ public sealed class GuestManagementLifecycleTests
         Assert.Equal(1, row.Receptions.Single(r => r.ReceptionId == groom.Id).AdditionalGuestAllowance);
         var nhi = await Read<PartyMemberDto>(await owner.PostAsJsonAsync(root + "/members", new CreatePartyMember(Guid.NewGuid(), "Nhi")));
         row = await Get();
-        await Problem("CROSS_RECEPTION_PARTY_FORBIDDEN", await owner.PutAsJsonAsync(root + "/receptions", new SetWeddingGuestReceptions([new(groom.Id, 2), new(bride.Id, 3)], row.Version)));
-        row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/receptions", new SetWeddingGuestReceptions([new(groom.Id, 2)], row.Version)));
+        await Problem("CROSS_RECEPTION_PARTY_FORBIDDEN", await owner.PutAsJsonAsync(root + "/additional-guest-allowance", new SetAdditionalGuestAllowance(0, row.Version, bride.Id)));
+        row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/additional-guest-allowance", new SetAdditionalGuestAllowance(0, row.Version)));
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(nhi.Id.ToString(), groom.Id, true, "PENDING")));
         Assert.Equal("PENDING", row.Members.Single(m => m.Key == nhi.Id.ToString()).StatusByReception[groom.Id]);
         Assert.False(row.Members.Single(m => m.Key == nhi.Id.ToString()).StatusByReception.ContainsKey(bride.Id));
@@ -235,14 +234,14 @@ public sealed class GuestManagementLifecycleTests
         Assert.True(row.Published);
         Assert.Equal("OPEN", row.Receptions.Single(r => r.ReceptionId == groom.Id).Phase);
         await Problem("RSVP_OPEN_EDIT_BLOCKED", await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(nhi.Id.ToString(), groom.Id, true, "ATTENDING")));
-        await Problem("PARTY_IDENTITY_LOCKED", await owner.PutAsJsonAsync(root + "/receptions", new SetWeddingGuestReceptions([], row.Version)));
+        await Problem("PARTY_IDENTITY_LOCKED", await owner.DeleteAsync($"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/guests/{created.Id}?expectedVersion={row.Version}"));
         await Problem("PARTY_NAME_RSVP_OPEN", await owner.PutAsJsonAsync(root, new UpdateParty(row.Version, "Tên mới khi RSVP mở", row.Honorific, row.Side, row.Group, row.Phone, row.Email, row.Note, Guid.Parse(row.Members.First().Key))));
         var stale = row;
-        row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/receptions", new SetWeddingGuestReceptions([new(groom.Id, 3)], row.Version)));
+        row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/additional-guest-allowance", new SetAdditionalGuestAllowance(2, row.Version)));
         var conflict = await owner.PutAsJsonAsync(root, new UpdateParty(stale.Version, stale.RecipientName, stale.Honorific, stale.Side, stale.Group, stale.Phone, stale.Email, "stale", Guid.Parse(stale.Members.First().Key)));
         Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
         // While answers are open only the places left to fill can change, never below the named people.
-        await Problem("PARTY_SIZE_LIMIT", await owner.PutAsJsonAsync(root + "/receptions", new SetWeddingGuestReceptions([new(groom.Id, 0)], row.Version)));
+        await Problem("PARTY_SIZE_LIMIT", await owner.PutAsJsonAsync(root + "/additional-guest-allowance", new SetAdditionalGuestAllowance(-1, row.Version)));
         var lockPath = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/rsvps/locks";
         Assert.True((await owner.PutAsJsonAsync(lockPath, new LockRsvps(true, [created.Id]))).IsSuccessStatusCode);
         row = await Get();
@@ -279,7 +278,7 @@ public sealed class GuestManagementLifecycleTests
         Assert.True(await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(r => r.GuestId == created.Id));
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(row.Members.First().Key, groom.Id, false)));
         await db.Set<SeatAssignment>().IgnoreQueryFilters().Where(s => s.PlaceId == slot.Id).ExecuteDeleteAsync();
-        row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/receptions", new SetWeddingGuestReceptions([new(groom.Id, 0)], row.Version)));
+        row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/additional-guest-allowance", new SetAdditionalGuestAllowance(0, row.Version)));
         var zero = row.Receptions.Single(r => r.ReceptionId == groom.Id);
         Assert.NotNull(zero.ReceptionInvitationId);
         Assert.Equal(0, zero.GuestCount);

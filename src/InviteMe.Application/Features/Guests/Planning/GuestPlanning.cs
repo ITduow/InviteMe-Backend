@@ -123,7 +123,9 @@ public sealed record WeddingGuestListSummaryDto(int TotalParties, int TotalInvit
     int FilteredGuests = 0, int ArchivedParties = 0);
 public sealed record WeddingGuestListPage(WeddingGuestListSummaryDto Summary,
     IReadOnlyList<WeddingGuestRowDto> Items, int Page, int PageSize, int TotalItems);
-public sealed record SetWeddingGuestReceptions(IReadOnlyList<PlanningImportReceptionAllocation>? Allocations = null, int? ExpectedVersion = null, IReadOnlyDictionary<Guid, int>? ReceptionVersions = null, int? AdditionalGuestAllowance = null);
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record SetAdditionalGuestAllowance(
+    [property: JsonRequired] int AdditionalGuestAllowance, [property: JsonRequired] int ExpectedVersion, Guid? ReceptionId = null);
 public sealed record ToggleMemberReception(string MemberKey, Guid ReceptionId, bool Invited, string? AttendanceStatus = null, int? ExpectedVersion = null);
 
 public sealed record RenameParty(int ExpectedVersion, string? Name);
@@ -175,8 +177,8 @@ public interface IGuestPlanningStore
         string? side, GuestGroupKind? group, Guid? receptionId, string? status, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null,
         string? delivery = null, bool archivedOnly = false) => throw new NotSupportedException();
-    Task<WeddingGuestRowDto> SetWeddingGuestReceptionsAsync(Guid weddingId, Guid weddingGuestId,
-        SetWeddingGuestReceptions input, Guid actorId, CancellationToken ct,
+    Task<WeddingGuestRowDto> SetAdditionalGuestAllowanceAsync(Guid weddingId, Guid weddingGuestId,
+        SetAdditionalGuestAllowance input, Guid actorId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
     Task<WeddingGuestRowDto> ToggleMemberReceptionAsync(Guid weddingId, Guid weddingGuestId,
         ToggleMemberReception input, Guid actorId, CancellationToken ct,
@@ -596,22 +598,15 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         return result;
     }
 
-    public async Task<WeddingGuestRowDto> SetWeddingGuestReceptionsAsync(Guid weddingId, Guid weddingGuestId,
-        SetWeddingGuestReceptions input, CancellationToken ct)
+    public async Task<WeddingGuestRowDto> SetAdditionalGuestAllowanceAsync(Guid weddingId, Guid weddingGuestId,
+        SetAdditionalGuestAllowance input, CancellationToken ct)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
-        var allocations = input.Allocations ?? [];
-        if (input.AdditionalGuestAllowance is { } directAllowance && (directAllowance < 0 || directAllowance >= GuestPlanningLimits.MaxPartyPlacesPerReception))
-            throw new ValidationException([new("AdditionalGuestAllowance", GuestPlanningLimits.PartyPlacesLimitMessage)]);
-        if (!input.AdditionalGuestAllowance.HasValue && (allocations.Any(a => a is null || a.ReceptionId == Guid.Empty || a.ExpectedPeople is < 0 or > 500) ||
-            allocations.Select(a => a.ReceptionId).Distinct().Count() != allocations.Count))
-            throw new ValidationException([new("Allocations", "Phân bổ tiệc không hợp lệ (số khách từ 0 đến 500, không trùng tiệc).")]);
-        if (scope.IsReceptionRestricted && allocations.Any(a => !scope.AllowsReception(a.ReceptionId)))
-            throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
-                InviteMe.Application.Common.Errors.ProblemKind.NotFound, "RECEPTION_NOT_FOUND", "Reception was not found.");
+        if (input.ExpectedVersion < 1)
+            throw new ValidationException([new("ExpectedVersion", "ExpectedVersion must be positive.")]);
         var actorId = current.UserId ?? throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
             InviteMe.Application.Common.Errors.ProblemKind.Unauthenticated, "AUTHENTICATION_REQUIRED", "Sign in first.");
-        var result = await store.SetWeddingGuestReceptionsAsync(weddingId, weddingGuestId, input, actorId, ct,
+        var result = await store.SetAdditionalGuestAllowanceAsync(weddingId, weddingGuestId, input, actorId, ct,
             scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds);
         if (scope.IsReceptionRestricted)
         {

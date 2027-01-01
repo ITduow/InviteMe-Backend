@@ -203,8 +203,8 @@ public sealed class GuestQaAuditRegressionTests
             // 13. Legacy D4 & Part 3: Updating allowance directly via AdditionalGuestAllowance increments Version by exactly +1 (not +2)
             var manhBefore = await Read<WeddingGuestRowDto>(await owner.GetAsync($"{pathA}/wedding-guests/{manh.Id}"));
             var manhAfter = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(
-                $"{pathA}/wedding-guests/{manh.Id}/receptions",
-                new SetWeddingGuestReceptions(ExpectedVersion: manhBefore.Version, AdditionalGuestAllowance: 2)));
+                $"{pathA}/wedding-guests/{manh.Id}/additional-guest-allowance",
+                new SetAdditionalGuestAllowance(ExpectedVersion: manhBefore.Version, AdditionalGuestAllowance: 2)));
             Assert.Equal(manhBefore.Version + 1, manhAfter.Version);
             Assert.Equal(2, manhAfter.Receptions.Single(r => r.ReceptionId == recA.Id).AdditionalGuestAllowance);
 

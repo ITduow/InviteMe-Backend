@@ -277,7 +277,7 @@ public sealed partial class GuestPlanningStore
             }
             result.Plans.Add((row.RowNumber, plan)); result.Errors.AddRange(plan.Errors);
             result.Checks.Add(new(row.RowNumber, guest.Id.Value, plan.Fields, plan.Fields.Length == 0,
-                plan.After.ExpectedPeople - guest.ExpectedPeople, plan.Errors, plan.Warnings));
+                plan.After.GuestCount - guest.GuestCount, plan.Errors, plan.Warnings));
         }
         return result;
     }
@@ -309,12 +309,10 @@ public sealed partial class GuestPlanningStore
         if (guest.Version != plan.Before.Version) throw Conflict("GUEST_VERSION_CONFLICT");
         var after = plan.After;
         if (plan.Fields.Any(f => f is "recipientName" or "honorific") && await GuestLifecyclePersistence.Published(db, weddingId, guest.Id, ct)) throw GuestLifecyclePersistence.IdentityLocked();
-        if (after.ExpectedPeople < guest.NamedGuestCount) await GuestLifecyclePersistence.RequireMemberEdit(db, guest, ct);
         if (plan.Fields.Contains("expectedPeople"))
         {
-            var named = await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == guest.Id && p.ArchivedAt == null, ct);
-            if (after.ExpectedPeople < named) throw Rule("PEOPLE_CONFLICT", "Không thể giảm dưới số khách đã có tên.");
-            guest.AdditionalGuestAllowance = after.ExpectedPeople - named;
+            if (guest.NamedGuestCount != after.GuestCount) throw Conflict("GUEST_VERSION_CONFLICT");
+            guest.AdditionalGuestAllowance = after.AdditionalGuestAllowance;
         }
         if (plan.Fields.Any(f => f is "recipientName" or "honorific" or "phone" or "email" or "side" or "group" or "note"))
         {

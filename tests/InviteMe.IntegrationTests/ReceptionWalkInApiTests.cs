@@ -69,7 +69,7 @@ public sealed class ReceptionWalkInApiTests
         await Problem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path, Guid.NewGuid().ToString(), extra with { GuestId = Guid.NewGuid() }));
 
         var summary = await Read<CheckInSummaryDto>(await owner.GetAsync(path + "/check-ins/summary"));
-        Assert.Equal((1, 3, 2, 0, 1), (summary.ExpectedGuestCount, summary.CheckedIn, summary.CheckedInWalkIns, summary.CheckedInConfirmed, summary.CheckedInInvitedCompanions));
+        Assert.Equal((1, 3, 2, 0, 1), (summary.ConfirmedGuestCount, summary.CheckedIn, summary.CheckedInWalkIns, summary.CheckedInConfirmed, summary.CheckedInInvitedCompanions));
 
         // Undo: a reason is required; a walk-in person stops attending and frees the capacity; voiding twice is 404.
         var na = dung.Places[1].PlaceId;

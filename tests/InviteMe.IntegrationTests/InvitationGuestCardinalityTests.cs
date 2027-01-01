@@ -27,8 +27,7 @@ public sealed class InvitationGuestCardinalityTests
             create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             var invitation = await Read<PlanningGuestDto>(await owner.SendAsync(create));
             var original = await db.Set<Guest>().AsNoTracking().SingleAsync(p => p.ReceptionInvitationId == invitation.Id);
-            var party = planning + $"/wedding-guests/{original.ReceptionInvitationId}";
-            await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(party + "/receptions", new SetWeddingGuestReceptions([])));
+            await Read<ArchivePlanningGuestResult>(await owner.DeleteAsync(planning + $"/guests/{invitation.Id}?expectedVersion={invitation.Version}"));
             var archived = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(i => i.Id == invitation.Id);
             Assert.NotNull(archived.ArchivedAt);
             Assert.Equal(invitation.Id, (await db.Set<Guest>().AsNoTracking().SingleAsync(p => p.Id == original.Id)).ReceptionInvitationId);

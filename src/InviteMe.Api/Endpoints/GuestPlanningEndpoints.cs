@@ -68,9 +68,9 @@ internal static class GuestPlanningEndpoints
             InviteMe.Domain.Guests.GuestGroupKind? group = null, Guid? receptionId = null, string? status = null,
             string? delivery = null, bool archivedOnly = false) =>
             handler.ListWeddingGuestsAsync(weddingId, page, pageSize, search, side, group, receptionId, status, ct, delivery, archivedOnly));
-        g.MapPut("/wedding-guests/{weddingGuestId:guid}/receptions", (Guid weddingId, Guid weddingGuestId,
-            SetWeddingGuestReceptions input, GuestPlanningHandler handler, CancellationToken ct) =>
-            handler.SetWeddingGuestReceptionsAsync(weddingId, weddingGuestId, input, ct));
+        g.MapPut("/wedding-guests/{weddingGuestId:guid}/additional-guest-allowance", (Guid weddingId, Guid weddingGuestId,
+            SetAdditionalGuestAllowance input, GuestPlanningHandler handler, CancellationToken ct) =>
+            handler.SetAdditionalGuestAllowanceAsync(weddingId, weddingGuestId, input, ct));
         g.MapPut("/wedding-guests/{weddingGuestId:guid}/member-reception", (Guid weddingId, Guid weddingGuestId,
             ToggleMemberReception input, GuestPlanningHandler handler, CancellationToken ct) =>
             handler.ToggleMemberReceptionAsync(weddingId, weddingGuestId, input, ct));

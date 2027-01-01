@@ -30,10 +30,10 @@ public sealed class PlanningImportChecksTests
     [Fact]
     public void D03_SameNameContactShowsTheExactChangedFields()
     {
-        var result = Check(Row() with { ExpectedPeople = 5, Note = "Ngồi gần cửa" }, Existing());
+        var result = Check(Row() with { Members = [new(3, "Minh")], Note = "Ngồi gần cửa" }, Existing());
         Assert.Equal("NEED_DECISION", result.Status);
         Assert.Contains("SAME_NAME_AND_CONTACT_CHANGED", result.Reasons);
-        Assert.Equal(new[] { "expectedPeople", "note" }, result.Matches[0].Differences.Select(x => x.Field));
+        Assert.Equal(new[] { "guestCount", "note" }, result.Matches[0].Differences.Select(x => x.Field));
     }
     [Fact]
     public void D04_SameNameDifferentContactWarns()

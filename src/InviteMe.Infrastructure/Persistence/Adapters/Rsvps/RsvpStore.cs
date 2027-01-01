@@ -762,7 +762,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         change = change with { Attendees = change.Attendees?.Select(a => Named(a) ? a with { FullName = names[(a.GuestId ?? a.ParticipantId)!.Value] } : a).ToArray() };
         // Who the hosts decide about: the people asked for who are not on the invitation yet.
         var extra = pending && request.Reason == RsvpChangeRequest.ExtraPeopleReason
-            ? change.Attendees?.Where(a => a.Decision != Declined && !Named(a)).ToArray() : null;
+            ? (change.Attendees ?? []).Where(a => a.Decision != Declined && !Named(a)).ToArray() : null;
         return new(request.Id, request.GuestId, recipientName, request.Reason, request.Status, change, request.RequestedAt, request.ResolvedAt, extra);
     }
 

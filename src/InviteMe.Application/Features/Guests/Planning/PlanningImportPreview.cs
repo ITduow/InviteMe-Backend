@@ -22,23 +22,24 @@ public sealed record PlanningImportCandidate(Guid? GuestId, int? SourceRowNumber
     IReadOnlyList<PlanningImportDifference> Differences, ImportGuestSnapshot? Guest = null,
     Guid? MatchedMemberId = null);
 public sealed record PlanningImportDifference(string Field, string? Existing, string? Incoming);
-public sealed record ImportGuestReceptionSummary(Guid ReceptionId, string ReceptionType, int GuestCount);
+public sealed record ImportGuestReceptionSummary(Guid ReceptionId, string ReceptionType, int GuestCount, int AdditionalGuestAllowance);
 public sealed record ImportGuestMemberSummary(Guid Id, string FullName, IReadOnlyList<Guid> InvitedReceptionIds, string? Phone = null, string? Email = null);
 public sealed record ImportGuestSnapshot(Guid? Id, int? RowNumber, string RecipientName, string? Honorific,
-    int ExpectedPeople, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
+    int GuestCount, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
     int Version = 1, bool Seated = false, bool InvitationSent = false, bool HasRsvp = false,
     int ConfirmedPeople = 0, int ProtectedGuestCount = 0, string RelatedHash = "",
     IReadOnlyList<string>? MemberNames = null, IReadOnlyList<ImportGuestReceptionSummary>? ExistingReceptions = null,
     IReadOnlyList<ImportGuestMemberSummary>? MemberDetails = null,
     [property: global::System.Text.Json.Serialization.JsonIgnore] Guid? PartyId = null,
     [property: global::System.Text.Json.Serialization.JsonIgnore] bool InCurrentReception = true,
-    [property: global::System.Text.Json.Serialization.JsonIgnore] bool IsUnallocatedParty = false);
+    [property: global::System.Text.Json.Serialization.JsonIgnore] bool IsUnallocatedParty = false,
+    int AdditionalGuestAllowance = 0);
 
 public static class PlanningImportChecks
 {
     public static ImportGuestSnapshot FromRow(PlanningRow row) => new(null, row.RowNumber,
         PlanningText.Clean(row.RecipientName), PlanningText.Clean(row.Honorific),
-        row.ExpectedPeople ?? 1, string.IsNullOrEmpty(row.Side) ? "UNSPECIFIED" : row.Side,
+        1 + (row.Members?.Count ?? 0), string.IsNullOrEmpty(row.Side) ? "UNSPECIFIED" : row.Side,
         row.Group ?? GuestGroupKind.OTHER, row.Phone, row.Email, PlanningText.Clean(row.Note));
 
     public static string Hash(object? value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value))));
@@ -122,7 +123,7 @@ public static class PlanningImportChecks
         { if ((keyA ?? PlanningText.Clean(a)) != (keyB ?? PlanningText.Clean(b))) result.Add(new(field, a, b)); }
         Compare("recipientName", old.RecipientName, incoming.RecipientName, PlanningImportMatching.NameKey(old.RecipientName), PlanningImportMatching.NameKey(incoming.RecipientName));
         Compare("honorific", old.Honorific, incoming.Honorific);
-        Compare("expectedPeople", old.ExpectedPeople.ToString(), incoming.ExpectedPeople.ToString());
+        Compare("guestCount", old.GuestCount.ToString(), incoming.GuestCount.ToString());
         Compare("side", old.Side, incoming.Side); Compare("group", old.Group.ToString(), incoming.Group.ToString());
         // Invalid old contact is never validated or rewritten; use its original text for the diff.
         Compare("phone", old.Phone, incoming.Phone, ContactKey(old.Phone), ContactKey(incoming.Phone));
