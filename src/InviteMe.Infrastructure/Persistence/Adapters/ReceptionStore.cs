@@ -232,13 +232,13 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                                        (scopeIds == null || i.Members.All(x => x.ArchivedAt != null || scopeIds.Contains(x.Group)))
                                  join c in db.Set<GuestCheckIn>() on (Guid?)p.Id equals c.PersonGuestId into arrivals
                                  from arrival in arrivals.DefaultIfEmpty()
-                                 select new { p.Side, p.AttendanceStatus,
+                                 select new { p.Side, p.AttendanceStatus, p.SeatReleasedAt,
                                      CheckedIn = arrival != null, Kind = arrival == null ? null : arrival.Kind,
                                      Method = arrival == null ? null : arrival.CheckInMethod, Original = arrival == null ? null : arrival.OriginalRsvpStatus,
                                      Exception = arrival == null ? null : arrival.ExceptionReason,
                                      Assigned = db.Set<SeatAssignment>().Any(a => a.PersonGuestId == p.Id) }).ToListAsync(ct);
             return members.Select(p => new CheckInPlaceStats(p.Side,
-                RsvpPlaceStatus.Of(p.AttendanceStatus is Attending or "DECLINED", p.AttendanceStatus == Attending, p.AttendanceStatus == "DECLINED"),
+                RsvpPlaceStatus.Of(p.AttendanceStatus is Attending or "DECLINED", p.AttendanceStatus == Attending && p.SeatReleasedAt is null, p.AttendanceStatus == "DECLINED"),
                 p.CheckedIn, p.Kind == CheckInKind.WalkIn, p.Kind, p.Method, p.Original, p.Assigned,
                 p.Exception is not null && p.Exception != DemoMarkers.CheckIn)).ToList();
     }

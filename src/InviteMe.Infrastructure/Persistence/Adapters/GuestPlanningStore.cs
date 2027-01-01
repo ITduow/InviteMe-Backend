@@ -21,7 +21,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
 {
     public async Task<PlanningCapacityDto> CapacityAsync(Guid weddingId, CancellationToken ct)
     {
-        var allocated = (await GuestCapacity.Allocations(db, weddingId, ct)).Values.Sum();
+        var allocated = (await GuestCapacity.Allocations(db, weddingId, ct, excludeReleased: true)).Values.Sum();
         var limit = await GuestCapacity.Limit(db, weddingId, ct);
         return new(limit - allocated, limit, allocated);
     }
@@ -1396,9 +1396,6 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         return (root.GetProperty("guestId").GetGuid(), root.GetProperty("possibleDuplicate").GetBoolean());
     }
 
-    private static Task EnsurePartyTokensAsync(Guid weddingId, List<ReceptionInvitation> parties, CancellationToken ct) =>
-        Task.CompletedTask;
-
     private static void ValidateGuestFilters(string? side, string? status, string? delivery)
     {
         if (!string.IsNullOrWhiteSpace(side) && !PlanningText.ValidSide(side.Trim()))
@@ -1833,8 +1830,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             {
                 scopedInvitation.AdditionalGuestAllowance = allowance;
                 scopedInvitation.Version++;
-                wg.Version++;
-                wg.UpdatedAt = DateTimeOffset.UtcNow;
+                scopedInvitation.UpdatedAt = DateTimeOffset.UtcNow;
                 db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", scopedInvitation.Id, "ADDITIONAL_GUEST_ALLOWANCE_UPDATED", actorId,
                     metadata: JsonSerializer.Serialize(new { allowance })));
                 await db.SaveChangesAsync(ct);

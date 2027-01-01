@@ -161,9 +161,6 @@ public sealed class WeddingRsvpSettings
         AllowWalkIns = allowWalkIns;
         Version++;
     }
-
-    /// <summary>Threshold ("ngưỡng") of one invitation: the people invited on it + the wedding plus-one limit.</summary>
-    public static int Threshold(int invitedPeople, int plusOneLimit) => Math.Max(1, invitedPeople) + plusOneLimit;
 }
 
 /// <summary>

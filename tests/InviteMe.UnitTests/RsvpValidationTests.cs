@@ -165,14 +165,6 @@ public sealed class RsvpValidationTests
         Assert.Contains("Gia đình sẽ liên hệ", generic);
     }
 
-    [Theory]
-    [InlineData(1, 0, 1)]  // single invitation, no plus-one
-    [InlineData(1, 1, 2)]  // plus-one limit 1: one person invited may come as two
-    [InlineData(4, 1, 5)]  // a family of 4 may come as five
-    [InlineData(2, 3, 5)]
-    public void ThresholdIsThePeopleInvitedPlusThePlusOneLimit(int invited, int limit, int expected) =>
-        Assert.Equal(expected, InviteMe.Domain.Rsvps.WeddingRsvpSettings.Threshold(invited, limit));
-
     [Fact]
     public void OverThresholdWarnsUntilTheCoupleHasSeenTheNumber()
     {

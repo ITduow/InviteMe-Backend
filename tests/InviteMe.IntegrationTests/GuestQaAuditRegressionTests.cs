@@ -199,6 +199,28 @@ public sealed class GuestQaAuditRegressionTests
 
             // 12. Copy endpoint removed cleanly -> 404
             Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync($"{pathA}/copy/preview", new { sourceReceptionId = recB.Id })).StatusCode);
+
+            // 13. Legacy D4: Updating allowance via SetWeddingGuestReceptions increments Version by exactly +1 (not +2)
+            var manhBefore = await Read<WeddingGuestRowDto>(await owner.GetAsync($"{pathA}/wedding-guests/{manh.Id}"));
+            var manhAfter = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(
+                $"{pathA}/wedding-guests/{manh.Id}/receptions",
+                new SetWeddingGuestReceptions([new(recA.Id, 3)], manhBefore.Version)));
+            Assert.Equal(manhBefore.Version + 1, manhAfter.Version);
+            Assert.Equal(2, manhAfter.Receptions.Single(r => r.ReceptionId == recA.Id).AdditionalGuestAllowance);
+
+            // 14. Legacy D5: PostReceptionSummary counts per-Guest AttendanceStatus so PENDING in partial response is NOT miscounted as DECLINED
+            var recBParty = recBPage.Items.Single(x => x.PartyName == "Hội Đồng Hương");
+            var firstMemberId = Guid.Parse(recBParty.Members[0].Key);
+            await db.Set<Guest>().Where(g => g.Id == firstMemberId)
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.AttendanceStatus, "ATTENDING"));
+            var partialRsvp = InviteMe.Domain.Rsvps.RsvpResponse.Create(wedding.Id, recBParty.Id, DateTimeOffset.UtcNow);
+            partialRsvp.Submit("ATTENDING", 1, 0, DateTimeOffset.UtcNow);
+            db.Add(partialRsvp);
+            await db.SaveChangesAsync();
+            var summaryB = await Read<PostReceptionSummaryDto>(await owner.GetAsync($"{basePath}/receptions/{recB.Id}/summary"));
+            Assert.Equal(1, summaryB.RsvpAnalysis.AttendingPlaces);
+            Assert.Equal(0, summaryB.RsvpAnalysis.DeclinedPlaces);
+            Assert.Equal(2, summaryB.RsvpAnalysis.NotRespondedPlaces);
         });
 
     private static async Task<T> Read<T>(HttpResponseMessage response)

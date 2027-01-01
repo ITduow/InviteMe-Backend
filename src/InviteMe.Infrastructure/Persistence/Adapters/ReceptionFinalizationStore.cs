@@ -195,10 +195,10 @@ public sealed partial class ReceptionManagementStore
         var namedInvitedPlaces = slots.Count(s => s.ParticipantId != null);
         var unnamedInvitedPlaces = invitedPlaces - namedInvitedPlaces;
 
-        var attendingPlaces = 0;
-        var maybePlaces = 0;
-        var declinedPlaces = 0;
-        var notRespondedPlaces = 0;
+        var attendingPlaces = slots.Count(s => s.AttendanceStatus == "ATTENDING");
+        var maybePlaces = slots.Count(s => s.AttendanceStatus == "MAYBE");
+        var declinedPlaces = slots.Count(s => s.AttendanceStatus == "DECLINED");
+        var notRespondedPlaces = slots.Count - attendingPlaces - maybePlaces - declinedPlaces;
         var attendingParties = 0;
         var maybeParties = 0;
         var declinedParties = 0;
@@ -214,7 +214,6 @@ public sealed partial class ReceptionManagementStore
             if (!rsvpByInvitation.TryGetValue(inv.Id, out var rsvp) || rsvp.Status == "PENDING")
             {
                 notRespondedParties++;
-                notRespondedPlaces += invPlaces;
                 continue;
             }
 
@@ -222,25 +221,15 @@ public sealed partial class ReceptionManagementStore
             {
                 case "ATTENDING":
                     attendingParties++;
-                    var confirmed = Math.Min(invPlaces, Math.Max(0, rsvp.ConfirmedPartySize));
-                    var maybe = Math.Min(invPlaces - confirmed, Math.Max(0, rsvp.MaybePartySize));
-                    attendingPlaces += confirmed;
-                    maybePlaces += maybe;
-                    declinedPlaces += Math.Max(0, invPlaces - confirmed - maybe);
                     break;
                 case "MAYBE":
                     maybeParties++;
-                    var maybeCount = rsvp.MaybePartySize > 0 ? Math.Min(invPlaces, rsvp.MaybePartySize) : invPlaces;
-                    maybePlaces += maybeCount;
-                    declinedPlaces += Math.Max(0, invPlaces - maybeCount);
                     break;
                 case "DECLINED":
                     declinedParties++;
-                    declinedPlaces += invPlaces;
                     break;
                 default:
                     notRespondedParties++;
-                    notRespondedPlaces += invPlaces;
                     break;
             }
 

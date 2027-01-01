@@ -261,7 +261,7 @@ public sealed class GuestManagementLifecycleTests
         var afterRename = await db.Set<RsvpResponse>().AsNoTracking().IgnoreQueryFilters().SingleAsync(r => r.GuestId == created.Id);
         Assert.Equal((beforeRename.Id, beforeRename.Version, beforeRename.Status, beforeRename.ConfirmedPartySize, beforeRename.ResponsePayload),
             (afterRename.Id, afterRename.Version, afterRename.Status, afterRename.ConfirmedPartySize, afterRename.ResponsePayload));
-        await Problem("MEMBER_HAS_SLOTS", await owner.DeleteAsync(root + $"/members/{nhi.Id}?expectedVersion={row.Version}"));
+        await Problem("MEMBER_ALREADY_RESPONDED", await owner.DeleteAsync(root + $"/members/{nhi.Id}?expectedVersion={row.Version}"));
         row = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(root + "/member-reception", new ToggleMemberReception(nhi.Id.ToString(), groom.Id, false)));
         Assert.Equal(2, row.TotalSlots);
         Assert.Equal(0, row.TotalConfirmed);
@@ -310,7 +310,7 @@ public sealed class GuestManagementLifecycleTests
         Assert.Null(brideRow.Honorific);
         await Problem("RECEPTION_CLOSED", await owner.PutAsJsonAsync(brideRoot + "/member-reception",
             new ToggleMemberReception(linh.Id.ToString(), bride.Id, false)));
-        await Problem("MEMBER_HAS_SLOTS", await owner.DeleteAsync(brideRoot + $"/members/{linh.Id}?expectedVersion={brideRow.Version}"));
+        await Problem("RECEPTION_CLOSED", await owner.DeleteAsync(brideRoot + $"/members/{linh.Id}?expectedVersion={brideRow.Version}"));
     });
 
     [PostgreSqlFact]

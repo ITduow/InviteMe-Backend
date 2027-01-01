@@ -286,7 +286,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var capacity = db.CurrentReceptionId is { } selectedReception
             ? await db.Set<WeddingReception>().Where(x => x.Id == selectedReception && x.WeddingId == weddingId).Select(x => x.MaxCapacity).SingleAsync(ct)
             : wedding.MaxCapacity;
-        var allocations = await GuestCapacity.Allocations(db, weddingId, ct);
+        var allocations = await GuestCapacity.Allocations(db, weddingId, ct, excludeReleased: true);
         var allocated = guests.Sum(g => allocations.GetValueOrDefault(g.Id));
         await tx.CommitAsync(ct);
         return new(weddingId, scopedIds is null ? capacity : null, occupied, deadline, guests.Select(g =>

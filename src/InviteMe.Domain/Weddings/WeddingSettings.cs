@@ -81,9 +81,4 @@ public sealed class WeddingSettings
     {
         Timezone = timezone; Visibility = visibility; RsvpDeadline = deadline?.ToUniversalTime(); RsvpReminderDaysBefore = reminderDays;
     }
-    public void ConfigureTables(int? bookedTableCount, int backupTableLimit, short defaultTableCapacity, bool blockArrivalsOverCapacity)
-    {
-        BookedTableCount = bookedTableCount; BackupTableLimit = backupTableLimit; DefaultTableCapacity = defaultTableCapacity;
-        BlockArrivalsOverCapacity = blockArrivalsOverCapacity;
-    }
 }
