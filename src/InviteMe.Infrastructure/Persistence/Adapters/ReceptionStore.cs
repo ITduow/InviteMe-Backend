@@ -272,7 +272,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             .ToListAsync(ct);
         var guestRows = guestEntities
             .OrderBy(g => g.RecipientName).ThenBy(g => g.Id)
-            .Select(g => new { g.Id, g.RecipientName, g.Honorific, g.Side, Group = (GuestGroupKind?)InvitationProfile.SharedGroup(g.Members), ExpectedPeople = g.Members.Count(p => p.ArchivedAt == null) })
+            .Select(g => new { g.Id, g.RecipientName, g.Honorific, g.Side, Group = (GuestGroupKind?)InvitationProfile.SharedGroup(g.Members), ActiveMemberCount = g.Members.Count(p => p.ArchivedAt == null) })
             .ToList();
 
         var guestIds = guestRows.Select(g => g.Id).ToArray();
@@ -322,14 +322,14 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var guests = guestRows.Select(g =>
         {
             rsvps.TryGetValue(g.Id, out var rsvp);
-            var invitedExpected = Math.Max(0, g.ExpectedPeople - addedCompanionsByGuest.GetValueOrDefault(g.Id, 0));
+            var invitedGuestCount = Math.Max(0, g.ActiveMemberCount - addedCompanionsByGuest.GetValueOrDefault(g.Id, 0));
             return new CheckInExportGuestRow(
                 g.Id,
                 g.RecipientName,
                 g.Honorific,
                 g.Side,
                 g.Group,
-                invitedExpected,
+                invitedGuestCount,
                 rsvp?.Status,
                 rsvp?.ConfirmedPartySize ?? 0,
                 checkInsByGuest.GetValueOrDefault(g.Id, 0),

@@ -15,7 +15,7 @@ public sealed record CheckInExportGuestRow(
     string? Honorific,
     string Side,
     GuestGroupKind? Group,
-    int ExpectedPeople,
+    int InvitedGuestCount,
     string? RsvpStatus,
     int ConfirmedPartySize,
     int CheckedInCount,
@@ -58,7 +58,7 @@ public static class CheckInExcelExport
 
         var invitedGuests = data.Guests.Where(g => !g.IsWalkInGuest).ToList();
         var walkInGuestsCount = data.Guests.Count(g => g.IsWalkInGuest);
-        var totalExpectedPeople = invitedGuests.Sum(g => g.ExpectedPeople);
+        var totalInvitedGuestCount = invitedGuests.Sum(g => g.InvitedGuestCount);
         var notArrivedConfirmed = Math.Max(0, summary.ConfirmedGuestCount - summary.ConfirmedGuestsCheckedIn);
         var arrivalWaiting = data.PendingOrExceptionArrivals.Where(a => a.Status == ReceptionArrivalRecord.Waiting).Sum(a => a.PeopleCount);
         var arrivalNotAdmitted = data.PendingOrExceptionArrivals.Where(a => a.Status == ReceptionArrivalRecord.NotAdmitted).Sum(a => a.PeopleCount);
@@ -83,7 +83,7 @@ public static class CheckInExcelExport
 
         AddMetric("Tổng số lời mời (Guest)", invitedGuests.Count,
             walkInGuestsCount > 0 ? $"Ngoài ra có {walkInGuestsCount} khách vãng lai (Walk-in)" : "Không tính khách vãng lai");
-        AddMetric("Tổng số khách đã mời", totalExpectedPeople, "Tổng số khách có tên trong danh sách mời");
+        AddMetric("Tổng số khách đã mời", totalInvitedGuestCount, "Tổng số khách có tên trong danh sách mời");
         AddMetric("Số người xác nhận tham dự (RSVP Attending)", summary.ConfirmedGuestCount, "Số khách đã xác nhận tham dự (USED)");
         AddMetric("Số người đã check-in thực tế (Official)", summary.CheckedIn,
             $"Xác nhận RSVP: {summary.CheckedInConfirmed} · Chưa RSVP: {summary.CheckedInWithoutRsvp}");
@@ -111,7 +111,7 @@ public static class CheckInExcelExport
             ExcelWorkbookHelper.SetText(s2.Cell(row, 1), fullName);
             s2.Cell(row, 2).Value = SideLabel(g.Side);
             s2.Cell(row, 3).Value = g.Group?.Vietnamese() ?? "Khác";
-            ExcelWorkbookHelper.SetInt(s2.Cell(row, 4), g.ExpectedPeople);
+            ExcelWorkbookHelper.SetInt(s2.Cell(row, 4), g.InvitedGuestCount);
             s2.Cell(row, 5).Value = g.IsWalkInGuest ? "Walk-in" : RsvpLabel(g.RsvpStatus);
             ExcelWorkbookHelper.SetInt(s2.Cell(row, 6), g.ConfirmedPartySize);
             ExcelWorkbookHelper.SetInt(s2.Cell(row, 7), g.CheckedInCount);
@@ -185,7 +185,7 @@ public static class CheckInExcelExport
     {
         if (g.RsvpStatus == RsvpResponse.Declined && g.CheckedInCount == 0) return "Đã từ chối";
         if (g.CheckedInCount == 0) return "Chưa đến";
-        var target = g.ConfirmedPartySize > 0 ? g.ConfirmedPartySize : g.ExpectedPeople;
+        var target = g.ConfirmedPartySize > 0 ? g.ConfirmedPartySize : g.InvitedGuestCount;
         return g.CheckedInCount >= target ? "Đã đến đủ" : "Đến một phần";
     }
 

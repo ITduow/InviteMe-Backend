@@ -254,7 +254,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             g.Email,
             g.HandDeliveredAt,
             g.LinkSharedAt,
-            ExpectedPeople = g.Members.Count(p => p.ArchivedAt == null)
+            ActiveMemberCount = g.Members.Count(p => p.ArchivedAt == null)
         }).ToList();
         var rsvps = await db.Set<RsvpResponse>().AsNoTracking().Where(x => x.WeddingId == weddingId).ToDictionaryAsync(x => x.GuestId, ct);
         var people = (await (from p in db.Set<Guest>().AsNoTracking()
@@ -292,7 +292,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         return new(weddingId, scopedIds is null ? capacity : null, occupied, deadline, guests.Select(g =>
         {
             var rsvp = rsvps.GetValueOrDefault(g.Id);
-            var threshold = g.ExpectedPeople;
+            var threshold = g.ActiveMemberCount;
             var jobCount = sentJobs.GetValueOrDefault(g.Id);
             var onlineSent = jobCount > 0 || g.LinkSharedAt is not null;
             var handDelivered = g.HandDeliveredAt is not null;

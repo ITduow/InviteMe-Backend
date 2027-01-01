@@ -115,7 +115,7 @@ public sealed class ExcelExportTests
 
         var s1 = wb.Worksheet("Tổng hợp");
         Assert.Equal(2d, s1.Cell(5, 2).GetDouble()); // 2 invited guests (excluding walk-in)
-        Assert.Equal(5d, s1.Cell(6, 2).GetDouble()); // ExpectedPeople sum = 3 + 2 = 5
+        Assert.Equal(5d, s1.Cell(6, 2).GetDouble()); // InvitedGuestCount sum = 3 + 2 = 5
         Assert.Equal(5d, s1.Cell(7, 2).GetDouble()); // RSVP Attending = 5
         Assert.Equal(4d, s1.Cell(8, 2).GetDouble()); // Official check-in = 4
         Assert.Equal(3d, s1.Cell(9, 2).GetDouble()); // Confirmed not arrived = 5 - 2 = 3
