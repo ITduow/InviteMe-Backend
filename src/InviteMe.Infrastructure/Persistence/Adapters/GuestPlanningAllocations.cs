@@ -51,7 +51,7 @@ public sealed partial class GuestPlanningStore
                        where slot.ReceptionInvitationId == party.Id && slot.WeddingId == weddingId
                        select seat).AnyAsync(ct))
             {
-                throw Rule("SIDE_LOCKED_BY_SEATING", "Nhóm đã được xếp bàn. Hãy kiểm tra và gỡ các chỗ đã xếp trước khi đổi phía khách mời.");
+                throw Rule("SIDE_LOCKED_BY_SEATING", "Nhóm đã được xếp bàn. Hãy kiểm tra và gỡ các ghế đã xếp trước khi đổi phía khách mời.");
             }
             var roster = await db.Set<Guest>().Where(g => g.WeddingId == weddingId && g.ReceptionInvitationId == party.Id && g.ArchivedAt == null).ToListAsync(ct);
             if (!plannedMembersByParty.TryGetValue(party.Id, out var partyPlannedMembers))

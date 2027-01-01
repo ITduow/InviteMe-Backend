@@ -78,7 +78,7 @@ public sealed partial class GuestPlanningStore
             if (member.Side != input.Side && await (from seat in db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters()
                 join slot in db.Set<Guest>() on seat.PersonGuestId equals (Guid?)slot.Id
                 where slot.ReceptionInvitationId == partyId && slot.WeddingId == weddingId && slot.Id == memberId select seat).AnyAsync(ct))
-                throw Rule("SEATED_SIDE_LOCKED", "Gỡ chỗ đã xếp của khách trước khi đổi phía.");
+                throw Rule("SEATED_SIDE_LOCKED", "Gỡ ghế đã xếp của khách trước khi đổi phía.");
             member.Side = input.Side;
             member.Group = input.Group;
             member.Note = Optional(input.Note);

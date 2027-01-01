@@ -788,7 +788,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         if (guest.Side != input.Side && await (from seat in db.Set<SeatAssignment>().IgnoreQueryFilters()
             join slot in db.Set<Guest>() on seat.PersonGuestId equals (Guid?)slot.Id
             where slot.ReceptionInvitationId == guest.Id && slot.WeddingId == weddingId select seat).AnyAsync(ct))
-            throw Rule("SEATED_SIDE_LOCKED", "Nhóm đã được xếp bàn. Hãy kiểm tra và gỡ các chỗ đã xếp trước khi đổi phía khách mời.");
+            throw Rule("SEATED_SIDE_LOCKED", "Nhóm đã được xếp bàn. Hãy kiểm tra và gỡ các ghế đã xếp trước khi đổi phía khách mời.");
         var existingMembers = guest.Members.Where(p => p.ArchivedAt == null).ToList();
         var changedName = PlanningImportMatching.NameKey(input.RecipientName) != PlanningImportMatching.NameKey(guest.RecipientName);
         var changedPhone = PlanningImportMatching.PhoneKey(input.Phone) != PlanningImportMatching.PhoneKey(PartyContacts.UniquePhone(existingMembers));
@@ -1904,7 +1904,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 throw new InviteMe.Application.Common.Errors.ApplicationProblemException(
                     InviteMe.Application.Common.Errors.ProblemKind.BusinessRule, "GUEST_ALREADY_CHECKED_IN",
                     "Không thể bỏ mời khách đã check-in khỏi tiệc này.");
-            if (await (from seat in db.Set<SeatAssignment>().IgnoreQueryFilters() join person in db.Set<Guest>() on seat.PersonGuestId equals (Guid?)person.Id where person.ReceptionInvitationId == pg.Id select seat).AnyAsync(ct)) throw Rule("SEATED_PLACE_LOCKED", "Hãy gỡ các chỗ đã xếp trước khi bỏ mời nhóm khỏi tiệc này.");
+            if (await (from seat in db.Set<SeatAssignment>().IgnoreQueryFilters() join person in db.Set<Guest>() on seat.PersonGuestId equals (Guid?)person.Id where person.ReceptionInvitationId == pg.Id select seat).AnyAsync(ct)) throw Rule("SEATED_PLACE_LOCKED", "Hãy gỡ các ghế đã xếp trước khi bỏ mời nhóm khỏi tiệc này.");
             pg.ArchivedAt = DateTimeOffset.UtcNow;
             pg.InvitationToken = null;
             pg.Version++;
@@ -2026,7 +2026,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         else
         {
             if (await db.Set<SeatAssignment>().AnyAsync(a => a.PersonGuestId == person.Id, ct))
-                throw Rule("SEATED_PLACE_LOCKED", "Hãy gỡ chỗ đã xếp trước khi bỏ mời khách này.");
+                throw Rule("SEATED_PLACE_LOCKED", "Hãy gỡ ghế đã xếp trước khi bỏ mời khách này.");
             person.ArchivedAt = DateTimeOffset.UtcNow;
             person.InvitationOrder = 0;
             person.AttendanceStatus = "PENDING";

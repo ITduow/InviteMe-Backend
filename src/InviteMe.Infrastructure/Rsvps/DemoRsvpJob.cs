@@ -299,7 +299,7 @@ public sealed partial class DemoRsvpJob(
 
             var settings = await rsvps.SettingsAsync(weddingId, ct);
             if (reception.RsvpPhase(DateTimeOffset.UtcNow) != "OPEN" || guests.All(x => x.NamedGuestCount < 1))
-                throw Problem("DEMO_RSVP_NOT_OPEN", "Reception RSVP must be open and guests must have allocated places.");
+                throw Problem("DEMO_RSVP_NOT_OPEN", "Cần mở cổng RSVP của tiệc và có ít nhất một khách mời trước khi chạy dữ liệu mẫu.");
 
             var ids = guests.Select(x => x.Id).ToArray();
 
