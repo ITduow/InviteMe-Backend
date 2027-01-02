@@ -111,7 +111,7 @@ public sealed class FourTableGuestModelTests
         var confirmed = await Read<RsvpDto>(await guest.PostAsJsonAsync(path, new SubmitRsvp(0, "ATTENDING", 4)));
         Assert.Equal(4, confirmed.PartySize);
         Assert.Equal(4, slots.Length);
-        Assert.Equal(0, invitation.AdditionalGuestAllowance);
+        Assert.Null(invitation.AdditionalGuestLimitOverride);
         db.Add(new GuestCheckIn { Id = Guid.NewGuid(), WeddingId = wedding.Id, GuestId = slots[1].Id,
             CheckedInAt = DateTimeOffset.UtcNow, CheckedInBy = wedding.OwnerUserId, Kind = "INVITED" });
         await db.SaveChangesAsync();
@@ -171,14 +171,14 @@ public sealed class FourTableGuestModelTests
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 100 }));
         var guestPath = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/guests";
         using var request = new HttpRequestMessage(HttpMethod.Post, guestPath)
-        { Content = JsonContent.Create(new CreatePlanningGuest("An", AdditionalGuestAllowance: 2)) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("An", AdditionalGuestLimitOverride: 2)) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var created = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Include(x => x.Members).SingleAsync(x => x.Id == created.Id);
-        Assert.Equal((1, 2), (invitation.NamedGuestCount, invitation.AdditionalGuestAllowance));
+        Assert.Equal((1, (int?)2), (invitation.NamedGuestCount, invitation.AdditionalGuestLimitOverride));
         Assert.Equal(1, await db.Set<Guest>().CountAsync(g => g.ReceptionInvitationId == invitation.Id));
         using var brideRequest = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{bride.Id}/guest-planning/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest("An", AdditionalGuestAllowance: 2)) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("An", AdditionalGuestLimitOverride: 2)) };
         brideRequest.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var brideCreated = await Read<PlanningGuestDto>(await owner.SendAsync(brideRequest));
         var brideInvitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(x => x.Id == brideCreated.Id);

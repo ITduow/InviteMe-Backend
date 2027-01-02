@@ -506,6 +506,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 Id = Guid.NewGuid(),
                 WeddingId = weddingId,
                 ReceptionInvitationId = guest.Id,
+                Origin = GuestOrigin.WalkIn,
                 FullName = PlanningText.Clean(names[i]),
                 Honorific = i == 0 ? walkInHonorific : null,
                 Side = walkInSide,

@@ -145,7 +145,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
             new CreatePlanningGuest("Lê Văn Cường", Honorific: "Anh", Side: "BRIDE", Group: GuestGroupKind.FRIENDS, Phone: "0903456789")));
         using var cohostAddReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/guests")
         {
-            Content = JsonContent.Create(new CreatePlanningGuest("Lê Văn Cường", Honorific: "Chú", Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0903456789", AdditionalGuestAllowance: 1))
+            Content = JsonContent.Create(new CreatePlanningGuest("Lê Văn Cường", Honorific: "Chú", Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0903456789", AdditionalGuestLimitOverride: 1))
         };
         cohostAddReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var cuongGroom = await Read<PlanningGuestDto>(await cohost.SendAsync(cohostAddReq));
@@ -154,7 +154,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal("Chú", cuongGroom.Honorific);
         Assert.Equal(1, cuongGroom.GuestCount);
         Assert.Equal(1, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == cuongGroom.Id)
-            .Select(i => i.AdditionalGuestAllowance).SingleAsync());
+            .Select(i => i.AdditionalGuestLimitOverride).SingleAsync());
     });
 
     [PostgreSqlFact]

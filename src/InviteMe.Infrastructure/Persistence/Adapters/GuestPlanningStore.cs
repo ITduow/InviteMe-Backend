@@ -57,8 +57,8 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             return JsonSerializer.Deserialize<PartyMemberDto>(receipt.ResultJson)!;
         }
         var count = invitation.Members.Count(g => g.ArchivedAt == null);
-        if (count >= ReceptionRsvpPolicy.MaxPartySize)
-            throw Rule("PARTY_MEMBER_LIMIT_REACHED", $"Một nhóm khách tối đa {ReceptionRsvpPolicy.MaxPartySize} thành viên.");
+        if (count >= GuestPlanningLimits.MaxPartyGuestsPerReception)
+            throw Rule("PARTY_SIZE_LIMIT", GuestPlanningLimits.PartyGuestsLimitMessage);
         var relation = input.Group ?? invitation.Group ?? GuestGroupKind.OTHER;
         if (groupScope is not null && !groupScope.Contains(relation)) throw Missing("GROUP_NOT_FOUND");
         var person = new Guest { Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = invitation.Id,
@@ -73,7 +73,13 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             await GuestCapacity.RequireForReceptionsAsync(db, weddingId, new Dictionary<Guid, int> { [receptionId] = 1 }, ct);
             await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.Guests, 1, ct);
             person.InvitationOrder = invitation.Members.Where(p => p.ArchivedAt == null).Select(p => p.InvitationOrder).DefaultIfEmpty(0).Max() + 1;
-            invitation.AdditionalGuestAllowance = Math.Max(0, invitation.AdditionalGuestAllowance - 1);
+            var newActiveCount = count + 1;
+            if (invitation.AdditionalGuestLimitOverride is { } ov)
+            {
+                var nonPlusOne = invitation.Members.Count(p => p.ArchivedAt == null && p.Origin != GuestOrigin.GuestPlusOne) + 1;
+                var maxAllowedOverride = Math.Max(0, GuestPlanningLimits.MaxPartyGuestsPerReception - nonPlusOne);
+                if (ov > maxAllowedOverride) invitation.AdditionalGuestLimitOverride = maxAllowedOverride;
+            }
             invitation.Version++;
         }
         var result = new PartyMemberDto(person.Id, partyId, person.FullName);
@@ -142,13 +148,13 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             ? (scopedPartyIds.Length == 0
                 ? []
                 : await db.Set<Guest>().AsNoTracking().Where(p => p.WeddingId == weddingId && scopedPartyIds.Contains(p.ReceptionInvitationId))
-                    .Select(p => new { p.Id, PartyId = p.ReceptionInvitationId, p.FullName, p.Phone, p.Email, p.Version, p.ArchivedAt, p.ReceptionInvitationId, p.AttendanceStatus }).ToListAsync(ct))
+                    .Select(p => new { p.Id, PartyId = p.ReceptionInvitationId, p.FullName, p.Phone, p.Email, p.Version, p.ArchivedAt, p.ReceptionInvitationId, p.AttendanceStatus, p.Origin }).ToListAsync(ct))
             : await db.Set<Guest>().AsNoTracking().Where(p => p.WeddingId == weddingId)
-                .Select(p => new { p.Id, PartyId = p.ReceptionInvitationId, p.FullName, p.Phone, p.Email, p.Version, p.ArchivedAt, p.ReceptionInvitationId, p.AttendanceStatus }).ToListAsync(ct);
+                .Select(p => new { p.Id, PartyId = p.ReceptionInvitationId, p.FullName, p.Phone, p.Email, p.Version, p.ArchivedAt, p.ReceptionInvitationId, p.AttendanceStatus, p.Origin }).ToListAsync(ct);
         var partyHashes = guestRows.GroupBy(row => row.Guest.Id).ToDictionary(group => group.Key,
             group => PlanningImportChecks.Hash(new {
                 invitations = group.OrderBy(row => row.Guest.Id).Select(row => new { row.Guest.Id, row.Guest.Version, row.Guest.ArchivedAt, row.Guest.HandDeliveredAt,
-                    row.ReceptionId, row.Guest.AdditionalGuestAllowance }),
+                    row.ReceptionId, row.Guest.AdditionalGuestLimitOverride }),
                 members = roster.Where(p => p.PartyId == group.Key).OrderBy(p => p.Id)
             }));
         var handDeliveredParties = guestRows.Where(row => row.Guest.HandDeliveredAt != null).Select(row => row.Guest.Id).ToHashSet();
@@ -168,6 +174,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         var receptionTypes = await db.Set<InviteMe.Domain.Weddings.WeddingReception>().AsNoTracking()
             .Where(r => r.WeddingId == weddingId)
             .ToDictionaryAsync(r => r.Id, r => r.Name, ct);
+        var defaultLimitsByReception = await db.Set<ReceptionRsvpPolicy>().AsNoTracking()
+            .Where(p => p.WeddingId == weddingId)
+            .ToDictionaryAsync(p => p.ReceptionId, p => p.DefaultAdditionalGuestLimit, ct);
         var partyReceptions = guestRows
             .Where(row => row.ReceptionId.HasValue)
             .GroupBy(row => row.Guest.Id)
@@ -175,10 +184,22 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 group => group.Key,
                 group => (IReadOnlyList<ImportGuestReceptionSummary>)group
                     .OrderBy(row => row.ReceptionId)
-                    .Select(row => new ImportGuestReceptionSummary(
-                        row.ReceptionId!.Value,
-                        receptionTypes.GetValueOrDefault(row.ReceptionId.Value, "Tiệc cưới"),
-                        activeRoster.Count(p => p.ReceptionInvitationId == row.Guest.Id), row.Guest.AdditionalGuestAllowance))
+                    .Select(row =>
+                    {
+                        var recGuests = activeRoster.Where(p => p.ReceptionInvitationId == row.Guest.Id).ToArray();
+                        var defaultLimit = defaultLimitsByReception.GetValueOrDefault(row.ReceptionId!.Value, 0);
+                        var usedPlusOne = recGuests.Count(p => p.Origin == GuestOrigin.GuestPlusOne);
+                        var effectiveLimit = RsvpAutoApprovalPolicy.EffectiveLimit(row.Guest.AdditionalGuestLimitOverride, defaultLimit);
+                        var remaining = RsvpAutoApprovalPolicy.RemainingAllowance(
+                            row.Guest.AdditionalGuestLimitOverride, defaultLimit, usedPlusOne, recGuests.Length, GuestPlanningLimits.MaxPartyGuestsPerReception);
+                        return new ImportGuestReceptionSummary(
+                            row.ReceptionId!.Value,
+                            receptionTypes.GetValueOrDefault(row.ReceptionId.Value, "Tiệc cưới"),
+                            recGuests.Length,
+                            row.Guest.AdditionalGuestLimitOverride,
+                            effectiveLimit,
+                            remaining);
+                    })
                     .ToArray());
         var partyMembers = roster
             .Where(p => p.ArchivedAt == null)
@@ -225,12 +246,18 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 (invitationReceptionById.TryGetValue(g.Id, out var recId) && recId == db.CurrentReceptionId.Value);
             var onlineSent = gj.Any(x => x.SentAt != null || x.ProviderAcceptedAt != null || x.Status is "PENDING" or "SENDING");
             var handDelivered = g.HandDeliveredAt != null || (db.ReceptionContext?.Enabled == true && handDeliveredParties.Contains(g.Id));
+            var defaultLimit = invitationReceptionById.TryGetValue(g.Id, out var rId) ? defaultLimitsByReception.GetValueOrDefault(rId, 0) : 0;
+            var usedPlusOne = gp.Count(p => p.Origin == GuestOrigin.GuestPlusOne);
+            var effectiveLimit = RsvpAutoApprovalPolicy.EffectiveLimit(g.AdditionalGuestLimitOverride, defaultLimit);
+            var remaining = RsvpAutoApprovalPolicy.RemainingAllowance(
+                g.AdditionalGuestLimitOverride, defaultLimit, usedPlusOne, gp.Length, GuestPlanningLimits.MaxPartyGuestsPerReception);
             return new ImportGuestSnapshot(g.Id, null, g.RecipientName, InvitationProfile.FirstHonorific(g.Members), gp.Length,
                 g.Side, g.Group ?? GuestGroupKind.OTHER, singlePhone, singleEmail, g.Note, g.Version, sp.Length > 0 || partyIdsWithSeats.Contains(g.Id),
                 onlineSent || handDelivered, rsvp != null,
                 Math.Max(rsvp?.ConfirmedPartySize ?? 0, gp.Count(x => x.AttendanceStatus == "ATTENDING")), gp.Length,
                 PlanningImportChecks.Hash(new { gp, sp, cp, rsvp, g.HandDeliveredAt, partyHash = partyHashes.GetValueOrDefault(g.Id), jobs = gj.Select(x => new { x.Id, x.Status, x.SentAt, x.ProviderAcceptedAt }) }),
-                members, existingRecs, memberDetails, g.Id, inCurrentReception, false, g.AdditionalGuestAllowance);
+                members, existingRecs, memberDetails, g.Id, inCurrentReception, false,
+                g.AdditionalGuestLimitOverride, effectiveLimit, remaining);
         }).ToList();
         return snapshots;
     }
@@ -506,10 +533,12 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
             : AddManualInvitations(weddingId, input, manual);
         if (manual is null)
         {
-            var allowance = input.AdditionalGuestAllowance ?? 0;
-            if (allowance < 0 || requested + allowance > GuestPlanningLimits.MaxPartyGuestsPerReception)
-                throw Rule("PARTY_SIZE_LIMIT", GuestPlanningLimits.PartyGuestsLimitMessage);
-            created[0].AdditionalGuestAllowance = allowance;
+            if (input.AdditionalGuestLimitOverride is { } limitOverride)
+            {
+                if (limitOverride < 0 || requested + limitOverride > GuestPlanningLimits.MaxPartyGuestsPerReception)
+                    throw Rule("PARTY_SIZE_LIMIT", GuestPlanningLimits.PartyGuestsLimitMessage);
+                created[0].AdditionalGuestLimitOverride = limitOverride;
+            }
         }
         foreach (var invitation in created)
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", invitation.Id, "GUEST_CREATED", actorId,
@@ -529,7 +558,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         foreach (var allocation in manual.Receptions)
         {
             var invitation = AddGuest(weddingId, input with { Companions = null, MemberDetails = null });
-            invitation.AdditionalGuestAllowance = allocation.AdditionalGuestAllowance;
+            invitation.AdditionalGuestLimitOverride = allocation.AdditionalGuestLimitOverride;
             db.Entry(invitation).Property("ReceptionId").CurrentValue = allocation.ReceptionId;
             var companions = allocation.CompanionIndexes.Select(index => new Guest
             {
@@ -1223,6 +1252,9 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
              || db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.ReceptionInvitationId == g.Id) || db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.Guest.ReceptionInvitationId == g.Id)))
             .Select(g => g.Id).Distinct().ToListAsync(ct)).ToHashSet();
         var checkedIn = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().Where(c => c.WeddingId == weddingId && wgIds.Contains(c.Guest.ReceptionInvitationId)).Select(c => c.Guest.ReceptionInvitationId).Distinct().ToListAsync(ct)).ToHashSet();
+        var defaultLimitsByReception = await db.Set<ReceptionRsvpPolicy>().AsNoTracking()
+            .Where(p => p.WeddingId == weddingId)
+            .ToDictionaryAsync(p => p.ReceptionId, p => p.DefaultAdditionalGuestLimit, ct);
         var identities = wgs.SelectMany(w => w.Invitation.Members.Where(p => p.ArchivedAt == null)).ToList();
         WeddingGuestRowDto BuildRow((ReceptionInvitation Invitation, Guid? ReceptionId) entry)
         {
@@ -1238,10 +1270,16 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                 var answer = yes > 0 ? "ATTENDING" : maybe > 0 ? "MAYBE" : declined > 0 ? "DECLINED" : rsvp is not null ? "PENDING" : null;
                 var phase = rec.RsvpPhase(DateTimeOffset.UtcNow);
                 if (phase == "OPEN" && locks.Contains(w.Id)) phase = "LOCKED";
+                var defaultLimit = defaultLimitsByReception.GetValueOrDefault(rec.Id, 0);
+                var usedPlusOne = roster.Count(p => p.Origin == GuestOrigin.GuestPlusOne);
+                var effectiveLimit = RsvpAutoApprovalPolicy.EffectiveLimit(w.AdditionalGuestLimitOverride, defaultLimit);
+                var remaining = RsvpAutoApprovalPolicy.RemainingAllowance(
+                    w.AdditionalGuestLimitOverride, defaultLimit, usedPlusOne, roster.Count, GuestPlanningLimits.MaxPartyGuestsPerReception);
                 return new WeddingGuestReceptionStatusDto(rec.Id, rec.Name, w.Id, roster.Count, answer, yes, maybe,
                     w.InvitationToken == null ? null : "/invite/" + w.InvitationToken, sentPgIds.Contains(w.Id), phase, rec.RsvpDeadline,
                     w.Version, locks.Contains(w.Id), declined,
-                    w.HandDeliveredAt != null, w.HandDeliveredAt, w.AdditionalGuestAllowance,
+                    w.HandDeliveredAt != null, w.HandDeliveredAt,
+                    w.AdditionalGuestLimitOverride, effectiveLimit, usedPlusOne, remaining,
                     w.DeliveryPreference, w.PrintedExportedAt, w.LinkSharedAt);
             }).ToArray();
 
@@ -1251,7 +1289,7 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
                     ? new Dictionary<Guid, string> { [recId] = person.AttendanceStatus }
                     : new Dictionary<Guid, string>();
                 return new WeddingGuestMemberDto(person.Id.ToString(), person.FullName, "MEMBER",
-                    statusMap, person.Phone, person.Email, person.Honorific, person.Side, person.Group, person.Note, person.DietaryNote);
+                    statusMap, person.Phone, person.Email, person.Honorific, person.Side, person.Group, person.Note, person.DietaryNote, person.Origin);
             }).ToArray();
 
             return new WeddingGuestRowDto(
@@ -1554,16 +1592,20 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         await db.RequirePreparationAsync(weddingId, ct, receptionId);
         if (await GuestLifecyclePersistence.Phase(db, wg, ct) == "CLOSED")
             throw Rule("RECEPTION_CLOSED", "Tiệc đã kết thúc. Không thể sửa giới hạn người đi cùng.");
-        var allowance = input.AdditionalGuestAllowance;
-        if (allowance < 0 || allowance > GuestPlanningLimits.MaxPartyGuestsPerReception - wg.NamedGuestCount)
-            throw Rule("PARTY_SIZE_LIMIT", GuestPlanningLimits.PartyGuestsLimitMessage);
-        if (allowance != wg.AdditionalGuestAllowance)
+        var limitOverride = input.AdditionalGuestLimitOverride;
+        if (limitOverride is { } nextLimit)
         {
-            wg.AdditionalGuestAllowance = allowance;
+            var nonPlusOneCount = wg.Members.Count(p => p.ArchivedAt == null && p.Origin != GuestOrigin.GuestPlusOne);
+            if (nextLimit < 0 || nextLimit > GuestPlanningLimits.MaxPartyGuestsPerReception - 1 || nonPlusOneCount + nextLimit > GuestPlanningLimits.MaxPartyGuestsPerReception)
+                throw Rule("PARTY_SIZE_LIMIT", GuestPlanningLimits.PartyGuestsLimitMessage);
+        }
+        if (limitOverride != wg.AdditionalGuestLimitOverride)
+        {
+            wg.AdditionalGuestLimitOverride = limitOverride;
             wg.Version++;
             wg.UpdatedAt = DateTimeOffset.UtcNow;
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", wg.Id, "ADDITIONAL_GUEST_ALLOWANCE_UPDATED", actorId,
-                metadata: JsonSerializer.Serialize(new { allowance })));
+                metadata: JsonSerializer.Serialize(new { additionalGuestLimitOverride = limitOverride })));
             await db.SaveChangesAsync(ct);
         }
         await tx.CommitAsync(ct);
@@ -1611,9 +1653,10 @@ public sealed partial class GuestPlanningStore(InviteMeDbContext db, InviteMe.Ap
         {
             if (person.ArchivedAt is not null)
             {
+                if (members.Count >= GuestPlanningLimits.MaxPartyGuestsPerReception)
+                    throw Rule("PARTY_SIZE_LIMIT", GuestPlanningLimits.PartyGuestsLimitMessage);
                 person.ArchivedAt = null;
                 person.InvitationOrder = members.Select(p => p.InvitationOrder).DefaultIfEmpty(0).Max() + 1;
-                invitation.AdditionalGuestAllowance = Math.Max(0, invitation.AdditionalGuestAllowance - 1);
                 members.Add(person);
             }
             if (input.AttendanceStatus is "ATTENDING" or "DECLINED" or "PENDING" or "MAYBE") person.AttendanceStatus = input.AttendanceStatus;

@@ -193,8 +193,8 @@ public sealed class PlanningImportPreviewApiTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "import-rollback-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "import-rollback");
         await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id);
-        var old = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyName = "Archived", AdditionalGuestAllowance = 1, ArchivedAt = DateTimeOffset.UtcNow };
-        var bad = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyName = "Old", AdditionalGuestAllowance = 1 };
+        var old = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyName = "Archived", AdditionalGuestLimitOverride = 1, ArchivedAt = DateTimeOffset.UtcNow };
+        var bad = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyName = "Old", AdditionalGuestLimitOverride = 1 };
         db.AddRange(old, bad);
         db.Add(new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, ReceptionInvitationId = bad.Id, InvitationOrder = 1, FullName = "Old", Phone = "invalid old" });
         await db.SaveChangesAsync();

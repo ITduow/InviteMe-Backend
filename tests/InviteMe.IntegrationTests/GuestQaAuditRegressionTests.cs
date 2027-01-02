@@ -77,7 +77,7 @@ public sealed class GuestQaAuditRegressionTests
             {
                 Content = JsonContent.Create(new CreatePlanningGuest(
                     "Bùi Đức Mạnh", "Anh", Side: "BRIDE", Group: GuestGroupKind.FRIENDS,
-                    Phone: "+84 912 345 678", Email: "manh@example.test", Note: "Ghi chú Mạnh", DietaryNote: "Ăn chay trường", AdditionalGuestAllowance: 1))
+                    Phone: "+84 912 345 678", Email: "manh@example.test", Note: "Ghi chú Mạnh", DietaryNote: "Ăn chay trường", AdditionalGuestLimitOverride: 1))
             })
             {
                 req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
@@ -204,9 +204,9 @@ public sealed class GuestQaAuditRegressionTests
             var manhBefore = await Read<WeddingGuestRowDto>(await owner.GetAsync($"{pathA}/wedding-guests/{manh.Id}"));
             var manhAfter = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(
                 $"{pathA}/wedding-guests/{manh.Id}/additional-guest-allowance",
-                new SetAdditionalGuestAllowance(ExpectedVersion: manhBefore.Version, AdditionalGuestAllowance: 2)));
+                new SetAdditionalGuestAllowance(ExpectedVersion: manhBefore.Version, AdditionalGuestLimitOverride: 2)));
             Assert.Equal(manhBefore.Version + 1, manhAfter.Version);
-            Assert.Equal(2, manhAfter.Receptions.Single(r => r.ReceptionId == recA.Id).AdditionalGuestAllowance);
+            Assert.Equal(2, manhAfter.Receptions.Single(r => r.ReceptionId == recA.Id).AdditionalGuestLimitOverride);
 
             // 14. Legacy D5: PostReceptionSummary counts per-Guest AttendanceStatus so PENDING in partial response is NOT miscounted as DECLINED
             var recBParty = recBPage.Items.Single(x => x.PartyName == "Hội Đồng Hương");

@@ -31,7 +31,8 @@ public static class RsvpSource
     public static readonly IReadOnlySet<string> HostEntered = new HashSet<string> { Phone, Chat, InPerson, Other };
 }
 
-public sealed record RsvpParticipantDto(Guid Id, string FullName, string Role, string AttendanceStatus, Guid? GuestId = null, string? DietaryNote = null);
+public sealed record RsvpParticipantDto(Guid Id, string FullName, string Role, string AttendanceStatus, Guid? GuestId = null, string? DietaryNote = null,
+    string Origin = InviteMe.Domain.Guests.GuestOrigin.HostInvited);
 
 public sealed record RsvpHubCompanionDto(Guid GuestId, string FullName, string SourceReceptionType);
 public sealed record RsvpHubReceptionDto(Guid ReceptionInvitationId, Guid ReceptionId, string ReceptionType,
@@ -71,7 +72,9 @@ public sealed record RsvpDto(Guid GuestId, string RecipientName, int Version, Gu
     IReadOnlyList<RsvpParticipantDto> Participants, bool Locked, DateTimeOffset? RsvpDeadline, RsvpRequestDto? PendingRequest,
     DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, Guid? ReceptionId = null,
     SubmitRsvp? Response = null, DateTimeOffset? ResponseReceivedAt = null, string? ReceiptNotice = null, int MaybePartySize = 0, string Phase = "OPEN",
-    bool ChangeRejected = false, int AutoApproveExtraRemaining = 0, bool AllowAdditionalGuestRequests = true);
+    bool ChangeRejected = false,
+    int? AdditionalGuestLimitOverride = null, int EffectiveAdditionalGuestLimit = 0, int UsedAdditionalGuestCount = 0,
+    int RemainingAdditionalGuestCount = 0, int PendingAdditionalGuestCount = 0, bool AllowAdditionalGuestRequests = true);
 
 /// <summary>
 /// Store result: the wedding is needed for the realtime notification but never shown to the guest.
@@ -119,14 +122,17 @@ public static class RsvpMessages
 /// <summary>Create = first answer only; Replace = change an existing answer; Upsert = couple / co-host route.</summary>
 public enum RsvpWriteMode { Create, Replace, Upsert }
 
+public sealed record RsvpOverrideSampleDto(Guid InvitationId, string RecipientName, int AdditionalGuestLimitOverride);
+
 /// <summary>Wedding RSVP rules. RsvpDeadline is set by wedding setup and shown read-only here.</summary>
 public sealed record RsvpSettingsDto(Guid WeddingId, int Version, DateTimeOffset? RsvpDeadline,
     string RsvpCheckInPolicy = ReceptionRsvpPolicy.CheckInRequired, bool AllowWalkIns = false, Guid? ReceptionId = null,
-    int AutoApproveExtraLimit = 0, bool AllowAdditionalGuestRequests = true);
+    int DefaultAdditionalGuestLimit = 0, bool AllowAdditionalGuestRequests = true,
+    int OverrideInvitationCount = 0, IReadOnlyList<RsvpOverrideSampleDto>? OverrideSamples = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SaveRsvpSettings(int ExpectedVersion, string? RsvpCheckInPolicy = null, bool? AllowWalkIns = null,
-    int? AutoApproveExtraLimit = null);
+    int? DefaultAdditionalGuestLimit = null, bool? AllowAdditionalGuestRequests = null);
 
 /// <summary>Lock or unlock RSVP changes for some guests and/or every guest of a planning group.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -154,7 +160,7 @@ public sealed class SubmitRsvpValidator : AbstractValidator<SubmitRsvp>
                  && p.Decision is RsvpResponse.Attending or RsvpResponse.Maybe or RsvpResponse.Declined)
              && items.Where(p => p.NamedGuestId is not null).Select(p => p.NamedGuestId).Distinct().Count()
                  == items.Count(p => p.NamedGuestId is not null)))
-            .WithMessage("Provide 0–50 people with valid decisions, names up to 150 characters and unique participant IDs.");
+            .WithMessage($"Provide 0–{ReceptionRsvpPolicy.MaxPartySize} people with valid decisions, names up to 150 characters and unique participant IDs.");
         RuleFor(x => x.Attendees).Must(items => items is null || items.Where(a => a.GuestId.HasValue)
             .Select(a => a.GuestId).Distinct().Count() == items.Count(a => a.GuestId.HasValue))
             .WithMessage("Each person may appear only once in a reception.");
@@ -181,8 +187,8 @@ public sealed class SaveRsvpSettingsValidator : AbstractValidator<SaveRsvpSettin
     public SaveRsvpSettingsValidator()
     {
         RuleFor(x => x.ExpectedVersion).GreaterThanOrEqualTo(0);
-        RuleFor(x => x.AutoApproveExtraLimit).InclusiveBetween(0, ReceptionRsvpPolicy.MaxAutoApproveExtraLimit)
-            .When(x => x.AutoApproveExtraLimit.HasValue);
+        RuleFor(x => x.DefaultAdditionalGuestLimit).InclusiveBetween(0, ReceptionRsvpPolicy.MaxDefaultAdditionalGuestLimit)
+            .When(x => x.DefaultAdditionalGuestLimit.HasValue);
         RuleFor(x => x.RsvpCheckInPolicy).Must(x => x is null or ReceptionRsvpPolicy.CheckInRequired or ReceptionRsvpPolicy.CheckInOptional)
             .WithMessage("RSVP check-in policy must be REQUIRED or OPTIONAL.");
     }

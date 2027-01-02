@@ -71,6 +71,13 @@ public sealed class WeddingReception
     }
     public int? MaxCapacity { get; private set; }
     public bool AllowAdditionalGuestRequests { get; private set; } = true;
+    public void SetAllowAdditionalGuestRequests(bool allow, DateTimeOffset now)
+    {
+        RequireActive();
+        if (AllowAdditionalGuestRequests == allow) return;
+        AllowAdditionalGuestRequests = allow;
+        Advance(now);
+    }
     public bool NotifyOnReceptionStart { get; private set; } = true;
     public bool NotifyOnVipArrival { get; private set; } = true;
     public bool NotifyOnCheckInExceptions { get; private set; } = true;

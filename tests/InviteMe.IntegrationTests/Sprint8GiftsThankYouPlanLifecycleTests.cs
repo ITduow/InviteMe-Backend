@@ -386,9 +386,9 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
             await PublishSharedTemplateWithGiftModeAsync(owner, basePath, "LINKED", account.Id);
 
             var ma = await CreateGuestAsync(owner, $"{basePath}/receptions/{recA.Id}/guest-planning",
-                new CreatePlanningGuest("Phạm Hoàng Nam", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0908887777", Email: "nam.a@inviteme.test", AdditionalGuestAllowance: 1));
+                new CreatePlanningGuest("Phạm Hoàng Nam", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0908887777", Email: "nam.a@inviteme.test", AdditionalGuestLimitOverride: 1));
             var mb = await CreateGuestAsync(owner, $"{basePath}/receptions/{recB.Id}/guest-planning",
-                new CreatePlanningGuest("Đỗ Minh Châu", "Chị", Group: GuestGroupKind.FRIENDS, Phone: "0906665555", Email: "chau.b@inviteme.test", AdditionalGuestAllowance: 1));
+                new CreatePlanningGuest("Đỗ Minh Châu", "Chị", Group: GuestGroupKind.FRIENDS, Phone: "0906665555", Email: "chau.b@inviteme.test", AdditionalGuestLimitOverride: 1));
 
             var tokenMA = (await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == ma.Id)).InvitationToken!;
             var tokenMB = (await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(g => g.Id == mb.Id)).InvitationToken!;

@@ -78,7 +78,7 @@ public sealed class ReceptionGuestRsvpApiTests
         await Read<WeddingGuestRowDto>(await ChangeAllowance(1), HttpStatusCode.OK);
         var increased = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(x => x.Id == restored.Id);
         // The three named people stay; the fourth place is an allowance and uses no plan quota until somebody fills it.
-        Assert.Equal(1, increased.AdditionalGuestAllowance);
+        Assert.Equal(1, increased.AdditionalGuestLimitOverride);
         Assert.Equal(3, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(x => x.ReceptionInvitationId == restored.Id && x.ArchivedAt == null));
         Assert.Equal(HttpStatusCode.Forbidden, (await CreateGuest(owner, wedding.Id, otherReception, new CreatePlanningGuest("Over the plan").Named(2))).StatusCode);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await ChangeAllowance(-1)).StatusCode); // cannot go below the named people
@@ -122,7 +122,7 @@ public sealed class ReceptionGuestRsvpApiTests
         var groomPolicyPath = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/rsvp-settings";
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(groomPolicyPath, new SaveRsvpSettings(0)), HttpStatusCode.OK);
         var bridePolicy = (await owner.GetFromJsonAsync<RsvpSettingsDto>($"/api/weddings/{wedding.Id}/receptions/{bride.Id}/rsvp-settings"))!;
-        Assert.Equal((0, bride.Id), (bridePolicy.AutoApproveExtraLimit, bridePolicy.ReceptionId));
+        Assert.Equal((0, bride.Id), (bridePolicy.DefaultAdditionalGuestLimit, bridePolicy.ReceptionId));
         Assert.Null(await db.Database.SqlQueryRaw<string?>("SELECT to_regclass('inviteme.wedding_rsvp_settings')::text AS \"Value\"").SingleAsync());
         var tokens = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id)
             .ToDictionaryAsync(x => x.Id, x => x.InvitationToken!);

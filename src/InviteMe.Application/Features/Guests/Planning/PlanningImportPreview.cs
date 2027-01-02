@@ -20,7 +20,8 @@ public sealed record PlanningImportCandidate(Guid? GuestId, int? SourceRowNumber
     IReadOnlyList<PlanningImportDifference> Differences, ImportGuestSnapshot? Guest = null,
     Guid? MatchedMemberId = null);
 public sealed record PlanningImportDifference(string Field, string? Existing, string? Incoming);
-public sealed record ImportGuestReceptionSummary(Guid ReceptionId, string ReceptionType, int GuestCount, int AdditionalGuestAllowance);
+public sealed record ImportGuestReceptionSummary(Guid ReceptionId, string ReceptionType, int GuestCount,
+    int? AdditionalGuestLimitOverride = null, int EffectiveAdditionalGuestLimit = 0, int RemainingAdditionalGuestCount = 0);
 public sealed record ImportGuestMemberSummary(Guid Id, string FullName, IReadOnlyList<Guid> InvitedReceptionIds, string? Phone = null, string? Email = null);
 public sealed record ImportGuestSnapshot(Guid? Id, int? RowNumber, string RecipientName, string? Honorific,
     int GuestCount, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
@@ -31,7 +32,7 @@ public sealed record ImportGuestSnapshot(Guid? Id, int? RowNumber, string Recipi
     [property: global::System.Text.Json.Serialization.JsonIgnore] Guid? PartyId = null,
     [property: global::System.Text.Json.Serialization.JsonIgnore] bool InCurrentReception = true,
     [property: global::System.Text.Json.Serialization.JsonIgnore] bool IsUnallocatedParty = false,
-    int AdditionalGuestAllowance = 0);
+    int? AdditionalGuestLimitOverride = null, int EffectiveAdditionalGuestLimit = 0, int RemainingAdditionalGuestCount = 0);
 
 public static class PlanningImportChecks
 {

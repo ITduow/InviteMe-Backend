@@ -37,10 +37,10 @@ public sealed class ReceptionInvitation
     [NotMapped] public string? Email => InvitationProfile.FirstEmail(Members);
     [NotMapped] public string? Note => InvitationProfile.SingleNote(Members);
     public List<Guest> Members { get; set; } = [];
-    public int AdditionalGuestAllowance { get; set; }
-    /// <summary>Total guest-added companions already auto-approved under the reception's plus-one limit.</summary>
-    public int AutoApprovedExtraCount { get; set; }
+    /// <summary>Per-invitation self-add companion limit override. Null inherits the reception's default limit.</summary>
+    public int? AdditionalGuestLimitOverride { get; set; }
     [NotMapped] public int NamedGuestCount => Members.Count(p => p.ArchivedAt == null);
+    [NotMapped] public int UsedAdditionalGuestCount => Members.Count(p => p.ArchivedAt == null && p.Origin == GuestOrigin.GuestPlusOne);
 
     public string? InvitationToken { get; set; }
     public string? GiftTransferCode { get; set; }

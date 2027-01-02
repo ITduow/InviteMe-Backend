@@ -67,14 +67,14 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             // 1. MA and MB with identical name, phone (different VN format), and email are created independently!
             var maRes = await CreateGuestRawAsync(owner, wedding.Id, recA.Id,
                 new CreatePlanningGuest("Nguyễn Văn Minh", Honorific: "Anh", Side: "BRIDE",
-                    Group: GuestGroupKind.FRIENDS, Phone: "0901234567", Email: "minh@example.test", AdditionalGuestAllowance: 1));
+                    Group: GuestGroupKind.FRIENDS, Phone: "0901234567", Email: "minh@example.test", AdditionalGuestLimitOverride: 1));
             Assert.Equal(HttpStatusCode.Created, maRes.StatusCode);
             var ma = (await maRes.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
             Assert.False(ma.PossibleDuplicate);
 
             var mbRes = await CreateGuestRawAsync(owner, wedding.Id, recB.Id,
                 new CreatePlanningGuest("Nguyễn Văn Minh", Honorific: "Anh", Side: "GROOM",
-                    Group: GuestGroupKind.FRIENDS, Phone: "+84 901 234 567", Email: "MINH@example.test", AdditionalGuestAllowance: 2));
+                    Group: GuestGroupKind.FRIENDS, Phone: "+84 901 234 567", Email: "MINH@example.test", AdditionalGuestLimitOverride: 2));
             Assert.Equal(HttpStatusCode.Created, mbRes.StatusCode);
             var mb = (await mbRes.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
             Assert.False(mb.PossibleDuplicate);
@@ -138,7 +138,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             // 3d. Same normalized name (extra spaces + case + Unicode) + matching VN phone (0 vs +84) + conflicting email -> 409 LOCAL_DUPLICATE_CONFIRMATION_REQUIRED
             var strongDupUnconfirmedRes = await CreateGuestRawAsync(owner, wedding.Id, recA.Id,
                 new CreatePlanningGuest("  nguyễn   văn  MINH  ", Group: GuestGroupKind.FRIENDS,
-                    Phone: "+84 (901) 234-567", Email: "minh-other@example.test", ConfirmDuplicate: false, AdditionalGuestAllowance: 1));
+                    Phone: "+84 (901) 234-567", Email: "minh-other@example.test", ConfirmDuplicate: false, AdditionalGuestLimitOverride: 1));
             Assert.Equal(HttpStatusCode.Conflict, strongDupUnconfirmedRes.StatusCode);
             var conflictJson = await strongDupUnconfirmedRes.Content.ReadFromJsonAsync<JsonElement>();
             Assert.Equal("LOCAL_DUPLICATE_CONFIRMATION_REQUIRED", conflictJson.GetProperty("code").GetString());
@@ -149,7 +149,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             // 3e. ConfirmDuplicate = true ("Vẫn tạo riêng") -> ALLOWED as separate Party!
             var strongDupConfirmedRes = await CreateGuestRawAsync(owner, wedding.Id, recA.Id,
                 new CreatePlanningGuest("  nguyễn   văn  MINH  ", Group: GuestGroupKind.FRIENDS,
-                    Phone: "+84 (901) 234-567", Email: "minh-other@example.test", ConfirmDuplicate: true, AdditionalGuestAllowance: 1));
+                    Phone: "+84 (901) 234-567", Email: "minh-other@example.test", ConfirmDuplicate: true, AdditionalGuestLimitOverride: 1));
             Assert.Equal(HttpStatusCode.Created, strongDupConfirmedRes.StatusCode);
             var maSeparate = (await strongDupConfirmedRes.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
             Assert.NotEqual(ma.PartyId, maSeparate.PartyId);
@@ -196,7 +196,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
                 $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/wedding-guests/{created3.PartyId}");
             Assert.Equal(3, partyRow!.Members.Count);
             Assert.Equal(3, partyRow.GuestCount);
-            Assert.Equal(0, partyRow.Receptions.Single(r => r.ReceptionId == recA.Id).AdditionalGuestAllowance);
+            Assert.Equal(0, partyRow.Receptions.Single(r => r.ReceptionId == recA.Id).EffectiveAdditionalGuestLimit);
 
             // 2. Concurrent edit of same version from two tabs -> second tab gets 409 GUEST_VERSION_CONFLICT
             var partyPath = $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/wedding-guests/{created3.PartyId}";

@@ -61,7 +61,7 @@ public sealed class ExcelExportApiTests
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions",
             new CreateReception("Tiệc nhà gái", MaxCapacity: 100)), HttpStatusCode.Created);
 
-        using var groomGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Khách Nhà Trai", Side: "GROOM", AdditionalGuestAllowance: 1));
+        using var groomGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Khách Nhà Trai", Side: "GROOM", AdditionalGuestLimitOverride: 1));
         using var brideGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Khách Nhà Gái", Side: "BRIDE"));
         Assert.Equal(HttpStatusCode.Created, groomGuest.StatusCode);
         Assert.Equal(HttpStatusCode.Created, brideGuest.StatusCode);

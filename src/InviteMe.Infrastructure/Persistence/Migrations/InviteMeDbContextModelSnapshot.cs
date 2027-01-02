@@ -1488,6 +1488,14 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasMaxLength(2000)
                         .HasColumnType("character varying(2000)");
 
+                    b.Property<string>("Origin")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasDefaultValue("HOST_INVITED")
+                        .HasColumnName("origin");
+
                     b.Property<string>("Phone")
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
@@ -1518,6 +1526,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.ToTable("guests", "inviteme", t =>
                         {
+                            t.HasCheckConstraint("ck_guests_origin", "origin IN ('HOST_INVITED','GUEST_PLUS_ONE','HOST_APPROVED_EXTRA','WALK_IN')");
+
                             t.HasCheckConstraint("ck_person_name", "length(trim(\"FullName\")) > 0");
                         });
                 });
@@ -1615,17 +1625,12 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
-                    b.Property<int>("AdditionalGuestAllowance")
-                        .HasColumnType("integer");
+                    b.Property<int?>("AdditionalGuestLimitOverride")
+                        .HasColumnType("integer")
+                        .HasColumnName("additional_guest_limit_override");
 
                     b.Property<DateTimeOffset?>("ArchivedAt")
                         .HasColumnType("timestamp with time zone");
-
-                    b.Property<int>("AutoApprovedExtraCount")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasDefaultValue(0)
-                        .HasColumnName("auto_approved_extra_count");
 
                     b.Property<DateTimeOffset>("CreatedAt")
                         .ValueGeneratedOnAdd()
@@ -1723,6 +1728,8 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.ToTable("reception_invitations", "inviteme", t =>
                         {
+                            t.HasCheckConstraint("ck_reception_invitations_additional_guest_limit_override", "additional_guest_limit_override IS NULL OR additional_guest_limit_override BETWEEN 0 AND 9");
+
                             t.HasCheckConstraint("ck_reception_invitations_delivery_preference", "delivery_preference IN ('UNASSIGNED','ONLINE','PRINTED','BOTH')");
                         });
                 });
@@ -2722,16 +2729,17 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<bool>("AllowWalkIns")
                         .HasColumnType("boolean");
 
-                    b.Property<int>("AutoApproveExtraLimit")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("integer")
-                        .HasDefaultValue(0);
-
                     b.Property<bool>("AutoRemindersEnabled")
                         .HasColumnType("boolean");
 
                     b.Property<bool>("CheckInPolicyLocked")
                         .HasColumnType("boolean");
+
+                    b.Property<int>("DefaultAdditionalGuestLimit")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("default_additional_guest_limit");
 
                     b.Property<string>("RsvpCheckInPolicy")
                         .IsRequired()
@@ -2749,7 +2757,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.ToTable("reception_rsvp_policies", "inviteme", t =>
                         {
-                            t.HasCheckConstraint("ck_reception_rsvp_policy", "\"AutoApproveExtraLimit\" BETWEEN 0 AND 20 AND \"RsvpCheckInPolicy\" IN ('REQUIRED','OPTIONAL')");
+                            t.HasCheckConstraint("ck_reception_rsvp_policy", "default_additional_guest_limit BETWEEN 0 AND 9 AND \"RsvpCheckInPolicy\" IN ('REQUIRED','OPTIONAL')");
                         });
                 });
 

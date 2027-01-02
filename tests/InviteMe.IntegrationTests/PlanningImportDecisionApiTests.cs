@@ -52,7 +52,7 @@ public sealed class PlanningImportDecisionApiTests
     private static async Task<ReceptionInvitation> Seed(InviteMeDbContext db, GuestPlanningStore store, Guid wedding, Guid actor, bool named = false)
     {
         // Without names the invitation has one person and an allowance of three more.
-        var result = await store.CreateAsync(wedding, Guid.NewGuid(), new CreatePlanningGuest("Nguyễn Văn An", "Bác", "BRIDE", GuestGroupKind.RELATIVES, "0901111111", "Có trẻ nhỏ", AdditionalGuestAllowance: 3) is var guest && named ? guest.Named(4) with { AdditionalGuestAllowance = 0 } : guest, actor, default);
+        var result = await store.CreateAsync(wedding, Guid.NewGuid(), new CreatePlanningGuest("Nguyễn Văn An", "Bác", "BRIDE", GuestGroupKind.RELATIVES, "0901111111", "Có trẻ nhỏ", AdditionalGuestLimitOverride: 3) is var guest && named ? guest.Named(4) with { AdditionalGuestLimitOverride = 0 } : guest, actor, default);
         return await db.Set<ReceptionInvitation>().SingleAsync(x => x.Id == result.Guest.Id);
     }
     private static async Task<PlanningImport> Checked(GuestPlanningStore store, Guid wedding, PlanningRow[] rows, params PlanningImportDecision[] decisions)

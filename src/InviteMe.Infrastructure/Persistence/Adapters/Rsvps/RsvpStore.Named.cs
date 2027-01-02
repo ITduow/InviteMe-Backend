@@ -52,6 +52,7 @@ public sealed partial class RsvpStore
                     if (!PlanningText.Valid(entry.FullName, 150, required: true))
                         throw Rule("RSVP_COMPANION_NAME_REQUIRED", "Vui lòng nhập tên người đi cùng.");
                     member = new Guest { Id = entry.GuestId ?? Guid.NewGuid(), WeddingId = wedding.Id, ReceptionInvitationId = invitation.Id,
+                        Origin = approved is not null ? GuestOrigin.HostApprovedExtra : actor is null ? GuestOrigin.GuestPlusOne : GuestOrigin.HostInvited,
                         Side = invitation.Side, Group = invitation.Group ?? GuestGroupKind.OTHER, FullName = PlanningText.Clean(entry.FullName) };
                     db.Add(member);
                 }
@@ -126,10 +127,6 @@ public sealed partial class RsvpStore
             foreach (var member in members) member.AttendanceStatus = targets[member.Id];
             if (additions > 0)
             {
-                var ownAllowanceUsed = Math.Min(invitation.AdditionalGuestAllowance, additions);
-                invitation.AdditionalGuestAllowance = Math.Max(0, invitation.AdditionalGuestAllowance - additions);
-                if (actor is null && approved is null)
-                    invitation.AutoApprovedExtraCount += Math.Max(0, additions - ownAllowanceUsed);
                 invitation.Version++;
                 db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "reception_invitations", invitation.Id, "RSVP_EXTRA_GUESTS_ADDED", actor,
                     metadata: JsonSerializer.Serialize(new { addedGuests = additions, autoApproved = actor is null && approved is null }, SnapshotJson)));

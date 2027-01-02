@@ -19,9 +19,9 @@ public sealed class PlanningImportValidationTests
 
     [Theory]
     [InlineData(1, true)]
-    [InlineData(12, true)]
+    [InlineData(10, true)]
     [InlineData(0, false)]
-    [InlineData(13, false)]
+    [InlineData(11, false)]
     [InlineData(500, false)]
     public void ImportCountAndManualAllowanceRespectPartyLimit(int count, bool valid)
     {
@@ -29,9 +29,9 @@ public sealed class PlanningImportValidationTests
             .Select(i => new PlanningImportMember(i + 2, $"Guest {i}")).ToArray());
         var importErrors = Validate(new([row]));
         Assert.Equal(valid, importErrors.Count == 0);
-        var create = new CreatePlanningGuest("An", AdditionalGuestAllowance: count - 1);
+        var create = new CreatePlanningGuest("An", AdditionalGuestLimitOverride: count - 1);
         var createErrors = new CreatePlanningGuestValidator().Validate(create).Errors;
-        Assert.Equal(valid, !createErrors.Any(x => x.PropertyName == "AdditionalGuestAllowance"));
+        Assert.Equal(valid, !createErrors.Any(x => x.PropertyName == "AdditionalGuestLimitOverride"));
     }
 
     [Theory]

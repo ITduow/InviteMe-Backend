@@ -53,22 +53,22 @@ public sealed class PrintedInvitationCardApiTests
 
         var handAttending = await CreateGuest(
             groom.Id,
-            new("Nguyễn Văn Tận Tay", "Anh", "GROOM", GuestGroupKind.FRIENDS, "0901000001", Email: "hand-attending@example.test", AdditionalGuestAllowance: 1));
+            new("Nguyễn Văn Tận Tay", "Anh", "GROOM", GuestGroupKind.FRIENDS, "0901000001", Email: "hand-attending@example.test", AdditionalGuestLimitOverride: 1));
         var handPending = await CreateGuest(
             groom.Id,
-            new("Trần Thị Thiệp Giấy", "Chị", "GROOM", GuestGroupKind.RELATIVES, "0901000002", Email: "hand-pending@example.test", AdditionalGuestAllowance: 1));
+            new("Trần Thị Thiệp Giấy", "Chị", "GROOM", GuestGroupKind.RELATIVES, "0901000002", Email: "hand-pending@example.test", AdditionalGuestLimitOverride: 1));
         var onlineSent = await CreateGuest(
             groom.Id,
-            new("Lê Minh Online", "Anh", "GROOM", GuestGroupKind.COLLEAGUES, "0901000003", Email: "online@example.test", AdditionalGuestAllowance: 1));
+            new("Lê Minh Online", "Anh", "GROOM", GuestGroupKind.COLLEAGUES, "0901000003", Email: "online@example.test", AdditionalGuestLimitOverride: 1));
         // Invite onlineSent to Bride reception as well: under InviteMe A+ (Sprint 3/4), each reception owns an independent Party
         var onlineBride = await CreateGuest(
             bride.Id,
-            new("Lê Minh Online", "Anh", "GROOM", GuestGroupKind.COLLEAGUES, "0901000003", Email: "online@example.test", AdditionalGuestAllowance: 1));
+            new("Lê Minh Online", "Anh", "GROOM", GuestGroupKind.COLLEAGUES, "0901000003", Email: "online@example.test", AdditionalGuestLimitOverride: 1));
         Assert.NotEqual(onlineSent.PartyId, onlineBride.PartyId);
 
         var undelivered = await CreateGuest(
             groom.Id,
-            new("Phạm Hoàng Chưa Giao", "Bạn", "GROOM", GuestGroupKind.OTHER, "0901000004", Email: "none@example.test", AdditionalGuestAllowance: 1));
+            new("Phạm Hoàng Chưa Giao", "Bạn", "GROOM", GuestGroupKind.OTHER, "0901000004", Email: "none@example.test", AdditionalGuestLimitOverride: 1));
 
         var handDeliveredAt = new DateTimeOffset(2026, 12, 8, 9, 30, 0, TimeSpan.Zero);
         await db.Set<ReceptionInvitation>()
@@ -336,7 +336,7 @@ public sealed class PrintedInvitationCardApiTests
             new("Châu Lê", null, "GROOM", GuestGroupKind.COLLEAGUES, "0902000003", Email: "chau@example.test"));
         var brideOnlyGuest = await CreateGuest(
             bride.Id,
-            new("Dung Phạm", "Cô", "BRIDE", GuestGroupKind.FRIENDS, "0902000004", Email: "dung@example.test", AdditionalGuestAllowance: 1));
+            new("Dung Phạm", "Cô", "BRIDE", GuestGroupKind.FRIENDS, "0902000004", Email: "dung@example.test", AdditionalGuestLimitOverride: 1));
 
         // Clear ReceptionInvitation.InvitationToken on tokenlessGuest to verify lazy token generation
         await db.Set<ReceptionInvitation>()

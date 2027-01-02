@@ -43,9 +43,9 @@ internal static class ReceptionExpansion
 
         var policy = model.Entity<ReceptionRsvpPolicy>();
         policy.ToTable("reception_rsvp_policies", table => table.HasCheckConstraint("ck_reception_rsvp_policy",
-            "\"AutoApproveExtraLimit\" BETWEEN 0 AND 20 AND \"RsvpCheckInPolicy\" IN ('REQUIRED','OPTIONAL')"));
+            "default_additional_guest_limit BETWEEN 0 AND 9 AND \"RsvpCheckInPolicy\" IN ('REQUIRED','OPTIONAL')"));
         policy.HasKey(x => x.ReceptionId);
-        policy.Property(x => x.AutoApproveExtraLimit).HasDefaultValue(0);
+        policy.Property(x => x.DefaultAdditionalGuestLimit).HasColumnName("default_additional_guest_limit").HasDefaultValue(0);
         policy.Property(x => x.Version).IsConcurrencyToken();
         policy.Property(x => x.RsvpCheckInPolicy).HasMaxLength(16);
         policy.HasOne<WeddingReception>().WithMany().HasForeignKey(x => new { x.WeddingId, x.ReceptionId })

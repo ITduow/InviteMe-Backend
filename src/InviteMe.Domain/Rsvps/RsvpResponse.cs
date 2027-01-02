@@ -132,38 +132,38 @@ public sealed class InvitationRsvpLock
 }
 
 /// <summary>
-/// Pure policy for auto-approving companions added by a guest on their RSVP link vs. routing unusual counts to the couple.
+/// Single-source Plan D policy for self-adding companions on an invitation's RSVP link:
+/// each invitation has one effective limit (override ?? reception default), consumed only by active GUEST_PLUS_ONE rows
+/// and bounded by the hard party cap.
 /// </summary>
 public static class RsvpAutoApprovalPolicy
 {
-    /// <summary>
-    /// Remaining companion slots that can be auto-approved for one invitation:
-    /// when the reception disables extra slot requests, only the invitation's own pre-allocated allowance applies;
-    /// otherwise the greater of the invitation's own allowance and the reception's explicit auto-approve limit minus already auto-approved extras.
-    /// </summary>
+    public static int EffectiveLimit(int? invitationLimitOverride, int receptionDefaultLimit) =>
+        Math.Max(0, invitationLimitOverride ?? receptionDefaultLimit);
+
     public static int RemainingAllowance(
-        int invitationAllowance,
-        int policyAutoApproveLimit,
-        int alreadyAutoApprovedCount,
-        bool allowAdditionalGuestRequests = true)
+        int? invitationLimitOverride,
+        int receptionDefaultLimit,
+        int usedPlusOneCount,
+        int activeGuestCount = 1,
+        int maxPartyGuests = ReceptionRsvpPolicy.MaxPartySize)
     {
-        var ownAllowance = Math.Max(0, invitationAllowance);
-        if (!allowAdditionalGuestRequests) return ownAllowance;
-        var policyRemaining = Math.Max(0, Math.Max(0, policyAutoApproveLimit) - Math.Max(0, alreadyAutoApprovedCount));
-        return Math.Max(ownAllowance, policyRemaining);
+        var effective = EffectiveLimit(invitationLimitOverride, receptionDefaultLimit);
+        var byLimit = Math.Max(0, effective - Math.Max(0, usedPlusOneCount));
+        var byPartyCap = Math.Max(0, maxPartyGuests - Math.Max(0, activeGuestCount));
+        return Math.Min(byLimit, byPartyCap);
     }
 
     public static bool ShouldQueueExtraCompanions(
         int additions,
-        int invitationAllowance,
-        int policyAutoApproveLimit,
-        int alreadyAutoApprovedCount,
-        int requestedPeople,
-        int maxPartyPlacesPerReception,
-        bool allowAdditionalGuestRequests = true)
+        int? invitationLimitOverride,
+        int receptionDefaultLimit,
+        int usedPlusOneCount,
+        int activeGuestCount,
+        int maxPartyGuests = ReceptionRsvpPolicy.MaxPartySize)
     {
         if (additions <= 0) return false;
-        if (requestedPeople > maxPartyPlacesPerReception) return true;
-        return additions > RemainingAllowance(invitationAllowance, policyAutoApproveLimit, alreadyAutoApprovedCount, allowAdditionalGuestRequests);
+        if (activeGuestCount + additions > maxPartyGuests) return true;
+        return additions > RemainingAllowance(invitationLimitOverride, receptionDefaultLimit, usedPlusOneCount, activeGuestCount, maxPartyGuests);
     }
 }

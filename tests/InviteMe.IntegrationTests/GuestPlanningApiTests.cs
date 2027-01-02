@@ -27,7 +27,7 @@ public sealed class GuestPlanningApiTests
         Assert.Contains(GuestGroupKind.VIP, groupScope.Items);
         var key = Guid.NewGuid();
         var input = new CreatePlanningGuest("Nguyễn Thị Mai", "Cô", "BRIDE", GuestGroupKind.FAMILY,
-            "0900123456", "Dị ứng đậu phộng", "mai@example.test", AdditionalGuestAllowance: 2);
+            "0900123456", "Dị ứng đậu phộng", "mai@example.test", AdditionalGuestLimitOverride: 2);
 
         async Task<HttpResponseMessage> Create(CreatePlanningGuest body)
         {
@@ -44,7 +44,7 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(1, guest.GuestCount);
         Assert.NotNull(guest.InvitationPath);
         // One known person; the two places without a name are only an allowance.
-        Assert.Equal(2, await db.Set<ReceptionInvitation>().Where(x => x.Id == guest.Id).Select(x => x.AdditionalGuestAllowance).SingleAsync());
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().Where(x => x.Id == guest.Id).Select(x => x.AdditionalGuestLimitOverride).SingleAsync());
         Assert.Single(await db.Set<Guest>().Where(x => x.ReceptionInvitationId == guest.Id).ToListAsync());
 
         var replay = await Create(input);
@@ -259,7 +259,7 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(2, await db.Set<Guest>().CountAsync());
         Assert.All(await db.Set<Guest>().ToListAsync(), person => Assert.Equal("PENDING", person.AttendanceStatus));
         // Outside a reception an import keeps the named people only.
-        Assert.Equal(0, await db.Set<ReceptionInvitation>().SumAsync(x => x.AdditionalGuestAllowance));
+        Assert.Equal(0, await db.Set<ReceptionInvitation>().CountAsync(x => x.AdditionalGuestLimitOverride != null));
         Assert.Equal(HttpStatusCode.Conflict, (await Import(new([good]), key)).StatusCode);
         var detail = await owner.GetFromJsonAsync<JsonElement>(path + "/guests/" + result.Items[0].GuestId);
         var places = detail.GetProperty("members").EnumerateArray().ToArray();
