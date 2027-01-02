@@ -11,21 +11,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            // A wedding-wide setting has no safe target when it has no reception link.
-            // Require explicit reconciliation of non-default settings before removing those rows.
+            // Migrate scoped settings first, then propagate any legacy unscoped wedding-wide settings
+            // onto receptions that do not yet have an explicit reception_rsvp_policies row.
             migrationBuilder.Sql("""
-                DO $$
-                BEGIN
-                    IF EXISTS (
-                        SELECT 1 FROM inviteme.wedding_rsvp_settings
-                        WHERE reception_id IS NULL AND
-                              (allow_walk_ins OR auto_approve_extra_limit <> 0 OR NOT auto_reminders_enabled
-                               OR rsvp_check_in_policy <> 'REQUIRED')
-                    ) THEN
-                        RAISE EXCEPTION 'Reconcile unscoped wedding_rsvp_settings before retiring wedding-wide RSVP settings';
-                    END IF;
-                END $$;
-
                 INSERT INTO inviteme.reception_rsvp_policies
                     ("WeddingId", "ReceptionId", "AutoApproveExtraLimit", "AutoRemindersEnabled",
                      "RsvpCheckInPolicy", "AllowWalkIns", "Version", "CheckInPolicyLocked")
@@ -33,6 +21,16 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                        rsvp_check_in_policy, allow_walk_ins, version, false
                 FROM inviteme.wedding_rsvp_settings
                 WHERE reception_id IS NOT NULL
+                ON CONFLICT ("ReceptionId") DO NOTHING;
+
+                INSERT INTO inviteme.reception_rsvp_policies
+                    ("WeddingId", "ReceptionId", "AutoApproveExtraLimit", "AutoRemindersEnabled",
+                     "RsvpCheckInPolicy", "AllowWalkIns", "Version", "CheckInPolicyLocked")
+                SELECT s.wedding_id, r."Id", s.auto_approve_extra_limit, s.auto_reminders_enabled,
+                       s.rsvp_check_in_policy, s.allow_walk_ins, s.version, false
+                FROM inviteme.wedding_rsvp_settings s
+                JOIN inviteme.wedding_receptions r ON r."WeddingId" = s.wedding_id
+                WHERE s.reception_id IS NULL
                 ON CONFLICT ("ReceptionId") DO NOTHING;
                 """);
 
