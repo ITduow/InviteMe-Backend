@@ -11,9 +11,11 @@ namespace InviteMe.Application.Features.Rsvps;
 
 // ---------- read model loaded by the store (one wedding) ----------
 
-/// <summary>One person of an invitation: RSVP attendance and optional dietary note.</summary>
-public sealed record RsvpDashboardPerson(Guid GuestId, string Role, string AttendanceStatus, string? DietaryNote, bool HasAssignedSeat = false, string? FullName = null, Guid? PersonId = null);
-public sealed record RsvpGuestPersonDto(Guid? PersonId, string FullName, string AttendanceStatus, string? DietaryNote, bool HasAssignedSeat);
+/// <summary>One person of an invitation: RSVP attendance, origin and optional dietary note.</summary>
+public sealed record RsvpDashboardPerson(Guid GuestId, string Role, string AttendanceStatus, string? DietaryNote, bool HasAssignedSeat = false, string? FullName = null, Guid? PersonId = null,
+    string Origin = InviteMe.Domain.Guests.GuestOrigin.HostInvited);
+public sealed record RsvpGuestPersonDto(Guid? PersonId, string FullName, string AttendanceStatus, string? DietaryNote, bool HasAssignedSeat,
+    string Origin = InviteMe.Domain.Guests.GuestOrigin.HostInvited);
 public sealed record RsvpDashboardGuest(Guid Id, string RecipientName, string Side, InviteMe.Domain.Guests.GuestGroupKind? Group, string? GroupName,
     string? Phone, string? Email, string? RsvpStatus, int ConfirmedPartySize, int MaybePartySize, int MaxAllowedGuests, bool OverLimit, string? Note,
     DateTimeOffset? SubmittedAt, DateTimeOffset? UpdatedAt, bool Locked, bool PendingRequest, IReadOnlyList<RsvpDashboardPerson> People, int RemindersSent = 0, DateTimeOffset? LastRemindedAt = null, string? LastReminderStatus = null,
@@ -34,8 +36,13 @@ public sealed record RsvpCapacityStats(int? Max, long Expected, long? Remaining,
 public sealed record RsvpInvitationStats(int Invited, int Attending, int Maybe, int Declined, int NotResponded, decimal ResponseRate);
 /// <summary>"Cần xử lý": invitations over their threshold that the couple has not marked as seen, and changes sent after the deadline / lock.</summary>
 public sealed record RsvpActionStats(int Invitations, int OverLimit, int ChangeRequests);
-/// <summary>Expected = people coming ("Dự kiến"). Companions = those of them who are not the invitation's recipient. Maybe = people MAYBE invitations may bring.</summary>
-public sealed record RsvpPeopleStats(int Expected, int Companions, int Maybe);
+/// <summary>
+/// Expected = confirmed attending guests. Companions = attending plus-ones (GUEST_PLUS_ONE + HOST_APPROVED_EXTRA).
+/// Breakdown fields split confirmed guests by Origin and count distinct invitations with at least one confirmed guest.
+/// </summary>
+public sealed record RsvpPeopleStats(int Expected, int Companions, int Maybe,
+    int ConfirmedInvitations = 0, int HostInvitedConfirmed = 0, int GuestPlusOneConfirmed = 0,
+    int HostApprovedExtraConfirmed = 0, int WalkInConfirmed = 0);
 public sealed record RsvpSeatStats(int Invited, int Attending, int Maybe, int Pending, int Declined, int UnassignedAttending);
 public sealed record RsvpNoteCount(string Note, int Count);
 public sealed record RsvpNoteStats(int InvitationsWithDietaryNote, int InvitationsWithNote, IReadOnlyList<RsvpNoteCount> TopDietaryNotes);
@@ -174,7 +181,14 @@ public static class RsvpDashboardMath
             new(invited, attending, maybe, declined, invited - attending - maybe - declined,
                 invited == 0 ? 0 : Math.Round(100m * (attending + declined) / invited, 1)),
             new(guests.Count(RsvpGuestStatus.WaitsForCouple), guests.Count(g => g.OverLimit), guests.Count(g => g.PendingRequest)),
-            new(confirmed.Count, guests.Sum(g => Math.Max(0, g.People.Count(p => p.AttendanceStatus == "ATTENDING") - 1)), maybePeople),
+            new(confirmed.Count,
+                confirmed.Count(p => p.Origin is InviteMe.Domain.Guests.GuestOrigin.GuestPlusOne or InviteMe.Domain.Guests.GuestOrigin.HostApprovedExtra),
+                maybePeople,
+                guests.Count(g => g.People.Any(p => p.AttendanceStatus == "ATTENDING")),
+                confirmed.Count(p => p.Origin == InviteMe.Domain.Guests.GuestOrigin.HostInvited),
+                confirmed.Count(p => p.Origin == InviteMe.Domain.Guests.GuestOrigin.GuestPlusOne),
+                confirmed.Count(p => p.Origin == InviteMe.Domain.Guests.GuestOrigin.HostApprovedExtra),
+                confirmed.Count(p => p.Origin == InviteMe.Domain.Guests.GuestOrigin.WalkIn)),
             guests.Count(g => g.Locked),
             new(dietary.Count, guests.Count(g => g.Note is not null), topNotes),
             guests.GroupBy(g => g.Side).OrderBy(x => x.Key, StringComparer.Ordinal)
@@ -193,7 +207,7 @@ public static class RsvpDashboardMath
         new(g.Id, g.RecipientName, g.Side, g.Group, g.GroupName, contacts ? g.Phone : null, contacts ? g.Email : null, RsvpGuestStatus.Of(g),
             g.MaxAllowedGuests, g.People.Count(p => p.AttendanceStatus == "ATTENDING"), g.MaybePartySize, g.OverLimit, RsvpGuestStatus.WaitsForCouple(g),
             g.PendingRequest, g.Locked, Dietary(g), g.Note, g.SubmittedAt, g.UpdatedAt, g.RemindersSent, g.LastRemindedAt, g.LastReminderStatus,
-            g.People.Select(p => new RsvpGuestPersonDto(p.PersonId, p.FullName ?? "", p.AttendanceStatus, p.DietaryNote, p.HasAssignedSeat)).ToList(),
+            g.People.Select(p => new RsvpGuestPersonDto(p.PersonId, p.FullName ?? "", p.AttendanceStatus, p.DietaryNote, p.HasAssignedSeat, p.Origin)).ToList(),
             g.OnlineSent, g.HandDelivered, g.SendCount);
 
     /// <summary>One line per invitation (UTF-8 with BOM so Excel shows Vietnamese). Cells are protected against formula injection.</summary>

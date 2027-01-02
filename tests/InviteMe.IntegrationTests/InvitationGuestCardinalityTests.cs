@@ -23,7 +23,7 @@ public sealed class InvitationGuestCardinalityTests
             var planning = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}/guest-planning";
 
             using var create = new HttpRequestMessage(HttpMethod.Post, planning + "/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Thanh An", ExpectedPeople: 1)) };
+            { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Thanh An")) };
             create.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             var invitation = await Read<PlanningGuestDto>(await owner.SendAsync(create));
             var original = await db.Set<Guest>().AsNoTracking().SingleAsync(p => p.ReceptionInvitationId == invitation.Id);

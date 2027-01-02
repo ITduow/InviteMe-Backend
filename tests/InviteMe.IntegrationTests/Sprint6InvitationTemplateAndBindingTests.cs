@@ -324,15 +324,15 @@ public sealed class Sprint6InvitationTemplateAndBindingTests
             var guestA = await CreateGuestAsync(
                 owner,
                 $"{basePath}/receptions/{recA.Id}/guest-planning/guests",
-                new CreatePlanningGuest("Nguyễn Văn Minh — Trưởng Phòng Đổi Mới & Sáng Tạo", "Anh", 2, Group: GuestGroupKind.FRIENDS, Phone: "0901112222"));
+                new CreatePlanningGuest("Nguyễn Văn Minh — Trưởng Phòng Đổi Mới & Sáng Tạo", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0901112222", AdditionalGuestLimitOverride: 1));
             var guestB = await CreateGuestAsync(
                 owner,
                 $"{basePath}/receptions/{recB.Id}/guest-planning/guests",
-                new CreatePlanningGuest("Trần Thị Bích Ngọc (Team R&D)", "Chị", 2, Group: GuestGroupKind.COLLEAGUES, Phone: "0903334444"));
+                new CreatePlanningGuest("Trần Thị Bích Ngọc (Team R&D)", "Chị", Group: GuestGroupKind.COLLEAGUES, Phone: "0903334444", AdditionalGuestLimitOverride: 1));
             var guestC = await CreateGuestAsync(
                 owner,
                 $"{basePath}/receptions/{recC.Id}/guest-planning/guests",
-                new CreatePlanningGuest("Lê Hoàng Nam", "Anh", 1, Group: GuestGroupKind.FRIENDS, Phone: "0905556666"));
+                new CreatePlanningGuest("Lê Hoàng Nam", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0905556666"));
 
             var tokenA = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == guestA.Id).Select(i => i.InvitationToken!).SingleAsync();
             var tokenB = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == guestB.Id).Select(i => i.InvitationToken!).SingleAsync();
@@ -426,15 +426,15 @@ public sealed class Sprint6InvitationTemplateAndBindingTests
             var gA = await CreateGuestAsync(
                 owner,
                 $"{basePath}/receptions/{recA.Id}/guest-planning/guests",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 2, Group: GuestGroupKind.FRIENDS, Phone: "0901234567"));
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0901234567", AdditionalGuestLimitOverride: 1));
             var gB = await CreateGuestAsync(
                 owner,
                 $"{basePath}/receptions/{recB.Id}/guest-planning/guests",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 2, Group: GuestGroupKind.FRIENDS, Phone: "0901234567"));
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0901234567", AdditionalGuestLimitOverride: 1));
             var gC = await CreateGuestAsync(
                 owner,
                 $"{basePath}/receptions/{recC.Id}/guest-planning/guests",
-                new CreatePlanningGuest("Phạm Quốc Huy", "Anh", 2, Group: GuestGroupKind.FRIENDS, Phone: "0909998888"));
+                new CreatePlanningGuest("Phạm Quốc Huy", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0909998888", AdditionalGuestLimitOverride: 1));
 
             var tokA = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == gA.Id).Select(i => i.InvitationToken!).SingleAsync();
             var tokB = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == gB.Id).Select(i => i.InvitationToken!).SingleAsync();
@@ -616,11 +616,11 @@ public sealed class Sprint6InvitationTemplateAndBindingTests
             var guest1 = await CreateGuestAsync(
                 owner,
                 $"{basePath}/receptions/{recA.Id}/guest-planning/guests",
-                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", 2, Group: GuestGroupKind.FRIENDS, Phone: "0901111111", Email: "minh@example.test"));
+                new CreatePlanningGuest("Nguyễn Văn Minh", "Anh", Group: GuestGroupKind.FRIENDS, Phone: "0901111111", Email: "minh@example.test", AdditionalGuestLimitOverride: 1));
             var guest2 = await CreateGuestAsync(
                 owner,
                 $"{basePath}/receptions/{recA.Id}/guest-planning/guests",
-                new CreatePlanningGuest("Hoàng Thị Mai", "Chị", 2, Group: GuestGroupKind.FAMILY, Phone: "0902222222", Email: "mai@example.test"));
+                new CreatePlanningGuest("Hoàng Thị Mai", "Chị", Group: GuestGroupKind.FAMILY, Phone: "0902222222", Email: "mai@example.test", AdditionalGuestLimitOverride: 1));
 
             var tok1 = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == guest1.Id).Select(i => i.InvitationToken!).SingleAsync();
             var tok2 = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == guest2.Id).Select(i => i.InvitationToken!).SingleAsync();

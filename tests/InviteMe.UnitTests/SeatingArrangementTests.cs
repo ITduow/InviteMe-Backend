@@ -25,8 +25,8 @@ public sealed class SeatingArrangementTests
         Assert.Equal(100, preview.PreservedCount);
         Assert.Equal(0, preview.NewlyAssignedCount);
         Assert.Empty(preview.ReleasedAssignments);
-        Assert.Equal(5, preview.Unassigned.Sum(p => p.PlaceIds.Count));
-        Assert.Equal(assigned.OrderBy(a => a.PlaceId), preview.Assignments);
+        Assert.Equal(5, preview.Unassigned.Sum(p => p.GuestIds.Count));
+        Assert.Equal(assigned.OrderBy(a => a.GuestId), preview.Assignments);
     }
 
     [Fact]
@@ -58,7 +58,7 @@ public sealed class SeatingArrangementTests
                 source.Places[2] with { SeatReleased = true, IsCheckedIn = true }]
         }, new(0));
 
-        Assert.Equal(new[] { source.Places[1].Id, source.Places[2].Id }.Order(), preview.Assignments.Select(a => a.PlaceId).Order());
+        Assert.Equal(new[] { source.Places[1].Id, source.Places[2].Id }.Order(), preview.Assignments.Select(a => a.GuestId).Order());
         Assert.Empty(preview.Unassigned);
     }
 
@@ -71,14 +71,14 @@ public sealed class SeatingArrangementTests
         var result=SeatingArranger.Preview(source,new(0));
         Assert.Equal(26,result.NewlyAssignedCount);Assert.Empty(result.Unassigned);Assert.Empty(source.Assignments);
         Assert.Equal(result.Assignments,SeatingArranger.Preview(source,new(0)).Assignments);
-        Assert.Equal(26,result.Assignments.Select(a=>a.PlaceId).Distinct().Count());
+        Assert.Equal(26,result.Assignments.Select(a=>a.GuestId).Distinct().Count());
         foreach(var table in result.Assignments.GroupBy(a=>a.TableId))
         {
             Assert.InRange(table.Count(),1,10);
-            Assert.Single(table.Select(a=>source.Guests.Single(g=>g.Id==source.Places.Single(p=>p.Id==a.PlaceId).GuestId).Group).Distinct());
+            Assert.Single(table.Select(a=>source.Guests.Single(g=>g.Id==source.Places.Single(p=>p.Id==a.GuestId).ReceptionInvitationId).Group).Distinct());
         }
         foreach(var guest in source.Guests)
-            Assert.Single(result.Assignments.Where(a=>source.Places.Any(p=>p.GuestId==guest.Id&&p.Id==a.PlaceId)).Select(a=>a.TableId).Distinct());
+            Assert.Single(result.Assignments.Where(a=>source.Places.Any(p=>p.ReceptionInvitationId==guest.Id&&p.Id==a.GuestId)).Select(a=>a.TableId).Distinct());
     }
 
     [Fact]
@@ -89,7 +89,7 @@ public sealed class SeatingArrangementTests
         source=source with {Assignments=[pinned]};
         var result=SeatingArranger.Preview(source,new(0));
         Assert.Contains(pinned,result.Assignments);Assert.Equal(1,result.PreservedCount);Assert.Equal(7,result.NewlyAssignedCount);
-        Assert.All(result.Assignments.Where(a=>source.Places.Take(4).Any(p=>p.Id==a.PlaceId)),a=>Assert.Equal(source.Tables[0].Id,a.TableId));
+        Assert.All(result.Assignments.Where(a=>source.Places.Take(4).Any(p=>p.Id==a.GuestId)),a=>Assert.Equal(source.Tables[0].Id,a.TableId));
     }
 
     [Fact]
@@ -99,7 +99,7 @@ public sealed class SeatingArrangementTests
         var result=SeatingArranger.Preview(source,new(0));Assert.Equal(20,result.NewlyAssignedCount);Assert.Empty(result.Unassigned);
         var bounded=SeatingArranger.Preview(source,new(0),0);
         Assert.Contains("SEARCH_LIMIT_REACHED",bounded.Warnings);
-        Assert.Equal(20,bounded.NewlyAssignedCount+bounded.Unassigned.Sum(p=>p.PlaceIds.Count));
+        Assert.Equal(20,bounded.NewlyAssignedCount+bounded.Unassigned.Sum(p=>p.GuestIds.Count));
         Assert.All(bounded.Assignments.GroupBy(a=>a.TableId),g=>Assert.InRange(g.Count(),1,10));
     }
 
@@ -149,8 +149,8 @@ public sealed class SeatingArrangementTests
 
         var result = SeatingArranger.Preview(source, new(0));
         Assert.Equal(8, result.NewlyAssignedCount);
-        Assert.All(result.Assignments.Where(a => places.Take(4).Any(p => p.Id == a.PlaceId)), a => Assert.Equal(brideTableId, a.TableId));
-        Assert.All(result.Assignments.Where(a => places.Skip(4).Any(p => p.Id == a.PlaceId)), a => Assert.Equal(groomTableId, a.TableId));
+        Assert.All(result.Assignments.Where(a => places.Take(4).Any(p => p.Id == a.GuestId)), a => Assert.Equal(brideTableId, a.TableId));
+        Assert.All(result.Assignments.Where(a => places.Skip(4).Any(p => p.Id == a.GuestId)), a => Assert.Equal(groomTableId, a.TableId));
     }
 
     [Fact]
@@ -175,11 +175,11 @@ public sealed class SeatingArrangementTests
 
         var preview = SeatingArranger.Preview(source, new(1));
 
-        Assert.Equal(declined.Id, Assert.Single(preview.ReleasedAssignments).PlaceId);
+        Assert.Equal(declined.Id, Assert.Single(preview.ReleasedAssignments).GuestId);
         Assert.Equal(1, preview.PreservedCount);
         Assert.Equal(1, preview.NewlyAssignedCount);
         Assert.Empty(preview.Unassigned);
-        var companionSeat = Assert.Single(preview.Assignments, a => a.PlaceId == companion.Id);
+        var companionSeat = Assert.Single(preview.Assignments, a => a.GuestId == companion.Id);
         Assert.Equal(tableId, companionSeat.TableId);
         Assert.Equal(2, companionSeat.SeatNumber);
     }
@@ -210,15 +210,15 @@ public sealed class SeatingArrangementTests
             CanvasLayout: new(false, new(), new(), null, [], "JOINT"));
 
         var strict = SeatingArranger.Preview(source, new(2, AllowCrossGroupFill: false));
-        Assert.Equal(declinedFriend.Id, Assert.Single(strict.ReleasedAssignments).PlaceId);
+        Assert.Equal(declinedFriend.Id, Assert.Single(strict.ReleasedAssignments).GuestId);
         Assert.Equal(0, strict.NewlyAssignedCount);
-        Assert.Equal(walkInGuestId, Assert.Single(strict.Unassigned).GuestId);
+        Assert.Equal(walkInGuestId, Assert.Single(strict.Unassigned).ReceptionInvitationId);
 
         var flexible = SeatingArranger.Preview(source, new(2, AllowCrossGroupFill: true));
-        Assert.Equal(declinedFriend.Id, Assert.Single(flexible.ReleasedAssignments).PlaceId);
+        Assert.Equal(declinedFriend.Id, Assert.Single(flexible.ReleasedAssignments).GuestId);
         Assert.Equal(1, flexible.NewlyAssignedCount);
         Assert.Empty(flexible.Unassigned);
-        var walkInSeat = Assert.Single(flexible.Assignments, a => a.PlaceId == walkIn.Id);
+        var walkInSeat = Assert.Single(flexible.Assignments, a => a.GuestId == walkIn.Id);
         Assert.Equal(tableId, walkInSeat.TableId);
         Assert.Equal(2, walkInSeat.SeatNumber);
     }
@@ -254,7 +254,7 @@ public sealed class SeatingArrangementTests
         // Main table has seat 1 (seatedPlace) + seat 2 (ArrivalSeat), so it is full -> must fall back to openReserveId
         var preview = SeatingArranger.Preview(source, new(3, AllowCrossGroupFill: true));
         Assert.Equal(1, preview.NewlyAssignedCount);
-        var placed = Assert.Single(preview.Assignments, a => a.PlaceId == walkInPlace.Id);
+        var placed = Assert.Single(preview.Assignments, a => a.GuestId == walkInPlace.Id);
         Assert.Equal(openReserveId, placed.TableId);
         Assert.Equal(1, placed.SeatNumber);
 
@@ -276,9 +276,9 @@ public sealed class SeatingArrangementTests
         var incoming = Guid.NewGuid();
         var declined = Guid.NewGuid();
 
-        Assert.True(validator.Validate(new ChangePlanningSeating(1, "MOVE_PLACES", TableId: tableId, PlaceIds: [incoming], ReleasePlaceIds: [declined])).IsValid);
-        Assert.False(validator.Validate(new ChangePlanningSeating(1, "MOVE_PLACES", TableId: null, PlaceIds: [incoming], ReleasePlaceIds: [declined])).IsValid);
-        Assert.False(validator.Validate(new ChangePlanningSeating(1, "MOVE_PLACES", TableId: tableId, PlaceIds: [incoming], ReleasePlaceIds: [incoming])).IsValid);
-        Assert.False(validator.Validate(new ChangePlanningSeating(1, "DELETE_TABLE", TableId: tableId, ReleasePlaceIds: [declined])).IsValid);
+        Assert.True(validator.Validate(new ChangePlanningSeating(1, "MOVE_PLACES", TableId: tableId, GuestIds: [incoming], ReleaseGuestIds: [declined])).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "MOVE_PLACES", TableId: null, GuestIds: [incoming], ReleaseGuestIds: [declined])).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "MOVE_PLACES", TableId: tableId, GuestIds: [incoming], ReleaseGuestIds: [incoming])).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "DELETE_TABLE", TableId: tableId, ReleaseGuestIds: [declined])).IsValid);
     }
 }

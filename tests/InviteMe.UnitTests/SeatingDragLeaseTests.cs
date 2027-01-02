@@ -85,7 +85,7 @@ public sealed class SeatingDragLeaseTests
         service.Acquire(wedding, user, "tab-a", "An", [a]);
         Assert.Throws<ApplicationProblemException>(() => service.Acquire(wedding, user, "tab-b", "An", [a, b]));
         var independent = service.Acquire(wedding, user, "tab-b", "An", [b]);
-        Assert.Equal(b, Assert.Single(independent.PlaceIds));
+        Assert.Equal(b, Assert.Single(independent.GuestIds));
         Assert.Equal(2, service.Snapshot(wedding).Leases.Count);
     }
 

@@ -16,10 +16,10 @@ public sealed class GiftProof
     public string ContentType { get; private set; } = "";
     public int Size { get; private set; }
     public Guid? UploadedBy { get; private set; }
-    public Guid? GuestId { get; private set; }
-    public Guid? SourceGuestId { get; private set; }
+    public Guid? ReceptionInvitationId { get; private set; }
+    public Guid? SourceReceptionInvitationId { get; private set; }
     public string? GiverNameSnapshot { get; private set; }
-    public void RetireGuest(string name) { SourceGuestId ??= GuestId; GiverNameSnapshot ??= name; GuestId = null; }
+    public void RetireGuest(string name) { SourceReceptionInvitationId ??= ReceptionInvitationId; GiverNameSnapshot ??= name; ReceptionInvitationId = null; }
     public DateTimeOffset CreatedAt { get; private set; }
 
     public static GiftProof Create(Guid weddingId, string storageKey, string contentType, int size, Guid actor, DateTimeOffset now) =>
@@ -38,7 +38,7 @@ public sealed class GiftProof
         Guid? guestId) =>
         size is > 0 and <= MaxBytes && !string.IsNullOrWhiteSpace(storageKey)
             ? new() { Id = Guid.NewGuid(), WeddingId = weddingId, StorageKey = storageKey, ContentType = contentType, Size = size,
-                UploadedBy = actor, GuestId = guestId, CreatedAt = now }
+                UploadedBy = actor, ReceptionInvitationId = guestId, CreatedAt = now }
             : throw new ArgumentOutOfRangeException(nameof(size));
 
     public void AttachTo(Guid giftId)

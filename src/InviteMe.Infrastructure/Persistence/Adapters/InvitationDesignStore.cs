@@ -151,7 +151,7 @@ public sealed partial class InvitationDesignStore(
                 HasSavedCustomDraft: design?.DraftDocumentJson is not null,
                 PinnedSharedVersion: effectiveVersion,
                 LatestSharedVersion: weddingState.SharedVersion,
-                ReadyForPublish: rec.IsLegacy || (rec.StartsAt.HasValue && !string.IsNullOrWhiteSpace(rec.VenueName)));
+                ReadyForPublish: (rec.StartsAt.HasValue && !string.IsNullOrWhiteSpace(rec.VenueName)));
         }).ToArray();
 
         return new WeddingInvitationDesignOverviewDto(

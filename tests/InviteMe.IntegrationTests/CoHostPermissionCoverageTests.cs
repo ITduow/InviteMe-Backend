@@ -295,15 +295,16 @@ public sealed class CoHostPermissionCoverageTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task CoHostInvitationListPreviewRevokeAndGroupScopedGrantLifecycle() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task CoHostInvitationListPreviewRevokeAndGroupScopedGrantLifecycle() => ReceptionFixture.WithApi(async (setup, factory) =>
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "invite-flow-owner");
         using var cohost = await CoHostPermissionTests.SignIn(factory, "invite-flow-cohost");
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "coh-invite-flow");
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "coh-invite-flow");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id);
         var cohostAccount = await Me(cohost);
         var invitationsUrl = InvitationsRoot(wedding.Id);
 
-        using var import = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/guest-planning/imports")
+        using var import = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{db.CurrentReceptionId}/guest-planning/imports")
         {
             Content = JsonContent.Create(new InviteMe.Application.Features.Guests.Planning.PlanningImport([
                 new(2, "Khách Họ Hàng", Group: InviteMe.Domain.Guests.GuestGroupKind.RELATIVES),
@@ -341,7 +342,7 @@ public sealed class CoHostPermissionCoverageTests
         await AssertStatus(HttpStatusCode.NoContent, cohost.PostAsJsonAsync("/api/co-host-invitations/accept", new { Token = freshToken }), "accept fresh");
 
         var visibleGuests = (await cohost.GetFromJsonAsync<InviteMe.Application.Features.Guests.Planning.PlanningGuestPage>(
-            $"/api/weddings/{wedding.Id}/guest-planning/guests"))!;
+            $"/api/weddings/{wedding.Id}/receptions/{db.CurrentReceptionId}/guest-planning/guests"))!;
         Assert.Equal("Khách Họ Hàng", Assert.Single(visibleGuests.Items).RecipientName);
     });
 

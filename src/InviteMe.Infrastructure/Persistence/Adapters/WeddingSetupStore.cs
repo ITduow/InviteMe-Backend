@@ -291,7 +291,7 @@ public sealed class WeddingSetupStore(InviteMeDbContext db, InviteMe.Application
             var timezone = string.IsNullOrWhiteSpace(settings.Timezone) ? "Asia/Ho_Chi_Minh" : settings.Timezone;
             foreach (var recInput in receptions)
             {
-                if (recInput.MaxCapacity is { } cap && limits.GuestPlaces is { } maxPlaces && cap > maxPlaces)
+                if (recInput.MaxCapacity is { } cap && limits.Guests is { } maxPlaces && cap > maxPlaces)
                     throw new ApplicationProblemException(ProblemKind.BusinessRule, "PLAN_LIMIT_REACHED",
                         $"Sức chứa {cap} vượt giới hạn {maxPlaces} khách của gói hiện tại.");
                 var rec = WeddingReception.Create(weddingId, recInput.Name, now);

@@ -31,11 +31,11 @@ public sealed class SeatingGenerationTests
             Assert.Equal((i / 4 + 1, i % 4 + 1), (table.Row, table.Column));
             Assert.Equal(entries[i].Item1, table.Side);
             Assert.Equal(entries[i].Item2, table.Group);
-            Assert.Single(table.GuestIds);
+            Assert.Single(table.ReceptionInvitationIds);
         }
         Assert.Equal(source.Places.Count, result.Assignments.Count);
-        Assert.All(source.Places.GroupBy(p => p.GuestId), party =>
-            Assert.Single(result.Assignments.Where(a => party.Any(p => p.Id == a.PlaceId)).Select(a => a.TableCode).Distinct()));
+        Assert.All(source.Places.GroupBy(p => p.ReceptionInvitationId), party =>
+            Assert.Single(result.Assignments.Where(a => party.Any(p => p.Id == a.GuestId)).Select(a => a.TableCode).Distinct()));
         Assert.Equal(result.Assignments, SeatingPlanner.Generate(source, input).Assignments);
         var draft = new SeatingGenerationDraft(result.Tables.Select(t => new SeatingDraftTable(t.Code, t.Code, t.Side, t.Row, t.Column, t.Capacity)).ToArray(), result.Assignments);
         Assert.Equal(result.Assignments, SeatingPlanner.ValidateDraft(source, input with { Draft = draft }).Assignments);
@@ -57,7 +57,7 @@ public sealed class SeatingGenerationTests
         var input = new GenerateSeating(0, TablesPerRow: new(4, 4), ReceptionMode: host);
         var result = SeatingPlanner.Generate(source, input);
         Assert.Equal(new[] { host, other, "MUTUAL", "UNSPECIFIED", host },
-            result.Tables.Select(t => source.Guests.Single(g => g.Id == Assert.Single(t.GuestIds)).Side));
+            result.Tables.Select(t => source.Guests.Single(g => g.Id == Assert.Single(t.ReceptionInvitationIds)).Side));
         Assert.Equal((2, 1), (result.Tables[^1].Row, result.Tables[^1].Column));
         Assert.Equal(sides, source.Guests.Select(g => g.Side));
         var priority = SeatingPlanner.DefaultPositionPriority.ToArray();
@@ -94,7 +94,7 @@ public sealed class SeatingGenerationTests
         foreach (var draft in new SeatingGenerationDraft[] {
             new([table], [assignment, assignment]),
             new([table], [assignment with { SeatNumber = 9 }]),
-            new([table], [assignment with { PlaceId = Guid.NewGuid() }]),
+            new([table], [assignment with { GuestId = Guid.NewGuid() }]),
             new([table, table with { Code = "other" }], [assignment]),
             new([table with { Column = 3 }], [assignment]),
             new([table], [assignment, new(source.Places[1].Id, table.Code, assignment.SeatNumber)])
@@ -118,9 +118,9 @@ public sealed class SeatingGenerationTests
         var result = SeatingPlanner.Generate(source, new(0));
         Assert.Equal(expected, result.Tables.Count);
         Assert.Equal("FEASIBLE_NOT_PROVEN", result.OptimizationStatus);
-        Assert.Equal(source.Places.Select(p => p.Id).Order(), result.Assignments.Select(a => a.PlaceId).Order());
+        Assert.Equal(source.Places.Select(p => p.Id).Order(), result.Assignments.Select(a => a.GuestId).Order());
         Assert.All(result.Assignments.GroupBy(a => a.TableCode), g => Assert.InRange(g.Count(), 1, 10));
-        Assert.All(source.Places.GroupBy(p => p.GuestId), g => Assert.Single(result.Assignments.Where(a => g.Any(p => p.Id == a.PlaceId)).Select(a => a.TableCode).Distinct()));
+        Assert.All(source.Places.GroupBy(p => p.ReceptionInvitationId), g => Assert.Single(result.Assignments.Where(a => g.Any(p => p.Id == a.GuestId)).Select(a => a.TableCode).Distinct()));
         var repeated = SeatingPlanner.Generate(source, new(0));
         Assert.Equal(result.Assignments, repeated.Assignments);
         Assert.Equal(result.Tables.Select(t => (t.Code,t.Side,t.Row,t.Column,t.Group)), repeated.Tables.Select(t => (t.Code,t.Side,t.Row,t.Column,t.Group)));
@@ -161,10 +161,10 @@ public sealed class SeatingGenerationTests
             source.Guests[4] with { Side = "UNSPECIFIED" }] };
         var result = SeatingPlanner.Generate(source, new(0, TablesPerRow: new(1, 1)));
         Assert.Equal(5, result.Tables.Count);
-        Assert.All(result.Tables, t => Assert.Single(t.GuestIds));
-        Assert.Equal("GROOM", result.Tables.Single(t => t.GuestIds.Contains(source.Guests[0].Id)).Side);
-        Assert.Equal("BRIDE", result.Tables.Single(t => t.GuestIds.Contains(source.Guests[2].Id)).Side);
-        Assert.Equal(2, result.Tables.Single(t => t.GuestIds.Contains(source.Guests[3].Id)).Row);
+        Assert.All(result.Tables, t => Assert.Single(t.ReceptionInvitationIds));
+        Assert.Equal("GROOM", result.Tables.Single(t => t.ReceptionInvitationIds.Contains(source.Guests[0].Id)).Side);
+        Assert.Equal("BRIDE", result.Tables.Single(t => t.ReceptionInvitationIds.Contains(source.Guests[2].Id)).Side);
+        Assert.Equal(2, result.Tables.Single(t => t.ReceptionInvitationIds.Contains(source.Guests[3].Id)).Row);
     }
 
     [Fact]

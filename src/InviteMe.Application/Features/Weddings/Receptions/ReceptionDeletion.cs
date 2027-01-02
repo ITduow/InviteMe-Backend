@@ -6,7 +6,7 @@ namespace InviteMe.Application.Features.Weddings.Receptions;
 
 public sealed record ReceptionDeletionOptions(bool Enabled, bool CompatibilityValidated, bool WorkerEnabled);
 public sealed record ReceptionDeletionImpact(Guid ReceptionId, string ReceptionType, int ReceptionVersion, string PreviewHash,
-    int Guests, int InvitedPlaces, int Tables, int CurrentGuestPlaces, int ProjectedGuestPlaces, int CurrentTables, int ProjectedTables,
+    int Guests, int InvitedGuests, int Tables, int CurrentGuests, int ProjectedGuests, int CurrentTables, int ProjectedTables,
     int InvitationJobs, int ThankYouJobs, int FinancialRecords, bool AdmissionEnabled);
 public sealed record DeleteReception(int ExpectedVersion, string PreviewHash, string ConfirmationType, bool Acknowledged);
 public sealed record ResolveReceptionDispatch(Guid JobId, string Kind, Guid? ExpectedAttemptId, string Outcome,

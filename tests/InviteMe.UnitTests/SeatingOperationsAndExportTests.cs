@@ -18,12 +18,12 @@ public sealed class SeatingOperationsAndExportTests
         var b = Guid.NewGuid();
         var c = Guid.NewGuid();
 
-        Assert.True(validator.Validate(new ChangePlanningSeating(1, "SWAP_PLACES", PlaceIds: [a, b])).IsValid);
-        Assert.False(validator.Validate(new ChangePlanningSeating(1, "SWAP_PLACES", PlaceIds: [a])).IsValid);
-        Assert.False(validator.Validate(new ChangePlanningSeating(1, "SWAP_PLACES", PlaceIds: [a, a])).IsValid);
-        Assert.False(validator.Validate(new ChangePlanningSeating(1, "SWAP_PLACES", PlaceIds: [a, b, c])).IsValid);
-        Assert.False(validator.Validate(new ChangePlanningSeating(1, "SWAP_PLACES", PlaceIds: [a, Guid.Empty])).IsValid);
-        Assert.False(validator.Validate(new ChangePlanningSeating(1, "SWAP_PLACES", TableId: Guid.NewGuid(), PlaceIds: [a, b])).IsValid);
+        Assert.True(validator.Validate(new ChangePlanningSeating(1, "SWAP_PLACES", GuestIds: [a, b])).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "SWAP_PLACES", GuestIds: [a])).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "SWAP_PLACES", GuestIds: [a, a])).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "SWAP_PLACES", GuestIds: [a, b, c])).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "SWAP_PLACES", GuestIds: [a, Guid.Empty])).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "SWAP_PLACES", TableId: Guid.NewGuid(), GuestIds: [a, b])).IsValid);
     }
 
     [Fact]
@@ -39,7 +39,7 @@ public sealed class SeatingOperationsAndExportTests
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "MERGE_TABLES", TableId: t1, TargetTableId: null)).IsValid);
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "MERGE_TABLES", TableId: null, TargetTableId: t2)).IsValid);
         Assert.False(validator.Validate(new ChangePlanningSeating(1, "DELETE_TABLE", TableId: t1, TargetTableId: t2)).IsValid);
-        Assert.False(validator.Validate(new ChangePlanningSeating(1, "MOVE_PLACES", TableId: t1, PlaceIds: [Guid.NewGuid()], ArrivedOnly: true)).IsValid);
+        Assert.False(validator.Validate(new ChangePlanningSeating(1, "MOVE_PLACES", TableId: t1, GuestIds: [Guid.NewGuid()], ArrivedOnly: true)).IsValid);
     }
 
     [Fact]

@@ -38,7 +38,7 @@ public sealed class WeddingDeletionApiTests
     public Task OwnerConfirmsTheDeletionItIsAuditedAndOnlyThatWeddingIsPurged() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
-        await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        await using var baseFactory = ReceptionFixture.Api(db);
         // The worker would purge at any moment; the test runs its store calls itself.
         await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
@@ -147,20 +147,22 @@ public sealed class WeddingDeletionApiTests
         await db.SaveChangesAsync();
         await PlanApiTests.UseBasicPlan(db, wedding.Id);
         var root = $"/api/weddings/{wedding.Id}";
-        using var import = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/imports")
+        await using var scoped = await ReceptionFixture.ForWedding(db, wedding.Id);
+        var planning = $"{root}/receptions/{scoped.CurrentReceptionId}/guest-planning";
+        using var import = new HttpRequestMessage(HttpMethod.Post, planning + "/imports")
         {
-            Content = JsonContent.Create(new PlanningImport([new PlanningRow(2, "An", ExpectedPeople: 2, Phone: "0901234567").Named(), new(3, "Bình")]))
+            Content = JsonContent.Create(new PlanningImport([new PlanningRow(2, "An", Phone: "0901234567").Named(2), new(3, "Bình")]))
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         await Ok(await owner.SendCheckedImportAsync(import));
-        var an = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id && x.Members.Any(m => m.FullName.StartsWith("An")));
+        var an = await scoped.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.WeddingId == wedding.Id && x.Members.Any(m => m.FullName.StartsWith("An")));
         await Ok(await guest.PostAsJsonAsync($"/api/rsvp/{an.InvitationToken}", new SubmitRsvp(0, "ATTENDING", 2, "Không ăn cay")));
-        var plan = (await (await Ok(await owner.PatchAsJsonAsync(root + "/guest-planning/seating-plan",
+        var plan = (await (await Ok(await owner.PatchAsJsonAsync(planning + "/seating-plan",
             new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 10)))).Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
-        var place = plan.Places.First(x => x.GuestId == an.Id).Id;
-        await Ok(await owner.PatchAsJsonAsync(root + "/guest-planning/seating-plan",
-            new ChangePlanningSeating(plan.Version, "MOVE_PLACES", plan.Tables.Single().Id, PlaceIds: [place])));
-        await Ok(await owner.PostAsJsonAsync(root + "/guest-planning/check-ins", new CheckInGuests(an.InvitationToken, null, [place])));
+        var place = plan.Places.First(x => x.ReceptionInvitationId == an.Id).Id;
+        await Ok(await owner.PatchAsJsonAsync(planning + "/seating-plan",
+            new ChangePlanningSeating(plan.Version, "MOVE_PLACES", plan.Tables.Single().Id, GuestIds: [place])));
+        await Ok(await owner.PostAsJsonAsync(planning + "/check-ins", new CheckInGuests(an.InvitationToken, null, [place])));
         await Ok(await owner.PostAsJsonAsync(root + "/gifts/accounts", new SaveGiftAccount("970422", "0000000001", "Nguyễn Văn A", "Nhà trai")));
         using var gift = new HttpRequestMessage(HttpMethod.Post, "/api/gifts/" + an.InvitationToken)
         {
@@ -175,14 +177,14 @@ public sealed class WeddingDeletionApiTests
 
     private static async Task<SortedDictionary<string, int>> Counts(InviteMeDbContext db, Guid wedding) => new()
     {
-        ["guests"] = await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding),
-        ["places"] = await db.Set<Guest>().CountAsync(x => db.Set<ReceptionInvitation>().Any(g => g.Id == x.ReceptionInvitationId && g.WeddingId == wedding)),
-        ["rsvps"] = await db.Set<RsvpResponse>().CountAsync(x => x.WeddingId == wedding),
-        ["history"] = await db.Set<RsvpResponseHistory>().CountAsync(x => db.Set<RsvpResponse>().Any(r => r.Id == x.RsvpId && r.WeddingId == wedding)),
-        ["tables"] = await db.Set<SeatingTable>().CountAsync(x => x.WeddingId == wedding),
-        ["seats"] = await db.Set<SeatAssignment>().CountAsync(x => db.Set<SeatingTable>().Any(t => t.Id == x.TableId && t.WeddingId == wedding)),
-        ["check-ins"] = await db.Set<GuestCheckIn>().CountAsync(x => db.Set<Guest>().Any(p => p.Id == x.PlaceId &&
-            db.Set<ReceptionInvitation>().Any(g => g.Id == p.ReceptionInvitationId && g.WeddingId == wedding))),
+        ["guests"] = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wedding),
+        ["places"] = await db.Set<Guest>().CountAsync(x => db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(g => g.Id == x.ReceptionInvitationId && g.WeddingId == wedding)),
+        ["rsvps"] = await db.Set<RsvpResponse>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wedding),
+        ["history"] = await db.Set<RsvpResponseHistory>().CountAsync(x => db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.Id == x.RsvpId && r.WeddingId == wedding)),
+        ["tables"] = await db.Set<SeatingTable>().IgnoreQueryFilters().CountAsync(x => x.WeddingId == wedding),
+        ["seats"] = await db.Set<SeatAssignment>().CountAsync(x => db.Set<SeatingTable>().IgnoreQueryFilters().Any(t => t.Id == x.TableId && t.WeddingId == wedding)),
+        ["check-ins"] = await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => db.Set<Guest>().Any(p => p.Id == x.GuestId &&
+            db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(g => g.Id == p.ReceptionInvitationId && g.WeddingId == wedding))),
         ["gift accounts"] = await db.Set<GiftBankAccount>().CountAsync(x => x.WeddingId == wedding),
         ["gifts"] = await db.Set<Gift>().CountAsync(x => x.WeddingId == wedding),
         ["co-host invitations"] = await db.CoHostInvitations.CountAsync(x => x.WeddingId == wedding),

@@ -48,8 +48,9 @@ internal static class ReceptionGuestPersistence
                                   where person.ArchivedAt == null && person.AttendanceStatus == Attending && person.SeatReleasedAt == null
                                   select person.Id;
             var extra = from checkIn in db.Set<GuestCheckIn>()
-                        join invitation in invitations on checkIn.GuestId equals invitation.Id
-                        where checkIn.PersonGuestId == null || !attendingPeople.Contains(checkIn.PersonGuestId.Value)
+                        join person in db.Set<Guest>() on checkIn.GuestId equals person.Id
+                        join invitation in invitations on person.ReceptionInvitationId equals invitation.Id
+                        where !attendingPeople.Contains(checkIn.GuestId)
                         select checkIn.Id;
             return await attendingPeople.LongCountAsync(ct) + await extra.LongCountAsync(ct);
     }
@@ -69,7 +70,8 @@ internal static class ReceptionGuestPersistence
     // Physical arrivals currently checked in for active guests of the current wedding / reception scope.
     public static Task<int> ArrivedCountAsync(InviteMeDbContext db, Guid weddingId, CancellationToken ct) =>
         (from c in db.Set<GuestCheckIn>()
-         join g in db.Set<ReceptionInvitation>() on c.GuestId equals g.Id
+         join p in db.Set<Guest>() on c.GuestId equals p.Id
+         join g in db.Set<ReceptionInvitation>() on p.ReceptionInvitationId equals g.Id
          where c.WeddingId == weddingId && g.WeddingId == weddingId && g.ArchivedAt == null
          select c).CountAsync(ct);
 }

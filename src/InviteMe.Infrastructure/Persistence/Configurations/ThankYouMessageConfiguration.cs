@@ -23,9 +23,9 @@ public sealed class ThankYouMessageConfiguration : IEntityTypeConfiguration<Than
         });
         b.HasKey(x => x.Id).HasName("thank_you_messages_pkey");
         b.Property(x => x.Id).HasColumnName("id"); b.Property(x => x.WeddingId).HasColumnName("wedding_id");
-        b.Property(x => x.SourceGuestId).HasColumnName("source_guest_id");
+        b.Property(x => x.SourceReceptionInvitationId).HasColumnName("source_reception_invitation_id");
         b.Property(x => x.RecipientNameSnapshot).HasColumnName("recipient_name_snapshot").HasMaxLength(150);
-        b.Property(x => x.GuestId).HasColumnName("guest_id"); b.Property(x => x.Tone).HasColumnName("tone").HasMaxLength(20);
+        b.Property(x => x.ReceptionInvitationId).HasColumnName("reception_invitation_id"); b.Property(x => x.Tone).HasColumnName("tone").HasMaxLength(20);
         b.Property(x => x.Content).HasColumnName("content").HasMaxLength(3000);
         b.Property(x => x.IncludesGiftAmount).HasColumnName("includes_gift_amount"); b.Property(x => x.GiftAmount).HasColumnName("gift_amount");
         b.Property(x => x.Status).HasColumnName("status").HasMaxLength(20); b.Property(x => x.Model).HasColumnName("model").HasMaxLength(100);
@@ -34,9 +34,9 @@ public sealed class ThankYouMessageConfiguration : IEntityTypeConfiguration<Than
         b.Property(x => x.CreatedAt).HasColumnName("created_at"); b.Property(x => x.UpdatedAt).HasColumnName("updated_at");
         b.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken();
         b.Ignore(x => x.IsDraft);
-        b.HasIndex(x => new { x.WeddingId, x.GuestId, x.CreatedAt }).HasDatabaseName("ix_thank_you_messages_guest_created");
+        b.HasIndex(x => new { x.WeddingId, x.ReceptionInvitationId, x.CreatedAt }).HasDatabaseName("ix_thank_you_messages_guest_created");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_thank_you_messages_wedding");
-        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_messages_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ReceptionInvitationId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_messages_guest");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.CreatedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_messages_created_by");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.ApprovedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_messages_approved_by");
     }
@@ -72,9 +72,9 @@ public sealed class ThankYouMessageConfiguration : IEntityTypeConfiguration<Than
         b.Property(x => x.Id).HasColumnName("id"); b.Property(x => x.BatchId).HasColumnName("batch_id");
         b.Property(x => x.WeddingId).HasColumnName("wedding_id"); b.Property(x => x.MessageId).HasColumnName("message_id");
         b.Property(x => x.TemplateId).HasColumnName("template_id");
-        b.Property(x => x.SourceGuestId).HasColumnName("source_guest_id");
+        b.Property(x => x.SourceReceptionInvitationId).HasColumnName("source_reception_invitation_id");
         b.Property(x => x.RecipientNameSnapshot).HasColumnName("recipient_name_snapshot").HasMaxLength(150);
-        b.Property(x => x.GuestId).HasColumnName("guest_id"); b.Property(x => x.Channel).HasColumnName("channel").HasMaxLength(10);
+        b.Property(x => x.ReceptionInvitationId).HasColumnName("reception_invitation_id"); b.Property(x => x.Channel).HasColumnName("channel").HasMaxLength(10);
         b.Property(x => x.Recipient).HasColumnName("recipient").HasMaxLength(254); b.Property(x => x.ContentSnapshot).HasColumnName("content_snapshot").HasMaxLength(3000);
         b.Property(x => x.LetterSnapshot).HasColumnName("letter_snapshot").HasMaxLength(3000);
         b.Property(x => x.Status).HasColumnName("status").HasMaxLength(20); b.Property(x => x.AttemptCount).HasColumnName("attempt_count");
@@ -95,6 +95,6 @@ public sealed class ThankYouMessageConfiguration : IEntityTypeConfiguration<Than
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_thank_you_send_jobs_wedding");
         b.HasOne<ThankYouMessage>().WithMany().HasForeignKey(x => x.MessageId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_send_jobs_message");
         b.HasOne<ThankYouTemplate>().WithMany().HasForeignKey(x => x.TemplateId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_send_jobs_template");
-        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_send_jobs_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ReceptionInvitationId).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_thank_you_send_jobs_guest");
     }
 }

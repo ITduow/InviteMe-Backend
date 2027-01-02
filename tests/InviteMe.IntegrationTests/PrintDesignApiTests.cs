@@ -67,7 +67,7 @@ public sealed class PrintDesignApiTests
         foreach (var (name, phone) in new[] { ("Nguyễn Văn An", "0901000001"), ("Nguyễn Văn An", "0901000002") })
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, $"{root}/receptions/{party.Id}/guest-planning/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest(name, "Bác", 2, "GROOM", GuestGroupKind.RELATIVES, phone, ConfirmDuplicate: true)) };
+            { Content = JsonContent.Create(new CreatePlanningGuest(name, "Bác", "GROOM", GuestGroupKind.RELATIVES, phone, ConfirmDuplicate: true, AdditionalGuestLimitOverride: 1)) };
             request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             ids.Add((await Read<PlanningGuestDto>(await owner.SendAsync(request))).Id);
         }
@@ -115,7 +115,7 @@ public sealed class PrintDesignApiTests
         Assert.Equal(batch.Cards.Select(c => c.GiftQrs![0].Code), again.Cards.Select(c => c.GiftQrs![0].Code));
         using var bank = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
         Assert.Equal(HttpStatusCode.OK, (await Sprint8GiftsThankYouPlanLifecycleTests.PostSePayWebhookAsync(bank, 91001, codes[1].Code, 500_000, "0900112233")).StatusCode);
-        Assert.Equal(batch.Cards[1].GuestId, (await db.Set<Gift>().AsNoTracking().SingleAsync(g => g.WeddingId == wedding.Id)).GuestId);
+        Assert.Equal(batch.Cards[1].GuestId, (await db.Set<Gift>().AsNoTracking().SingleAsync(g => g.WeddingId == wedding.Id)).ReceptionInvitationId);
 
         // The old export keeps its behaviour.
         var plain = await Read<PrintedInvitationCardBatchDto>(await owner.PostAsJsonAsync(cards, new ExportPrintedInvitationCards(MarkAsExported: false)));
@@ -230,7 +230,7 @@ public sealed class PrintDesignApiTests
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, planning + "/guests")
             {
-                Content = JsonContent.Create(new CreatePlanningGuest(people[0].Name, people[0].Honorific, people.Length, "GROOM",
+                Content = JsonContent.Create(new CreatePlanningGuest(people[0].Name, people[0].Honorific, "GROOM",
                     Companions: people[1..].Select(p => p.Name).ToArray(),
                     MemberDetails: people[1..].Select(p => new GuestContactInput(p.Name, p.Honorific)).ToArray()))
             };

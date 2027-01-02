@@ -39,7 +39,7 @@ public sealed class GuestQaAuditRegressionTests
 
             // 1. BUG-K06 & BUG-K15 & BUG-CRUD-12: invalid emails rejected on main & companion with Vietnamese detail
             using (var badMain = new HttpRequestMessage(HttpMethod.Post, $"{pathA}/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest("Mai Sai", ExpectedPeople: 1, Email: "mai sai@abc .com")) })
+            { Content = JsonContent.Create(new CreatePlanningGuest("Mai Sai", Email: "mai sai@abc .com")) })
             {
                 badMain.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 var res = await owner.SendAsync(badMain);
@@ -50,7 +50,7 @@ public sealed class GuestQaAuditRegressionTests
             using (var badComp = new HttpRequestMessage(HttpMethod.Post, $"{pathA}/guests")
             {
                 Content = JsonContent.Create(new CreatePlanningGuest(
-                    "Hoàng Hợp Lệ", ExpectedPeople: 2, Companions: ["Hoàng Hà K15"],
+                    "Hoàng Hợp Lệ", Companions: ["Hoàng Hà K15"],
                     MemberDetails: [new GuestContactInput("Hoàng Hà K15", Email: "abc@abc")]))
             })
             {
@@ -62,7 +62,7 @@ public sealed class GuestQaAuditRegressionTests
             // 2. BUG-K16 & BUG-IMP-07: member phone error reports row 3 + field "phone" in Vietnamese
             var checkErr = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{pathA}/imports/check",
-                new PlanningImport([new PlanningRow(2, "Hoàng Hợp Lệ", Phone: "0912000111", ExpectedPeople: 2,
+                new PlanningImport([new PlanningRow(2, "Hoàng Hợp Lệ", Phone: "0912000111",
                     Members: [new PlanningImportMember(3, "Giang Lỗi SĐT", Phone: "123")])])));
             var phoneIssue = Assert.Single(checkErr.Errors);
             Assert.Equal(3, phoneIssue.RowNumber);
@@ -76,8 +76,8 @@ public sealed class GuestQaAuditRegressionTests
             using (var req = new HttpRequestMessage(HttpMethod.Post, $"{pathA}/guests")
             {
                 Content = JsonContent.Create(new CreatePlanningGuest(
-                    "Bùi Đức Mạnh", "Anh", ExpectedPeople: 2, Side: "BRIDE", Group: GuestGroupKind.FRIENDS,
-                    Phone: "+84 912 345 678", Email: "manh@example.test", Note: "Ghi chú Mạnh", DietaryNote: "Ăn chay trường"))
+                    "Bùi Đức Mạnh", "Anh", Side: "BRIDE", Group: GuestGroupKind.FRIENDS,
+                    Phone: "+84 912 345 678", Email: "manh@example.test", Note: "Ghi chú Mạnh", DietaryNote: "Ăn chay trường", AdditionalGuestLimitOverride: 1))
             })
             {
                 req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
@@ -88,7 +88,7 @@ public sealed class GuestQaAuditRegressionTests
             using (var req = new HttpRequestMessage(HttpMethod.Post, $"{pathA}/guests")
             {
                 Content = JsonContent.Create(new CreatePlanningGuest(
-                    "Trần Văn Minh", "Anh", ExpectedPeople: 2, Side: "GROOM", Group: GuestGroupKind.COLLEAGUES,
+                    "Trần Văn Minh", "Anh", Side: "GROOM", Group: GuestGroupKind.COLLEAGUES,
                     Phone: "0912000999", Companions: ["Nguyễn Ngọc Lan"],
                     MemberDetails: [new GuestContactInput("Nguyễn Ngọc Lan", "Chị", "0912000888", null, "BRIDE", GuestGroupKind.COLLEAGUES, "Ghi chú Lan", "Không ăn hải sản")]))
             })
@@ -138,10 +138,10 @@ public sealed class GuestQaAuditRegressionTests
             // 8. Round-trip import into RecB preserves PartyName & DietaryNote
             var rtRows = new PlanningRow[]
             {
-                new(2, "Trần Văn Minh", "Anh", 2, "GROOM", GuestGroupKind.COLLEAGUES, "0912000999", null, null, null,
+                new(2, "Trần Văn Minh", "Anh", "GROOM", GuestGroupKind.COLLEAGUES, "0912000999", null, null,
                     [new PlanningImportMember(3, "Nguyễn Ngọc Lan", "0912000888", null, "Chị", "BRIDE", GuestGroupKind.COLLEAGUES, "Ghi chú Lan", "Không ăn hải sản")],
                     PartyName: "Hội Đồng Hương", DietaryNote: null),
-                new(4, "Bùi Đức Mạnh", "Anh", 1, "BRIDE", GuestGroupKind.FRIENDS, "+84 912 345 678", "Ghi chú Mạnh", "manh@example.test", null, null,
+                new(4, "Bùi Đức Mạnh", "Anh", "BRIDE", GuestGroupKind.FRIENDS, "+84 912 345 678", "Ghi chú Mạnh", "manh@example.test", null,
                     PartyName: null, DietaryNote: "Ăn chay trường")
             };
             var rtPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
@@ -167,7 +167,7 @@ public sealed class GuestQaAuditRegressionTests
             // 9. BUG-IMP-05: SHARED_PHONE warning returns matching guest name while staying WARNING
             var sharedPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{pathA}/imports/check",
-                new PlanningImport([new PlanningRow(2, "Trần Dũng", Phone: "0912345678", ExpectedPeople: 1)])));
+                new PlanningImport([new PlanningRow(2, "Trần Dũng", Phone: "0912345678")])));
             var sharedRow = Assert.Single(sharedPreview.Rows);
             Assert.Equal("WARNING", sharedRow.Status);
             Assert.Contains("SHARED_PHONE", sharedRow.Reasons);
@@ -204,9 +204,9 @@ public sealed class GuestQaAuditRegressionTests
             var manhBefore = await Read<WeddingGuestRowDto>(await owner.GetAsync($"{pathA}/wedding-guests/{manh.Id}"));
             var manhAfter = await Read<WeddingGuestRowDto>(await owner.PutAsJsonAsync(
                 $"{pathA}/wedding-guests/{manh.Id}/additional-guest-allowance",
-                new SetAdditionalGuestAllowance(ExpectedVersion: manhBefore.Version, AdditionalGuestAllowance: 2)));
+                new SetAdditionalGuestAllowance(ExpectedVersion: manhBefore.Version, AdditionalGuestLimitOverride: 2)));
             Assert.Equal(manhBefore.Version + 1, manhAfter.Version);
-            Assert.Equal(2, manhAfter.Receptions.Single(r => r.ReceptionId == recA.Id).AdditionalGuestAllowance);
+            Assert.Equal(2, manhAfter.Receptions.Single(r => r.ReceptionId == recA.Id).AdditionalGuestLimitOverride);
 
             // 14. Legacy D5: PostReceptionSummary counts per-Guest AttendanceStatus so PENDING in partial response is NOT miscounted as DECLINED
             var recBParty = recBPage.Items.Single(x => x.PartyName == "Hội Đồng Hương");

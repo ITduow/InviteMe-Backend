@@ -89,7 +89,7 @@ internal static class SeatingBaselinePersistence
 
         var map = new Dictionary<Guid, (string TableName, int SeatNumber)>(payload.Assignments.Count);
         foreach (var item in payload.Assignments)
-            map.TryAdd(item.PlaceId, (item.TableName, item.SeatNumber));
+            map.TryAdd(item.GuestId, (item.TableName, item.SeatNumber));
         return map;
     }
 
@@ -206,10 +206,10 @@ internal static class SeatingBaselinePersistence
         var checkedInKeys = invitationIds.Length == 0
             ? []
             : (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-                .Where(c => c.WeddingId == weddingId && EF.Property<Guid?>(c, "ReceptionId") == receptionId && c.PersonGuestId.HasValue && invitationIds.Contains(c.GuestId))
-                .Select(c => new { PersonId = c.PersonGuestId!.Value, c.GuestId })
+                .Where(c => c.WeddingId == weddingId && EF.Property<Guid?>(c, "ReceptionId") == receptionId && invitationIds.Contains(c.Guest.ReceptionInvitationId))
+                .Select(c => new { PersonId = c.GuestId, InvitationId = c.Guest.ReceptionInvitationId })
                 .ToListAsync(ct))
-                .Select(x => (x.PersonId, x.GuestId))
+                .Select(x => (x.PersonId, x.InvitationId))
                 .ToHashSet();
 
         var places = guestRows
@@ -227,15 +227,15 @@ internal static class SeatingBaselinePersistence
                     p.SeatReleasedAt != null)))
             .ToList();
 
-        var visiblePlaceIds = places.Select(p => p.Id).ToHashSet();
+        var visibleGuestIds = places.Select(p => p.Id).ToHashSet();
         var tableIds = tables.Select(t => t.Id).ToArray();
         var assignments = tableIds.Length == 0
             ? []
             : (await db.Set<SeatAssignment>().AsNoTracking()
                 .Where(a => tableIds.Contains(a.TableId))
-                .Select(a => new PlanningAssignmentDto(a.PlaceId, a.TableId, a.SeatNumber))
+                .Select(a => new PlanningAssignmentDto(a.GuestId, a.TableId, a.SeatNumber))
                 .ToListAsync(ct))
-                .Where(a => visiblePlaceIds.Contains(a.PlaceId))
+                .Where(a => visibleGuestIds.Contains(a.GuestId))
                 .ToList();
 
         var arrivalRows = tableIds.Length == 0

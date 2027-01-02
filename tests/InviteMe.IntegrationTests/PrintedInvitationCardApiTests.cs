@@ -53,22 +53,22 @@ public sealed class PrintedInvitationCardApiTests
 
         var handAttending = await CreateGuest(
             groom.Id,
-            new("Nguyễn Văn Tận Tay", "Anh", 2, "GROOM", GuestGroupKind.FRIENDS, "0901000001", Email: "hand-attending@example.test"));
+            new("Nguyễn Văn Tận Tay", "Anh", "GROOM", GuestGroupKind.FRIENDS, "0901000001", Email: "hand-attending@example.test", AdditionalGuestLimitOverride: 1));
         var handPending = await CreateGuest(
             groom.Id,
-            new("Trần Thị Thiệp Giấy", "Chị", 2, "GROOM", GuestGroupKind.RELATIVES, "0901000002", Email: "hand-pending@example.test"));
+            new("Trần Thị Thiệp Giấy", "Chị", "GROOM", GuestGroupKind.RELATIVES, "0901000002", Email: "hand-pending@example.test", AdditionalGuestLimitOverride: 1));
         var onlineSent = await CreateGuest(
             groom.Id,
-            new("Lê Minh Online", "Anh", 2, "GROOM", GuestGroupKind.COLLEAGUES, "0901000003", Email: "online@example.test"));
+            new("Lê Minh Online", "Anh", "GROOM", GuestGroupKind.COLLEAGUES, "0901000003", Email: "online@example.test", AdditionalGuestLimitOverride: 1));
         // Invite onlineSent to Bride reception as well: under InviteMe A+ (Sprint 3/4), each reception owns an independent Party
         var onlineBride = await CreateGuest(
             bride.Id,
-            new("Lê Minh Online", "Anh", 2, "GROOM", GuestGroupKind.COLLEAGUES, "0901000003", Email: "online@example.test"));
+            new("Lê Minh Online", "Anh", "GROOM", GuestGroupKind.COLLEAGUES, "0901000003", Email: "online@example.test", AdditionalGuestLimitOverride: 1));
         Assert.NotEqual(onlineSent.PartyId, onlineBride.PartyId);
 
         var undelivered = await CreateGuest(
             groom.Id,
-            new("Phạm Hoàng Chưa Giao", "Bạn", 2, "GROOM", GuestGroupKind.OTHER, "0901000004", Email: "none@example.test"));
+            new("Phạm Hoàng Chưa Giao", "Bạn", "GROOM", GuestGroupKind.OTHER, "0901000004", Email: "none@example.test", AdditionalGuestLimitOverride: 1));
 
         var handDeliveredAt = new DateTimeOffset(2026, 12, 8, 9, 30, 0, TimeSpan.Zero);
         await db.Set<ReceptionInvitation>()
@@ -205,11 +205,6 @@ public sealed class PrintedInvitationCardApiTests
         Assert.Equal("INVALID_DELIVERY_FILTER", invalidBody.GetProperty("code").GetString());
 
         // 6. Under InviteMe A+ (Sprint 5), legacy UPDATE import decisions are explicitly rejected (IMPORT_ACTION_NOT_SUPPORTED)
-        var currentVersion = await db.Set<ReceptionInvitation>()
-            .IgnoreQueryFilters()
-            .Where(x => x.Id == handPending.Id)
-            .Select(x => x.Version)
-            .SingleAsync();
         var reimportInput = new PlanningImport(
             Rows:
             [
@@ -217,20 +212,14 @@ public sealed class PrintedInvitationCardApiTests
                     2,
                     "Trần Thị Đổi Tên Sau Khi Giao Thiệp",
                     "Cô",
-                    2,
                     "GROOM",
                     GuestGroupKind.RELATIVES,
                     "0901000002",
-                    Email: "hand-pending@example.test")
+                    Email: "hand-pending@example.test").Named(2)
             ],
             Decisions:
             [
-                new PlanningImportDecision(
-                    2,
-                    "UPDATE",
-                    TargetGuestId: handPending.Id,
-                    ExpectedVersion: currentVersion,
-                    SelectedFields: ["recipientName", "honorific"])
+                new PlanningImportDecision(2, "UPDATE")
             ]);
         var previewResponse = await owner.PostAsJsonAsync(
             $"{root}/receptions/{groom.Id}/guest-planning/imports/check",
@@ -246,11 +235,10 @@ public sealed class PrintedInvitationCardApiTests
                     2,
                     "Phạm Hoàng Chưa Giao",
                     "Bạn",
-                    2,
                     "GROOM",
                     GuestGroupKind.OTHER,
                     "0901000004",
-                    Email: "none@example.test")
+                    Email: "none@example.test").Named(2)
             ],
             Decisions:
             [
@@ -339,16 +327,16 @@ public sealed class PrintedInvitationCardApiTests
 
         var tokenlessGuest = await CreateGuest(
             groom.Id,
-            new("An Nguyễn", "Anh", 1, "GROOM", GuestGroupKind.FRIENDS, "0902000001", Email: "an@example.test"));
+            new("An Nguyễn", "Anh", "GROOM", GuestGroupKind.FRIENDS, "0902000001", Email: "an@example.test"));
         var onlineGuest = await CreateGuest(
             groom.Id,
-            new CreatePlanningGuest("Bình Trần", "Chị", 2, "GROOM", GuestGroupKind.RELATIVES, "0902000002", Email: "binh@example.test").Named());
+            new CreatePlanningGuest("Bình Trần", "Chị", "GROOM", GuestGroupKind.RELATIVES, "0902000002", Email: "binh@example.test").Named(2));
         var handGuest = await CreateGuest(
             groom.Id,
-            new("Châu Lê", null, 1, "GROOM", GuestGroupKind.COLLEAGUES, "0902000003", Email: "chau@example.test"));
+            new("Châu Lê", null, "GROOM", GuestGroupKind.COLLEAGUES, "0902000003", Email: "chau@example.test"));
         var brideOnlyGuest = await CreateGuest(
             bride.Id,
-            new("Dung Phạm", "Cô", 2, "BRIDE", GuestGroupKind.FRIENDS, "0902000004", Email: "dung@example.test"));
+            new("Dung Phạm", "Cô", "BRIDE", GuestGroupKind.FRIENDS, "0902000004", Email: "dung@example.test", AdditionalGuestLimitOverride: 1));
 
         // Clear ReceptionInvitation.InvitationToken on tokenlessGuest to verify lazy token generation
         await db.Set<ReceptionInvitation>()
@@ -486,7 +474,7 @@ public sealed class PrintedInvitationCardApiTests
             var lookupResp = await owner.GetAsync(
                 $"{root}/receptions/{groom.Id}/guest-planning/seat-lookup?code={Uri.EscapeDataString(card.InvitationUrl)}");
             var lookup = await Read<SeatLookupDto>(lookupResp, HttpStatusCode.OK);
-            Assert.Equal(card.GuestId, lookup.GuestId);
+            Assert.Equal(card.GuestId, lookup.ReceptionInvitationId);
             Assert.Equal(card.GuestCount, lookup.Seats.Count);
         }
 

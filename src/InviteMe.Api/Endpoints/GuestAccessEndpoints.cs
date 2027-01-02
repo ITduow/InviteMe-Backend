@@ -113,8 +113,8 @@ internal static class GuestAccessEndpoints
             .WithSummary("Add companions to an existing eligible invitation, or create an uninvited walk-in when enabled and WALK_IN_MANAGE is granted. Capacity cannot be overridden. Requires an Idempotency-Key header.")
             .Produces<WalkInResultDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden)
             .ProducesProblem(StatusCodes.Status404NotFound).ProducesProblem(StatusCodes.Status409Conflict).ProducesProblem(StatusCodes.Status422UnprocessableEntity);
-        group.MapPost("/check-ins/{placeId:guid}/void", (Guid weddingId, Guid placeId, VoidCheckIn input, ReceptionHandler h, CancellationToken ct) =>
-                h.VoidAsync(weddingId, placeId, input, ct))
+        group.MapPost("/check-ins/{guestId:guid}/void", (Guid weddingId, Guid guestId, VoidCheckIn input, ReceptionHandler h, CancellationToken ct) =>
+                h.VoidAsync(weddingId, guestId, input, ct))
             .WithName(namePrefix + "VoidCheckIn")
             .WithSummary("Undo a check-in made by mistake (reason required, audited). A walk-in person stops attending and frees the capacity.")
             .Produces<VoidCheckInResultDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden)

@@ -7,10 +7,8 @@ namespace InviteMe.Application.Features.Guests.Planning;
 
 public sealed record PlanningImportPreview(string? PreviewToken, DateTimeOffset? ExpiresAt,
     IReadOnlyList<PlanningImportRowCheck> Rows, IReadOnlyList<ImportIssue> Errors,
-    int? QuotaRemaining, int ProposedGuestCount, IReadOnlyList<PlanningImportUpdateCheck>? Updates = null, int? CapacityRemaining = null,
+    int? QuotaRemaining, int ProposedGuestCount, int? CapacityRemaining = null,
     IReadOnlyDictionary<Guid, int?>? ReceptionCapacities = null);
-public sealed record PlanningImportUpdateCheck(int RowNumber, Guid GuestId, string[] Fields, bool NoChange,
-    int GuestCountDelta, IReadOnlyList<ImportIssue> Errors, IReadOnlyList<ImportIssue> Warnings, IReadOnlyDictionary<Guid, int>? ReceptionDeltas = null);
 public sealed record PlanningImportRowCheck(int RowNumber, string Status, string[] Reasons,
     IReadOnlyList<PlanningImportCandidate> Matches, int MatchCount,
     IReadOnlyList<PlanningImportContactConflict>? ContactConflicts = null);
@@ -22,7 +20,8 @@ public sealed record PlanningImportCandidate(Guid? GuestId, int? SourceRowNumber
     IReadOnlyList<PlanningImportDifference> Differences, ImportGuestSnapshot? Guest = null,
     Guid? MatchedMemberId = null);
 public sealed record PlanningImportDifference(string Field, string? Existing, string? Incoming);
-public sealed record ImportGuestReceptionSummary(Guid ReceptionId, string ReceptionType, int GuestCount, int AdditionalGuestAllowance);
+public sealed record ImportGuestReceptionSummary(Guid ReceptionId, string ReceptionType, int GuestCount,
+    int? AdditionalGuestLimitOverride = null, int EffectiveAdditionalGuestLimit = 0, int RemainingAdditionalGuestCount = 0);
 public sealed record ImportGuestMemberSummary(Guid Id, string FullName, IReadOnlyList<Guid> InvitedReceptionIds, string? Phone = null, string? Email = null);
 public sealed record ImportGuestSnapshot(Guid? Id, int? RowNumber, string RecipientName, string? Honorific,
     int GuestCount, string Side, GuestGroupKind Group, string? Phone, string? Email, string? Note,
@@ -33,7 +32,7 @@ public sealed record ImportGuestSnapshot(Guid? Id, int? RowNumber, string Recipi
     [property: global::System.Text.Json.Serialization.JsonIgnore] Guid? PartyId = null,
     [property: global::System.Text.Json.Serialization.JsonIgnore] bool InCurrentReception = true,
     [property: global::System.Text.Json.Serialization.JsonIgnore] bool IsUnallocatedParty = false,
-    int AdditionalGuestAllowance = 0);
+    int? AdditionalGuestLimitOverride = null, int EffectiveAdditionalGuestLimit = 0, int RemainingAdditionalGuestCount = 0);
 
 public static class PlanningImportChecks
 {
@@ -43,11 +42,7 @@ public static class PlanningImportChecks
         row.Group ?? GuestGroupKind.OTHER, row.Phone, row.Email, PlanningText.Clean(row.Note));
 
     public static string Hash(object? value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value))));
-    // Exclude ReceptionAllocations / DefaultReceptionIds from RowsHash so Couple can adjust per-reception ticks in Preview without invalidating PreviewToken.
-    public static string RowsHash(PlanningImport input) => Hash(input.Rows?.Select(r => r is null ? null : new
-    {
-        r.RowNumber, r.RecipientName, r.Honorific, r.ExpectedPeople, r.Side, r.Group, r.Phone, r.Note, r.Email, r.Members
-    }).ToArray());
+    public static string RowsHash(PlanningImport input) => Hash(input.Rows);
     public static string SnapshotHash(IEnumerable<ImportGuestSnapshot> guests, int? remaining) =>
         Hash(new { guests = guests.OrderBy(x => x.Id).ToArray(), remaining });
 

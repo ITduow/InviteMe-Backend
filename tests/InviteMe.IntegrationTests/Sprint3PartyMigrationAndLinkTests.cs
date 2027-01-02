@@ -34,7 +34,7 @@ public sealed class Sprint3PartyMigrationAndLinkTests
 
             using var createReq = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{recA!.Id}/guest-planning/guests")
             {
-                Content = JsonContent.Create(new CreatePlanningGuest("Trần Quốc Tuấn", ExpectedPeople: 2, Phone: "0909123456"))
+                Content = JsonContent.Create(new CreatePlanningGuest("Trần Quốc Tuấn", Phone: "0909123456", AdditionalGuestLimitOverride: 1))
             };
             createReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             var guestA = await (await owner.SendAsync(createReq)).Content.ReadFromJsonAsync<PlanningGuestDto>();

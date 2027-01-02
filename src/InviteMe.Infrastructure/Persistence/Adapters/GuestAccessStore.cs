@@ -158,8 +158,8 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         CancellationToken ct)
     {
         var rsvpsByInvitation = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
-            .Where(x => effectiveGuestIds.Contains(x.GuestId))
-            .ToDictionaryAsync(x => x.GuestId, ct);
+            .Where(x => effectiveGuestIds.Contains(x.ReceptionInvitationId))
+            .ToDictionaryAsync(x => x.ReceptionInvitationId, ct);
         var invitationMeta = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(i => effectiveGuestIds.Contains(i.Id))
             .Select(i => new { i.Id, i.WeddingId, ReceptionId = EF.Property<Guid?>(i, "ReceptionId") })
@@ -173,13 +173,12 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
             var named = await (from person in db.Set<Guest>().AsNoTracking()
                                where effectiveGuestIds.Contains(person.ReceptionInvitationId)
                                      && person.ArchivedAt == null
-                               join assignment in db.Set<SeatAssignment>() on (Guid?)person.Id equals assignment.PersonGuestId into assignments
+                               join assignment in db.Set<SeatAssignment>() on person.Id equals assignment.GuestId into assignments
                                from assignment in assignments.DefaultIfEmpty()
                                join table in db.Set<SeatingTable>().IgnoreQueryFilters() on assignment.TableId equals table.Id into tables
                                from table in tables.DefaultIfEmpty()
                                join c in db.Set<GuestCheckIn>().IgnoreQueryFilters()
-                                   on new { GuestId = (Guid?)person.Id, InvitationId = person.ReceptionInvitationId }
-                                   equals new { GuestId = c.PersonGuestId, InvitationId = c.GuestId } into checkIns
+                                   on person.Id equals c.GuestId into checkIns
                                from checkIn in checkIns.DefaultIfEmpty()
                                orderby person.ReceptionInvitationId, person.InvitationOrder
                                select new { person.Id, person.ReceptionInvitationId, person.InvitationOrder, person.FullName, person.AttendanceStatus, person.SeatReleasedAt,
@@ -203,7 +202,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                         ? $"{rLabel} · {planned.TableName}" : planned.TableName;
                     plannedSeat = planned.SeatNumber;
                 }
-                return new ReceptionSeatDto(p.Id, p.InvitationOrder, p.Id, p.FullName, status, table, p.SeatNumber,
+                return new ReceptionSeatDto(p.Id, p.InvitationOrder, p.FullName, status, table, p.SeatNumber,
                     p.CheckedInAt, p.Kind, p.Method, p.Kind == CheckInKind.WalkIn ? null : p.Original ?? rsvp?.Status ?? "NOT_RESPONDED", p.SeatReleasedAt,
                     plannedTable, plannedSeat);
             }).ToList();
@@ -301,19 +300,18 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
         if (plan?.PublishedAt is null) return null;
 
         var rsvp = await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
-            .SingleOrDefaultAsync(x => x.GuestId == invitationId, ct);
+            .SingleOrDefaultAsync(x => x.ReceptionInvitationId == invitationId, ct);
 
         var plannedByPlace = await SeatingBaselinePersistence.ReadPlannedSeatsByPlaceAsync(db, weddingId, receptionId, ct);
 
         var named = await (from person in db.Set<Guest>().AsNoTracking()
             where person.ReceptionInvitationId == invitationId && person.ArchivedAt == null
-            join assignment in db.Set<SeatAssignment>().AsNoTracking() on (Guid?)person.Id equals assignment.PersonGuestId into assignments
+            join assignment in db.Set<SeatAssignment>().AsNoTracking() on person.Id equals assignment.GuestId into assignments
             from assignment in assignments.DefaultIfEmpty()
             join table in db.Set<SeatingTable>().IgnoreQueryFilters().AsNoTracking() on assignment.TableId equals table.Id into tables
             from table in tables.DefaultIfEmpty()
             join c in db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-                on new { GuestId = (Guid?)person.Id, InvitationId = person.ReceptionInvitationId }
-                equals new { GuestId = c.PersonGuestId, InvitationId = c.GuestId } into checkIns
+                on person.Id equals c.GuestId into checkIns
             from checkIn in checkIns.DefaultIfEmpty()
             orderby person.InvitationOrder
             select new

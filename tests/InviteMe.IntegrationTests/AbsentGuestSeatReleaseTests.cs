@@ -30,7 +30,7 @@ public sealed class AbsentGuestSeatReleaseTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "release-main");
         var foreign = await CoHostPermissionTests.CreateWedding(db, stranger, "release-foreign");
         var free = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Free);
-        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = 20, SeatingTables = 5, Checkin = true, Receptions = 3, CoHosts = 5 }).ToJson(), free.Status);
+        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { Guests = 20, SeatingTables = 5, Checkin = true, Receptions = 3, CoHosts = 5 }).ToJson(), free.Status);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
         await CoHostPermissionTests.AddCoHostAsync(owner, staff, wedding.Id, "CHECKIN_MANAGE");
@@ -41,7 +41,7 @@ public sealed class AbsentGuestSeatReleaseTests
         var root = $"/api/weddings/{wedding.Id}/receptions/{rec.Id}";
         var planning = root + "/guest-planning";
         var request = new HttpRequestMessage(HttpMethod.Post, planning + "/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn An", ExpectedPeople: 4, Companions: ["Trần Thị Hoa", "Nguyễn Văn Bé", "Nguyễn Thị Na"])) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn An", Companions: ["Trần Thị Hoa", "Nguyễn Văn Bé", "Nguyễn Thị Na"])) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var guest = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         rec = await Read<ReceptionDto>(await owner.PutAsJsonAsync(root + "/rsvp-window", new { expectedVersion = rec.Version, opensAt = DateTimeOffset.UtcNow.AddMinutes(-1), locked = false }));
@@ -49,7 +49,7 @@ public sealed class AbsentGuestSeatReleaseTests
 
         var plan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(planning + "/seating-plan", new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 4)));
         var ids = plan.Places.OrderBy(p => p.Position).Select(p => p.Id).ToArray();
-        plan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(planning + "/seating-plan", new ChangePlanningSeating(plan.Version, "MOVE_PLACES", TableId: plan.Tables[0].Id, PlaceIds: ids)));
+        plan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(planning + "/seating-plan", new ChangePlanningSeating(plan.Version, "MOVE_PLACES", TableId: plan.Tables[0].Id, GuestIds: ids)));
         Assert.Equal(4, plan.Assignments.Count);
 
         var url = $"{planning}/guests/{guest.Id}/release-seats";
@@ -80,12 +80,12 @@ public sealed class AbsentGuestSeatReleaseTests
         foreach (var response in released)
         {
             var result = await Read<ReleaseSeatsResultDto>(response);
-            Assert.All(result.Seats.Where(s => absent.PlaceIds.Contains(s.PlaceId)), s => { Assert.NotNull(s.SeatReleasedAt); Assert.Null(s.Table); });
-            Assert.All(result.Seats.Where(s => !absent.PlaceIds.Contains(s.PlaceId)), s => { Assert.Null(s.SeatReleasedAt); Assert.Equal("Bàn 1", s.Table); });
+            Assert.All(result.Seats.Where(s => absent.GuestIds.Contains(s.GuestId)), s => { Assert.NotNull(s.SeatReleasedAt); Assert.Null(s.Table); });
+            Assert.All(result.Seats.Where(s => !absent.GuestIds.Contains(s.GuestId)), s => { Assert.Null(s.SeatReleasedAt); Assert.Equal("Bàn 1", s.Table); });
         }
         Assert.Equal(2, await db.AuditLogs.CountAsync(a => a.WeddingId == wedding.Id && a.Action == "GUEST_SEAT_RELEASED"));
         plan = (await owner.GetFromJsonAsync<PlanningSeatingDto>(planning + "/seating-plan"))!;
-        Assert.Equal(ids.Take(2).Order(), plan.Assignments.Select(a => a.PlaceId).Order());
+        Assert.Equal(ids.Take(2).Order(), plan.Assignments.Select(a => a.GuestId).Order());
 
         // The RSVP answer stays, so reports can still tell who confirmed and did not come.
         Assert.Equal(4, await db.Set<Guest>().CountAsync(p => ids.Contains(p.Id) && p.AttendanceStatus == "ATTENDING"));
@@ -105,7 +105,7 @@ public sealed class AbsentGuestSeatReleaseTests
 
         // Giving a released person a seat again takes the release back.
         await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(planning + "/seating-plan", new ChangePlanningSeating(
-            (await owner.GetFromJsonAsync<PlanningSeatingDto>(planning + "/seating-plan"))!.Version, "MOVE_PLACES", TableId: plan.Tables[0].Id, PlaceIds: [ids[3]])));
+            (await owner.GetFromJsonAsync<PlanningSeatingDto>(planning + "/seating-plan"))!.Version, "MOVE_PLACES", TableId: plan.Tables[0].Id, GuestIds: [ids[3]])));
         Assert.Null(await db.Set<Guest>().Where(p => p.Id == ids[3]).Select(p => p.SeatReleasedAt).SingleAsync());
     });
 

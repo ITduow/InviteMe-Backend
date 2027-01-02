@@ -14,7 +14,7 @@ public sealed class RsvpResponse
     public const string Attending = "ATTENDING", Maybe = "MAYBE", Declined = "DECLINED";
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
-    public Guid GuestId { get; private set; }
+    public Guid ReceptionInvitationId { get; private set; }
     public string Status { get; private set; } = Attending;
     public int ConfirmedPartySize { get; private set; }
     public int MaybePartySize { get; private set; }
@@ -27,7 +27,7 @@ public sealed class RsvpResponse
     public DateTimeOffset UpdatedAt { get; private set; }
 
     public static RsvpResponse Create(Guid weddingId, Guid guestId, DateTimeOffset now) => new()
-    { Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, SubmittedAt = now, UpdatedAt = now };
+    { Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, SubmittedAt = now, UpdatedAt = now };
 
     public void Submit(string status, int confirmed, int maybe, DateTimeOffset now)
     {
@@ -76,7 +76,7 @@ public sealed class RsvpResponseHistory
     public string NewSnapshot { get; private set; } = "";
     public string ActorType { get; private set; } = "";
     public Guid? ChangedBy { get; private set; }
-    public Guid? ActorGuestId { get; private set; }
+    public Guid? ActorReceptionInvitationId { get; private set; }
     public string Reason { get; private set; } = "";
     public DateTimeOffset ChangedAt { get; private set; }
 
@@ -85,7 +85,7 @@ public sealed class RsvpResponseHistory
     {
         Id = Guid.NewGuid(), RsvpId = rsvpId, OldStatus = oldStatus, OldConfirmedPartySize = oldSize, NewStatus = newStatus,
         NewConfirmedPartySize = newSize, OldSnapshot = oldSnapshot, NewSnapshot = newSnapshot,
-        ActorType = userId is not null ? "USER" : "WEDDING_GUEST", ChangedBy = userId, ActorGuestId = userId is null ? guestId : null,
+        ActorType = userId is not null ? "USER" : "WEDDING_GUEST", ChangedBy = userId, ActorReceptionInvitationId = userId is null ? guestId : null,
         Reason = reason, ChangedAt = now
     };
 }
@@ -101,7 +101,7 @@ public sealed class RsvpChangeRequest
 
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
-    public Guid GuestId { get; private set; }
+    public Guid ReceptionInvitationId { get; private set; }
     public string Payload { get; private set; } = "";
     public string Reason { get; private set; } = "";
     public string Status { get; private set; } = Pending;
@@ -110,7 +110,7 @@ public sealed class RsvpChangeRequest
     public Guid? ResolvedBy { get; private set; }
 
     public static RsvpChangeRequest Create(Guid weddingId, Guid guestId, string payload, string reason, DateTimeOffset now) => new()
-    { Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, Payload = payload, Reason = reason, RequestedAt = now };
+    { Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, Payload = payload, Reason = reason, RequestedAt = now };
 
     public void Resolve(string status, Guid? actor, DateTimeOffset now)
     {
@@ -123,75 +123,47 @@ public sealed class RsvpChangeRequest
 /// <summary>Hosts lock one guest (or every guest of a group): afterwards the guest can only send a change request.</summary>
 public sealed class InvitationRsvpLock
 {
-    public Guid GuestId { get; private set; }
+    public Guid ReceptionInvitationId { get; private set; }
     public Guid WeddingId { get; private set; }
     public Guid LockedBy { get; private set; }
     public DateTimeOffset LockedAt { get; private set; }
     public static InvitationRsvpLock Create(Guid weddingId, Guid guestId, Guid actor, DateTimeOffset now) => new()
-    { WeddingId = weddingId, GuestId = guestId, LockedBy = actor, LockedAt = now };
+    { WeddingId = weddingId, ReceptionInvitationId = guestId, LockedBy = actor, LockedAt = now };
 }
 
 /// <summary>
-/// Wedding-wide RSVP policy defaults (auto-approve extra guest threshold, check-in policy, walk-ins, and reminders).
-/// </summary>
-public sealed class WeddingRsvpSettings
-{
-    public const int MaxAutoApproveExtraLimit = 20, MaxPartySize = 50;
-    public const string CheckInRequired = "REQUIRED", CheckInOptional = "OPTIONAL";
-    public Guid WeddingId { get; private set; }
-    public int AutoApproveExtraLimit { get; private set; }
-    public int Version { get; private set; }
-    /// <summary>Guest05: send the automatic reminders 3 days and 1 day before the RSVP deadline (on by default).</summary>
-    public bool AutoRemindersEnabled { get; private set; } = true;
-    public string RsvpCheckInPolicy { get; private set; } = CheckInRequired;
-    public bool AllowWalkIns { get; private set; }
-    public static WeddingRsvpSettings Create(Guid weddingId) => new() { WeddingId = weddingId };
-    public void SetAutoReminders(bool enabled) => AutoRemindersEnabled = enabled;
-    public void Update(string rsvpCheckInPolicy, bool allowWalkIns, int? autoApproveExtraLimit = null)
-    {
-        var nextAutoApprove = autoApproveExtraLimit ?? AutoApproveExtraLimit;
-        if (nextAutoApprove is < 0 or > MaxAutoApproveExtraLimit) throw new ArgumentOutOfRangeException(nameof(autoApproveExtraLimit));
-        if (rsvpCheckInPolicy is not (CheckInRequired or CheckInOptional)) throw new ArgumentOutOfRangeException(nameof(rsvpCheckInPolicy));
-        AutoApproveExtraLimit = nextAutoApprove;
-        RsvpCheckInPolicy = rsvpCheckInPolicy;
-        AllowWalkIns = allowWalkIns;
-        Version++;
-    }
-}
-
-/// <summary>
-/// Pure policy for auto-approving companions added by a guest on their RSVP link vs. routing unusual counts to the couple.
+/// Single-source Plan D policy for self-adding companions on an invitation's RSVP link:
+/// each invitation has one effective limit (override ?? reception default), consumed only by active GUEST_PLUS_ONE rows
+/// and bounded by the hard party cap.
 /// </summary>
 public static class RsvpAutoApprovalPolicy
 {
-    /// <summary>
-    /// Remaining companion slots that can be auto-approved for one invitation:
-    /// when the reception disables extra slot requests, only the invitation's own pre-allocated allowance applies;
-    /// otherwise the greater of the invitation's own allowance and the reception's explicit auto-approve limit minus already auto-approved extras.
-    /// </summary>
+    public static int EffectiveLimit(int? invitationLimitOverride, int receptionDefaultLimit) =>
+        Math.Max(0, invitationLimitOverride ?? receptionDefaultLimit);
+
     public static int RemainingAllowance(
-        int invitationAllowance,
-        int policyAutoApproveLimit,
-        int alreadyAutoApprovedCount,
-        bool allowAdditionalGuestRequests = true)
+        int? invitationLimitOverride,
+        int receptionDefaultLimit,
+        int usedPlusOneCount,
+        int activeGuestCount = 1,
+        int maxPartyGuests = ReceptionRsvpPolicy.MaxPartySize)
     {
-        var ownAllowance = Math.Max(0, invitationAllowance);
-        if (!allowAdditionalGuestRequests) return ownAllowance;
-        var policyRemaining = Math.Max(0, Math.Max(0, policyAutoApproveLimit) - Math.Max(0, alreadyAutoApprovedCount));
-        return Math.Max(ownAllowance, policyRemaining);
+        var effective = EffectiveLimit(invitationLimitOverride, receptionDefaultLimit);
+        var byLimit = Math.Max(0, effective - Math.Max(0, usedPlusOneCount));
+        var byPartyCap = Math.Max(0, maxPartyGuests - Math.Max(0, activeGuestCount));
+        return Math.Min(byLimit, byPartyCap);
     }
 
     public static bool ShouldQueueExtraCompanions(
         int additions,
-        int invitationAllowance,
-        int policyAutoApproveLimit,
-        int alreadyAutoApprovedCount,
-        int requestedPeople,
-        int maxPartyPlacesPerReception,
-        bool allowAdditionalGuestRequests = true)
+        int? invitationLimitOverride,
+        int receptionDefaultLimit,
+        int usedPlusOneCount,
+        int activeGuestCount,
+        int maxPartyGuests = ReceptionRsvpPolicy.MaxPartySize)
     {
         if (additions <= 0) return false;
-        if (requestedPeople > maxPartyPlacesPerReception) return true;
-        return additions > RemainingAllowance(invitationAllowance, policyAutoApproveLimit, alreadyAutoApprovedCount, allowAdditionalGuestRequests);
+        if (activeGuestCount + additions > maxPartyGuests) return true;
+        return additions > RemainingAllowance(invitationLimitOverride, receptionDefaultLimit, usedPlusOneCount, activeGuestCount, maxPartyGuests);
     }
 }

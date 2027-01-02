@@ -16,7 +16,7 @@ public sealed class RsvpReminder
 
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
-    public Guid GuestId { get; private set; }
+    public Guid ReceptionInvitationId { get; private set; }
     public string Kind { get; private set; } = "";
     public string Channel { get; private set; } = Email;
     public string Recipient { get; private set; } = "";
@@ -38,7 +38,7 @@ public sealed class RsvpReminder
         if ((kind == Manual) != (requestedBy is not null)) throw new ArgumentException("Only a manual reminder has a requesting user.");
         return new()
         {
-            Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, Kind = kind, Recipient = recipient.Trim(),
+            Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, Kind = kind, Recipient = recipient.Trim(),
             NextAttemptAt = sendAt, RequestedBy = requestedBy, CreatedAt = now
         };
     }

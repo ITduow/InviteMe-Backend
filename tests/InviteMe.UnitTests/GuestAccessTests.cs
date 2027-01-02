@@ -112,7 +112,7 @@ public sealed class GuestAccessTests
     {
         var store = new Store { Seats = [Seat(1, RsvpPlaceStatus.Used, "Bàn 1", 1), Seat(2, RsvpPlaceStatus.Unused, "Bàn 1", 2)] };
         var found = await Handler(store, WeddingPermission.CHECKIN_MANAGE).LookupAsync(Wedding, new("https://inviteme.app/invite/" + Token), default);
-        Assert.Equal((Guest, true, 2), (found.GuestId, found.Published, found.Seats.Count));
+        Assert.Equal((Guest, true, 2), (found.ReceptionInvitationId, found.Published, found.Seats.Count));
         Assert.Equal((RsvpPlaceStatus.Unused, "Bàn 1"), (found.Seats[1].Status, found.Seats[1].Table)); // kept for reception
         Assert.Equal(("REQUIRED", false), (found.RsvpCheckInPolicy, found.AllowWalkIns));
         Assert.Equal(Wedding, store.AskedWedding); // the token must belong to this wedding
@@ -198,7 +198,7 @@ public sealed class GuestAccessTests
     // ---------------- helpers ----------------
 
     private static ReceptionSeatDto Seat(int position, string status, string? table, int? seat) =>
-        new(Guid.NewGuid(), position, null, null, status, table, seat, null);
+        new(Guid.NewGuid(), position, null, status, table, seat, null);
 
     private static GuestAccessHandler Handler(Store store, WeddingPermission? permission = null, RecordingChanges? events = null,
         GuestGroupKind? group = null, IWeddingEntitlements? plans = null) =>

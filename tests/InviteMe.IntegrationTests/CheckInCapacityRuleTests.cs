@@ -57,7 +57,7 @@ public sealed class CheckInCapacityRuleTests
         await Refused(await desk.CheckIn(desk.Staff, mixed, ids, "Cố vào"), "CAPACITY_EXCEEDED");
         await desk.AdmitWalkIn("Người quen", "Khách Lạ Ba");
         await Refused(await desk.CheckIn(desk.Staff, mixed, ids, "Cố vào"), "CAPACITY_EXCEEDED");
-        Assert.Equal(0, await desk.Db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.GuestId == mixed.Id));
+        Assert.Equal(0, await desk.Db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.Guest.ReceptionInvitationId == mixed.Id));
         Assert.Equal(1, (await Read<CheckInResultDto>(await desk.CheckIn(desk.Staff, mixed, ids[..1]))).OverCapacityBy);
     });
 
@@ -107,7 +107,7 @@ public sealed class CheckInCapacityRuleTests
 
         async Task<HttpResponseMessage> Enter(PlanningGuestDto guest, params (Guid? Id, string Name, string Decision)[] people)
         {
-            var version = await desk.Db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(r => r.GuestId == guest.Id).Select(r => r.Version).SingleOrDefaultAsync();
+            var version = await desk.Db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().Where(r => r.ReceptionInvitationId == guest.Id).Select(r => r.Version).SingleOrDefaultAsync();
             return await desk.Owner.PutAsJsonAsync($"{desk.Root}/rsvps/{guest.Id}", new SubmitRsvp(version,
                 people.Any(p => p.Decision == "ATTENDING") ? "ATTENDING" : "DECLINED", people.Count(p => p.Decision == "ATTENDING"), Source: "PHONE",
                 Attendees: people.Select(p => new RsvpAttendee(p.Id, p.Name, p.Decision, GuestId: p.Id)).ToArray()));
@@ -117,7 +117,7 @@ public sealed class CheckInCapacityRuleTests
 
         // 6 places, 2 kept and 2 walk-ins inside: three more do not fit, two do.
         await Refused(await Enter(silent, Answers("ATTENDING", "ATTENDING", "ATTENDING")), "RSVP_NO_ROOM");
-        Assert.Equal(0, await desk.Db.Set<RsvpResponse>().IgnoreQueryFilters().CountAsync(r => r.GuestId == silent.Id));
+        Assert.Equal(0, await desk.Db.Set<RsvpResponse>().IgnoreQueryFilters().CountAsync(r => r.ReceptionInvitationId == silent.Id));
         Assert.True((await Enter(silent, Answers("ATTENDING", "ATTENDING", "DECLINED"))).IsSuccessStatusCode);
         Assert.Equal(0, (await desk.Page()).WalkInRoom);
         // Swapping who comes needs no extra place, and saying no gives places back.
@@ -142,7 +142,7 @@ public sealed class CheckInCapacityRuleTests
         var refusingIds = await desk.People(refusing);
         await desk.Answer(refusing, "DECLINED", (refusingIds[0], "Đỗ Từ Chối", "DECLINED"));
         var plan = await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(desk.Seating, new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 6)));
-        await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(desk.Seating, new ChangePlanningSeating(plan.Version, "MOVE_PLACES", TableId: plan.Tables[0].Id, PlaceIds: [refusingIds[0], early[0]])));
+        await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(desk.Seating, new ChangePlanningSeating(plan.Version, "MOVE_PLACES", TableId: plan.Tables[0].Id, GuestIds: [refusingIds[0], early[0]])));
 
         // A trial check-in before the start does not decide the rule for the day.
         var guest = (await desk.Db.Set<Guest>().AsNoTracking().SingleAsync(g => g.Id == early[0])).ReceptionInvitationId;
@@ -175,7 +175,7 @@ public sealed class CheckInCapacityRuleTests
         var silent = await desk.Invite("Lê Chưa Trả Lời");
         var rec = await desk.Reception();
         await Read<ReceptionDto>(await desk.Owner.PutAsJsonAsync(desk.Root + "/rsvp-window", new { expectedVersion = rec.Version, opensAt = rec.RsvpOpensAt, locked = true }));
-        var version = await desk.Db.Set<RsvpResponse>().IgnoreQueryFilters().Where(r => r.GuestId == guest.Id).Select(r => r.Version).SingleAsync();
+        var version = await desk.Db.Set<RsvpResponse>().IgnoreQueryFilters().Where(r => r.ReceptionInvitationId == guest.Id).Select(r => r.Version).SingleAsync();
         Assert.Equal(HttpStatusCode.Accepted, (await desk.Anon.PutAsJsonAsync("/api/rsvp/" + guest.InvitationPath!.Split('/').Last(), new SubmitRsvp(version, "DECLINED", 0,
             Attendees: [new RsvpAttendee(ids[0], "Nguyễn Văn An", "DECLINED", GuestId: ids[0])]))).StatusCode);
         Assert.Equal(1, (await desk.Page()).PendingRsvpRequests);

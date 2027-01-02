@@ -20,15 +20,16 @@ public sealed class GuestAccessApiTests
     public Task PersonalQrAndSeatsFollowTokenRulesAndSeatingPublication() => SchemaV2MigrationTests.InDatabase(async db =>
     {
         await db.Database.MigrateAsync();
-        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        await using var factory = ReceptionFixture.Api(db);
         using var owner = await CoHostPermissionTests.SignIn(factory, "guest-access-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "guest-access");
-        var path = $"/api/weddings/{wedding.Id}/guest-planning";
+        await using var scoped = await ReceptionFixture.ForWedding(db, wedding.Id);
+        var path = $"/api/weddings/{wedding.Id}/receptions/{scoped.CurrentReceptionId}/guest-planning";
         var import = new HttpRequestMessage(HttpMethod.Post, path + "/imports")
-        { Content = JsonContent.Create(new PlanningImport([new PlanningRow(2, "Nguyễn Văn An", "Bác", 4, "BRIDE", InviteMe.Domain.Guests.GuestGroupKind.RELATIVES).Named()])) };
+        { Content = JsonContent.Create(new PlanningImport([new PlanningRow(2, "Nguyễn Văn An", "Bác", "BRIDE", InviteMe.Domain.Guests.GuestGroupKind.RELATIVES).Named(4)])) };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
-        var guest = await db.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking().SingleAsync();
+        var guest = await scoped.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking().SingleAsync();
         var token = guest.InvitationToken!;
         using var anonymous = factory.CreateHttpsClient();
 
@@ -36,7 +37,7 @@ public sealed class GuestAccessApiTests
         // lookup does not depend on it.
         await Problem(HttpStatusCode.NotFound, "INVITATION_UNAVAILABLE", await anonymous.GetAsync($"/api/guest-invitations/{token}/qr"));
         await Problem(HttpStatusCode.NotFound, "INVITATION_UNAVAILABLE", await anonymous.GetAsync($"/api/guest-invitations/{token}/seats"));
-        Assert.Equal(guest.Id, (await Read<SeatLookupDto>(await owner.GetAsync(path + $"/seat-lookup?code={token}"))).GuestId);
+        Assert.Equal(guest.Id, (await Read<SeatLookupDto>(await owner.GetAsync(path + $"/seat-lookup?code={token}"))).ReceptionInvitationId);
         var design = $"/api/weddings/{wedding.Id}/invitation-design";
         await Read<InvitationDesignDto>(await owner.PutAsJsonAsync(design, new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Thiệp"))));
         await Read<InvitationDesignDto>(await owner.PostAsJsonAsync(design + "/publish", new PublishInvitationDesign(1, 0)));
@@ -60,8 +61,8 @@ public sealed class GuestAccessApiTests
 
         // Seat the representative and the second place on "Bàn 1".
         var plan = await Change(owner, path, new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 10));
-        var places = plan.Places.Where(x => x.GuestId == guest.Id).OrderBy(x => x.Position).Select(x => x.Id).ToList();
-        plan = await Change(owner, path, new ChangePlanningSeating(plan.Version, "MOVE_PLACES", plan.Tables.Single().Id, PlaceIds: places.Take(2).ToList()));
+        var places = plan.Places.Where(x => x.ReceptionInvitationId == guest.Id).OrderBy(x => x.Position).Select(x => x.Id).ToList();
+        plan = await Change(owner, path, new ChangePlanningSeating(plan.Version, "MOVE_PLACES", plan.Tables.Single().Id, GuestIds: places.Take(2).ToList()));
 
         var published = await Read<SeatingPublicationDto>(await owner.PostAsync(path + "/seating-plan/publish", null));
         Assert.True(published.Published); Assert.NotNull(published.PublishedAt);
@@ -88,7 +89,7 @@ public sealed class GuestAccessApiTests
         Assert.False((await anonymous.GetFromJsonAsync<GuestSeatsDto>($"/api/guest-invitations/{token}/seats"))!.Published);
         var link = Uri.EscapeDataString($"http://localhost:3000/invite/{token}");
         var lookup = await Read<SeatLookupDto>(await owner.GetAsync(path + $"/seat-lookup?code={link}"));
-        Assert.Equal((guest.Id, false, "Bàn 1"), (lookup.GuestId, lookup.Published, lookup.Seats[0].Table));
+        Assert.Equal((guest.Id, false, "Bàn 1"), (lookup.ReceptionInvitationId, lookup.Published, lookup.Seats[0].Table));
         Assert.Equal((RsvpPlaceStatus.Unused, "Bàn 1"), (lookup.Seats[1].Status, lookup.Seats[1].Table)); // kept for a late arrival
         await Problem(HttpStatusCode.BadRequest, "VALIDATION_FAILED", await owner.GetAsync(path + "/seat-lookup?code=hello"));
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path + $"/seat-lookup?code={token}")).StatusCode);

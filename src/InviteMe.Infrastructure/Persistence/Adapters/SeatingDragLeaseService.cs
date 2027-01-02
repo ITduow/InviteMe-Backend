@@ -29,7 +29,7 @@ public sealed class SeatingDragLeaseService(TimeProvider clock) : ISeatingDragLe
         }
     }
 
-    public SeatingDragLease Acquire(Guid weddingId, Guid userId, string connectionId, string displayName, IReadOnlyList<Guid> placeIds, Guid? receptionId = null)
+    public SeatingDragLease Acquire(Guid weddingId, Guid userId, string connectionId, string displayName, IReadOnlyList<Guid> guestIds, Guid? receptionId = null)
     {
         var scope = new SeatingScope(weddingId, receptionId);
         lock (gate)
@@ -37,13 +37,13 @@ public sealed class SeatingDragLeaseService(TimeProvider clock) : ISeatingDragLe
             Expire();
             if (closed.Contains(scope)) throw Conflict("RECEPTION_UNAVAILABLE");
             if (writers.Contains(scope)) throw Conflict("SEATING_WRITE_IN_PROGRESS");
-            if (placeIds.Count is < 1 or > 500 || placeIds.Any(x => x == Guid.Empty) || placeIds.Distinct().Count() != placeIds.Count)
+            if (guestIds.Count is < 1 or > 500 || guestIds.Any(x => x == Guid.Empty) || guestIds.Distinct().Count() != guestIds.Count)
                 throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_DRAG_PLACES", "Chọn các chỗ hợp lệ.");
-            if (leases.Values.Any(x => x.WeddingId == weddingId && x.ReceptionId == receptionId && x.PlaceIds.Intersect(placeIds).Any()))
+            if (leases.Values.Any(x => x.WeddingId == weddingId && x.ReceptionId == receptionId && x.GuestIds.Intersect(guestIds).Any()))
                 throw Conflict("SEATING_PLACE_LOCKED");
             if (leases.Values.Any(x => x.ConnectionId == connectionId)) throw Conflict("SEATING_DRAG_ALREADY_ACTIVE");
             var lease = new SeatingDragLease(Guid.NewGuid(), weddingId, userId, connectionId,
-                displayName, placeIds.ToArray(), clock.GetUtcNow() + Lifetime, DragId: Guid.NewGuid(), ReceptionId: receptionId);
+                displayName, guestIds.ToArray(), clock.GetUtcNow() + Lifetime, DragId: Guid.NewGuid(), ReceptionId: receptionId);
             leases.Add(lease.Token, lease);
             Changed(scope);
             return lease;
@@ -148,7 +148,7 @@ public sealed class SeatingDragLeaseService(TimeProvider clock) : ISeatingDragLe
         }
     }
 
-    public IDisposable BeginWrite(Guid weddingId, Guid userId, Guid? token, IReadOnlyList<Guid>? placeIds, Guid? tableId = null, Guid? receptionId = null)
+    public IDisposable BeginWrite(Guid weddingId, Guid userId, Guid? token, IReadOnlyList<Guid>? guestIds, Guid? tableId = null, Guid? receptionId = null)
     {
         var scope = new SeatingScope(weddingId, receptionId);
         lock (gate)
@@ -159,10 +159,10 @@ public sealed class SeatingDragLeaseService(TimeProvider clock) : ISeatingDragLe
             if (token.HasValue)
             {
                 if (!leases.TryGetValue(token.Value, out var own) || own.WeddingId != weddingId || own.ReceptionId != receptionId || own.UserId != userId ||
-                    placeIds == null || !own.PlaceIds.ToHashSet().SetEquals(placeIds)) throw Conflict("SEATING_DRAG_EXPIRED");
+                    guestIds == null || !own.GuestIds.ToHashSet().SetEquals(guestIds)) throw Conflict("SEATING_DRAG_EXPIRED");
             }
             var conflicts = leases.Values.Where(x => x.WeddingId == weddingId && x.ReceptionId == receptionId && x.Token != token &&
-                (placeIds == null || x.PlaceIds.Intersect(placeIds).Any() || (tableId != null && x.TableId == tableId)));
+                (guestIds == null || x.GuestIds.Intersect(guestIds).Any() || (tableId != null && x.TableId == tableId)));
             if (conflicts.Any()) throw Conflict("SEATING_PLACE_LOCKED");
             writers.Add(scope);
             return new WriteScope(() => { lock (gate) writers.Remove(scope); });
@@ -203,7 +203,7 @@ public sealed class SeatingDragLeaseService(TimeProvider clock) : ISeatingDragLe
     private void Changed(SeatingScope scope) { revisions[scope] = ++revision; dirty.Add(scope); }
     private SeatingDragSnapshot Read(SeatingScope scope) =>
         new(scope.WeddingId, revisions.GetValueOrDefault(scope), leases.Values.Where(x => x.WeddingId == scope.WeddingId && x.ReceptionId == scope.ReceptionId)
-            .Select(x => new SeatingDragPresence(x.UserId, x.ConnectionId, x.DisplayName, x.PlaceIds, x.ExpiresAt, x.TableId, x.SeatNumber, x.DragId, x.TargetSequence)).ToArray(),
+            .Select(x => new SeatingDragPresence(x.UserId, x.ConnectionId, x.DisplayName, x.GuestIds, x.ExpiresAt, x.TableId, x.SeatNumber, x.DragId, x.TargetSequence)).ToArray(),
             scope.ReceptionId);
     private static ApplicationProblemException Conflict(string code) =>
         new(ProblemKind.Conflict, code, "Chỗ đang được thao tác hoặc quyền kéo đã hết hạn.");

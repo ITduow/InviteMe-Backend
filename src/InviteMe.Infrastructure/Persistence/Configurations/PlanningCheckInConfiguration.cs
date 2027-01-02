@@ -22,13 +22,11 @@ public sealed class PlanningCheckInConfiguration : IEntityTypeConfiguration<Gues
         b.Property(x => x.CheckInMethod).HasMaxLength(24);
         b.Property(x => x.OriginalRsvpStatus).HasMaxLength(24);
         b.HasKey(x => x.Id);
-        b.HasIndex(x => x.PlaceId).IsUnique().HasDatabaseName("uq_planning_check_ins_place");
+        b.HasIndex(x => x.GuestId).IsUnique().HasDatabaseName("uq_guest_check_ins_guest");
         b.HasIndex(x => x.WeddingId).HasDatabaseName("ix_planning_check_ins_wedding");
-        b.HasIndex(x => x.GuestId).HasDatabaseName("ix_planning_check_ins_guest");
         b.Property(x => x.ExceptionReason).HasMaxLength(500);
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_check_ins_wedding");
-        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_check_ins_guest");
-        b.HasOne<Guest>().WithMany().HasForeignKey(x => x.PersonGuestId).OnDelete(DeleteBehavior.SetNull);
+        b.HasOne(x => x.Guest).WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_guest_check_ins_guest");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.CheckedInBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_check_ins_user");
     }
 }

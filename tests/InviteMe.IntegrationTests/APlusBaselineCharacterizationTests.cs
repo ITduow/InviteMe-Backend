@@ -34,8 +34,8 @@ public sealed class APlusBaselineCharacterizationTests
             var reception = await CreateReceptionForBaselineAsync(owner, wedding.Id, "GROOM", "Tiệc ở quê", maxCapacity: 7);
             var recGuestPath = $"{basePath}/receptions/{reception.Id}/guest-planning";
 
-            var invited2 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Nguyễn Văn Minh", ExpectedPeople: 2, Phone: "0901111222").Named());
-            var invited1 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Phạm Hoàng Nam", ExpectedPeople: 1, Phone: "0903333444"));
+            var invited2 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Nguyễn Văn Minh", Phone: "0901111222").Named(2));
+            var invited1 = await CreateGuestAsync(owner, recGuestPath, new CreatePlanningGuest("Phạm Hoàng Nam", Phone: "0903333444"));
 
             var tokens = await db.Set<ReceptionInvitation>().IgnoreQueryFilters()
                 .Where(x => x.WeddingId == wedding.Id)
@@ -93,7 +93,7 @@ public sealed class APlusBaselineCharacterizationTests
 
             // Allocation MUST NOT auto-increase before approval (still 2 + 1 = 3 slots used)
             var planBeforeApprove = (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!;
-            Assert.Equal(3, planBeforeApprove.Usage.GuestPlaces);
+            Assert.Equal(3, planBeforeApprove.Usage.Guests);
 
             // 5. Invited 1 -> Submit 6 ATTENDING while OPEN => 1 confirmed, +5 queued as EXTRA_PEOPLE (NO AUTO_SMALL_PARTY!)
             var hubPath1 = $"/api/rsvp/{tokens[invited1.Id]}";
@@ -113,21 +113,21 @@ public sealed class APlusBaselineCharacterizationTests
             Assert.Equal(1, submit6Dto.PartySize);
             Assert.NotNull(submit6Dto.PendingRequest);
             Assert.Equal("EXTRA_PEOPLE", submit6Dto.PendingRequest!.Reason);
-            Assert.Equal(3, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
+            Assert.Equal(3, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.Guests);
 
             // 6. Approving invited2 (+2 => total allocated becomes 5 <= MaxCapacity 7) succeeds
             var approved4 = await ReadAsync<RsvpDto>(
                 await owner.PostAsync($"{basePath}/receptions/{reception.Id}/rsvps/requests/{submit4Dto.PendingRequest.Id}/approve", null));
             Assert.Equal(4, approved4.PartySize);
             Assert.Null(approved4.PendingRequest);
-            Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
+            Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.Guests);
 
             // 7. Approving invited1 (+5 => total allocated would become 10 > MaxCapacity 7) MUST fail capacity check!
             var overCapApprove = await owner.PostAsync(
                 $"{basePath}/receptions/{reception.Id}/rsvps/requests/{submit6Dto.PendingRequest.Id}/approve",
                 null);
             Assert.Equal(HttpStatusCode.UnprocessableEntity, overCapApprove.StatusCode);
-            Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
+            Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.Guests);
 
             // 8. Lock invitation RSVP -> subsequent guest edit queues RSVP_LOCKED pending request without overwriting confirmed 4
             await EnsureStatusAsync(

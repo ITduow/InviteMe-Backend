@@ -127,7 +127,7 @@ public sealed class Sprint1WorkspaceAndNamedReceptionsTests
             // Configure W1 plan to allow 3 receptions and 600 guest places (QA fixture W1).
             var premium = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Premium);
             premium.Update(premium.Name, premium.Price,
-                (PlanLimits.Parse(premium.LimitsJson) with { Receptions = 3, GuestPlaces = 600 }).ToJson(), premium.Status);
+                (PlanLimits.Parse(premium.LimitsJson) with { Receptions = 3, Guests = 600 }).ToJson(), premium.Status);
             foreach (var sub in await db.Set<Subscription>().Where(s => s.WeddingId == weddingId && s.Status == Subscription.Active).ToListAsync())
                 sub.Cancel();
             db.Add(Subscription.ForWedding((await db.Weddings.AsNoTracking().SingleAsync(w => w.Id == weddingId)).OwnerUserId, premium.Id, weddingId, DateTimeOffset.UtcNow));
@@ -154,7 +154,7 @@ public sealed class Sprint1WorkspaceAndNamedReceptionsTests
             Assert.False(recC.ReadyForPublish);
 
             using (var draftGuestReq = new HttpRequestMessage(HttpMethod.Post, $"{recPath}/{recC.Id}/guest-planning/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest("Khách Nháp", ExpectedPeople: 2).Named()) })
+            { Content = JsonContent.Create(new CreatePlanningGuest("Khách Nháp").Named(2)) })
             {
                 draftGuestReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 var draftGuestRes = await owner.SendAsync(draftGuestReq);
@@ -172,7 +172,7 @@ public sealed class Sprint1WorkspaceAndNamedReceptionsTests
             // Add guest to A and rename B -> A's token, ID, and configuration stay 100% untouched.
             PlanningGuestDto guestA;
             using (var reqA = new HttpRequestMessage(HttpMethod.Post, $"{recPath}/{recA.Id}/guest-planning/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn Minh", ExpectedPeople: 4).Named()) })
+            { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn Minh").Named(4)) })
             {
                 reqA.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
                 guestA = await Read<PlanningGuestDto>(await owner.SendAsync(reqA), HttpStatusCode.Created);
@@ -260,7 +260,7 @@ public sealed class Sprint1WorkspaceAndNamedReceptionsTests
             await using var cmd = db.Database.GetDbConnection().CreateCommand();
             cmd.CommandText = """
                 SELECT count(*) FROM information_schema.columns
-                WHERE table_schema = 'inviteme' AND table_name = 'wedding_receptions' AND column_name = 'Type'
+                WHERE table_schema = 'inviteme' AND table_name = 'wedding_receptions' AND column_name IN ('Type', 'IsLegacy')
                 """;
             Assert.Equal(0L, (long)(await cmd.ExecuteScalarAsync())!);
         });

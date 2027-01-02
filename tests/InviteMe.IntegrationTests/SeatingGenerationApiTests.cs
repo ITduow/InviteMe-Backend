@@ -50,18 +50,18 @@ public sealed class SeatingGenerationApiTests
             Assert.All(plan.CanvasLayout.Tables.Values, p => Assert.Equal((-123d, 456d), (p.X, p.Y)));
             Assert.All(plan.Tables, t => Assert.StartsWith("Edited ", t.Name));
             // A legacy canvas save cannot erase the selected reception mode or reflow positions.
-            var seats = plan.Assignments.OrderBy(a => a.PlaceId).ToArray();
+            var seats = plan.Assignments.OrderBy(a => a.GuestId).ToArray();
             response = await owner.PatchAsJsonAsync(url, new ChangePlanningSeating(plan.Version, "UPDATE_CANVAS_LAYOUT", CanvasLayout: plan.CanvasLayout with { ReceptionMode = null }));
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             plan = (await response.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
             Assert.Equal(host, plan.CanvasLayout!.ReceptionMode);
-            Assert.Equal(seats, plan.Assignments.OrderBy(a => a.PlaceId));
+            Assert.Equal(seats, plan.Assignments.OrderBy(a => a.GuestId));
             response = await owner.PatchAsJsonAsync(url, new ChangePlanningSeating(plan.Version, "CREATE_TABLE", Name: "Extra", Capacity: 10, Side: host));
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             plan = (await response.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
             var extra = plan.Tables.Single(t => t.Name == "Extra");
             Assert.Equal((2, 1), (extra.Row, extra.Column));
-            Assert.Equal(seats, plan.Assignments.OrderBy(a => a.PlaceId));
+            Assert.Equal(seats, plan.Assignments.OrderBy(a => a.GuestId));
             Assert.Equal(HttpStatusCode.Conflict, (await owner.PostAsJsonAsync(url + "/generate-apply", apply)).StatusCode);
         }
     });
@@ -138,12 +138,12 @@ public sealed class SeatingGenerationApiTests
         Assert.Equal(13, plan.Assignments.Count);
         Assert.Equal(priority, plan.PositionPriority);
         Assert.All(plan.Tables, t => { Assert.StartsWith("Bản nháp ", t.Name); Assert.Equal(8, t.Capacity); });
-        var before=plan.Assignments.OrderBy(a=>a.PlaceId).ToArray();
+        var before=plan.Assignments.OrderBy(a=>a.GuestId).ToArray();
         var first=plan.Tables.Single(t=>t.Side=="GROOM" && t.Column==1);
         var swap=await client.PatchAsJsonAsync(url,new ChangePlanningSeating(plan.Version,"MOVE_TABLE_SLOT",first.Id,TargetRow:1,TargetColumn:2));
         Assert.Equal(HttpStatusCode.OK,swap.StatusCode);
         plan=(await swap.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
-        Assert.Equal(before,plan.Assignments.OrderBy(a=>a.PlaceId));
+        Assert.Equal(before,plan.Assignments.OrderBy(a=>a.GuestId));
         Assert.Equal(2,plan.Tables.Single(t=>t.Id==first.Id).Column);
 
         var invalid=await client.PatchAsJsonAsync(url,new ChangePlanningSeating(plan.Version,"MOVE_TABLE_SLOT",first.Id,TargetRow:1,TargetColumn:3));
@@ -151,15 +151,15 @@ public sealed class SeatingGenerationApiTests
         var bride=await PlanningTestData.Guests(db,wedding.Id,"CONFIRMED","Bride");
         bride[0].Members[0].Side="BRIDE"; await db.SaveChangesAsync();
         var bridePlace=await db.Set<Guest>().SingleAsync(p=>p.ReceptionInvitationId==bride[0].Id);
-        var move=await client.PatchAsJsonAsync(url,new ChangePlanningSeating(plan.Version,"MOVE_PLACES",first.Id,PlaceIds:[bridePlace.Id]));
+        var move=await client.PatchAsJsonAsync(url,new ChangePlanningSeating(plan.Version,"MOVE_PLACES",first.Id,GuestIds:[bridePlace.Id]));
         Assert.Equal(HttpStatusCode.OK,move.StatusCode);
         plan=(await move.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
-        Assert.Contains(plan.Assignments, a=>a.PlaceId==bridePlace.Id && a.TableId==first.Id);
-        before=plan.Assignments.OrderBy(a=>a.PlaceId).ToArray();
+        Assert.Contains(plan.Assignments, a=>a.GuestId==bridePlace.Id && a.TableId==first.Id);
+        before=plan.Assignments.OrderBy(a=>a.GuestId).ToArray();
         var reflow=await client.PatchAsJsonAsync(url,new ChangePlanningSeating(plan.Version,"UPDATE_LAYOUT",BrideTablesPerRow:1,GroomTablesPerRow:1));
         Assert.Equal(HttpStatusCode.OK,reflow.StatusCode);
         plan=(await reflow.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
-        Assert.Equal(before,plan.Assignments.OrderBy(a=>a.PlaceId)); Assert.All(plan.Tables,t=>Assert.Equal(1,t.Column));
+        Assert.Equal(before,plan.Assignments.OrderBy(a=>a.GuestId)); Assert.All(plan.Tables,t=>Assert.Equal(1,t.Column));
     });
 }
 

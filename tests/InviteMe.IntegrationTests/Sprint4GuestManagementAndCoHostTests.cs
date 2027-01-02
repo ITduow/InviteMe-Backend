@@ -66,15 +66,15 @@ public sealed class Sprint4GuestManagementAndCoHostTests
 
             // 1. MA and MB with identical name, phone (different VN format), and email are created independently!
             var maRes = await CreateGuestRawAsync(owner, wedding.Id, recA.Id,
-                new CreatePlanningGuest("Nguyễn Văn Minh", Honorific: "Anh", ExpectedPeople: 2, Side: "BRIDE",
-                    Group: GuestGroupKind.FRIENDS, Phone: "0901234567", Email: "minh@example.test"));
+                new CreatePlanningGuest("Nguyễn Văn Minh", Honorific: "Anh", Side: "BRIDE",
+                    Group: GuestGroupKind.FRIENDS, Phone: "0901234567", Email: "minh@example.test", AdditionalGuestLimitOverride: 1));
             Assert.Equal(HttpStatusCode.Created, maRes.StatusCode);
             var ma = (await maRes.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
             Assert.False(ma.PossibleDuplicate);
 
             var mbRes = await CreateGuestRawAsync(owner, wedding.Id, recB.Id,
-                new CreatePlanningGuest("Nguyễn Văn Minh", Honorific: "Anh", ExpectedPeople: 3, Side: "GROOM",
-                    Group: GuestGroupKind.FRIENDS, Phone: "+84 901 234 567", Email: "MINH@example.test"));
+                new CreatePlanningGuest("Nguyễn Văn Minh", Honorific: "Anh", Side: "GROOM",
+                    Group: GuestGroupKind.FRIENDS, Phone: "+84 901 234 567", Email: "MINH@example.test", AdditionalGuestLimitOverride: 2));
             Assert.Equal(HttpStatusCode.Created, mbRes.StatusCode);
             var mb = (await mbRes.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
             Assert.False(mb.PossibleDuplicate);
@@ -117,28 +117,28 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             // 3. Local duplicate cases within RecA:
             // 3a. Different name + shared phone -> ALLOWED with soft hint (PossibleDuplicate = true)
             var sharedContactDiffNameRes = await CreateGuestRawAsync(owner, wedding.Id, recA.Id,
-                new CreatePlanningGuest("Trần Thị Hoa", ExpectedPeople: 1, Group: GuestGroupKind.FRIENDS, Phone: "+84 901 234 567"));
+                new CreatePlanningGuest("Trần Thị Hoa", Group: GuestGroupKind.FRIENDS, Phone: "+84 901 234 567"));
             Assert.Equal(HttpStatusCode.Created, sharedContactDiffNameRes.StatusCode);
             var sharedContactDiffName = (await sharedContactDiffNameRes.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
             Assert.True(sharedContactDiffName.PossibleDuplicate);
 
             // 3b. Same name + different contact -> ALLOWED
             var sameNameDiffContactRes = await CreateGuestRawAsync(owner, wedding.Id, recA.Id,
-                new CreatePlanningGuest("Nguyễn Văn Minh", ExpectedPeople: 1, Group: GuestGroupKind.FRIENDS, Phone: "0911222333"));
+                new CreatePlanningGuest("Nguyễn Văn Minh", Group: GuestGroupKind.FRIENDS, Phone: "0911222333"));
             Assert.Equal(HttpStatusCode.Created, sameNameDiffContactRes.StatusCode);
 
             // 3c. Two guests with same name + missing contacts -> ALLOWED (two empties never match as strong duplicate!)
             var missing1 = await CreateGuestRawAsync(owner, wedding.Id, recA.Id,
-                new CreatePlanningGuest("Lê Không Liên Hệ", ExpectedPeople: 1, Group: GuestGroupKind.FRIENDS));
+                new CreatePlanningGuest("Lê Không Liên Hệ", Group: GuestGroupKind.FRIENDS));
             Assert.Equal(HttpStatusCode.Created, missing1.StatusCode);
             var missing2 = await CreateGuestRawAsync(owner, wedding.Id, recA.Id,
-                new CreatePlanningGuest("Lê Không Liên Hệ", ExpectedPeople: 1, Group: GuestGroupKind.FRIENDS));
+                new CreatePlanningGuest("Lê Không Liên Hệ", Group: GuestGroupKind.FRIENDS));
             Assert.Equal(HttpStatusCode.Created, missing2.StatusCode);
 
             // 3d. Same normalized name (extra spaces + case + Unicode) + matching VN phone (0 vs +84) + conflicting email -> 409 LOCAL_DUPLICATE_CONFIRMATION_REQUIRED
             var strongDupUnconfirmedRes = await CreateGuestRawAsync(owner, wedding.Id, recA.Id,
-                new CreatePlanningGuest("  nguyễn   văn  MINH  ", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS,
-                    Phone: "+84 (901) 234-567", Email: "minh-other@example.test", ConfirmDuplicate: false));
+                new CreatePlanningGuest("  nguyễn   văn  MINH  ", Group: GuestGroupKind.FRIENDS,
+                    Phone: "+84 (901) 234-567", Email: "minh-other@example.test", ConfirmDuplicate: false, AdditionalGuestLimitOverride: 1));
             Assert.Equal(HttpStatusCode.Conflict, strongDupUnconfirmedRes.StatusCode);
             var conflictJson = await strongDupUnconfirmedRes.Content.ReadFromJsonAsync<JsonElement>();
             Assert.Equal("LOCAL_DUPLICATE_CONFIRMATION_REQUIRED", conflictJson.GetProperty("code").GetString());
@@ -148,8 +148,8 @@ public sealed class Sprint4GuestManagementAndCoHostTests
 
             // 3e. ConfirmDuplicate = true ("Vẫn tạo riêng") -> ALLOWED as separate Party!
             var strongDupConfirmedRes = await CreateGuestRawAsync(owner, wedding.Id, recA.Id,
-                new CreatePlanningGuest("  nguyễn   văn  MINH  ", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS,
-                    Phone: "+84 (901) 234-567", Email: "minh-other@example.test", ConfirmDuplicate: true));
+                new CreatePlanningGuest("  nguyễn   văn  MINH  ", Group: GuestGroupKind.FRIENDS,
+                    Phone: "+84 (901) 234-567", Email: "minh-other@example.test", ConfirmDuplicate: true, AdditionalGuestLimitOverride: 1));
             Assert.Equal(HttpStatusCode.Created, strongDupConfirmedRes.StatusCode);
             var maSeparate = (await strongDupConfirmedRes.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
             Assert.NotEqual(ma.PartyId, maSeparate.PartyId);
@@ -180,7 +180,6 @@ public sealed class Sprint4GuestManagementAndCoHostTests
                 new CreatePlanningGuest(
                     "Phạm Quốc Bảo",
                     Honorific: "Anh",
-                    ExpectedPeople: 3,
                     Group: GuestGroupKind.FRIENDS,
                     Phone: "0905111222",
                     Companions: ["Nguyễn Thu Hà", "Phạm Gia Huy"]));
@@ -197,7 +196,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
                 $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/wedding-guests/{created3.PartyId}");
             Assert.Equal(3, partyRow!.Members.Count);
             Assert.Equal(3, partyRow.GuestCount);
-            Assert.Equal(0, partyRow.Receptions.Single(r => r.ReceptionId == recA.Id).AdditionalGuestAllowance);
+            Assert.Equal(0, partyRow.Receptions.Single(r => r.ReceptionId == recA.Id).EffectiveAdditionalGuestLimit);
 
             // 2. Concurrent edit of same version from two tabs -> second tab gets 409 GUEST_VERSION_CONFLICT
             var partyPath = $"/api/weddings/{wedding.Id}/receptions/{recA.Id}/guest-planning/wedding-guests/{created3.PartyId}";
@@ -218,9 +217,9 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             owner2.DefaultRequestHeaders.Authorization = owner.DefaultRequestHeaders.Authorization;
 
             var raceTask1 = CreateGuestRawAsync(owner, wedding.Id, recA.Id,
-                new CreatePlanningGuest("Khách Đua Suất 1", ExpectedPeople: 1, Group: GuestGroupKind.FRIENDS));
+                new CreatePlanningGuest("Khách Đua Suất 1", Group: GuestGroupKind.FRIENDS));
             var raceTask2 = CreateGuestRawAsync(owner2, wedding.Id, recA.Id,
-                new CreatePlanningGuest("Khách Đua Suất 2", ExpectedPeople: 1, Group: GuestGroupKind.FRIENDS));
+                new CreatePlanningGuest("Khách Đua Suất 2", Group: GuestGroupKind.FRIENDS));
 
             var outcomes = await Task.WhenAll(raceTask1, raceTask2);
             Assert.Equal(1, outcomes.Count(r => r.StatusCode == HttpStatusCode.Created));
@@ -255,16 +254,16 @@ public sealed class Sprint4GuestManagementAndCoHostTests
 
             // Seed secret RELATIVES guest in RecA, FRIENDS guest in RecA, and FRIENDS guest in RecB
             var secretRelatives = await (await CreateGuestRawAsync(owner, w1.Id, recA!.Id,
-                new CreatePlanningGuest("Bác Họ Bí Mật", ExpectedPeople: 2, Group: GuestGroupKind.RELATIVES,
-                    Phone: "0912345678", Email: "secret@example.test").Named())).Content.ReadFromJsonAsync<PlanningGuestDto>();
+                new CreatePlanningGuest("Bác Họ Bí Mật", Group: GuestGroupKind.RELATIVES,
+                    Phone: "0912345678", Email: "secret@example.test").Named(2))).Content.ReadFromJsonAsync<PlanningGuestDto>();
 
             var allowedFriend = await (await CreateGuestRawAsync(owner, w1.Id, recA.Id,
-                new CreatePlanningGuest("Bạn Thân Minh", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS,
-                    Phone: "0987654321", Email: "friend@example.test").Named())).Content.ReadFromJsonAsync<PlanningGuestDto>();
+                new CreatePlanningGuest("Bạn Thân Minh", Group: GuestGroupKind.FRIENDS,
+                    Phone: "0987654321", Email: "friend@example.test").Named(2))).Content.ReadFromJsonAsync<PlanningGuestDto>();
 
             var recBFriend = await (await CreateGuestRawAsync(owner, w1.Id, recB!.Id,
-                new CreatePlanningGuest("Bạn Tiệc B", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS,
-                    Phone: "0987000111").Named())).Content.ReadFromJsonAsync<PlanningGuestDto>();
+                new CreatePlanningGuest("Bạn Tiệc B", Group: GuestGroupKind.FRIENDS,
+                    Phone: "0987000111").Named(2))).Content.ReadFromJsonAsync<PlanningGuestDto>();
 
             // Invite CoHostA with ONLY RecA x FRIENDS (GUEST_VIEW + GUEST_EDIT, NO INVITATION_SEND)
             var cohostAccount = (await cohostA.GetFromJsonAsync<AccountDto>("/api/auth/me"))!;
@@ -336,8 +335,8 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             // 4. ZERO duplicate side-channel leak across groups:
             // CoHostA creating a FRIENDS guest with the exact same name & phone as secretRelatives MUST NOT trigger 409 or reveal secretRelatives!
             var zeroLeakCreateRes = await CreateGuestRawAsync(cohostA, w1.Id, recA.Id,
-                new CreatePlanningGuest("Bác Họ Bí Mật", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS,
-                    Phone: "0912345678", Email: "secret@example.test", ConfirmDuplicate: false).Named());
+                new CreatePlanningGuest("Bác Họ Bí Mật", Group: GuestGroupKind.FRIENDS,
+                    Phone: "0912345678", Email: "secret@example.test", ConfirmDuplicate: false).Named(2));
             Assert.Equal(HttpStatusCode.Created, zeroLeakCreateRes.StatusCode);
             var zeroLeakCreated = (await zeroLeakCreateRes.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
             Assert.False(zeroLeakCreated.PossibleDuplicate);
@@ -350,7 +349,7 @@ public sealed class Sprint4GuestManagementAndCoHostTests
 
             // Owner fills the 2 freed slots so RecA is at 7/7 capacity
             var filler = await (await CreateGuestRawAsync(owner, w1.Id, recA.Id,
-                new CreatePlanningGuest("Khách Lấp Đầy Chỗ", ExpectedPeople: 2, Group: GuestGroupKind.COLLEAGUES).Named())).Content.ReadFromJsonAsync<PlanningGuestDto>();
+                new CreatePlanningGuest("Khách Lấp Đầy Chỗ", Group: GuestGroupKind.COLLEAGUES).Named(2))).Content.ReadFromJsonAsync<PlanningGuestDto>();
 
             var restoreFullRes = await cohostA.PostAsync(
                 $"{recAPath}/guests/{zeroLeakCreated.Id}/restore?expectedVersion={archivedFriend.Version}", null);
@@ -389,6 +388,6 @@ public sealed class Sprint4GuestManagementAndCoHostTests
             Assert.Equal(HttpStatusCode.NotFound, (await cohostA.GetAsync($"{recAPath}/guests/export")).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound,
                 (await CreateGuestRawAsync(cohostA, w1.Id, recA.Id,
-                    new CreatePlanningGuest("Sau Thu Hồi", ExpectedPeople: 1, Group: GuestGroupKind.FRIENDS))).StatusCode);
+                    new CreatePlanningGuest("Sau Thu Hồi", Group: GuestGroupKind.FRIENDS))).StatusCode);
         });
 }

@@ -25,8 +25,8 @@ public sealed class SeatingArrangementApiTests
         Assert.Equal(HttpStatusCode.OK,created.StatusCode);
         var plan=(await created.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
         var table=Assert.Single(plan.Tables);
-        var first=plan.Places.First(p=>p.GuestId==guests[0].Id);
-        var pinnedResponse=await owner.PatchAsJsonAsync(url,new ChangePlanningSeating(plan.Version,"MOVE_PLACES",table.Id,PlaceIds:[first.Id],SeatNumber:7));
+        var first=plan.Places.First(p=>p.ReceptionInvitationId==guests[0].Id);
+        var pinnedResponse=await owner.PatchAsJsonAsync(url,new ChangePlanningSeating(plan.Version,"MOVE_PLACES",table.Id,GuestIds:[first.Id],SeatNumber:7));
         plan=(await pinnedResponse.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
         var pinned=Assert.Single(plan.Assignments);
         async Task<SeatingArrangementPreview> Preview()
@@ -98,9 +98,9 @@ public sealed class SeatingArrangementApiTests
         {
             SourceFingerprint = initial.SourceFingerprint, AlgorithmVersion = initial.AlgorithmVersion
         }));
-        var originalAssignments = plan.Assignments.ToDictionary(a => a.PlaceId);
+        var originalAssignments = plan.Assignments.ToDictionary(a => a.GuestId);
         var table = Assert.Single(plan.Tables);
-        var placeIds = plan.Places.ToDictionary(p => p.GuestId, p => p.Id);
+        var placeIds = plan.Places.ToDictionary(p => p.ReceptionInvitationId, p => p.Id);
 
         // Case 5: fully seated, without writing a new version.
         var unchanged = await Preview(plan);
@@ -133,7 +133,7 @@ public sealed class SeatingArrangementApiTests
         Assert.Empty(reseat.ReleasedAssignments);
         plan = await Read<PlanningSeatingDto>(await Apply(reseat));
         Assert.Equal(8, plan.Assignments.Count);
-        var beforeSwap = plan.Assignments.ToDictionary(a => a.PlaceId);
+        var beforeSwap = plan.Assignments.ToDictionary(a => a.GuestId);
 
         // Case 1: no available chairs for new invitations, including unresponded guests.
         var matching = await AddGuests("BRIDE", GuestGroupKind.FAMILY, "New A", "New B");
@@ -142,7 +142,7 @@ public sealed class SeatingArrangementApiTests
         var full = await Preview(plan);
         Assert.Equal(8, full.PreservedCount);
         Assert.Equal(0, full.NewlyAssignedCount);
-        Assert.Equal(4, full.Unassigned.Sum(p => p.PlaceIds.Count));
+        Assert.Equal(4, full.Unassigned.Sum(p => p.GuestIds.Count));
 
         // Case 3: reuse both released chairs with matching guests, leaving both mismatches pending.
         await Rsvp(matching[0], 0, "ATTENDING", 1);
@@ -152,10 +152,10 @@ public sealed class SeatingArrangementApiTests
         Assert.Equal(6, swap.PreservedCount);
         Assert.Equal(2, swap.NewlyAssignedCount);
         Assert.Equal(2, swap.ReleasedAssignments.Count);
-        Assert.Equal(new[] { wrongSide.Id, wrongGroup.Id }.Order(), swap.Unassigned.Select(p => p.GuestId).Order());
+        Assert.Equal(new[] { wrongSide.Id, wrongGroup.Id }.Order(), swap.Unassigned.Select(p => p.ReceptionInvitationId).Order());
         foreach (var guest in original.Skip(2)) Assert.Contains(originalAssignments[placeIds[guest.Id]], swap.Assignments);
         Assert.Equal(swap.ReleasedAssignments.Select(a => a.SeatNumber).Order(), swap.Assignments
-            .Where(a => !beforeSwap.ContainsKey(a.PlaceId)).Select(a => a.SeatNumber).Order());
+            .Where(a => !beforeSwap.ContainsKey(a.GuestId)).Select(a => a.SeatNumber).Order());
 
         firstReturn = await Rsvp(original[0], firstDecline.Version, "ATTENDING", 1);
         Assert.Equal(HttpStatusCode.Conflict, (await Apply(swap)).StatusCode);
@@ -168,12 +168,12 @@ public sealed class SeatingArrangementApiTests
             CREATE TRIGGER fail_swap BEFORE INSERT ON inviteme.seat_assignments FOR EACH ROW EXECUTE FUNCTION inviteme.fail_swap();
             """);
         Assert.Equal(HttpStatusCode.InternalServerError, (await Apply(swap)).StatusCode);
-        Assert.Equal(beforeSwap.Values.OrderBy(a => a.PlaceId),
-            (await owner.GetFromJsonAsync<PlanningSeatingDto>(url))!.Assignments.OrderBy(a => a.PlaceId));
+        Assert.Equal(beforeSwap.Values.OrderBy(a => a.GuestId),
+            (await owner.GetFromJsonAsync<PlanningSeatingDto>(url))!.Assignments.OrderBy(a => a.GuestId));
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER fail_swap ON inviteme.seat_assignments; DROP FUNCTION inviteme.fail_swap();");
         var saved = await Read<PlanningSeatingDto>(await Apply(swap));
         Assert.Equal(8, saved.Assignments.Count);
         Assert.Equal(table, Assert.Single(saved.Tables));
-        Assert.Equal(swap.Assignments.OrderBy(a => a.PlaceId), saved.Assignments.OrderBy(a => a.PlaceId));
+        Assert.Equal(swap.Assignments.OrderBy(a => a.GuestId), saved.Assignments.OrderBy(a => a.GuestId));
     });
 }

@@ -29,7 +29,7 @@ public sealed partial class ReceptionManagementStore
         var pendingRequests = invitationIds.Length == 0
             ? []
             : await db.Set<RsvpChangeRequest>().IgnoreQueryFilters().AsNoTracking()
-                .Where(c => c.WeddingId == weddingId && invitationIds.Contains(c.GuestId) && c.Status == RsvpChangeRequest.Pending)
+                .Where(c => c.WeddingId == weddingId && invitationIds.Contains(c.ReceptionInvitationId) && c.Status == RsvpChangeRequest.Pending)
                 .ToListAsync(ct);
 
         var pendingArrivals = await db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking()
@@ -53,7 +53,7 @@ public sealed partial class ReceptionManagementStore
         {
             if (req.Reason != RsvpChangeRequest.ExtraPeopleReason) continue;
             var requested = TryReadPartySize(req.Payload);
-            var reserved = existingSlots.GetValueOrDefault(req.GuestId);
+            var reserved = existingSlots.GetValueOrDefault(req.ReceptionInvitationId);
             if (requested > reserved) extraPlaces += requested - reserved;
         }
 
@@ -114,15 +114,15 @@ public sealed partial class ReceptionManagementStore
             ? []
             : await db.Set<Guest>().AsNoTracking()
                 .Where(p => p.WeddingId == weddingId && p.ArchivedAt == null && invitationIds.Contains(p.ReceptionInvitationId))
-                .Select(p => new { p.Id, InvitationId = p.ReceptionInvitationId, ParticipantId = (Guid?)p.Id,
-                    Role = db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.PersonGuestId == p.Id && c.GuestId == p.ReceptionInvitationId && c.Kind == CheckInKind.WalkIn) ? "WALK_IN" : "MEMBER", p.AttendanceStatus })
+                .Select(p => new { p.Id, InvitationId = p.ReceptionInvitationId,
+                    Role = db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.GuestId == p.Id && c.Kind == CheckInKind.WalkIn) ? "WALK_IN" : "MEMBER", p.AttendanceStatus })
                 .ToListAsync(ct);
 
         // Walk-ins and counter-added companions are reported as arrived walk-ins, not as invited or unanswered guests.
         var addedAtCounter = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-            .Where(c => c.WeddingId == weddingId && c.PersonGuestId != null &&
+            .Where(c => c.WeddingId == weddingId &&
                 (c.Kind == CheckInKind.WalkIn || c.Kind == CheckInKind.InvitedCompanion))
-            .Select(c => c.PersonGuestId!.Value)
+            .Select(c => c.GuestId)
             .ToListAsync(ct)).ToHashSet();
         var walkInOnly = slots.GroupBy(s => s.InvitationId).Where(g => g.All(s => s.Role == "WALK_IN")).Select(g => g.Key).ToHashSet();
         slots = slots.Where(s => s.Role != "WALK_IN" && !addedAtCounter.Contains(s.Id)).ToList();
@@ -131,8 +131,8 @@ public sealed partial class ReceptionManagementStore
         var rsvps = invitationIds.Length == 0
             ? []
             : await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
-                .Where(r => r.WeddingId == weddingId && invitationIds.Contains(r.GuestId))
-                .Select(r => new { r.Id, r.GuestId, r.Status, r.ConfirmedPartySize, r.MaybePartySize })
+                .Where(r => r.WeddingId == weddingId && invitationIds.Contains(r.ReceptionInvitationId))
+                .Select(r => new { r.Id, GuestId = r.ReceptionInvitationId, r.Status, r.ConfirmedPartySize, r.MaybePartySize })
                 .ToListAsync(ct);
         var rsvpByInvitation = rsvps.ToDictionary(r => r.GuestId);
         var rsvpIds = rsvps.Select(r => r.Id).ToArray();
@@ -150,13 +150,13 @@ public sealed partial class ReceptionManagementStore
         var pendingRequests = invitationIds.Length == 0
             ? []
             : await db.Set<RsvpChangeRequest>().IgnoreQueryFilters().AsNoTracking()
-                .Where(c => c.WeddingId == weddingId && invitationIds.Contains(c.GuestId) && c.Status == RsvpChangeRequest.Pending)
-                .Select(c => new { c.GuestId, c.Reason, c.Payload })
+                .Where(c => c.WeddingId == weddingId && invitationIds.Contains(c.ReceptionInvitationId) && c.Status == RsvpChangeRequest.Pending)
+                .Select(c => new { GuestId = c.ReceptionInvitationId, c.Reason, c.Payload })
                 .ToListAsync(ct);
 
         var checkIns = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
             .Where(c => c.WeddingId == weddingId && EF.Property<Guid?>(c, "ReceptionId") == receptionId)
-            .Select(c => new { c.Id, c.GuestId, c.PlaceId, c.ParticipantId, c.Kind, c.CheckInMethod, c.OriginalRsvpStatus, c.PersonGuestId })
+            .Select(c => new { c.Id, c.GuestId, InvitationId = c.Guest.ReceptionInvitationId, c.Kind, c.CheckInMethod, c.OriginalRsvpStatus })
             .ToListAsync(ct);
 
         var arrivals = await db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking()
@@ -174,13 +174,13 @@ public sealed partial class ReceptionManagementStore
             ? []
             : await db.Set<SeatAssignment>().IgnoreQueryFilters().AsNoTracking()
                 .Where(a => tableIds.Contains(a.TableId))
-                .Select(a => new { a.TableId, a.PlaceId })
+                .Select(a => new { a.TableId, a.GuestId })
                 .ToListAsync(ct);
 
         var gifts = await db.Set<Gift>().AsNoTracking()
             .Where(g => g.WeddingId == weddingId
                 && (EF.Property<Guid?>(g, "ReceptionId") == receptionId
-                    || (EF.Property<Guid?>(g, "ReceptionId") == null && g.GuestId.HasValue && invitationIds.Contains(g.GuestId.Value))))
+                    || (EF.Property<Guid?>(g, "ReceptionId") == null && g.ReceptionInvitationId.HasValue && invitationIds.Contains(g.ReceptionInvitationId.Value))))
             .Select(g => new { g.Method, g.Status, g.AmountExpected, g.AmountReceived })
             .ToListAsync(ct);
 
@@ -192,7 +192,7 @@ public sealed partial class ReceptionManagementStore
         // --- Metrics computation ---
         var slotCountByInvitation = slots.GroupBy(s => s.InvitationId).ToDictionary(g => g.Key, g => g.Count());
         var invitedPlaces = slots.Count;
-        var namedInvitedPlaces = slots.Count(s => s.ParticipantId != null);
+        var namedInvitedPlaces = slots.Count;
 
         var attendingPlaces = slots.Count(s => s.AttendanceStatus == "ATTENDING");
         var maybePlaces = slots.Count(s => s.AttendanceStatus == "MAYBE");
@@ -261,7 +261,7 @@ public sealed partial class ReceptionManagementStore
         var methodCounterVerified = checkIns.Count(c => c.CheckInMethod == CheckInMethod.CounterVerified);
         var methodNormal = checkedInTotal - methodCounterVerified;
 
-        var invitedCheckIns = checkIns.Where(c => c.Kind != CheckInKind.WalkIn && !addedAtCounter.Contains(c.PersonGuestId ?? c.PlaceId)).ToArray();
+        var invitedCheckIns = checkIns.Where(c => c.Kind != CheckInKind.WalkIn && !addedAtCounter.Contains(c.GuestId)).ToArray();
         var confirmedAndCheckedIn = invitedCheckIns.Count(c => c.OriginalRsvpStatus == "ATTENDING");
         var confirmedWithoutCheckIn = Math.Max(0, attendingPlaces - confirmedAndCheckedIn);
         double? confirmedCheckInRate = attendingPlaces > 0 ? Math.Round((double)confirmedAndCheckedIn / attendingPlaces, 4) : null;
@@ -282,13 +282,13 @@ public sealed partial class ReceptionManagementStore
         var varianceVsConfirmed = actualEnteredTotal - attendingPlaces;
 
         // Seating breakdown
-        var checkedInPlaceIds = checkIns.Select(c => c.PersonGuestId ?? c.PlaceId).ToHashSet();
-        var assignedPlaceIds = assignments.Select(a => a.PlaceId).ToHashSet();
-        var checkedInWithAssignedSeat = checkIns.Count(c => assignedPlaceIds.Contains(c.PersonGuestId ?? c.PlaceId));
+        var checkedInGuestIds = checkIns.Select(c => c.GuestId).ToHashSet();
+        var assignedGuestIds = assignments.Select(a => a.GuestId).ToHashSet();
+        var checkedInWithAssignedSeat = checkIns.Count(c => assignedGuestIds.Contains(c.GuestId));
         var checkedInWithoutSeat = checkedInTotal - checkedInWithAssignedSeat;
         var allocatedByTable = assignments.GroupBy(a => a.TableId).ToDictionary(g => g.Key, g => g.Count());
         var checkedInByTable = assignments
-            .Where(a => checkedInPlaceIds.Contains(a.PlaceId))
+            .Where(a => checkedInGuestIds.Contains(a.GuestId))
             .GroupBy(a => a.TableId)
             .ToDictionary(g => g.Key, g => g.Count());
         var configuredSeats = tables.Sum(t => t.Capacity);
@@ -305,7 +305,7 @@ public sealed partial class ReceptionManagementStore
 
         // Guest group breakdown
         var checkedInByInvitation = invitedCheckIns
-            .GroupBy(c => c.GuestId).ToDictionary(g => g.Key, g => g.Count());
+            .GroupBy(c => c.InvitationId).ToDictionary(g => g.Key, g => g.Count());
         var groupBuckets = new Dictionary<GuestGroupKind, (int Invited, int Confirmed, int Maybe, int Declined, int NotResponded, int CheckedIn)>();
         foreach (var inv in invitations)
         {

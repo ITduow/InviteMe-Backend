@@ -43,7 +43,7 @@ public sealed class DemoRealDataPrecedenceTests
                 new SetReceptionRsvp(groom.Version, DateTimeOffset.UtcNow.AddMinutes(-5), null, false)),
             HttpStatusCode.OK);
 
-        var invited = await CreateGuest(owner, wedding.Id, groom.Id, new("Nguyễn Minh Khang", ExpectedPeople: 1, Side: "GROOM"));
+        var invited = await CreateGuest(owner, wedding.Id, groom.Id, new("Nguyễn Minh Khang", Side: "GROOM"));
         var invitedToken = invited.InvitationPath!.Split('/')[^1];
         using var anonymous = factory.CreateHttpsClient();
         await Read<RsvpDto>(
@@ -93,10 +93,10 @@ public sealed class DemoRealDataPrecedenceTests
         var realCheckIn = await Read<CheckInResultDto>(
             await owner.PostAsJsonAsync(groomRoot + "/guest-planning/check-ins", new CheckInGuests(null, invited.Id, [place.Id])),
             HttpStatusCode.OK);
-        Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single(realCheckIn.Places).Result);
+        Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single(realCheckIn.Guests).Result);
 
         var upgradedRow = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-            .SingleAsync(x => x.PlaceId == place.Id);
+            .SingleAsync(x => x.GuestId == place.Id);
         Assert.Null(upgradedRow.ExceptionReason);
         Assert.True(await db.AuditLogs.AsNoTracking().AnyAsync(x =>
             x.WeddingId == wedding.Id && x.EntityType == "guest_check_ins" && x.EntityId == place.Id && x.Action == "GUEST_CHECKED_IN"));
@@ -105,14 +105,14 @@ public sealed class DemoRealDataPrecedenceTests
         var repeatCheckIn = await Read<CheckInResultDto>(
             await owner.PostAsJsonAsync(groomRoot + "/guest-planning/check-ins", new CheckInGuests(null, invited.Id, [place.Id])),
             HttpStatusCode.OK);
-        Assert.Equal(CheckInOutcome.AlreadyCheckedIn, Assert.Single(repeatCheckIn.Places).Result);
+        Assert.Equal(CheckInOutcome.AlreadyCheckedIn, Assert.Single(repeatCheckIn.Guests).Result);
 
         // The rule is only locked once the reception is receiving guests.
         var current = (await owner.GetFromJsonAsync<ReceptionDto[]>($"/api/weddings/{wedding.Id}/receptions"))!.Single(r => r.Id == groom.Id);
         await Read<ReceptionDto>(await owner.PostAsJsonAsync(groomRoot + "/start-reception", new StartReception(current.Version)), HttpStatusCode.OK);
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "CHECKIN_POLICY_LOCKED",
             await owner.PutAsJsonAsync(groomRoot + "/rsvp-settings",
-                new SaveRsvpSettings(updatedSettings.Version, WeddingRsvpSettings.CheckInOptional, updatedSettings.AllowWalkIns)));
+                new SaveRsvpSettings(updatedSettings.Version, ReceptionRsvpPolicy.CheckInOptional, updatedSettings.AllowWalkIns)));
 
         // 5. Upgrading a NOT_RESPONDED demo check-in under OPTIONAL policy at MaxCapacity == 1 does NOT double-count capacity.
         var bride = await Read<ReceptionDto>(
@@ -122,10 +122,10 @@ public sealed class DemoRealDataPrecedenceTests
         var brideRoot = $"/api/weddings/{wedding.Id}/receptions/{bride.Id}";
         await Read<RsvpSettingsDto>(
             await owner.PutAsJsonAsync(brideRoot + "/rsvp-settings",
-                new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                new SaveRsvpSettings(0, ReceptionRsvpPolicy.CheckInOptional, AllowWalkIns: false)),
             HttpStatusCode.OK);
 
-        var unconfirmed = await CreateGuest(owner, wedding.Id, bride.Id, new("Lê Thu Hà", ExpectedPeople: 1, Side: "BRIDE"));
+        var unconfirmed = await CreateGuest(owner, wedding.Id, bride.Id, new("Lê Thu Hà", Side: "BRIDE"));
         var unconfirmedPlace = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
             .SingleAsync(s => s.ReceptionInvitationId == unconfirmed.Id && s.ArchivedAt == null);
         await InsertDemoCheckIn(db, wedding.Id, bride.Id, unconfirmed.Id, unconfirmedPlace.Id, unconfirmedPlace.Id,
@@ -135,9 +135,9 @@ public sealed class DemoRealDataPrecedenceTests
             await owner.PostAsJsonAsync(brideRoot + "/guest-planning/check-ins",
                 new CheckInGuests(null, unconfirmed.Id, [unconfirmedPlace.Id])),
             HttpStatusCode.OK);
-        Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single(upgradedUnconfirmed.Places).Result);
+        Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single(upgradedUnconfirmed.Guests).Result);
         var upgradedUnconfirmedRow = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-            .SingleAsync(x => x.PlaceId == unconfirmedPlace.Id);
+            .SingleAsync(x => x.GuestId == unconfirmedPlace.Id);
         Assert.Null(upgradedUnconfirmedRow.ExceptionReason);
     });
 
@@ -160,7 +160,7 @@ public sealed class DemoRealDataPrecedenceTests
                 new SetReceptionRsvp(reception.Version, DateTimeOffset.UtcNow.AddMinutes(-5), null, false)),
             HttpStatusCode.OK);
 
-        var guest = await CreateGuest(owner, wedding.Id, reception.Id, new("Phạm Quốc Bảo", ExpectedPeople: 2, Side: "GROOM"));
+        var guest = await CreateGuest(owner, wedding.Id, reception.Id, new CreatePlanningGuest("Phạm Quốc Bảo", Side: "GROOM").Named(2));
         var token = guest.InvitationPath!.Split('/')[^1];
         using var anonymous = factory.CreateHttpsClient();
         var initialRsvp = await Read<RsvpDto>(
@@ -184,7 +184,7 @@ public sealed class DemoRealDataPrecedenceTests
             HttpStatusCode.OK);
         Assert.Equal(RsvpResponse.Declined, updated.Status);
         Assert.False(await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-            .AnyAsync(x => x.GuestId == guest.Id));
+            .AnyAsync(x => x.Guest.ReceptionInvitationId == guest.Id));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -220,11 +220,11 @@ public sealed class DemoRealDataPrecedenceTests
             HttpStatusCode.OK);
         var optionalSettings = await Read<RsvpSettingsDto>(
             await owner.PutAsJsonAsync(groomRoot + "/rsvp-settings",
-                new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                new SaveRsvpSettings(0, ReceptionRsvpPolicy.CheckInOptional, AllowWalkIns: false)),
             HttpStatusCode.OK);
 
-        var unconfirmedGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Đặng Văn Nam", ExpectedPeople: 1, Side: "GROOM"));
-        var attendingGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Hoàng Minh Châu", ExpectedPeople: 1, Side: "GROOM"));
+        var unconfirmedGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Đặng Văn Nam", Side: "GROOM"));
+        var attendingGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Hoàng Minh Châu", Side: "GROOM"));
         using var anonymous = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost") });
         var attendingToken = attendingGuest.InvitationPath!.Split('/')[^1];
         await Read<RsvpDto>(
@@ -243,21 +243,21 @@ public sealed class DemoRealDataPrecedenceTests
 
         var requiredSettings = await Read<RsvpSettingsDto>(
             await owner.PutAsJsonAsync(groomRoot + "/rsvp-settings",
-                new SaveRsvpSettings(optionalSettings.Version, WeddingRsvpSettings.CheckInRequired, AllowWalkIns: false)),
+                new SaveRsvpSettings(optionalSettings.Version, ReceptionRsvpPolicy.CheckInRequired, AllowWalkIns: false)),
             HttpStatusCode.OK);
-        Assert.Equal(WeddingRsvpSettings.CheckInRequired, requiredSettings.RsvpCheckInPolicy);
+        Assert.Equal(ReceptionRsvpPolicy.CheckInRequired, requiredSettings.RsvpCheckInPolicy);
         Assert.False(await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-            .AnyAsync(x => x.GuestId == unconfirmedGuest.Id));
+            .AnyAsync(x => x.Guest.ReceptionInvitationId == unconfirmedGuest.Id));
         Assert.True(await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-            .AnyAsync(x => x.GuestId == attendingGuest.Id && x.ExceptionReason == DemoMarkers.CheckIn));
+            .AnyAsync(x => x.Guest.ReceptionInvitationId == attendingGuest.Id && x.ExceptionReason == DemoMarkers.CheckIn));
 
         // Second active reception: record one real gift and one demo gift, delete reception, verify real gift retired & demo gift deleted.
         var bride = await Read<ReceptionDto>(
             await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà gái")),
             HttpStatusCode.Created);
         var brideRoot = $"/api/weddings/{wedding.Id}/receptions/{bride.Id}";
-        var realGiftGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Trương Gia Huy", ExpectedPeople: 1, Side: "BRIDE"));
-        var demoGiftGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Vũ Ngọc Lan", ExpectedPeople: 1, Side: "BRIDE"));
+        var realGiftGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Trương Gia Huy", Side: "BRIDE"));
+        var demoGiftGuest = await CreateGuest(owner, wedding.Id, bride.Id, new("Vũ Ngọc Lan", Side: "BRIDE"));
 
         var realGift = await RecordWeddingGift(owner, wedding.Id,
             new RecordGift(Gift.Cash, 1_000_000, realGiftGuest.Id, Message: "Chúc mừng hạnh phúc"));
@@ -288,7 +288,7 @@ public sealed class DemoRealDataPrecedenceTests
         var retainedRealGift = await db.Set<Gift>().AsNoTracking().SingleOrDefaultAsync(g => g.Id == realGift.Id);
         Assert.NotNull(retainedRealGift);
         Assert.Null(retainedRealGift!.ReceptionId);
-        Assert.Null(retainedRealGift.GuestId);
+        Assert.Null(retainedRealGift.ReceptionInvitationId);
         Assert.Equal("Chúc mừng hạnh phúc", retainedRealGift.Message);
 
         Assert.False(await db.Set<Gift>().AsNoTracking().AnyAsync(g => g.Id == demoGift.Id));
@@ -318,11 +318,11 @@ public sealed class DemoRealDataPrecedenceTests
                 HttpStatusCode.OK);
             await Read<RsvpSettingsDto>(
                 await owner.PutAsJsonAsync(root + "/rsvp-settings",
-                    new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                    new SaveRsvpSettings(0, ReceptionRsvpPolicy.CheckInOptional, AllowWalkIns: false)),
                 HttpStatusCode.OK);
 
             var guestA = await CreateGuest(owner, wedding.Id, reception.Id,
-                new("Trần Minh Quân", ExpectedPeople: 2, Side: "GROOM"));
+                new CreatePlanningGuest("Trần Minh Quân", Side: "GROOM").Named(2));
             var guestASlots = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
                 .Where(s => s.ReceptionInvitationId == guestA.Id && s.ArchivedAt == null)
                 .OrderBy(s => s.InvitationOrder)
@@ -341,13 +341,13 @@ public sealed class DemoRealDataPrecedenceTests
             Assert.Equal(2, demoDone.CheckedInPlaces);
 
             var demoCompanionRow = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-                .SingleAsync(x => x.PlaceId == companionSlot.Id);
+                .SingleAsync(x => x.GuestId == companionSlot.Id);
             Assert.Equal(DemoMarkers.CheckIn, demoCompanionRow.ExceptionReason);
-            Assert.Equal(companionSlot.Id, demoCompanionRow.ParticipantId);
+            Assert.Equal(companionSlot.Id, demoCompanionRow.GuestId);
 
             // 2. Add unanswered Guest B (1 slot -> total allocated 3/3) before locking RSVP.
             var guestB = await CreateGuest(owner, wedding.Id, reception.Id,
-                new("Bùi Thanh Tùng", ExpectedPeople: 1, Side: "GROOM"));
+                new("Bùi Thanh Tùng", Side: "GROOM"));
             var guestBSlot = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
                 .SingleAsync(s => s.ReceptionInvitationId == guestB.Id && s.ArchivedAt == null);
 
@@ -377,21 +377,21 @@ public sealed class DemoRealDataPrecedenceTests
             Assert.Equal(RsvpResponse.Attending, assignedCompanionSlot.AttendanceStatus);
 
             var preUpgradeCompanionCheckIn = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-                .SingleAsync(x => x.PlaceId == companionSlot.Id);
+                .SingleAsync(x => x.GuestId == companionSlot.Id);
             Assert.Equal(DemoMarkers.CheckIn, preUpgradeCompanionCheckIn.ExceptionReason);
-            Assert.Equal(companionSlot.Id, preUpgradeCompanionCheckIn.ParticipantId);
+            Assert.Equal(companionSlot.Id, preUpgradeCompanionCheckIn.GuestId);
 
             // 4. Real desk check-in on Guest A upgrades both demo rows in place and keeps the companion's identity.
             var upgradedA = await Read<CheckInResultDto>(
                 await owner.PostAsJsonAsync(root + "/guest-planning/check-ins",
                     new CheckInGuests(null, guestA.Id, [leaderSlot.Id, companionSlot.Id])),
                 HttpStatusCode.OK);
-            Assert.All(upgradedA.Places, p => Assert.Equal(CheckInOutcome.CheckedIn, p.Result));
+            Assert.All(upgradedA.Guests, p => Assert.Equal(CheckInOutcome.CheckedIn, p.Result));
 
             var upgradedCompanionRow = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-                .SingleAsync(x => x.PlaceId == companionSlot.Id);
+                .SingleAsync(x => x.GuestId == companionSlot.Id);
             Assert.Null(upgradedCompanionRow.ExceptionReason);
-            Assert.Equal(companionSlot.Id, upgradedCompanionRow.ParticipantId);
+            Assert.Equal(companionSlot.Id, upgradedCompanionRow.GuestId);
             Assert.Equal(CheckInMethod.Normal, upgradedCompanionRow.CheckInMethod);
             Assert.Equal(RsvpResponse.Attending, upgradedCompanionRow.OriginalRsvpStatus);
 
@@ -401,7 +401,7 @@ public sealed class DemoRealDataPrecedenceTests
                     && x.EntityId == companionSlot.Id
                     && x.Action == "GUEST_CHECKED_IN");
             Assert.Equal(companionSlot.Id,
-                JsonDocument.Parse(companionAudit.Metadata!).RootElement.GetProperty("participantId").GetGuid());
+                JsonDocument.Parse(companionAudit.Metadata!).RootElement.GetProperty("guestId").GetGuid());
 
             // 5. Checking in unanswered Guest B (1 slot) at exact MaxCapacity == 3 WITHOUT an override reason succeeds,
             //    proving Guest A's upgraded companion slot is counted once (2 committed total), never double-counted as 3.
@@ -409,7 +409,7 @@ public sealed class DemoRealDataPrecedenceTests
                 await owner.PostAsJsonAsync(root + "/guest-planning/check-ins",
                     new CheckInGuests(null, guestB.Id, [guestBSlot.Id])),
                 HttpStatusCode.OK);
-            Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single(checkedInB.Places).Result);
+            Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single(checkedInB.Guests).Result);
 
             var finalSummary = await Read<CheckInSummaryDto>(
                 await owner.GetAsync(root + "/guest-planning/check-ins/summary"),
@@ -438,10 +438,7 @@ public sealed class DemoRealDataPrecedenceTests
         {
             Id = Guid.NewGuid(),
             WeddingId = weddingId,
-            GuestId = guestId,
-            PlaceId = placeId,
-            PersonGuestId = placeId,
-            ParticipantId = participantId,
+            GuestId = placeId,
             CheckedInAt = DateTimeOffset.UtcNow,
             CheckedInBy = actorId,
             ExceptionReason = DemoMarkers.CheckIn,
@@ -459,7 +456,7 @@ public sealed class DemoRealDataPrecedenceTests
     {
         using var req = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/receptions/{receptionId}/guest-planning/guests")
         {
-            Content = JsonContent.Create(input.Named())
+            Content = JsonContent.Create(input)
         };
         req.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return await Read<PlanningGuestDto>(await owner.SendAsync(req), HttpStatusCode.Created);

@@ -49,10 +49,10 @@ public sealed class WalkInDeskFlowTests
             Assert.Equal("OFFICIAL", (await Read<ArrivalDto>(await desk.Admit(desk.Staff, await desk.Waiting(name)))).Status);
         // A record that points at the refused invitation becomes an independent walk-in as well.
         var linked = await Read<ArrivalDto>(await desk.Staff.PostAsJsonAsync(desk.Arrivals,
-            new RecordArrival(Guid.NewGuid(), "Đỗ Hùng Con", 1, LinkedGuestId: whole.Id, MemberNames: ["Đỗ Hùng Con"])));
+            new RecordArrival(Guid.NewGuid(), "Đỗ Hùng Con", 1, LinkedReceptionInvitationId: whole.Id, MemberNames: ["Đỗ Hùng Con"])));
         linked = await Read<ArrivalDto>(await desk.Admit(desk.Staff, linked));
-        Assert.NotEqual(whole.Id, linked.LinkedGuestId);
-        Assert.Equal("DECLINED", (await desk.Db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().SingleAsync(r => r.GuestId == whole.Id)).Status);
+        Assert.NotEqual(whole.Id, linked.LinkedReceptionInvitationId);
+        Assert.Equal("DECLINED", (await desk.Db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking().SingleAsync(r => r.ReceptionInvitationId == whole.Id)).Status);
         Assert.Equal(1, await desk.Db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == whole.Id && p.ArchivedAt == null));
 
         // Lan is expected under the invitation, so the counter has to say it is someone else.
@@ -62,7 +62,7 @@ public sealed class WalkInDeskFlowTests
             new AdmitArrival(lan.Version, ConfirmDifferentPerson: true)));
         Assert.Equal("OFFICIAL", other.Status);
         Assert.Contains("confirmedDifferentPerson\": true", (await desk.Db.AuditLogs.SingleAsync(a =>
-            a.EntityId == other.LinkedGuestId && a.Action == "GUEST_WALK_IN")).Metadata);
+            a.EntityId == other.LinkedReceptionInvitationId && a.Action == "GUEST_WALK_IN")).Metadata);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -118,7 +118,7 @@ public sealed class WalkInDeskFlowTests
         {
             var overview = await desk.Owner.GetFromJsonAsync<WeddingOperationalOverviewDto>($"/api/weddings/{desk.WeddingId}/receptions/overview-metrics");
             var plan = await desk.Owner.GetFromJsonAsync<JsonElement>($"/api/weddings/{desk.WeddingId}/plan");
-            return (plan.GetProperty("usage").GetProperty("guestPlaces").GetInt32(), overview!.TotalInvitedPlacesAcrossReceptions,
+            return (plan.GetProperty("usage").GetProperty("guests").GetInt32(), overview!.TotalInvitedGuestsAcrossReceptions,
                 overview.Receptions[0].NamedGuests!.Value, overview.Receptions[0].InvitedParties!.Value, overview.Receptions[0].CheckedInCount!.Value);
         }
         Assert.Equal((3, 3, 3, 2, 0), await Numbers());
@@ -132,7 +132,7 @@ public sealed class WalkInDeskFlowTests
         await Refused(await desk.Rename(rec, 4), "CAPACITY_BELOW_ALLOCATED");
         await Read<ReceptionDto>(await desk.Rename(rec, 5));
         var impact = await desk.Owner.GetFromJsonAsync<ReceptionDeletionImpact>($"/api/weddings/{desk.WeddingId}/receptions/{desk.ReceptionId}/deletion-preview");
-        Assert.Equal((5, 5, 0), (impact!.InvitedPlaces, impact.CurrentGuestPlaces, impact.ProjectedGuestPlaces));
+        Assert.Equal((5, 5, 0), (impact!.InvitedGuests, impact.CurrentGuests, impact.ProjectedGuests));
 
         await desk.Void(official.OfficialIds(desk.Db)[0]);
         Assert.Equal((4, 3, 3, 2, 1), await Numbers()); // Voiding one walk-in returns one guest to the plan allowance.
@@ -178,7 +178,7 @@ public sealed class WalkInDeskFlowTests
         {
             var row = await Read<ArrivalDto>(await desk.Admit(desk.Staff, await desk.Waiting(names)));
             Assert.Equal(("OFFICIAL", names.Length, names.Length), (row.Status, row.PeopleCount, row.OfficialCheckedIn));
-            var people = await desk.Db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId == row.LinkedGuestId)
+            var people = await desk.Db.Set<Guest>().AsNoTracking().Where(p => p.ReceptionInvitationId == row.LinkedReceptionInvitationId)
                 .OrderBy(p => p.InvitationOrder).Select(p => p.FullName).ToArrayAsync();
             Assert.Equal(people, row.MemberNames);
             Assert.Equal(people[0], row.GuestName);
@@ -233,8 +233,8 @@ public sealed class WalkInDeskFlowTests
         foreach (var (invitation, name) in new[] { (confirmed, "Bạn Của An"), (silent, "Bạn Của Lê") })
         {
             var row = await Read<ArrivalDto>(await desk.Staff.PostAsJsonAsync(desk.Arrivals,
-                new RecordArrival(Guid.NewGuid(), name, 1, LinkedGuestId: invitation.Id, MemberNames: [name])));
-            Assert.Equal(invitation.Id, (await Read<ArrivalDto>(await desk.Admit(desk.Staff, row))).LinkedGuestId);
+                new RecordArrival(Guid.NewGuid(), name, 1, LinkedReceptionInvitationId: invitation.Id, MemberNames: [name])));
+            Assert.Equal(invitation.Id, (await Read<ArrivalDto>(await desk.Admit(desk.Staff, row))).LinkedReceptionInvitationId);
         }
 
         await Read<ReceptionDto>(await desk.Owner.PostAsJsonAsync(desk.Root + "/finalize", new FinalizeReception((await desk.Reception()).Version)));
@@ -263,7 +263,7 @@ public sealed class WalkInDeskFlowTests
         public async Task<PlanningGuestDto> Invite(params string[] names)
         {
             var request = new HttpRequestMessage(HttpMethod.Post, Planning + "/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest(names[0], ExpectedPeople: names.Length, Companions: names.Skip(1).ToArray())) };
+            { Content = JsonContent.Create(new CreatePlanningGuest(names[0], Companions: names.Skip(1).ToArray())) };
             request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             return await Read<PlanningGuestDto>(await Owner.SendAsync(request));
         }
@@ -322,7 +322,7 @@ public sealed class WalkInDeskFlowTests
         // Room for the hall is what these tests are about, so the wedding itself sets no limit.
         await db.Weddings.Where(w => w.Id == wedding.Id).ExecuteUpdateAsync(s => s.SetProperty(w => w.MaxCapacity, (int?)null));
         var free = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Free);
-        PlanLimits Limits(int places) => PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = places, SeatingTables = 5, Checkin = true, Receptions = 3, CoHosts = 5 };
+        PlanLimits Limits(int places) => PlanLimits.Parse(free.LimitsJson) with { Guests = places, SeatingTables = 5, Checkin = true, Receptions = 3, CoHosts = 5 };
         free.Update(free.Name, free.Price, Limits(Math.Max(planPlaces, capacity)).ToJson(), free.Status);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
@@ -354,5 +354,5 @@ internal static class ArrivalTestExtensions
 {
     // The people created for an official arrival, in the order they were entered.
     public static Guid[] OfficialIds(this ArrivalDto row, InviteMe.Infrastructure.Persistence.InviteMeDbContext db) =>
-        db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking().Single(a => a.Id == row.Id).OfficialPlaceIds;
+        db.Set<ReceptionArrivalRecord>().IgnoreQueryFilters().AsNoTracking().Single(a => a.Id == row.Id).OfficialGuestIds;
 }

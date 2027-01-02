@@ -113,8 +113,8 @@ public sealed class PlanPaymentApiTests
         var basicPlan = plans.Single(x => x.Code == Plan.Basic);
         var oldPrice = await Read<PlanOrderDto>(await owner.PostAsJsonAsync(orders, new CreatePlanOrder("BASIC")), HttpStatusCode.Created);
         var edited = await Read<AdminPlanDto>(await admin.PutAsJsonAsync("/api/admin/plans/basic",
-            new UpdatePlan("Cơ bản+", 349_000, Plan.Active, basicPlan.Limits with { GuestPlaces = 350 })), HttpStatusCode.OK);
-        Assert.Equal((349_000m, (int?)350), (edited.Price, edited.Limits.GuestPlaces));
+            new UpdatePlan("Cơ bản+", 349_000, Plan.Active, basicPlan.Limits with { Guests = 350 })), HttpStatusCode.OK);
+        Assert.Equal((349_000m, (int?)350), (edited.Price, edited.Limits.Guests));
         Assert.Equal(PlanOrder.Cancelled, (await owner.GetFromJsonAsync<PlanOrderDto>($"{orders}/{oldPrice.Id}"))!.Status);
         Assert.Equal(HttpStatusCode.OK, (await Webhook(sepay, 70006, oldPrice.Code, 299_000)).StatusCode); // paid at the old price after the change: an admin decides
         Assert.Equal(3, (await admin.GetFromJsonAsync<PagedResult<AdminPlanPaymentDto>>("/api/admin/plan-payments?status=REVIEW"))!.TotalCount);
@@ -163,7 +163,7 @@ public sealed class PlanPaymentApiTests
         await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         using var admin = await SignInAdmin(factory, db);
         var basic = (await admin.GetFromJsonAsync<List<AdminPlanDto>>("/api/admin/plans"))!.Single(x => x.Code == Plan.Basic);
-        Assert.Equal(2, basic.Limits.Receptions);
+        Assert.Equal(3, basic.Limits.Receptions);
 
         // An admin form that does not know "receptions" yet sends the limits without it.
         var limits = JsonSerializer.SerializeToNode(basic.Limits, new JsonSerializerOptions(JsonSerializerDefaults.Web))!.AsObject();
@@ -171,12 +171,12 @@ public sealed class PlanPaymentApiTests
         var body = new System.Text.Json.Nodes.JsonObject { ["name"] = "Cơ bản", ["price"] = 299_000, ["status"] = Plan.Active, ["limits"] = limits };
         var saved = await Read<AdminPlanDto>(await admin.PutAsync("/api/admin/plans/BASIC",
             new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json")), HttpStatusCode.OK);
-        Assert.Equal(2, saved.Limits.Receptions);
-        Assert.Equal(2, PlanLimits.Parse((await db.Set<Plan>().AsNoTracking().SingleAsync(x => x.Code == Plan.Basic)).LimitsJson).Receptions);
+        Assert.Equal(basic.Limits.Receptions, saved.Limits.Receptions);
+        Assert.Equal(basic.Limits.Receptions, PlanLimits.Parse((await db.Set<Plan>().AsNoTracking().SingleAsync(x => x.Code == Plan.Basic)).LimitsJson).Receptions);
 
         // Sent explicitly, it is saved; unknown fields are still refused.
-        Assert.Equal(3, (await Read<AdminPlanDto>(await admin.PutAsJsonAsync("/api/admin/plans/BASIC",
-            new UpdatePlan("Cơ bản", 299_000, Plan.Active, basic.Limits with { Receptions = 3 })), HttpStatusCode.OK)).Limits.Receptions);
+        Assert.Equal(2, (await Read<AdminPlanDto>(await admin.PutAsJsonAsync("/api/admin/plans/BASIC",
+            new UpdatePlan("Cơ bản", 299_000, Plan.Active, basic.Limits with { Receptions = 2 })), HttpStatusCode.OK)).Limits.Receptions);
         body["extra"] = 1;
         Assert.Equal(HttpStatusCode.BadRequest, (await admin.PutAsync("/api/admin/plans/BASIC",
             new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"))).StatusCode);

@@ -65,9 +65,9 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
         b.Property(x => x.WeddingId).HasColumnName("wedding_id");
         b.Property(x => x.ReceptionId).HasColumnName("reception_id");
         b.Property(x => x.DeskNumber).HasColumnName("desk_number");
-        b.Property(x => x.GuestId).HasColumnName("guest_id");
+        b.Property(x => x.ReceptionInvitationId).HasColumnName("reception_invitation_id");
+        b.Property(x => x.SourceReceptionInvitationId).HasColumnName("source_reception_invitation_id");
         b.Property(x => x.SourceGuestId).HasColumnName("source_guest_id");
-        b.Property(x => x.SourceParticipantId).HasColumnName("source_participant_id");
         b.Property(x => x.GiverName).HasColumnName("giver_name").HasMaxLength(Gift.GiverNameMaxLength);
         b.Property(x => x.AccountId).HasColumnName("account_id");
         b.Property(x => x.Code).HasColumnName("code").HasMaxLength(20);
@@ -88,10 +88,10 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
         b.Property(x => x.ItemQuantity).HasColumnName("item_quantity");
         b.Property(x => x.ItemValue).HasColumnName("item_value");
         b.Property(x => x.ProofId).HasColumnName("proof_id");
-        b.Property(x => x.ParticipantId).HasColumnName("giver_guest_id");
+        b.Property(x => x.GiverGuestId).HasColumnName("giver_guest_id");
         b.Property(x => x.DeclaredByGuest).HasColumnName("declared_by_guest");
         b.Property(x => x.Note).HasColumnName("note").HasMaxLength(Gift.NoteMaxLength);
-        b.HasOne<Guest>().WithMany().HasForeignKey(x => x.ParticipantId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_gifts_giver_guest");
+        b.HasOne<Guest>().WithMany().HasForeignKey(x => x.GiverGuestId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_gifts_giver_guest");
         b.HasOne<GiftProof>().WithMany().HasForeignKey(x => x.ProofId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_proof");
         b.Ignore(x => x.AmountMismatch);
         b.HasIndex(x => x.Code).IsUnique().HasFilter("code IS NOT NULL AND code NOT LIKE 'MG%'").HasDatabaseName("uq_planning_gifts_code");
@@ -99,11 +99,11 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
             .HasDatabaseName("uq_planning_gifts_idempotency");
         b.HasIndex(x => new { x.WeddingId, x.CreatedAt }).HasDatabaseName("ix_planning_gifts_wedding");
         b.HasIndex(x => new { x.WeddingId, x.ReceptionId }).HasDatabaseName("ix_planning_gifts_wedding_reception");
-        b.HasIndex(x => x.GuestId).HasDatabaseName("ix_planning_gifts_guest");
+        b.HasIndex(x => x.ReceptionInvitationId).HasDatabaseName("ix_planning_gifts_guest");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_gifts_wedding");
         // A reception, guest or account removed later must not delete the money record: the gift keeps its giver name and amount.
         b.HasOne<WeddingReception>().WithMany().HasForeignKey(x => x.ReceptionId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_reception");
-        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ReceptionInvitationId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_guest");
         b.HasOne<GiftBankAccount>().WithMany().HasForeignKey(x => x.AccountId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_account");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.RecordedBy).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gifts_user");
     }
@@ -119,14 +119,14 @@ public sealed class PlanningGiftConfiguration : IEntityTypeConfiguration<GiftBan
         b.Property(x => x.StorageKey).HasColumnName("storage_key").HasMaxLength(60);
         b.Property(x => x.Size).HasColumnName("size");
         b.Property(x => x.UploadedBy).HasColumnName("uploaded_by");
-        b.Property(x => x.GuestId).HasColumnName("guest_id");
+        b.Property(x => x.ReceptionInvitationId).HasColumnName("reception_invitation_id");
         b.Property(x => x.CreatedAt).HasColumnName("created_at");
         // One photo proves one gift.
         b.HasIndex(x => x.GiftId).IsUnique().HasFilter("gift_id IS NOT NULL").HasDatabaseName("uq_planning_gift_proofs_gift");
         b.HasIndex(x => x.WeddingId).HasDatabaseName("ix_planning_gift_proofs_wedding");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_gift_proofs_wedding");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.UploadedBy).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gift_proofs_user");
-        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gift_proofs_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ReceptionInvitationId).OnDelete(DeleteBehavior.SetNull).HasConstraintName("fk_planning_gift_proofs_guest");
     }
 
     public void Configure(EntityTypeBuilder<GiftTransaction> b)

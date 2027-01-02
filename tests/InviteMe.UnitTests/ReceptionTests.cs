@@ -37,7 +37,7 @@ public sealed class ReceptionTests
     public async Task SearchByPhoneDigitsDoesNotReturnThePhone()
     {
         var found = Assert.Single(await Handler(new Store()).SearchAsync(Wedding, new("234567"), default));
-        Assert.Equal((Duc, 3, 1, "BRIDE"), (found.GuestId, found.Places, found.CheckedIn, found.Side));
+        Assert.Equal((Duc, 3, 1, "BRIDE"), (found.ReceptionInvitationId, found.GuestCount, found.CheckedIn, found.Side));
         Assert.Equal(("REQUIRED", false), (found.RsvpCheckInPolicy, found.AllowWalkIns));
         Assert.DoesNotContain("0901", System.Text.Json.JsonSerializer.Serialize(found));
     }
@@ -76,7 +76,7 @@ public sealed class ReceptionTests
         var store = new Store();
         var events = new RecordingChanges();
         var result = await Handler(store, events: events).CheckInAsync(Wedding, new(Token, null, [store.Place]), default);
-        var place = Assert.Single(result.Places);
+        var place = Assert.Single(result.Guests);
         Assert.Equal(("Nguyễn Văn Đức", "Bác"), (result.RecipientName, result.Honorific));
         Assert.Equal(("Nguyễn Văn Đức", "Bàn 1", 1, CheckInOutcome.CheckedIn, CheckInKind.Invited, CheckInMethod.Normal, "ATTENDING"),
             (place.PersonName, place.Table, place.SeatNumber, place.Result, place.Kind, place.CheckInMethod, place.OriginalRsvpStatus));
@@ -90,7 +90,7 @@ public sealed class ReceptionTests
         var store = new Store { Inserted = false };
         var events = new RecordingChanges();
         var result = await Handler(store, events: events).CheckInAsync(Wedding, new(Token, null, [store.Place]), default);
-        Assert.Equal((CheckInOutcome.AlreadyCheckedIn, Now), (Assert.Single(result.Places).Result, result.Places[0].CheckedInAt));
+        Assert.Equal((CheckInOutcome.AlreadyCheckedIn, Now), (Assert.Single(result.Guests).Result, result.Guests[0].CheckedInAt));
         Assert.Empty(events.Types);
     }
 
@@ -98,7 +98,7 @@ public sealed class ReceptionTests
     public async Task AGuestWithoutAnAnswerAdmittedByTheOptionalPolicyIsCounterVerified()
     {
         var store = new Store { Status = RsvpPlaceStatus.Pending, Table = null, Method = CheckInMethod.CounterVerified, Original = "NOT_RESPONDED" };
-        var place = Assert.Single((await Handler(store).CheckInAsync(Wedding, new(null, Duc, [store.Place]), default)).Places);
+        var place = Assert.Single((await Handler(store).CheckInAsync(Wedding, new(null, Duc, [store.Place]), default)).Guests);
         Assert.Equal((CheckInOutcome.CheckedIn, RsvpPlaceStatus.Pending, (string?)null, CheckInMethod.CounterVerified, "NOT_RESPONDED"),
             (place.Result, place.Status, place.Table, place.CheckInMethod, place.OriginalRsvpStatus));
     }
@@ -118,11 +118,11 @@ public sealed class ReceptionTests
     }
 
     [Theory]
-    [InlineData("UTCID08", true, true, "one", "Send either the scanned code or the guest id.")]
-    [InlineData("UTCID09", false, false, "one", "Send either the scanned code or the guest id.")]
-    [InlineData("UTCID10", true, false, "none", "Choose 1 to 50 different places.")]
-    [InlineData("UTCID11", true, false, "twice", "Choose 1 to 50 different places.")]
-    [InlineData("UTCID12", true, false, "51", "Choose 1 to 50 different places.")]
+    [InlineData("UTCID08", true, true, "one", "Send either the scanned code or the reception invitation id.")]
+    [InlineData("UTCID09", false, false, "one", "Send either the scanned code or the reception invitation id.")]
+    [InlineData("UTCID10", true, false, "none", "Choose 1 to 50 different guests.")]
+    [InlineData("UTCID11", true, false, "twice", "Choose 1 to 50 different guests.")]
+    [InlineData("UTCID12", true, false, "51", "Choose 1 to 50 different guests.")]
     public async Task CheckInInputIsValidatedBeforeTheStore(string utcid, bool code, bool guestId, string places, string message)
     {
         Assert.NotEmpty(utcid);
@@ -142,7 +142,7 @@ public sealed class ReceptionTests
     {
         var ids = Enumerable.Range(0, 50).Select(_ => Guid.NewGuid()).ToList();
         var result = await Handler(new Store { Places = ids }).CheckInAsync(Wedding, new(null, Duc, ids), default);
-        Assert.Equal(ids, result.Places.Select(x => x.PlaceId)); // in the requested order
+        Assert.Equal(ids, result.Guests.Select(x => x.GuestId)); // in the requested order
     }
 
     [Fact] // UTCID14
@@ -185,7 +185,7 @@ public sealed class ReceptionTests
         var result = await Handler(store, [WeddingPermission.WALK_IN_MANAGE], events)
             .WalkInAsync(Wedding, Key, new(null, "Phạm Thị Dung", 1, "Chị", "BRIDE"), default);
         Assert.True(result.NewGuest);
-        Assert.Equal((CheckInOutcome.CheckedIn, CheckInKind.WalkIn), (Assert.Single(result.Places).Result, result.Places[0].Kind));
+        Assert.Equal((CheckInOutcome.CheckedIn, CheckInKind.WalkIn), (Assert.Single(result.Guests).Result, result.Guests[0].Kind));
         Assert.Equal(["PlanningWalkInAdded", "GuestCheckedIn"], events.Types);
     }
 
@@ -195,7 +195,7 @@ public sealed class ReceptionTests
         var store = new Store { Replayed = true };
         var events = new RecordingChanges();
         var result = await Handler(store, [WeddingPermission.WALK_IN_MANAGE], events).WalkInAsync(Wedding, Key, new(null, "Phạm Thị Dung", 1), default);
-        Assert.Single(result.Places);
+        Assert.Single(result.Guests);
         Assert.Empty(events.Types);
     }
 
@@ -274,7 +274,7 @@ public sealed class ReceptionTests
         var events = new RecordingChanges();
         var reason = new string('n', length);
         var result = await Handler(store, events: events).VoidAsync(Wedding, store.Place, new(" " + reason + " "), default);
-        Assert.Equal((Duc, store.Place, 1), (result.GuestId, result.PlaceId, result.Seats.Count)); // seats are read again
+        Assert.Equal((Duc, store.Place, 1), (result.ReceptionInvitationId, result.GuestId, result.Seats.Count)); // seats are read again
         Assert.Equal((reason, User), (store.Reason, store.Actor!.Value));
         Assert.Equal(["GuestCheckInVoided"], events.Types);
     }
@@ -309,15 +309,15 @@ public sealed class ReceptionTests
 
     // ---------------- 10. Attendance Summary ----------------
 
-    private static CheckInPlaceStats Stat(string side, string status, bool checkedIn, string? kind = null, string? method = null,
-        string? original = null, bool assigned = true, bool legacyReason = false) =>
-        new(side, status, checkedIn, kind == CheckInKind.WalkIn, kind, method, original, assigned, legacyReason);
+    private static CheckInGuestStats Stat(string side, string status, bool checkedIn, string? kind = null, string? method = null,
+        string? original = null, bool assigned = true, bool exceptionReason = false) =>
+        new(side, status, checkedIn, kind == CheckInKind.WalkIn, kind, method, original, assigned, exceptionReason);
 
-    private static readonly IReadOnlyList<CheckInPlaceStats> Mixed =
+    private static readonly IReadOnlyList<CheckInGuestStats> Mixed =
     [
         Stat("BRIDE", RsvpPlaceStatus.Used, true, CheckInKind.Invited, CheckInMethod.Normal, "ATTENDING"),
         Stat("BRIDE", RsvpPlaceStatus.Used, false),
-        Stat("BRIDE", RsvpPlaceStatus.Unused, true, CheckInKind.Invited, legacyReason: true), // recorded before check-in v2
+        Stat("BRIDE", RsvpPlaceStatus.Unused, true, CheckInKind.Invited, exceptionReason: true),
         Stat("GROOM", RsvpPlaceStatus.Pending, true, CheckInKind.Invited, CheckInMethod.CounterVerified, "NOT_RESPONDED", assigned: false),
         Stat("UNSPECIFIED", RsvpPlaceStatus.Used, true, CheckInKind.WalkIn, CheckInMethod.Normal, assigned: false)
     ];
@@ -414,7 +414,7 @@ public sealed class ReceptionTests
         public string Kind { get; init; } = CheckInKind.Invited;
         public string Method { get; init; } = CheckInMethod.Normal;
         public string Original { get; init; } = "ATTENDING";
-        public IReadOnlyList<CheckInPlaceStats> Stats { get; init; } = [];
+        public IReadOnlyList<CheckInGuestStats> Stats { get; init; } = [];
         public IReadOnlyList<ReceptionCandidate> Candidates { get; init; } =
         [
             new(Duc, "Nguyễn Văn Đức", "Bác", "BRIDE", "0901 234 567", ["Nguyễn Văn Đức", "Bé Na"], 3, 1, ["Bàn 1"]),
@@ -439,17 +439,17 @@ public sealed class ReceptionTests
             Write(actor);
             return Task.FromResult<IReadOnlyCollection<Guid>>(Inserted ? placeIds.ToList() : []);
         }
-        public Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsAsync(Guid weddingId, CancellationToken ct) => Task.FromResult(Stats);
-        public Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope)
+        public Task<IReadOnlyList<CheckInGuestStats>> GuestStatsAsync(Guid weddingId, CancellationToken ct) => Task.FromResult(Stats);
+        public Task<IReadOnlyList<CheckInGuestStats>> GuestStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<GuestGroupKind>? groupScope)
         {
             AskedGroups = groupScope;
             return Task.FromResult(Stats);
         }
-        public Task<Guid?> FindGuestIdByPlaceAsync(Guid weddingId, Guid placeId, CancellationToken ct) => Task.FromResult<Guid?>(Known ? Duc : null);
+        public Task<Guid?> FindReceptionInvitationIdByGuestAsync(Guid weddingId, Guid placeId, CancellationToken ct) => Task.FromResult<Guid?>(Known ? Duc : null);
         public Task<WalkInOutcome> AddWalkInAsync(Guid weddingId, Guid key, AddWalkIn input, Guid actor, CancellationToken ct)
         {
             Write(actor);
-            return Task.FromResult(new WalkInOutcome(Duc, input.RecipientName ?? "Nguyễn Văn Đức", input.Honorific, [Place], input.GuestId is null, false, Replayed));
+            return Task.FromResult(new WalkInOutcome(Duc, input.RecipientName ?? "Nguyễn Văn Đức", input.Honorific, [Place], input.ReceptionInvitationId is null, false, Replayed));
         }
         public Task<VoidedCheckIn?> VoidAsync(Guid weddingId, Guid placeId, Guid actor, string reason, CancellationToken ct)
         {
@@ -462,7 +462,7 @@ public sealed class ReceptionTests
         public Task<GuestAccessTarget?> FindAsync(string token, Guid? weddingId, CancellationToken ct) =>
             Task.FromResult(token == Token && weddingId == Wedding ? new GuestAccessTarget(Duc, Wedding, "Nguyễn Văn Đức", "Bác") : null);
         public Task<IReadOnlyList<ReceptionSeatDto>> SeatsAsync(Guid guestId, CancellationToken ct) =>
-            Task.FromResult<IReadOnlyList<ReceptionSeatDto>>((Places ?? [Place]).Select((id, i) => new ReceptionSeatDto(id, i + 1, null,
+            Task.FromResult<IReadOnlyList<ReceptionSeatDto>>((Places ?? [Place]).Select((id, i) => new ReceptionSeatDto(id, i + 1,
                 "Nguyễn Văn Đức", Status, Table, Table is null ? null : i + 1, Now, Kind, Method, Original)).ToList());
         public Task<ReceptionPolicyDto> CheckInPolicyAsync(Guid weddingId, CancellationToken ct) => Task.FromResult(new ReceptionPolicyDto("REQUIRED", false));
         public Task<SeatingPublicationDto> PublicationAsync(Guid weddingId, CancellationToken ct) => throw new NotSupportedException();

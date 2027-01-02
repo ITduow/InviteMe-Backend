@@ -57,7 +57,7 @@ internal static class GuestCapacity
         var weddingMaxCapacity = await db.Weddings.AsNoTracking().Where(w => w.Id == weddingId).Select(w => w.MaxCapacity).SingleOrDefaultAsync(ct);
         var receptionMeta = await db.Set<WeddingReception>().AsNoTracking()
             .Where(r => r.WeddingId == weddingId && r.Status == WeddingReceptionStatus.ACTIVE)
-            .Select(r => new { r.Id, r.Name, r.MaxCapacity, r.IsLegacy })
+            .Select(r => new { r.Id, r.Name, r.MaxCapacity })
             .ToDictionaryAsync(r => r.Id, ct);
         var existingByReception = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") != null)
@@ -69,7 +69,7 @@ internal static class GuestCapacity
         {
             if (delta <= 0) continue;
             if (receptionMeta.TryGetValue(receptionId, out var meta) &&
-                meta.MaxCapacity is null && weddingMaxCapacity is null && !meta.IsLegacy &&
+                meta.MaxCapacity is null && weddingMaxCapacity is null &&
                 existingByReception.GetValueOrDefault(receptionId) == 0)
             {
                 throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_REQUIRED",
@@ -97,9 +97,9 @@ internal static class GuestCapacity
             var weddingMaxCapacity = await db.Weddings.AsNoTracking().Where(w => w.Id == weddingId).Select(w => w.MaxCapacity).SingleOrDefaultAsync(ct);
             var rec = await db.Set<WeddingReception>().AsNoTracking()
                 .Where(r => r.WeddingId == weddingId && r.Id == receptionId)
-                .Select(r => new { r.Name, r.MaxCapacity, r.IsLegacy })
+                .Select(r => new { r.Name, r.MaxCapacity })
                 .SingleOrDefaultAsync(ct);
-            if (rec is not null && rec.MaxCapacity is null && weddingMaxCapacity is null && !rec.IsLegacy)
+            if (rec is not null && rec.MaxCapacity is null && weddingMaxCapacity is null)
             {
                 var hasExisting = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
                     .AnyAsync(g => g.WeddingId == weddingId && g.ArchivedAt == null && EF.Property<Guid?>(g, "ReceptionId") == receptionId, ct);

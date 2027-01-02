@@ -290,17 +290,17 @@ public sealed class GiftApiTests
         await AssertProblem(HttpStatusCode.NotFound, "GIFT_PROOF_NOT_FOUND", await Send(owner, path,
             new RecordGift(Gift.Transfer, 200_000, GiverName: "Lại ảnh cũ", ProofId: proof.Id), "owner-book-3"));
         // A sealed envelope in the gift box: only who gave it, here Lan's companion; the couple counts the money later.
-        var invitation = await db.Set<ReceptionInvitation>().SingleAsync(i => i.Id == guests["Lan"].Id);
+        var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(i => i.Id == guests["Lan"].Id && i.WeddingId == w);
         var hoa = new Guest { Id = Guid.NewGuid(), WeddingId = w, ReceptionInvitationId = invitation.Id, FullName = "Chị Hoa" };
         db.Add(hoa);
         hoa.ReceptionInvitationId = invitation.Id; hoa.InvitationOrder = 99;
         await db.SaveChangesAsync();
-        var sealedEnvelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(Gift.Cash, GuestId: guests["Lan"].Id,
-            ParticipantId: hoa.Id), "desk-5"), HttpStatusCode.Created);
+        var sealedEnvelope = await Read<GiftDto>(await Send(desk, path, new RecordGift(Gift.Cash, ReceptionInvitationId: guests["Lan"].Id,
+            GiverGuestId: hoa.Id), "desk-5"), HttpStatusCode.Created);
         Assert.Equal(("Chị Hoa", (Guid?)hoa.Id, guests["Lan"].Id, Gift.Claimed, (long?)null),
-            (sealedEnvelope.GiverName, sealedEnvelope.ParticipantId, sealedEnvelope.GuestId!.Value, sealedEnvelope.Status, sealedEnvelope.AmountReceived));
+            (sealedEnvelope.GiverName, sealedEnvelope.GiverGuestId, sealedEnvelope.ReceptionInvitationId!.Value, sealedEnvelope.Status, sealedEnvelope.AmountReceived));
         await AssertProblem(HttpStatusCode.NotFound, "PARTICIPANT_NOT_FOUND", await Send(desk, path,
-            new RecordGift(Gift.Cash, GuestId: guests["Lan"].Id, ParticipantId: Guid.NewGuid()), "desk-6"));
+            new RecordGift(Gift.Cash, ReceptionInvitationId: guests["Lan"].Id, GiverGuestId: Guid.NewGuid()), "desk-6"));
         Assert.Equal(1, (await owner.GetFromJsonAsync<GiftSummaryDto>(path + "/summary"))!.EnvelopesToCount);
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_AMOUNT_REQUIRED",
             await owner.PostAsJsonAsync($"{path}/{sealedEnvelope.Id}/confirm", new ConfirmGift()));
@@ -358,7 +358,7 @@ public sealed class GiftApiTests
         Assert.Equal(envelope.Id, Assert.Single((await otherDesk.GetFromJsonAsync<List<GiftDto>>(path + "/reception"))!).Id);
         Assert.Equal(Gift.Paid, (await Read<GiftDto>(await owner.PostAsJsonAsync($"{path}/{gift.Id}/confirm", new ConfirmGift()), HttpStatusCode.OK)).Status);
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_CLOSED", await UploadProof(guest, $"{an}/{gift.Id}/proof", Png)); // money confirmed
-        var stored = await db.Set<GiftProof>().AsNoTracking().SingleAsync(x => x.GuestId == guests["An"].Id);
+        var stored = await db.Set<GiftProof>().AsNoTracking().SingleAsync(x => x.ReceptionInvitationId == guests["An"].Id);
         Assert.Matches(@"^[0-9a-f]{48}\.png$", stored.StorageKey); // the database keeps the key, the image is in private storage
         Assert.Equal(Png.Length, stored.Size);
     });
@@ -409,7 +409,7 @@ public sealed class GiftApiTests
         await CoHostPermissionTests.AddCoHostAsync(owner, desk, w, "GIFT_RECORD");
         var atDesk = Assert.Single((await desk.GetFromJsonAsync<List<GiftDto>>(path + "/reception"))!); // the withdrawn one is not there
         Assert.Equal((blanket.Id, guests["An"].Id, Gift.Pending, true, (string?)null),
-            (atDesk.Id, atDesk.GuestId!.Value, atDesk.Status, atDesk.DeclaredByGuest, atDesk.Message));
+            (atDesk.Id, atDesk.ReceptionInvitationId!.Value, atDesk.Status, atDesk.DeclaredByGuest, atDesk.Message));
         var received = await Read<GiftDto>(await desk.PostAsync($"{path}/{blanket.Id}/receive", null), HttpStatusCode.OK);
         Assert.Equal((Gift.Paid, (string?)null), (received.Status, received.Message));
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "GIFT_CLOSED", await desk.PostAsync($"{path}/{blanket.Id}/receive", null)); // second desk
@@ -514,11 +514,12 @@ public sealed class GiftApiTests
 
     private static async Task<Dictionary<string, (Guid Id, string Token)>> Import(InviteMeDbContext db, HttpClient owner, Guid weddingId, params string[] names)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/guest-planning/imports")
+        await using var scoped = await ReceptionFixture.ForWedding(db, weddingId);
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/receptions/{scoped.CurrentReceptionId}/guest-planning/imports")
         { Content = JsonContent.Create(new PlanningImport(names.Select((n, i) => new PlanningRow(i + 2, n)).ToArray())) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var ids = (await Read<PlanningImportResult>(await owner.SendCheckedImportAsync(request), HttpStatusCode.Created)).Items.Select(x => x.GuestId).ToList();
-        return await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => ids.Contains(x.Id))
+        return await scoped.Set<ReceptionInvitation>().AsNoTracking().Where(x => ids.Contains(x.Id))
             .ToDictionaryAsync(x => x.RecipientName, x => (x.Id, x.InvitationToken!));
     }
 
@@ -528,7 +529,7 @@ public sealed class GiftApiTests
             await db.Database.MigrateAsync();
             db.Add(BankDirectoryCache.Create("""[{"bin":"970422","name":"MBBank"},{"bin":"970436","name":"Vietcombank"},{"bin":"970407","name":"Techcombank"}]""", DateTimeOffset.UtcNow));
             await db.SaveChangesAsync();
-            await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+            await using var baseFactory = ReceptionFixture.Api(db);
             await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             {
                 foreach (var registration in services.Where(x => x.ServiceType == typeof(IHostedService) &&

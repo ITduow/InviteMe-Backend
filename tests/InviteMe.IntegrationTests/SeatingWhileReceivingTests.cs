@@ -26,7 +26,7 @@ public sealed class SeatingWhileReceivingTests
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var added = await Read<WalkInResultDto>(await desk.Owner.SendAsync(request));
         Assert.Equal("Khách Lạ Một & Khách Lạ Hai", added.RecipientName);
-        Assert.Equal(2, (await desk.People(new(added.GuestId, 1, "", null, 2, "", GuestGroupKind.OTHER, null, null))).Length);
+        Assert.Equal(2, (await desk.People(new(added.ReceptionInvitationId, 1, "", null, 2, "", GuestGroupKind.OTHER, null, null))).Length);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -46,12 +46,12 @@ public sealed class SeatingWhileReceivingTests
         plan = await Read<PlanningSeatingDto>(await desk.Owner.PostAsJsonAsync(desk.Seating + "/arrange-apply",
             new ArrangeSeating(preview.SourceVersion, preview.SourceFingerprint, preview.AlgorithmVersion)));
         // The confirmed person without a chair gets one; the person marked "Không đến" does not, and is not reported as waiting either.
-        Assert.Equal(new[] { ids[0], late[0] }.Order(), plan.Assignments.Select(a => a.PlaceId).Order());
+        Assert.Equal(new[] { ids[0], late[0] }.Order(), plan.Assignments.Select(a => a.GuestId).Order());
         Assert.Empty(preview.Unassigned);
 
         // They came after all: the hosts can still seat them by hand.
         plan = await Change(desk, "MOVE_PLACES", table, places: [ids[1]]);
-        Assert.Contains(plan.Assignments, a => a.PlaceId == ids[1]);
+        Assert.Contains(plan.Assignments, a => a.GuestId == ids[1]);
         Assert.False(plan.Places.Single(p => p.Id == ids[1]).SeatReleased);
     });
 
@@ -119,7 +119,7 @@ public sealed class SeatingWhileReceivingTests
         Assert.Equal(HttpStatusCode.Forbidden, (await Merge(desk, source, target, desk.Viewer)).StatusCode);
         var plan = await Read<PlanningSeatingDto>(await Merge(desk, source, target));
         // An moved with Hoa, who said yes and is still on the way; Chi was not pushed out. Only people who said no lost their chairs.
-        Assert.Equal(new[] { a[0], a[1], b[0], b[1] }.Order(), plan.Assignments.Where(x => x.TableId == target).Select(x => x.PlaceId).Order());
+        Assert.Equal(new[] { a[0], a[1], b[0], b[1] }.Order(), plan.Assignments.Where(x => x.TableId == target).Select(x => x.GuestId).Order());
         Assert.Equal(4, plan.Assignments.Count);
         Assert.Equal([1, 2, 3, 4], plan.Assignments.Select(x => x.SeatNumber).Order());
     });
@@ -135,7 +135,7 @@ public sealed class SeatingWhileReceivingTests
         await Read<CheckInResultDto>(await desk.CheckIn(desk.Staff, first, a[..1]));
 
         var plan = await Read<PlanningSeatingDto>(await Merge(desk, source, target));
-        Assert.Equal(new[] { a[0], b[0] }.Order(), plan.Assignments.Select(x => x.PlaceId).Order());
+        Assert.Equal(new[] { a[0], b[0] }.Order(), plan.Assignments.Select(x => x.GuestId).Order());
         Assert.All(plan.Assignments, x => Assert.Equal(target, x.TableId));
     });
 
@@ -152,12 +152,12 @@ public sealed class SeatingWhileReceivingTests
         await Refused(await Merge(desk, source, target), "TABLE_FULL");
         var after = await Plan(desk);
         Assert.Equal(before.Version, after.Version);
-        Assert.Equal(before.Assignments.OrderBy(x => x.PlaceId), after.Assignments.OrderBy(x => x.PlaceId));
+        Assert.Equal(before.Assignments.OrderBy(x => x.GuestId), after.Assignments.OrderBy(x => x.GuestId));
 
         // Marking Hoa as not coming frees the missing chair.
         Assert.True((await desk.Staff.PostAsJsonAsync($"{desk.Planning}/guests/{first.Id}/release-seats", new ReleaseSeats([a[1]]))).IsSuccessStatusCode);
         after = await Read<PlanningSeatingDto>(await Merge(desk, source, target));
-        Assert.Equal(new[] { a[0], b[0], b[1], b[2] }.Order(), after.Assignments.Select(x => x.PlaceId).Order());
+        Assert.Equal(new[] { a[0], b[0], b[1], b[2] }.Order(), after.Assignments.Select(x => x.GuestId).Order());
         Assert.All(after.Assignments, x => Assert.Equal(target, x.TableId));
     });
 
@@ -191,7 +191,7 @@ public sealed class SeatingWhileReceivingTests
     private static async Task<PlanningSeatingDto> Plan(DeskContext desk) => (await desk.Owner.GetFromJsonAsync<PlanningSeatingDto>(desk.Seating))!;
 
     private static async Task<PlanningSeatingDto> Change(DeskContext desk, string action, Guid? table, Guid[]? places = null) =>
-        await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(desk.Seating, new ChangePlanningSeating((await Plan(desk)).Version, action, table, PlaceIds: places)));
+        await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(desk.Seating, new ChangePlanningSeating((await Plan(desk)).Version, action, table, GuestIds: places)));
 
     private static async Task<HttpResponseMessage> Merge(DeskContext desk, Guid source, Guid target, HttpClient? client = null) =>
         await (client ?? desk.Owner).PatchAsJsonAsync(desk.Seating, new ChangePlanningSeating((await Plan(desk)).Version, "MERGE_TABLES", source, TargetTableId: target, ArrivedOnly: true));

@@ -47,7 +47,7 @@ public sealed class InvitationRegressionTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task TheInvitationNamesEveryInvitedPersonAsTheyAreCalledNow() => Desk("inv-names", 20, 20, async desk =>
+    public Task CoverNamesThePrimaryMemberWhileSeatLookupListsTheParty() => Desk("inv-names", 20, 20, async desk =>
     {
         var design = $"/api/weddings/{desk.WeddingId}/invitation-design";
         var draft = await Read<InvitationDesignDto>(await desk.Owner.PutAsJsonAsync(design, new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Card"))));
@@ -69,13 +69,13 @@ public sealed class InvitationRegressionTests
         await desk.Db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == pair.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.PartyName, "Nhóm đòi nợ"));
         await desk.Db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(i => i.Id == solo.Id).ExecuteUpdateAsync(s => s.SetProperty(i => i.PartyName, "Lê Văn Cũ"));
 
-        // Both people are named and the private label never shows. "Anh" belongs to one of them, so only that name carries it.
-        Assert.Equal(("anh Nguyễn Văn An & Trần Thị Hoa", "Nguyễn Văn An & Trần Thị Hoa", null), await Public(pair));
+        // The cover addresses the primary member. Seat lookup lists all names without the private label.
+        Assert.Equal(("anh Nguyễn Văn An cùng người thân", "Nguyễn Văn An & Trần Thị Hoa", null), await Public(pair));
         Assert.Equal(("Nguyễn Văn An & Trần Thị Hoa", null), ((await Listed(pair)).RecipientName, (await Listed(pair)).Honorific));
 
         // When both are "Bác" the invitation says so.
         await desk.Db.Set<Guest>().Where(p => p.ReceptionInvitationId == pair.Id).ExecuteUpdateAsync(s => s.SetProperty(p => p.Honorific, "Bác"));
-        Assert.Equal(("bác Nguyễn Văn An & Trần Thị Hoa", "Nguyễn Văn An & Trần Thị Hoa", "Bác"), await Public(pair));
+        Assert.Equal(("bác Nguyễn Văn An cùng người thân", "Nguyễn Văn An & Trần Thị Hoa", "Bác"), await Public(pair));
 
         solo = await Read<PlanningGuestDto>(await desk.Owner.PutAsJsonAsync($"{desk.Planning}/guests/{solo.Id}",
             new UpdatePlanningGuest((await Listed(solo)).Version, "Lê Văn Mới", "Bác", "GROOM", GuestGroupKind.FRIENDS, null, null, null)));
@@ -98,9 +98,9 @@ public sealed class InvitationRegressionTests
         var link = "/api/guest-invitations/" + pair.InvitationPath!.Split('/').Last();
         async Task<string?> Opened(string query) => (await Read<PublicInvitationDto>(await desk.Anon.GetAsync(link + query))).RecipientLabel;
 
-        const string everyone = "chú Nguyễn Văn An & cô Trần Thị Hoa";
+        const string everyone = "chú Nguyễn Văn An cùng người thân";
         Assert.Equal(everyone, await Opened(""));
-        Assert.Equal("cô Trần Thị Hoa & chú Nguyễn Văn An", await Opened($"?for={people["Trần Thị Hoa"]}"));
+        Assert.Equal("cô Trần Thị Hoa cùng người thân", await Opened($"?for={people["Trần Thị Hoa"]}"));
         // A cut-off link, an empty one, and somebody else's id open the same invitation without naming a stranger.
         foreach (var query in new[] { "?for=", "?for=f77a6b8", "?for=abc", $"?for={people["Lê Văn Tám"]}" })
             Assert.Equal(everyone, await Opened(query));
@@ -119,7 +119,7 @@ public sealed class InvitationRegressionTests
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, desk.Planning + "/guests")
             {
-                Content = JsonContent.Create(new CreatePlanningGuest(name, ExpectedPeople: companion is null ? 1 : 2, Side: "GROOM",
+                Content = JsonContent.Create(new CreatePlanningGuest(name, Side: "GROOM",
                     Companions: companion is null ? [] : ["Người đi cùng"], DietaryNote: own,
                     MemberDetails: companion is null ? null : [new GuestContactInput("Người đi cùng", DietaryNote: companion)]))
             };
@@ -216,7 +216,7 @@ public sealed class InvitationRegressionTests
         Assert.Equal("Nguyễn Văn Tú", request.RecipientName);
 
         Assert.True((await desk.Owner.PostAsync($"{desk.Root}/rsvps/requests/{request.Id}/approve", null)).IsSuccessStatusCode);
-        Assert.Equal("Nguyễn Văn Tú & Bạn Hai & An", (await Read<RsvpHubDto>(await desk.Anon.GetAsync(link + "/hub"))).RecipientName);
+        Assert.Equal("Nguyễn Văn Tú cùng người thân", (await Read<RsvpHubDto>(await desk.Anon.GetAsync(link + "/hub"))).RecipientName);
         Assert.Equal("Nguyễn Văn Tú & Bạn Hai & An",
             Assert.Single((await desk.Owner.GetFromJsonAsync<PlanningGuestPage>($"{desk.Planning}/guests"))!.Items).RecipientName);
     });
@@ -293,14 +293,14 @@ public sealed class InvitationRegressionTests
         async Task<Guid> Create(params string[] names)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, target + "/guests")
-            { Content = JsonContent.Create(new CreatePlanningGuest(names[0], ExpectedPeople: names.Length, Companions: names[1..])) };
+            { Content = JsonContent.Create(new CreatePlanningGuest(names[0], Companions: names[1..])) };
             request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             return (await Read<PlanningGuestDto>(await desk.Owner.SendAsync(request))).Id;
         }
         async Task Phone(Guid invitation, string name) => Assert.Equal(1, await desk.Db.Set<Guest>().IgnoreQueryFilters()
             .Where(p => p.ReceptionInvitationId == invitation && p.FullName == name).ExecuteUpdateAsync(s => s.SetProperty(p => p.Phone, "0912345678")));
         async Task<string> Status() => (await Read<PlanningImportPreview>(await desk.Owner.PostAsJsonAsync(target + "/imports/check",
-            new PlanningImport([new PlanningRow(2, "Tú", Phone: "0912345678", ExpectedPeople: 2,
+            new PlanningImport([new PlanningRow(2, "Tú", Phone: "0912345678",
                 Members: [new PlanningImportMember(3, "An", Phone: "0912345678")])])))).Rows.Single().Status;
 
         await Phone(pair.Id, "Tú");
@@ -345,7 +345,7 @@ public sealed class InvitationRegressionTests
 
         // Names waiting for an answer count towards the size of the party, so the form cannot be filled without end.
         CreateRsvpMembers Names(int count) => new(Enumerable.Range(1, count).Select(i => new CreateRsvpMember(Guid.NewGuid(), $"Bạn {i}")).ToArray());
-        var room = WeddingRsvpSettings.MaxPartySize - 1;
+        var room = ReceptionRsvpPolicy.MaxPartySize - 1;
         await Refused(await desk.Anon.PostAsJsonAsync(Link(first) + "/members/batch", Names(room + 1)), "PARTY_MEMBER_LIMIT_REACHED");
         Assert.True((await desk.Anon.PostAsJsonAsync(Link(first) + "/members/batch", Names(room))).IsSuccessStatusCode);
         await Refused(await desk.Anon.PostAsJsonAsync(Link(first) + "/members", new CreateRsvpMember(Guid.NewGuid(), "Quá Hạn Mức")), "PARTY_MEMBER_LIMIT_REACHED");

@@ -8,14 +8,15 @@ namespace InviteMe.IntegrationTests;
 public sealed class SeatingCanvasShapeTests
 {
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ExplicitTableSideChangesPreserveSeatsAndCanvasCannotChangeSide() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task ExplicitTableSideChangesPreserveSeatsAndCanvasCannotChangeSide() => ReceptionFixture.WithApi(async (db, factory) =>
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "table-side-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "table-side");
-        var root = $"/api/weddings/{wedding.Id}/guest-planning";
+        var policy = await ReceptionFixture.Add(db, wedding);
+        var root = $"/api/weddings/{wedding.Id}/receptions/{policy.ReceptionId}/guest-planning";
         using var import = new HttpRequestMessage(HttpMethod.Post, root + "/imports")
         {
-            Content = JsonContent.Create(new InviteMe.Application.Features.Guests.Planning.PlanningImport([new(2, "Party", ExpectedPeople: 2)]))
+            Content = JsonContent.Create(new InviteMe.Application.Features.Guests.Planning.PlanningImport([new(2, "Party")]))
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
@@ -30,7 +31,7 @@ public sealed class SeatingCanvasShapeTests
         await Change(new(plan.Version, "CREATE_TABLE", Name: "Neutral", Capacity: 10));
         var table = Assert.Single(plan.Tables);
         Assert.Null(table.Side);
-        await Change(new(plan.Version, "MOVE_PLACES", table.Id, PlaceIds: plan.Places.Select(p => p.Id).ToArray()));
+        await Change(new(plan.Version, "MOVE_PLACES", table.Id, GuestIds: plan.Places.Select(p => p.Id).ToArray()));
         var seats = plan.Assignments.ToArray();
         await Change(new(plan.Version, "UPDATE_TABLE", table.Id, Name: table.Name, Capacity: 10, Side: "GROOM"));
         Assert.Equal("GROOM", Assert.Single(plan.Tables).Side);
@@ -46,13 +47,13 @@ public sealed class SeatingCanvasShapeTests
         {
             await Change(new(plan.Version, "UPDATE_TABLE", table.Id, Name: table.Name, Capacity: 10, Side: side));
             Assert.Equal(side == "UNSPECIFIED" ? null : side, Assert.Single(plan.Tables).Side);
-            Assert.Equal(seats.OrderBy(a => a.PlaceId), plan.Assignments.OrderBy(a => a.PlaceId));
+            Assert.Equal(seats.OrderBy(a => a.GuestId), plan.Assignments.OrderBy(a => a.GuestId));
             var position = plan.CanvasLayout!.Tables[table.Id.ToString()];
             Assert.Equal((1300d, -250d), (position.X, position.Y));
         }
         var reopened = (await owner.GetFromJsonAsync<PlanningSeatingDto>(url))!;
         Assert.Null(Assert.Single(reopened.Tables).Side);
-        Assert.Equal(seats.OrderBy(a => a.PlaceId), reopened.Assignments.OrderBy(a => a.PlaceId));
+        Assert.Equal(seats.OrderBy(a => a.GuestId), reopened.Assignments.OrderBy(a => a.GuestId));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

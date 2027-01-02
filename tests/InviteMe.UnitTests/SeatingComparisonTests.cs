@@ -144,7 +144,7 @@ public sealed class SeatingComparisonTests
         var emergencyRow = Assert.Single(result.Tables, t => t.TableId == tEmergency);
         Assert.Equal(TableComparisonStatus.ExtraEmergency, emergencyRow.Status);
 
-        var movedGuest = Assert.Single(result.Guests, g => g.PlaceId == pMoved);
+        var movedGuest = Assert.Single(result.Guests, g => g.GuestId == pMoved);
         Assert.Equal(SeatChangeKind.MovedTable, movedGuest.ChangeKind);
         Assert.Equal("T02", movedGuest.PlannedTableName);
         Assert.Equal("T01", movedGuest.OfficialTableName);

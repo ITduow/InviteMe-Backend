@@ -1,16 +1,17 @@
+using System.Text.Json.Serialization;
+using InviteMe.Domain.Guests;
+
 namespace InviteMe.Domain.CheckIn;
 
-// Cohost04: arrival of one reserved place of a Guest Planning v2 invitation. PlaceId is unique, so a place is
+// Arrival of one real Guest of a ReceptionInvitation. GuestId is unique, so a person is
 // counted once even when two reception counters confirm it at the same time. No invitation token is stored here.
 public sealed class GuestCheckIn
 {
     public Guid Id { get; set; }
     public Guid WeddingId { get; set; }
     public Guid GuestId { get; set; }
-    public Guid PlaceId { get; set; }
-    // The person on the place at check-in time; null for an unnamed companion place.
-    public Guid? ParticipantId { get; set; }
-    public Guid? PersonGuestId { get; set; }
+    [JsonIgnore]
+    public Guest Guest { get; set; } = null!;
     public DateTimeOffset CheckedInAt { get; set; }
     public Guid CheckedInBy { get; set; }
     // Kept for historical rows and legacy capacity notes. New check-in flows never use it to bypass a declined RSVP.

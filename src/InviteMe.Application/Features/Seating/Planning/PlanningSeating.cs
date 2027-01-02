@@ -9,15 +9,15 @@ namespace InviteMe.Application.Features.Seating.Planning;
 
 public sealed record PlanningTableDto(Guid Id, string Name, int Capacity, InviteMe.Domain.Guests.GuestGroupKind? Group = null, string? Side = null, int? Row = null, int? Column = null, bool IsReserve = false, DateTimeOffset? ReserveOpenedAt = null, bool IsExtraEmergency = false, string? EmergencyReserveReason = null);
 public sealed record PlanningArrivalSeatDto(Guid ArrivalId, Guid TableId, int SeatNumber, string GuestName);
-public sealed record PlanningAssignmentDto(Guid PlaceId, Guid TableId, int SeatNumber);
-public sealed record PlanningSeatingPlace(Guid Id, Guid GuestId, int Position, PlanningPersonDto? Person,
+public sealed record PlanningAssignmentDto(Guid GuestId, Guid TableId, int SeatNumber);
+public sealed record PlanningSeatingPlace(Guid Id, Guid ReceptionInvitationId, int Position, PlanningPersonDto? Person,
     bool IsDeclined = false, bool IsCheckedIn = false, bool SeatReleased = false);
 public sealed record PlanningSeatingDto(Guid WeddingId, int Version, IReadOnlyList<PlanningTableDto> Tables,
     IReadOnlyList<PlanningGuestDto> Guests, IReadOnlyList<PlanningSeatingPlace> Places, IReadOnlyList<PlanningAssignmentDto> Assignments, int BrideTablesPerRow = 2, int GroomTablesPerRow = 2, IReadOnlyList<InviteMe.Domain.Guests.GuestGroupKind>? PositionPriority = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<PlanningArrivalSeatDto>? ArrivalSeats = null, int? MaxCapacity = null, SeatingBaselineMetaDto? Baseline = null);
 public sealed record ChangePlanningSeating(int ExpectedVersion, string Action, Guid? TableId = null,
-    string? Name = null, int? Capacity = null, IReadOnlyList<Guid>? PlaceIds = null, int? SeatNumber = null,
+    string? Name = null, int? Capacity = null, IReadOnlyList<Guid>? GuestIds = null, int? SeatNumber = null,
     int? TableCount = null,
-    Guid? DragToken = null, InviteMe.Domain.Guests.GuestGroupKind? Group = null, int? TargetRow = null, int? TargetColumn = null, int? BrideTablesPerRow = null, int? GroomTablesPerRow = null, string? Side = null, int? Row = null, int? Column = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<Guid>? ReleasePlaceIds = null, Guid? TargetTableId = null, bool ArrivedOnly = false, bool OpenImmediately = false, string? Reason = null);
+    Guid? DragToken = null, InviteMe.Domain.Guests.GuestGroupKind? Group = null, int? TargetRow = null, int? TargetColumn = null, int? BrideTablesPerRow = null, int? GroomTablesPerRow = null, string? Side = null, int? Row = null, int? Column = null, CanvasLayout? CanvasLayout = null, IReadOnlyList<Guid>? ReleaseGuestIds = null, Guid? TargetTableId = null, bool ArrivedOnly = false, bool OpenImmediately = false, string? Reason = null);
 
 public interface IPlanningSeatingStore
 {
@@ -72,23 +72,23 @@ public sealed class ChangePlanningSeatingValidator : AbstractValidator<ChangePla
             RuleFor(x => x.Name).NotEmpty().MaximumLength(100);
             RuleFor(x => x.Capacity).NotNull().InclusiveBetween(1, 20);
         });
-        RuleFor(x => x).Must(x => x.ReleasePlaceIds is null || x.Action == "MOVE_PLACES");
+        RuleFor(x => x).Must(x => x.ReleaseGuestIds is null || x.Action == "MOVE_PLACES");
         When(x => x.Action == "MOVE_PLACES", () =>
         {
-            RuleFor(x => x.PlaceIds).Must(x => x is { Count: >= 1 and <= 500 } && x.All(id => id != Guid.Empty) && x.Distinct().Count() == x.Count);
+            RuleFor(x => x.GuestIds).Must(x => x is { Count: >= 1 and <= 500 } && x.All(id => id != Guid.Empty) && x.Distinct().Count() == x.Count);
             RuleFor(x => x.SeatNumber).GreaterThan(0).When(x => x.SeatNumber.HasValue);
             RuleFor(x => x).Must(x => x.SeatNumber is null || x.TableId.HasValue);
-            When(x => x.ReleasePlaceIds is not null, () =>
+            When(x => x.ReleaseGuestIds is not null, () =>
             {
                 RuleFor(x => x.TableId).NotNull();
-                RuleFor(x => x.ReleasePlaceIds).Must(x => x is { Count: >= 1 and <= 50 } && x.All(id => id != Guid.Empty) && x.Distinct().Count() == x.Count);
-                RuleFor(x => x).Must(x => x.PlaceIds is null || !x.ReleasePlaceIds!.Any(id => x.PlaceIds.Contains(id)));
+                RuleFor(x => x.ReleaseGuestIds).Must(x => x is { Count: >= 1 and <= 50 } && x.All(id => id != Guid.Empty) && x.Distinct().Count() == x.Count);
+                RuleFor(x => x).Must(x => x.GuestIds is null || !x.ReleaseGuestIds!.Any(id => x.GuestIds.Contains(id)));
             });
         });
         When(x => x.Action == "SWAP_PLACES", () =>
         {
             RuleFor(x => x.TableId).Null();
-            RuleFor(x => x.PlaceIds).Must(x => x is { Count: 2 } && x[0] != Guid.Empty && x[1] != Guid.Empty && x[0] != x[1]);
+            RuleFor(x => x.GuestIds).Must(x => x is { Count: 2 } && x[0] != Guid.Empty && x[1] != Guid.Empty && x[0] != x[1]);
         });
         When(x => x.Action == "MERGE_TABLES", () =>
         {

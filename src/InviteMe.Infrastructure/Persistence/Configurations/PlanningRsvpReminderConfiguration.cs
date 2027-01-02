@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace InviteMe.Infrastructure.Persistence.Configurations;
 
-/// <summary>Guest05 reminder log. The unique (guest_id, kind) index is what keeps a guest at three reminders at most.</summary>
+/// <summary>Guest05 reminder log. The unique (reception_invitation_id, kind) index is what keeps a guest at three reminders at most.</summary>
 public sealed class PlanningRsvpReminderConfiguration : IEntityTypeConfiguration<RsvpReminder>
 {
     public void Configure(EntityTypeBuilder<RsvpReminder> b)
@@ -23,7 +23,7 @@ public sealed class PlanningRsvpReminderConfiguration : IEntityTypeConfiguration
         b.HasKey(x => x.Id);
         b.Property(x => x.Id).HasColumnName("id");
         b.Property(x => x.WeddingId).HasColumnName("wedding_id");
-        b.Property(x => x.GuestId).HasColumnName("guest_id");
+        b.Property(x => x.ReceptionInvitationId).HasColumnName("reception_invitation_id");
         b.Property(x => x.Kind).HasColumnName("kind").HasMaxLength(20);
         b.Property(x => x.Channel).HasColumnName("channel").HasMaxLength(20);
         b.Property(x => x.Recipient).HasColumnName("recipient").HasMaxLength(320);
@@ -36,11 +36,11 @@ public sealed class PlanningRsvpReminderConfiguration : IEntityTypeConfiguration
         b.Property(x => x.RequestedBy).HasColumnName("requested_by");
         b.Property(x => x.CreatedAt).HasColumnName("created_at");
         b.Property(x => x.SentAt).HasColumnName("sent_at");
-        b.HasIndex(x => new { x.GuestId, x.Kind }).IsUnique().HasDatabaseName("uq_planning_rsvp_reminders_guest_kind");
+        b.HasIndex(x => new { x.ReceptionInvitationId, x.Kind }).IsUnique().HasDatabaseName("uq_planning_rsvp_reminders_guest_kind");
         b.HasIndex(x => new { x.Status, x.NextAttemptAt }).HasDatabaseName("ix_planning_rsvp_reminders_due");
         b.HasIndex(x => new { x.WeddingId, x.CreatedAt }).HasDatabaseName("ix_planning_rsvp_reminders_wedding");
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_reminders_wedding");
-        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.GuestId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_reminders_guest");
+        b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ReceptionInvitationId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_reminders_guest");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.RequestedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_reminders_user");
     }
 }

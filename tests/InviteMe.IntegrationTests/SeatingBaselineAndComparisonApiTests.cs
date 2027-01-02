@@ -1,3 +1,5 @@
+using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using System.Net;
 using System.Net.Http.Json;
 using ClosedXML.Excel;
@@ -38,7 +40,10 @@ public sealed class SeatingBaselineAndComparisonApiTests
 
             var baseline = await Read<SeatingBaselineDto>(await desk.Owner.GetAsync(desk.Seating + "/baseline"));
             Assert.Equal(3, baseline.Snapshot.Assignments.Count);
-            Assert.Contains(baseline.Snapshot.Assignments, a => a.PlaceId == firstIds[0] && a.TableId == t1);
+            Assert.Contains(baseline.Snapshot.Assignments, a => a.GuestId == firstIds[0] && a.TableId == t1);
+
+            Assert.All(firstIds, id => Assert.Contains(baseline.Snapshot.Assignments,
+                a => a.GuestId == id && a.ReceptionInvitationId == firstGroup.Id));
 
             // Real-world day-of move: check in Nguyễn Văn An and move them from T01 -> T02
             await Read<CheckInResultDto>(await desk.CheckIn(desk.Staff, firstGroup, [firstIds[0]]));
@@ -46,7 +51,7 @@ public sealed class SeatingBaselineAndComparisonApiTests
 
             // Baseline MUST remain immutable on T01
             var baselineAgain = await Read<SeatingBaselineDto>(await desk.Owner.GetAsync(desk.Seating + "/baseline"));
-            Assert.Contains(baselineAgain.Snapshot.Assignments, a => a.PlaceId == firstIds[0] && a.TableId == t1);
+            Assert.Contains(baselineAgain.Snapshot.Assignments, a => a.GuestId == firstIds[0] && a.TableId == t1);
 
             // Comparison MUST report 1 moved, 2 stayed, adherence 66.7%
             var comparison = await Read<SeatingComparisonDto>(await desk.Owner.GetAsync(desk.Seating + "/comparison"));
@@ -57,7 +62,7 @@ public sealed class SeatingBaselineAndComparisonApiTests
             Assert.Equal(2, comparison.Summary.StayedAtPlannedTableCount);
             Assert.Equal(66.7, comparison.Summary.AdherenceRate);
 
-            var movedGuest = Assert.Single(comparison.Guests, g => g.PlaceId == firstIds[0]);
+            var movedGuest = Assert.Single(comparison.Guests, g => g.GuestId == firstIds[0]);
             Assert.Equal(SeatChangeKind.MovedTable, movedGuest.ChangeKind);
             Assert.Equal("T01", movedGuest.PlannedTableName);
             Assert.Equal("T02", movedGuest.OfficialTableName);
@@ -120,7 +125,7 @@ public sealed class SeatingBaselineAndComparisonApiTests
     private static async Task<PlanningSeatingDto> Change(DeskContext desk, string action, Guid? table, Guid[]? places = null) =>
         await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(
             desk.Seating,
-            new ChangePlanningSeating((await Plan(desk)).Version, action, table, PlaceIds: places)));
+            new ChangePlanningSeating((await Plan(desk)).Version, action, table, GuestIds: places)));
 
     private static async Task<Guid> AddTable(DeskContext desk, string name, int capacity, string? side = null) =>
         (await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(

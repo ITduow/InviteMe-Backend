@@ -106,7 +106,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         if (input.MaxCapacity is { } limit && limit < allocated)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "CAPACITY_BELOW_ALLOCATED",
                 $"Không thể giảm sức chứa xuống {limit} vì tiệc hiện có {allocated} khách đã xếp vào tiệc. Vui lòng điều chỉnh danh sách khách trước khi giảm sức chứa.");
-        if (allocated > 0 && input.MaxCapacity is null && row.MaxCapacity is not null && wedding.MaxCapacity is null && !row.IsLegacy)
+        if (allocated > 0 && input.MaxCapacity is null && row.MaxCapacity is not null && wedding.MaxCapacity is null)
             throw new ApplicationProblemException(ProblemKind.BusinessRule, "RECEPTION_CAPACITY_REQUIRED",
                 "Không thể xóa sức chứa khi tiệc đã có khách được phân bổ.");
         row.Configure(input.StartsAt, input.EndsAt, input.Timezone, input.VenueName, input.VenueAddress,
@@ -154,7 +154,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                 var nextPolicy = input.RsvpCheckInPolicy ?? policy.RsvpCheckInPolicy;
                 if (policy.RsvpCheckInPolicy != nextPolicy || input.EnableWalkIns && !policy.AllowWalkIns)
                 {
-                    if (policy.RsvpCheckInPolicy != nextPolicy && nextPolicy == InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired)
+                    if (policy.RsvpCheckInPolicy != nextPolicy && nextPolicy == InviteMe.Domain.Rsvps.ReceptionRsvpPolicy.CheckInRequired)
                         await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters()
                             .Where(x => x.WeddingId == weddingId && EF.Property<Guid?>(x, "ReceptionId") == receptionId &&
                                 x.ExceptionReason == InviteMe.Domain.Common.DemoMarkers.CheckIn && x.OriginalRsvpStatus != InviteMe.Domain.Rsvps.RsvpResponse.Attending)
@@ -219,11 +219,11 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
     {
         if (requested is not { } capacity) return;
         var plan = await entitlements.GetAsync(weddingId, ct);
-        if (plan.Limits.GuestPlaces is not { } limit || capacity <= limit) return;
+        if (plan.Limits.Guests is not { } limit || capacity <= limit) return;
         var plans = await entitlements.PlansAsync(ct);
         var currentPrice = plans.FirstOrDefault(p => p.Code == plan.PlanCode)?.Price;
-        var required = PlanRules.RequiredPlan(plans, l => l.GuestPlaces is null || l.GuestPlaces >= capacity, currentPrice);
-        throw PlanRules.Limit(PlanRules.Name(PlanQuota.GuestPlaces), limit, plan.Usage.GuestPlaces, capacity, required,
+        var required = PlanRules.RequiredPlan(plans, l => l.Guests is null || l.Guests >= capacity, currentPrice);
+        throw PlanRules.Limit(PlanRules.Name(PlanQuota.Guests), limit, plan.Usage.Guests, capacity, required,
             $"Gói hiện tại giới hạn {limit} khách. Nâng cấp gói để đặt sức chứa {capacity} người.");
     }
     private async Task<Wedding> LockWedding(Guid weddingId, Guid actorId, CancellationToken ct)
@@ -294,9 +294,9 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                 .ToListAsync(ct);
         // Walk-ins and counter-added companions are shown as checked in, not as pre-invited guests.
         var addedAtCounter = (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-            .Where(c => c.WeddingId == weddingId && c.PersonGuestId != null &&
+            .Where(c => c.WeddingId == weddingId &&
                 (c.Kind == CheckInKind.WalkIn || c.Kind == CheckInKind.InvitedCompanion))
-            .Select(c => c.PersonGuestId!.Value)
+            .Select(c => c.GuestId)
             .ToListAsync(ct)).ToHashSet();
         var walkInOnly = slots.GroupBy(s => s.InvitationId).Where(g => g.All(s => addedAtCounter.Contains(s.Id))).Select(g => g.Key).ToHashSet();
         slots = slots.Where(s => !addedAtCounter.Contains(s.Id)).ToList();
@@ -304,8 +304,8 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         var respondedInvIds = invIds.Length == 0
             ? new HashSet<Guid>()
             : (await db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking()
-                .Where(r => r.WeddingId == weddingId && invIds.Contains(r.GuestId))
-                .Select(r => r.GuestId)
+                .Where(r => r.WeddingId == weddingId && invIds.Contains(r.ReceptionInvitationId))
+                .Select(r => r.ReceptionInvitationId)
                 .ToListAsync(ct)).ToHashSet();
         var checkInsByReception = viewableIds.Length == 0
             ? new Dictionary<Guid, int>()
@@ -401,8 +401,8 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                 rec.VenueName,
                 rec.VenueAddress,
                 rec.MaxCapacity,
-                ReadyForGuests: rec.IsLegacy || rec.MaxCapacity is > 0 || weddingMaxCapacity is > 0,
-                ReadyForPublish: rec.IsLegacy || (rec.StartsAt.HasValue && !string.IsNullOrWhiteSpace(rec.VenueName)),
+                ReadyForGuests: rec.MaxCapacity is > 0 || weddingMaxCapacity is > 0,
+                ReadyForPublish: (rec.StartsAt.HasValue && !string.IsNullOrWhiteSpace(rec.VenueName)),
                 canGuest,
                 canRsvp,
                 canCheckIn,
@@ -420,13 +420,13 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         return new WeddingOperationalOverviewDto(
             metrics,
             metrics.Sum(m => m.InvitedParties ?? 0),
-            metrics.Sum(m => m.InvitedPlaces ?? 0),
+            metrics.Sum(m => m.InvitedGuests ?? 0),
             metrics.Sum(m => m.NamedGuests ?? 0),
             metrics.Sum(m => m.AttendingRegistrations ?? 0),
             metrics.Sum(m => m.MaybeRegistrations ?? 0),
             metrics.Sum(m => m.DeclinedRegistrations ?? 0),
             metrics.Sum(m => m.UnrespondedParties ?? 0),
-            metrics.Sum(m => m.UnrespondedPlaces ?? 0),
+            metrics.Sum(m => m.UnrespondedGuests ?? 0),
             metrics.Sum(m => m.CheckedInCount ?? 0));
     }
 
@@ -537,8 +537,8 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
             row.AllowAdditionalGuestRequests, row.RsvpOpensAt, row.RsvpLocked, row.RsvpPhase(clock.GetUtcNow()),
             row.FinalizedAt, row.FinalizedBy, finalizedByName, row.ReceptionStartedAt,
             row.InvitationTitle, row.WelcomeAt, row.MapUrl, string.IsNullOrWhiteSpace(row.InvitationTitle),
-            ReadyForGuests: row.IsLegacy || row.MaxCapacity is > 0 || weddingMaxCapacity is > 0,
-            ReadyForPublish: row.IsLegacy || (row.StartsAt.HasValue && !string.IsNullOrWhiteSpace(row.VenueName)),
+            ReadyForGuests: row.MaxCapacity is > 0 || weddingMaxCapacity is > 0,
+            ReadyForPublish: (row.StartsAt.HasValue && !string.IsNullOrWhiteSpace(row.VenueName)),
             NotifyOnReceptionStart: row.NotifyOnReceptionStart,
             NotifyOnVipArrival: row.NotifyOnVipArrival,
             NotifyOnCheckInExceptions: row.NotifyOnCheckInExceptions);

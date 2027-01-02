@@ -34,24 +34,24 @@ public sealed record ReceptionOperationalMetricsDto(
     bool CanViewRsvp,
     bool CanViewCheckIn,
     int? InvitedParties,
-    int? InvitedPlaces,
+    int? InvitedGuests,
     int? NamedGuests,
     int? AttendingRegistrations,
     int? MaybeRegistrations,
     int? DeclinedRegistrations,
     int? UnrespondedParties,
-    int? UnrespondedPlaces,
+    int? UnrespondedGuests,
     int? CheckedInCount);
 public sealed record WeddingOperationalOverviewDto(
     IReadOnlyList<ReceptionOperationalMetricsDto> Receptions,
     int TotalInvitedPartiesAcrossReceptions,
-    int TotalInvitedPlacesAcrossReceptions,
+    int TotalInvitedGuestsAcrossReceptions,
     int TotalNamedRegistrationsAcrossReceptions,
     int TotalAttendingRegistrations,
     int TotalMaybeRegistrations,
     int TotalDeclinedRegistrations,
     int TotalUnrespondedParties,
-    int TotalUnrespondedPlaces,
+    int TotalUnrespondedGuests,
     int TotalCheckedInRegistrations);
 public sealed record StartReception(int ExpectedVersion, bool EnableWalkIns = false, string? RsvpCheckInPolicy = null);
 public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked, bool? AllowAdditionalGuestRequests = null);
@@ -190,7 +190,7 @@ public sealed class ReceptionManagementHandler(IReceptionManagementStore store, 
     public async Task<ReceptionDto> StartAsync(Guid weddingId, Guid receptionId, StartReception input, CancellationToken ct)
     {
         var actor = await RequireOwner(weddingId, ct);
-        if (input.RsvpCheckInPolicy is not (null or InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired or InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInOptional))
+        if (input.RsvpCheckInPolicy is not (null or InviteMe.Domain.Rsvps.ReceptionRsvpPolicy.CheckInRequired or InviteMe.Domain.Rsvps.ReceptionRsvpPolicy.CheckInOptional))
             throw new ApplicationProblemException(ProblemKind.BadRequest, "INVALID_CHECKIN_POLICY", "Quy tắc cho khách chưa trả lời không hợp lệ.");
         var result = await store.StartAsync(weddingId, receptionId, input, actor, ct);
         await changes.PublishAsync(weddingId, new("ReceptionStarted", receptionId, result.Version), ct);

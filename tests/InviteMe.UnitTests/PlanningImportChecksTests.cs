@@ -5,8 +5,8 @@ namespace InviteMe.UnitTests;
 
 public sealed class PlanningImportChecksTests
 {
-    private static PlanningRow Row(int number = 2) => new(number, "Nguyễn Văn An", "Bác", 4, "BRIDE", GuestGroupKind.RELATIVES,
-        "0912 345 678", "Có trẻ nhỏ", "An@Example.com");
+    private static PlanningRow Row(int number = 2) => new(number, "Nguyễn Văn An", "Bác", "BRIDE", GuestGroupKind.RELATIVES,
+        "0912 345 678", "Có trẻ nhỏ", "An@Example.com", Members: [new(3, "An 2"), new(4, "An 3"), new(5, "An 4")]);
     private static ImportGuestSnapshot Existing(PlanningRow? row = null) => PlanningImportChecks.FromRow(row ?? Row()) with { Id = Guid.NewGuid(), RowNumber = null };
     private static PlanningImportRowCheck Check(PlanningRow row, params ImportGuestSnapshot[] existing) => Assert.Single(PlanningImportChecks.Match([row], existing));
 
@@ -80,7 +80,7 @@ public sealed class PlanningImportChecksTests
     [Fact]
     public void EmptyOptionalFieldsAreNotWarningsAndDoNotInferFamily()
     {
-        var row = new PlanningRow(17, "An", ExpectedPeople: null);
+        var row = new PlanningRow(17, "An");
         var result = Check(row);
         Assert.Equal("NEW", result.Status);
         Assert.Empty(result.Reasons);

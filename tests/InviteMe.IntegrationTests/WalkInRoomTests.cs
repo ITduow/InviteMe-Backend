@@ -30,7 +30,7 @@ public sealed class WalkInRoomTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "room-main");
         var foreign = await CoHostPermissionTests.CreateWedding(db, stranger, "room-foreign");
         var free = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Free);
-        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = 20, SeatingTables = 5, Checkin = true, Receptions = 3, CoHosts = 5 }).ToJson(), free.Status);
+        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { Guests = 20, SeatingTables = 5, Checkin = true, Receptions = 3, CoHosts = 5 }).ToJson(), free.Status);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
         await CoHostPermissionTests.AddCoHostAsync(owner, staff, wedding.Id, "CHECKIN_MANAGE", "WALK_IN_MANAGE");
@@ -42,7 +42,7 @@ public sealed class WalkInRoomTests
         var planning = root + "/guest-planning";
         var arrivals = planning + "/arrivals";
         var request = new HttpRequestMessage(HttpMethod.Post, planning + "/guests")
-        { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn An", ExpectedPeople: 3, Companions: ["Trần Thị Hoa", "Nguyễn Văn Bé"])) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("Nguyễn Văn An", Companions: ["Trần Thị Hoa", "Nguyễn Văn Bé"])) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var guest = await Read<PlanningGuestDto>(await owner.SendAsync(request));
         async Task<int?> Room() => (await owner.GetFromJsonAsync<ArrivalPage>(arrivals))!.WalkInRoom;

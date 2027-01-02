@@ -70,7 +70,7 @@ public sealed record ReceptionNotificationData(
     int? OverCapacityBy = null,
     string? Group = null,
     string? ActorName = null,
-    IReadOnlyList<Guid>? PlaceIds = null,
+    IReadOnlyList<Guid>? GuestIds = null,
     int? Milestone = null,
     int? ArrivedCount = null,
     int? ExpectedCount = null,
@@ -84,7 +84,7 @@ public sealed record CheckInNotificationContext(
     int CheckedInPeople,
     InviteMe.Domain.Guests.GuestGroupKind Group,
     bool IsFirstCheckIn,
-    IReadOnlyList<Guid> UnseatedPlaceIds,
+    IReadOnlyList<Guid> UnseatedGuestIds,
     string? TableName,
     int OverCapacityBy,
     int PreviousArrived = 0,
@@ -158,14 +158,14 @@ public static class ReceptionNotifications
             list.Add((NotificationTypes.ExceptionArrival, new(
                 ReceptionId: ctx.ReceptionId, ReceptionName: ctx.ReceptionName,
                 GuestId: ctx.GuestId, GuestName: ctx.GuestName, People: ctx.CheckedInPeople,
-                PlaceIds: ctx.UnseatedPlaceIds.Count > 0 ? ctx.UnseatedPlaceIds : null)));
+                GuestIds: ctx.UnseatedGuestIds.Count > 0 ? ctx.UnseatedGuestIds : null)));
         }
-        if (ctx.UnseatedPlaceIds.Count > 0)
+        if (ctx.UnseatedGuestIds.Count > 0)
         {
             list.Add((NotificationTypes.CheckInNoSeat, new(
                 ReceptionId: ctx.ReceptionId, ReceptionName: ctx.ReceptionName,
-                GuestId: ctx.GuestId, GuestName: ctx.GuestName, People: ctx.UnseatedPlaceIds.Count,
-                PlaceIds: ctx.UnseatedPlaceIds)));
+                GuestId: ctx.GuestId, GuestName: ctx.GuestName, People: ctx.UnseatedGuestIds.Count,
+                GuestIds: ctx.UnseatedGuestIds)));
         }
         if (ctx.OverCapacityBy > 0)
         {

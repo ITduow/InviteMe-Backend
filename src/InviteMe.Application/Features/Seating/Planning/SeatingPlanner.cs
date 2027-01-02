@@ -11,8 +11,8 @@ public sealed record GenerateSeating(int ExpectedVersion, int TableCapacity = 10
     bool? OptimizeForCapacity = null, bool ExcludeDeclined = false);
 public sealed record SeatingDraftTable(string Code, string Name, string Side, int Row, int Column, int Capacity);
 public sealed record SeatingGenerationDraft(IReadOnlyList<SeatingDraftTable>? Tables, IReadOnlyList<GeneratedAssignment>? Assignments);
-public sealed record GeneratedTable(string Code, string Side, int Row, int Column, int Capacity, GuestGroupKind? Group, IReadOnlyList<Guid> GuestIds);
-public sealed record GeneratedAssignment(Guid PlaceId, string TableCode, int SeatNumber);
+public sealed record GeneratedTable(string Code, string Side, int Row, int Column, int Capacity, GuestGroupKind? Group, IReadOnlyList<Guid> ReceptionInvitationIds);
+public sealed record GeneratedAssignment(Guid GuestId, string TableCode, int SeatNumber);
 public sealed record GenerationSummary(int Guests, int Places, int Tables, int EmptySeats);
 public sealed record SeatingGenerationPreview(int SourceVersion, string SourceFingerprint, string AlgorithmVersion,
     string OptimizationStatus, GenerationSummary Summary, IReadOnlyList<GeneratedTable> Tables,
@@ -172,18 +172,18 @@ public static class SeatingPlanner
         var byCode = tables.ToDictionary(t => t.Code);
         var places = source.Places.ToDictionary(p => p.Id);
         var guests = source.Guests.ToDictionary(g => g.Id);
-        if (draft.Assignments.Select(a => a.PlaceId).Distinct().Count() != draft.Assignments.Count ||
+        if (draft.Assignments.Select(a => a.GuestId).Distinct().Count() != draft.Assignments.Count ||
             draft.Assignments.Select(a => (a.TableCode, a.SeatNumber)).Distinct().Count() != draft.Assignments.Count ||
             draft.Assignments.Any(a => a.TableCode is null || !byCode.TryGetValue(a.TableCode, out var table) ||
-                !places.ContainsKey(a.PlaceId) || a.SeatNumber < 1 || a.SeatNumber > table.Capacity))
+                !places.ContainsKey(a.GuestId) || a.SeatNumber < 1 || a.SeatNumber > table.Capacity))
             throw Invalid("INVALID_SEATING_DRAFT", "Chỗ ngồi không hợp lệ, bị trùng hoặc vượt sức chứa.");
         var generated = tables.Select(t => {
-            var ids = draft.Assignments.Where(a => a.TableCode == t.Code).Select(a => places[a.PlaceId].GuestId).Distinct().ToArray();
+            var ids = draft.Assignments.Where(a => a.TableCode == t.Code).Select(a => places[a.GuestId].ReceptionInvitationId).Distinct().ToArray();
             var groups = ids.Select(id => guests[id].Group).Distinct().ToArray();
             return new GeneratedTable(t.Code, t.Side, t.Row, t.Column, t.Capacity, groups.Length == 1 ? groups[0] : null, ids);
         }).ToArray();
         return new(source.Version, SeatingSnapshot.Fingerprint(source), AlgorithmVersion, "FEASIBLE_NOT_PROVEN",
-            new(generated.SelectMany(t => t.GuestIds).Distinct().Count(), draft.Assignments.Count, generated.Length,
+            new(generated.SelectMany(t => t.ReceptionInvitationIds).Distinct().Count(), draft.Assignments.Count, generated.Length,
                 generated.Sum(t => t.Capacity) - draft.Assignments.Count), generated, draft.Assignments, [], ResolvePriority(source, input), input.ReceptionMode);
     }
     public static SeatingGenerationPreview Generate(PlanningSeatingDto source, GenerateSeating input)
@@ -196,7 +196,7 @@ public static class SeatingPlanner
             : source.Places.ToArray();
         if (activePlaces.Length == 0) throw Invalid("NO_PLACES", "Import guests before generating tables.");
         var guests = source.Guests.ToDictionary(g => g.Id);
-        var parties = activePlaces.GroupBy(place => place.GuestId)
+        var parties = activePlaces.GroupBy(place => place.ReceptionInvitationId)
             .Select(invitation =>
             {
                 var guest = guests[invitation.Key];

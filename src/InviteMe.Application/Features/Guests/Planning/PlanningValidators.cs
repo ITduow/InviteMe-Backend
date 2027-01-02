@@ -119,11 +119,8 @@ public sealed class PlanningRowValidator : AbstractValidator<PlanningRow>
             .WithMessage("Ghi chú tối đa 2000 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
         RuleFor(x => x.DietaryNote).Must(PlanningText.ValidDietaryNote).WithErrorCode("INVALID_TEXT")
             .WithMessage(GuestPlanningLimits.DietaryNoteLimitMessage);
-        RuleFor(x => x.ExpectedPeople).Must(x => (x ?? 1) is >= 1 and <= GuestPlanningLimits.MaxPartyPlacesPerReception).WithErrorCode("INVALID_EXPECTED_PEOPLE")
-            .WithMessage($"Mỗi nhóm tối đa {GuestPlanningLimits.MaxPartyPlacesPerReception} khách tại một tiệc.")
-            .Must((row, count) => !count.HasValue || count.Value >= 1 + (row.Members?.Count ?? 0))
-            .WithErrorCode("EXPECTED_PEOPLE_BELOW_MEMBERS")
-            .WithMessage("Số khách mời không được nhỏ hơn tổng số thành viên có tên trong nhóm.");
+        RuleFor(x => x.Members).Must(x => (x?.Count ?? 0) < GuestPlanningLimits.MaxPartyGuestsPerReception).WithErrorCode("PARTY_SIZE_LIMIT")
+            .WithMessage($"Mỗi nhóm tối đa {GuestPlanningLimits.MaxPartyGuestsPerReception} khách tại một tiệc.");
         RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE")
             .WithMessage("Phía khách mời không hợp lệ.");
         RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value)).WithErrorCode("INVALID_GROUP")
@@ -134,20 +131,6 @@ public sealed class PlanningRowValidator : AbstractValidator<PlanningRow>
                 .WithMessage("Thông tin thành viên không hợp lệ.")
                 .SetValidator(new PlanningImportMemberValidator()!);
         });
-        When(x => x.ReceptionAllocations is not null, () =>
-        {
-            RuleFor(x => x.ReceptionAllocations!)
-                .Must(list => list.All(a => a is not null && a.ReceptionId != Guid.Empty && a.ExpectedPeople is >= 1 and <= GuestPlanningLimits.MaxPartyPlacesPerReception))
-                .WithErrorCode("INVALID_RECEPTION_ALLOCATION")
-                .WithMessage($"Phân bổ tiệc không hợp lệ (số khách từ 1 đến {GuestPlanningLimits.MaxPartyPlacesPerReception}).")
-                .Must(list => list.Where(a => a is not null).Select(a => a.ReceptionId).Distinct().Count() == list.Count)
-                .WithErrorCode("DUPLICATE_RECEPTION_ALLOCATION")
-                .WithMessage("Không được phân bổ trùng tiệc trên cùng một dòng.")
-                .Must((row, list) => list.All(a => a is not null && (a.MemberRowNumbers is null ||
-                    a.MemberRowNumbers.Count <= a.ExpectedPeople && a.MemberRowNumbers.Distinct().Count() == a.MemberRowNumbers.Count &&
-                    a.MemberRowNumbers.All(n => n == row.RowNumber || row.Members?.Any(m => m?.RowNumber == n) == true))))
-                .WithErrorCode("INVALID_IMPORT_MEMBER_ALLOCATION").WithMessage("Số thành viên được chọn vượt giới hạn khách của tiệc.");
-        });
     }
 }
 
@@ -156,9 +139,12 @@ public sealed class PlanningImportValidator : AbstractValidator<PlanningImport>
     public PlanningImportValidator()
     {
         When(x => x.Decisions is not null, () => {
-            RuleFor(x => x.Decisions).Must(x => x!.Count <= 500 && x.All(d => d is not null && d.Action is "SKIP" or "CREATE_SEPARATE" or "UPDATE" or "ALLOCATE_EXISTING"))
+            RuleFor(x => x.Decisions).Must(x => x!.Count <= 500 && x.All(d => d is not null && !string.IsNullOrWhiteSpace(d.Action)))
                 .WithErrorCode("INVALID_DECISIONS")
                 .WithMessage("Danh sách quyết định xử lý trùng không hợp lệ.");
+            RuleForEach(x => x.Decisions).Must(d => d is null || d.Action is "SKIP" or "CREATE_SEPARATE")
+                .WithErrorCode("IMPORT_ACTION_NOT_SUPPORTED")
+                .WithMessage("Nhập Excel theo tiệc chỉ hỗ trợ Tạo mới hoặc Bỏ qua.");
         });
         RuleFor(x => x.Rows).Must(x => x is { Count: >= 1 and <= 500 }).WithErrorCode("INVALID_ROWS")
             .WithMessage("Mỗi file cần từ 1 đến 500 dòng khách.");
@@ -182,6 +168,8 @@ public sealed class PlanningImportValidator : AbstractValidator<PlanningImport>
     public static IReadOnlyList<ImportIssue> Issues(PlanningImport input, IEnumerable<ValidationFailure> failures) =>
         failures.Select(f =>
         {
+            if (f.ErrorCode == "IMPORT_ACTION_NOT_SUPPORTED" && f.AttemptedValue is PlanningImportDecision decision)
+                return new ImportIssue(decision.RowNumber, "action", f.ErrorCode, f.ErrorMessage);
             var memberMatch = Regex.Match(f.PropertyName, @"Rows\[(\d+)\]\.Members\[(\d+)\](?:\.(\w+))?$");
             if (memberMatch.Success)
             {
@@ -245,12 +233,10 @@ public sealed class CreatePlanningGuestValidator : AbstractValidator<CreatePlann
             .WithMessage("Họ và tên bắt buộc (1–150 ký tự) và không được bắt đầu bằng =, +, @ hoặc -.");
         RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithErrorCode("INVALID_TEXT")
             .WithMessage("Danh xưng tối đa 50 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
-        RuleFor(x => x.ExpectedPeople).InclusiveBetween(0, GuestPlanningLimits.MaxPartyPlacesPerReception).WithErrorCode("INVALID_EXPECTED_PEOPLE")
-            .WithMessage(GuestPlanningLimits.PartyPlacesLimitMessage);
-        RuleFor(x => x.AdditionalGuestAllowance).InclusiveBetween(0, GuestPlanningLimits.MaxPartyPlacesPerReception - 1)
-            .When(x => x.AdditionalGuestAllowance.HasValue)
+        RuleFor(x => x.AdditionalGuestLimitOverride).InclusiveBetween(0, GuestPlanningLimits.MaxPartyGuestsPerReception - 1)
+            .When(x => x.AdditionalGuestLimitOverride.HasValue)
             .WithErrorCode("PARTY_SIZE_LIMIT")
-            .WithMessage(GuestPlanningLimits.PartyPlacesLimitMessage);
+            .WithMessage(GuestPlanningLimits.PartyGuestsLimitMessage);
         RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE")
             .WithMessage("Phía khách mời không hợp lệ.");
         RuleFor(x => x.Group).IsInEnum().WithErrorCode("INVALID_GROUP")

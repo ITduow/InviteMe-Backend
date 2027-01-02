@@ -42,8 +42,8 @@ public sealed record SeatingBaselineTableDto(
     bool IsExtraEmergency);
 
 public sealed record SeatingBaselineAssignmentDto(
-    Guid PlaceId,
     Guid GuestId,
+    Guid ReceptionInvitationId,
     string DisplayName,
     string InvitationName,
     string? Side,
@@ -100,9 +100,9 @@ public sealed record SeatingTableComparisonDto(
     string Status);
 
 public sealed record SeatingGuestComparisonDto(
-    Guid? PlaceId,
-    Guid? ArrivalId,
     Guid? GuestId,
+    Guid? ArrivalId,
+    Guid? ReceptionInvitationId,
     string DisplayName,
     string InvitationName,
     string? Side,
@@ -148,14 +148,14 @@ public static class SeatingComparisonEngine
             .Where(a => tablesById.ContainsKey(a.TableId))
             .Select(a =>
             {
-                placesById.TryGetValue(a.PlaceId, out var place);
-                var guest = place is not null && guestsById.TryGetValue(place.GuestId, out var g) ? g : null;
+                placesById.TryGetValue(a.GuestId, out var place);
+                var guest = place is not null && guestsById.TryGetValue(place.ReceptionInvitationId, out var g) ? g : null;
                 var table = tablesById[a.TableId];
                 var displayName = ResolveDisplayName(place, guest);
                 var invitationName = ResolveInvitationName(guest);
                 return new SeatingBaselineAssignmentDto(
-                    a.PlaceId,
-                    place?.GuestId ?? Guid.Empty,
+                    a.GuestId,
+                    place?.ReceptionInvitationId ?? Guid.Empty,
                     displayName,
                     invitationName,
                     guest?.Side,
@@ -183,13 +183,13 @@ public static class SeatingComparisonEngine
         var guestsById = current.Guests.ToDictionary(g => g.Id);
         var placesById = current.Places.ToDictionary(p => p.Id);
         var currentTablesById = current.Tables.ToDictionary(t => t.Id);
-        var currentAssignmentsByPlace = current.Assignments.ToDictionary(a => a.PlaceId);
+        var currentAssignmentsByPlace = current.Assignments.ToDictionary(a => a.GuestId);
         var arrivalSeats = current.ArrivalSeats ?? [];
 
         if (baseline is null)
         {
             var currentSeatedCount = current.Assignments.Count + arrivalSeats.Count;
-            var currentCheckedIn = current.Assignments.Count(a => placesById.TryGetValue(a.PlaceId, out var p) && p.IsCheckedIn)
+            var currentCheckedIn = current.Assignments.Count(a => placesById.TryGetValue(a.GuestId, out var p) && p.IsCheckedIn)
                                    + arrivalSeats.Count;
             var tableCountById = current.Assignments.GroupBy(a => a.TableId).ToDictionary(g => g.Key, g => g.Count());
             var arrivalCountById = arrivalSeats.GroupBy(a => a.TableId).ToDictionary(g => g.Key, g => g.Count());
@@ -219,7 +219,7 @@ public static class SeatingComparisonEngine
 
         var baselineTablesById = baseline.Snapshot.Tables.ToDictionary(t => t.Id);
         var baselineAssignmentsByPlace = baseline.Snapshot.Assignments
-            .GroupBy(a => a.PlaceId)
+            .GroupBy(a => a.GuestId)
             .ToDictionary(g => g.Key, g => g.First());
 
         var guestRows = new List<SeatingGuestComparisonDto>();
@@ -241,15 +241,15 @@ public static class SeatingComparisonEngine
         // 1. Evaluate every person who was seated in the baseline plan
         foreach (var baseAssign in baseline.Snapshot.Assignments)
         {
-            placesById.TryGetValue(baseAssign.PlaceId, out var currentPlace);
-            var currentGuest = currentPlace is not null && guestsById.TryGetValue(currentPlace.GuestId, out var g) ? g : null;
+            placesById.TryGetValue(baseAssign.GuestId, out var currentPlace);
+            var currentGuest = currentPlace is not null && guestsById.TryGetValue(currentPlace.ReceptionInvitationId, out var g) ? g : null;
             var isCheckedIn = currentPlace?.IsCheckedIn == true;
             var displayName = currentPlace is not null ? ResolveDisplayName(currentPlace, currentGuest) : baseAssign.DisplayName;
             var invitationName = currentGuest is not null ? ResolveInvitationName(currentGuest) : baseAssign.InvitationName;
             var side = currentGuest?.Side ?? baseAssign.Side;
             var group = currentGuest?.Group ?? baseAssign.Group;
 
-            if (currentAssignmentsByPlace.TryGetValue(baseAssign.PlaceId, out var currAssign) &&
+            if (currentAssignmentsByPlace.TryGetValue(baseAssign.GuestId, out var currAssign) &&
                 currentTablesById.TryGetValue(currAssign.TableId, out var currTable))
             {
                 var isDeclinedOrReleased = currentPlace is not null && !isCheckedIn && (currentPlace.IsDeclined || currentPlace.SeatReleased);
@@ -258,9 +258,9 @@ public static class SeatingComparisonEngine
                     removedCount++;
                     Inc(tableMovedOut, baseAssign.TableId);
                     guestRows.Add(new SeatingGuestComparisonDto(
-                        baseAssign.PlaceId,
+                        baseAssign.GuestId,
                         null,
-                        currentPlace!.GuestId,
+                        currentPlace!.ReceptionInvitationId,
                         displayName,
                         invitationName,
                         side,
@@ -281,9 +281,9 @@ public static class SeatingComparisonEngine
                     if (!isCheckedIn) noShowCount++;
                     Inc(tableStayed, currTable.Id);
                     guestRows.Add(new SeatingGuestComparisonDto(
-                        baseAssign.PlaceId,
+                        baseAssign.GuestId,
                         null,
-                        currentPlace?.GuestId ?? baseAssign.GuestId,
+                        currentPlace?.ReceptionInvitationId ?? baseAssign.ReceptionInvitationId,
                         displayName,
                         invitationName,
                         side,
@@ -305,9 +305,9 @@ public static class SeatingComparisonEngine
                     Inc(tableMovedOut, baseAssign.TableId);
                     Inc(tableMovedIn, currTable.Id);
                     guestRows.Add(new SeatingGuestComparisonDto(
-                        baseAssign.PlaceId,
+                        baseAssign.GuestId,
                         null,
-                        currentPlace?.GuestId ?? baseAssign.GuestId,
+                        currentPlace?.ReceptionInvitationId ?? baseAssign.ReceptionInvitationId,
                         displayName,
                         invitationName,
                         side,
@@ -328,9 +328,9 @@ public static class SeatingComparisonEngine
                 removedCount++;
                 Inc(tableMovedOut, baseAssign.TableId);
                 guestRows.Add(new SeatingGuestComparisonDto(
-                    baseAssign.PlaceId,
+                    baseAssign.GuestId,
                     null,
-                    currentPlace?.GuestId ?? baseAssign.GuestId,
+                    currentPlace?.ReceptionInvitationId ?? baseAssign.ReceptionInvitationId,
                     displayName,
                     invitationName,
                     side,
@@ -350,11 +350,11 @@ public static class SeatingComparisonEngine
         // 2. Evaluate regular places seated AFTER baseline capture
         foreach (var currAssign in current.Assignments)
         {
-            if (baselineAssignmentsByPlace.ContainsKey(currAssign.PlaceId)) continue;
+            if (baselineAssignmentsByPlace.ContainsKey(currAssign.GuestId)) continue;
             if (!currentTablesById.TryGetValue(currAssign.TableId, out var currTable)) continue;
 
-            placesById.TryGetValue(currAssign.PlaceId, out var currentPlace);
-            var currentGuest = currentPlace is not null && guestsById.TryGetValue(currentPlace.GuestId, out var g) ? g : null;
+            placesById.TryGetValue(currAssign.GuestId, out var currentPlace);
+            var currentGuest = currentPlace is not null && guestsById.TryGetValue(currentPlace.ReceptionInvitationId, out var g) ? g : null;
             var isCheckedIn = currentPlace?.IsCheckedIn == true;
             if (currentPlace is not null && !isCheckedIn && (currentPlace.IsDeclined || currentPlace.SeatReleased))
                 continue;
@@ -362,9 +362,9 @@ public static class SeatingComparisonEngine
             newlySeatedCount++;
             Inc(tableNewlyAdded, currTable.Id);
             guestRows.Add(new SeatingGuestComparisonDto(
-                currAssign.PlaceId,
+                currAssign.GuestId,
                 null,
-                currentPlace?.GuestId,
+                currentPlace?.ReceptionInvitationId,
                 ResolveDisplayName(currentPlace, currentGuest),
                 ResolveInvitationName(currentGuest),
                 currentGuest?.Side,
@@ -414,7 +414,7 @@ public static class SeatingComparisonEngine
 
         foreach (var a in current.Assignments)
         {
-            placesById.TryGetValue(a.PlaceId, out var p);
+            placesById.TryGetValue(a.GuestId, out var p);
             if (p is not null && !p.IsCheckedIn && (p.IsDeclined || p.SeatReleased)) continue;
             Inc(officialCountByTable, a.TableId);
             if (p?.IsCheckedIn == true) Inc(checkedInCountByTable, a.TableId);

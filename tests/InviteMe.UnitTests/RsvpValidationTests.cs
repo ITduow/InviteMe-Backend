@@ -25,7 +25,7 @@ public sealed class RsvpValidationTests
         Assert.True(Valid(new SubmitRsvp(1, "MAYBE", 3)));
         Assert.True(Valid(new SubmitRsvp(1, "DECLINED")));
         Assert.True(Valid(new SubmitRsvp(1, "DECLINED", 0)));
-        Assert.True(Valid(new SubmitRsvp(1, "ATTENDING", 50, Note: new string('x', 500), DietaryNote: new string('y', 200))));
+        Assert.True(Valid(new SubmitRsvp(1, "ATTENDING", 10, Note: new string('x', 500), DietaryNote: new string('y', 200))));
     }
 
     [Fact]
@@ -36,7 +36,7 @@ public sealed class RsvpValidationTests
         Assert.False(Valid(new SubmitRsvp(1, "ATTENDING")));      // how many people?
         Assert.False(Valid(new SubmitRsvp(1, "ATTENDING", 0)));
         Assert.False(Valid(new SubmitRsvp(1, "MAYBE")));
-        Assert.False(Valid(new SubmitRsvp(1, "ATTENDING", 51)));
+        Assert.False(Valid(new SubmitRsvp(1, "ATTENDING", 11)));
         Assert.False(Valid(new SubmitRsvp(1, "DECLINED", 2)));
         Assert.False(Valid(new SubmitRsvp(1, "ATTENDING", 1, Note: new string('x', 501))));
         Assert.False(Valid(new SubmitRsvp(1, "ATTENDING", 1, DietaryNote: new string('y', 201))));
@@ -55,7 +55,7 @@ public sealed class RsvpValidationTests
         Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: [people[0], people[0]])));
         Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: [people[0] with { Decision = "WAITLISTED" }])));
         Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: [people[0] with { FullName = new string('a', 151) }])));
-        Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: Enumerable.Repeat(new RsvpAttendee(null, null, "ATTENDING"), 51).ToArray())));
+        Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", Attendees: Enumerable.Repeat(new RsvpAttendee(null, null, "ATTENDING"), 11).ToArray())));
         Assert.False(Valid(new SubmitRsvp(0, "ATTENDING", People: [new(null, "An")], Attendees: people)));
     }
 
@@ -70,84 +70,70 @@ public sealed class RsvpValidationTests
     }
 
     [Theory]
-    [InlineData(0, 0, 0, 0)] // default strict manual approval
-    [InlineData(0, 2, 0, 2)] // policy allows up to 2 auto-approved companions
-    [InlineData(0, 2, 1, 1)] // 1 already auto-approved -> 1 remaining
-    [InlineData(0, 2, 2, 0)] // 2 already auto-approved -> 0 remaining (anti-abuse on repeated edits)
-    [InlineData(0, 2, 5, 0)] // never negative
-    [InlineData(4, 2, 1, 4)] // per-invitation allowance beats lower policy limit
-    public void AutoApprovalRemainingRespectsPolicyAllowanceAndAlreadyApprovedCount(
-        int invitationAllowance, int policyAutoApproveLimit, int alreadyApproved, int expected)
+    [InlineData(null, 0, 0, 1, 0)] // default strict manual approval
+    [InlineData(null, 2, 0, 1, 2)] // reception default allows up to 2 self-add companions
+    [InlineData(null, 2, 1, 2, 1)] // 1 already added -> 1 remaining
+    [InlineData(null, 2, 2, 3, 0)] // 2 already added -> 0 remaining (anti-abuse on repeated edits)
+    [InlineData(null, 2, 5, 6, 0)] // never negative
+    [InlineData(1, 2, 0, 1, 1)]    // explicit override (1) overrides higher reception default (2) - fixes BUG-02
+    [InlineData(1, 2, 1, 2, 0)]    // explicit override (1) exhausted after 1st companion - cannot fall back to reception default (2)
+    [InlineData(0, 3, 0, 1, 0)]    // explicit override (0) locks a specific invitation despite reception default (3)
+    [InlineData(4, 0, 0, 1, 4)]    // VIP override (4) works even when reception default is 0
+    [InlineData(9, 0, 0, 4, 6)]    // bounded by hard party cap (10 - 4 = 6)
+    public void PlanDRemainingAllowanceUsesSingleSourceOverrideOrDefaultAndPartyCap(
+        int? invitationOverride, int receptionDefaultLimit, int usedPlusOnes, int activeGuests, int expected)
     {
         Assert.Equal(expected, InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.RemainingAllowance(
-            invitationAllowance, policyAutoApproveLimit, alreadyApproved));
+            invitationOverride, receptionDefaultLimit, usedPlusOnes, activeGuests, maxPartyGuests: 10));
     }
 
     [Fact]
-    public void AutoApprovalPolicyQueuesOnlyWhenExceedingRemainingLimitOrMaxPartyCap()
+    public void PlanDPolicyQueuesWhenExceedingEffectiveLimitOrHardCap10()
     {
-        // Within policy limit (2): 1 or 2 companions are auto-approved
+        // Within reception default (2): 1 or 2 companions are auto-added
         Assert.False(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 2, invitationAllowance: 0, policyAutoApproveLimit: 2, alreadyAutoApprovedCount: 0,
-            requestedPeople: 3, maxPartyPlacesPerReception: 12));
+            additions: 2, invitationLimitOverride: null, receptionDefaultLimit: 2, usedPlusOneCount: 0,
+            activeGuestCount: 1, maxPartyGuests: 10));
 
-        // Exceeds policy limit (3 > 2): queued for couple approval
+        // Exceeds reception default (3 > 2): queued for couple approval
         Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 3, invitationAllowance: 0, policyAutoApproveLimit: 2, alreadyAutoApprovedCount: 0,
-            requestedPeople: 4, maxPartyPlacesPerReception: 12));
+            additions: 3, invitationLimitOverride: null, receptionDefaultLimit: 2, usedPlusOneCount: 0,
+            activeGuestCount: 1, maxPartyGuests: 10));
 
-        // Repeated edit after 2 already auto-approved: adding 1 more is queued
+        // BUG-02 regression: override=1 on reception with default=2 -> adding 1st succeeds, adding 2nd later is queued!
+        Assert.False(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
+            additions: 1, invitationLimitOverride: 1, receptionDefaultLimit: 2, usedPlusOneCount: 0,
+            activeGuestCount: 1, maxPartyGuests: 10));
         Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 1, invitationAllowance: 0, policyAutoApproveLimit: 2, alreadyAutoApprovedCount: 2,
-            requestedPeople: 4, maxPartyPlacesPerReception: 12));
+            additions: 1, invitationLimitOverride: 1, receptionDefaultLimit: 2, usedPlusOneCount: 1,
+            activeGuestCount: 2, maxPartyGuests: 10));
 
-        // Hard party cap (13 > 12): always queued even with generous policy limit
+        // Hard party cap (11 > 10): always rejected/queued even with generous limit
         Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 1, invitationAllowance: 5, policyAutoApproveLimit: 5, alreadyAutoApprovedCount: 0,
-            requestedPeople: 13, maxPartyPlacesPerReception: 12));
+            additions: 1, invitationLimitOverride: 9, receptionDefaultLimit: 0, usedPlusOneCount: 0,
+            activeGuestCount: 10, maxPartyGuests: 10));
 
         // No extra companions added: never queued
         Assert.False(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 0, invitationAllowance: 0, policyAutoApproveLimit: 0, alreadyAutoApprovedCount: 0,
-            requestedPeople: 2, maxPartyPlacesPerReception: 12));
+            additions: 0, invitationLimitOverride: null, receptionDefaultLimit: 0, usedPlusOneCount: 0,
+            activeGuestCount: 2, maxPartyGuests: 10));
     }
 
     [Fact]
-    public void AutoApprovalPolicyRespectsReceptionExtraSlotSwitch()
-    {
-        // Reception disabled extra slot requests -> policyAutoApproveLimit (3) must NOT auto-approve extra companions
-        Assert.Equal(0, InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.RemainingAllowance(
-            invitationAllowance: 0, policyAutoApproveLimit: 3, alreadyAutoApprovedCount: 0, allowAdditionalGuestRequests: false));
-        Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 1, invitationAllowance: 0, policyAutoApproveLimit: 3, alreadyAutoApprovedCount: 0,
-            requestedPeople: 2, maxPartyPlacesPerReception: 12, allowAdditionalGuestRequests: false));
-
-        // Invitation's own pre-allocated unnamed slots still work even when extra slot requests are disabled
-        Assert.Equal(2, InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.RemainingAllowance(
-            invitationAllowance: 2, policyAutoApproveLimit: 5, alreadyAutoApprovedCount: 0, allowAdditionalGuestRequests: false));
-        Assert.False(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 2, invitationAllowance: 2, policyAutoApproveLimit: 5, alreadyAutoApprovedCount: 0,
-            requestedPeople: 3, maxPartyPlacesPerReception: 12, allowAdditionalGuestRequests: false));
-        Assert.True(InviteMe.Domain.Rsvps.RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
-            additions: 3, invitationAllowance: 2, policyAutoApproveLimit: 5, alreadyAutoApprovedCount: 0,
-            requestedPeople: 4, maxPartyPlacesPerReception: 12, allowAdditionalGuestRequests: false));
-    }
-
-    [Fact]
-    public void ReceptionPolicyDefaultsAutoApproveExtraLimitToZeroAndValidatorBoundsIt()
+    public void ReceptionPolicyDefaultsLimitToZeroAndValidatorBoundsToNine()
     {
         var receptionPolicy = new InviteMe.Domain.Rsvps.ReceptionRsvpPolicy { WeddingId = Guid.NewGuid(), ReceptionId = Guid.NewGuid() };
-        receptionPolicy.Update(policy: InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired, allowWalkIns: false);
-        Assert.Equal(0, receptionPolicy.AutoApproveExtraLimit);
+        receptionPolicy.Update(policy: InviteMe.Domain.Rsvps.ReceptionRsvpPolicy.CheckInRequired, allowWalkIns: false);
+        Assert.Equal(0, receptionPolicy.DefaultAdditionalGuestLimit);
 
-        receptionPolicy.Update(policy: InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired, allowWalkIns: false, autoApproveExtraLimit: 2);
-        Assert.Equal(2, receptionPolicy.AutoApproveExtraLimit);
+        receptionPolicy.Update(policy: InviteMe.Domain.Rsvps.ReceptionRsvpPolicy.CheckInRequired, allowWalkIns: false, defaultAdditionalGuestLimit: 2);
+        Assert.Equal(2, receptionPolicy.DefaultAdditionalGuestLimit);
 
         var validator = new SaveRsvpSettingsValidator();
-        Assert.True(validator.Validate(new SaveRsvpSettings(0, AutoApproveExtraLimit: 0)).IsValid);
-        Assert.True(validator.Validate(new SaveRsvpSettings(0, AutoApproveExtraLimit: 20)).IsValid);
-        Assert.False(validator.Validate(new SaveRsvpSettings(0, AutoApproveExtraLimit: -1)).IsValid);
-        Assert.False(validator.Validate(new SaveRsvpSettings(0, AutoApproveExtraLimit: 21)).IsValid);
+        Assert.True(validator.Validate(new SaveRsvpSettings(0, DefaultAdditionalGuestLimit: 0, AllowAdditionalGuestRequests: false)).IsValid);
+        Assert.True(validator.Validate(new SaveRsvpSettings(0, DefaultAdditionalGuestLimit: 9, AllowAdditionalGuestRequests: true)).IsValid);
+        Assert.False(validator.Validate(new SaveRsvpSettings(0, DefaultAdditionalGuestLimit: -1)).IsValid);
+        Assert.False(validator.Validate(new SaveRsvpSettings(0, DefaultAdditionalGuestLimit: 10)).IsValid);
     }
 
     [Fact]
@@ -185,8 +171,8 @@ public sealed class RsvpValidationTests
     {
         var settings = new SaveRsvpSettingsValidator();
         Assert.True(settings.Validate(new SaveRsvpSettings(0)).IsValid);
-        Assert.True(settings.Validate(new SaveRsvpSettings(3, AutoApproveExtraLimit: 20)).IsValid);
-        Assert.False(settings.Validate(new SaveRsvpSettings(0, AutoApproveExtraLimit: 21)).IsValid);
+        Assert.True(settings.Validate(new SaveRsvpSettings(3, DefaultAdditionalGuestLimit: 9)).IsValid);
+        Assert.False(settings.Validate(new SaveRsvpSettings(0, DefaultAdditionalGuestLimit: 10)).IsValid);
         Assert.False(settings.Validate(new SaveRsvpSettings(-1)).IsValid);
         Assert.True(settings.Validate(new SaveRsvpSettings(0, "REQUIRED", true)).IsValid);
         Assert.True(settings.Validate(new SaveRsvpSettings(0, "OPTIONAL")).IsValid);
@@ -230,14 +216,15 @@ public sealed class RsvpValidationTests
     }
 
     private static RsvpDashboardGuest G(string name, string side, string? status, int maybe = 0, bool request = false, bool over = false,
-        params (string Role, string Attendance, string? Diet)[] people) =>
+        params (string Origin, string Attendance, string? Diet)[] people) =>
         new(Guid.NewGuid(), name, side, null, null, "+84", "a@b.c", status, people.Count(p => p.Attendance == "ATTENDING"), maybe, 4, over, null, null, null,
-            false, request, people.Select(p => new RsvpDashboardPerson(Guid.NewGuid(), p.Role, p.Attendance, p.Diet)).ToList());
+            false, request, people.Select(p => new RsvpDashboardPerson(Guid.NewGuid(), "MEMBER", p.Attendance, p.Diet,
+                Origin: InviteMe.Domain.Guests.GuestOrigin.Allowed.Contains(p.Origin) ? p.Origin : InviteMe.Domain.Guests.GuestOrigin.HostInvited)).ToList());
 
     [Fact]
     public void DashboardCsvHasOneLinePerInvitationEscapesCellsAndBlocksSpreadsheetFormulas()
     {
-        var guest = G("=HYPERLINK(\"x\")", "BRIDE", "ATTENDING", people: [("PRIMARY", "ATTENDING", "Chay\nít dầu"), ("COMPANION", "ATTENDING", null)]);
+        var guest = G("=HYPERLINK(\"x\")", "BRIDE", "ATTENDING", people: [("HOST_INVITED", "ATTENDING", "Chay\nít dầu"), ("GUEST_PLUS_ONE", "ATTENDING", null)]);
         var text = System.Text.Encoding.UTF8.GetString(RsvpDashboardMath.Csv([guest], contacts: true)[3..]);
         var line = text.Split("\r\n")[1];
         Assert.StartsWith("\"'=HYPERLINK(\"\"x\"\")\",BRIDE,,'+84,a@b.c,ATTENDING,4,2,0,,\"Chay\nít dầu\",", line);
@@ -249,16 +236,17 @@ public sealed class RsvpValidationTests
     public void DashboardCountsInvitationsByAnswerAndPeopleExpected()
     {
         var data = new RsvpDashboardData(Guid.NewGuid(), 6, 5, null, [
-            G("Khoa", "GROOM", "ATTENDING", over: true, people: [("MEMBER", "ATTENDING", null), ("MEMBER", "ATTENDING", null), ("MEMBER", "ATTENDING", null)]),
-            G("Lan", "BRIDE", "DECLINED", people: [("MEMBER", "DECLINED", null)]),
-            G("Mai", "BRIDE", "MAYBE", maybe: 3, people: [("MEMBER", "PENDING", null)]),
-            G("Bao", "BRIDE", "ATTENDING", request: true, people: [("MEMBER", "ATTENDING", "Chay")]),
-            G("Tu", "BRIDE", null, people: [("MEMBER", "PENDING", null)])]);
+            G("Khoa", "GROOM", "ATTENDING", over: true, people: [("HOST_INVITED", "ATTENDING", null), ("GUEST_PLUS_ONE", "ATTENDING", null), ("HOST_APPROVED_EXTRA", "ATTENDING", null)]),
+            G("Lan", "BRIDE", "DECLINED", people: [("HOST_INVITED", "DECLINED", null)]),
+            G("Mai", "BRIDE", "MAYBE", maybe: 3, people: [("HOST_INVITED", "PENDING", null)]),
+            G("Bao", "BRIDE", "ATTENDING", request: true, people: [("HOST_INVITED", "ATTENDING", "Chay")]),
+            G("Tu", "BRIDE", null, people: [("HOST_INVITED", "PENDING", null)])]);
         var d = RsvpDashboardMath.Summarize(data, new RsvpDashboardFilter(), DateTimeOffset.UtcNow);
         Assert.Equal((5, 2, 1, 1, 1, 60.0m), (d.Invitations.Invited, d.Invitations.Attending, d.Invitations.Maybe, d.Invitations.Declined,
             d.Invitations.NotResponded, d.Invitations.ResponseRate));
         Assert.Equal((2, 1, 1), (d.NeedsAction.Invitations, d.NeedsAction.OverLimit, d.NeedsAction.ChangeRequests));
         Assert.Equal((4, 2, 3), (d.People.Expected, d.People.Companions, d.People.Maybe));
+        Assert.Equal((2, 2, 1, 1), (d.People.ConfirmedInvitations, d.People.HostInvitedConfirmed, d.People.GuestPlusOneConfirmed, d.People.HostApprovedExtraConfirmed));
         Assert.Equal((1L, false, true), (d.Capacity.Remaining!.Value, d.Capacity.OverCapacity, d.Capacity.MaybeMayExceed)); // 5 coming + 3 maybe > 6
         Assert.Equal(1, d.Notes.InvitationsWithDietaryNote);
         Assert.Equal(4, RsvpDashboardMath.Summarize(data, new RsvpDashboardFilter(Side: "BRIDE"), DateTimeOffset.UtcNow).Invitations.Invited);

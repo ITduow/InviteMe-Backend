@@ -15,34 +15,35 @@ namespace InviteMe.IntegrationTests;
 public sealed class PlanningImportPreviewApiTests
 {
     private static PlanningRow[] Five() => [
-        new PlanningRow(2, "Nguyễn Văn An", "Bác", 4, "BRIDE", GuestGroupKind.RELATIVES, "0912345678", "Có trẻ nhỏ", "an@example.com").Named(),
-        new PlanningRow(3, "Trần Thị Bình", "Chị", 2, "GROOM", GuestGroupKind.FRIENDS, "0902222222").Named(),
-        new(4, "Lê Văn Cường", "Anh", 1, "GROOM", GuestGroupKind.COLLEAGUES),
-        new PlanningRow(5, "Phạm Thị Dung", "Cô", 3, "BRIDE", GuestGroupKind.NEIGHBORS).Named(),
-        new(6, "Hoàng Minh Đức", "Anh", 1, "MUTUAL", GuestGroupKind.OTHER)];
+        new PlanningRow(2, "Nguyễn Văn An", "Bác", "BRIDE", GuestGroupKind.RELATIVES, "0912345678", "Có trẻ nhỏ", "an@example.com").Named(4),
+        new PlanningRow(3, "Trần Thị Bình", "Chị", "GROOM", GuestGroupKind.FRIENDS, "0902222222").Named(2),
+        new(4, "Lê Văn Cường", "Anh", "GROOM", GuestGroupKind.COLLEAGUES),
+        new PlanningRow(5, "Phạm Thị Dung", "Cô", "BRIDE", GuestGroupKind.NEIGHBORS).Named(3),
+        new(6, "Hoàng Minh Đức", "Anh", "MUTUAL", GuestGroupKind.OTHER)];
     private static PlanningImport Commit(PlanningImport input, PlanningImportPreview preview, params int[] skip) =>
         input with { PreviewToken = preview.PreviewToken, Decisions = input.Rows!.Select(x => new PlanningImportDecision(x!.RowNumber, skip.Contains(x.RowNumber) ? "SKIP" : "CREATE_SEPARATE")).ToArray() };
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ExistingCompanionNameAloneWarnsAndAllowsNewGuest() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task ExistingCompanionNameAloneWarnsAndAllowsNewGuest() => ReceptionFixture.WithApi(async (setup, factory) =>
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "import-companion-owner");
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "import-companion");
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "import-companion");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id);
         var party = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyName = "Trần Minh Đức" };
         var companion = new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, ReceptionInvitationId = party.Id, FullName = "Lê Quang Huy" };
         db.AddRange(party, companion);
         await db.SaveChangesAsync();
 
-        var path = $"/api/weddings/{wedding.Id}/guest-planning/imports";
-        var input = new PlanningImport([new(49, "Lê Quang Huy", ExpectedPeople: 1, Email: "khach048@example.com")]);
+        var path = $"/api/weddings/{wedding.Id}/receptions/{db.CurrentReceptionId}/guest-planning/imports";
+        var input = new PlanningImport([new(49, "Lê Quang Huy", Email: "khach048@example.com")]);
         var response = await owner.PostAsJsonAsync(path + "/check", input);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var preview = (await response.Content.ReadFromJsonAsync<PlanningImportPreview>())!;
         var row = Assert.Single(preview.Rows);
         Assert.Equal("WARNING", row.Status);
-        Assert.Contains("MATCHES_EXISTING_MEMBER", row.Reasons);
+        Assert.Contains("SAME_NAME_NO_CONTACT", row.Reasons);
         Assert.DoesNotContain("SHARED_EMAIL", row.Reasons);
-        Assert.Empty(row.Matches);
+        Assert.Equal(party.Id, Assert.Single(row.Matches).GuestId);
 
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(Commit(input, preview)) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
@@ -53,11 +54,12 @@ public sealed class PlanningImportPreviewApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task CheckFiveRowsCommitSkipReplayStaleAndPermissions() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task CheckFiveRowsCommitSkipReplayStaleAndPermissions() => ReceptionFixture.WithApi(async (setup, factory) =>
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "import-preview-owner");
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "import-preview");
-        var path = $"/api/weddings/{wedding.Id}/guest-planning/imports";
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "import-preview");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id);
+        var path = $"/api/weddings/{wedding.Id}/receptions/{db.CurrentReceptionId}/guest-planning/imports";
         async Task<PlanningImportPreview> Check(PlanningImport input)
         {
             var response = await owner.PostAsJsonAsync(path + "/check", input);
@@ -90,11 +92,11 @@ public sealed class PlanningImportPreviewApiTests
         var skipResult = (await skipped.Content.ReadFromJsonAsync<PlanningImportResult>())!;
         Assert.Equal((0, 5, 0), (skipResult.CreatedGroupCount, skipResult.SkippedCount, skipResult.CreatedGuestCount));
         Assert.Equal(5, await db.Set<ReceptionInvitation>().CountAsync());
-        var changed = new PlanningImport([Five()[0] with { ExpectedPeople = 5, Note = "Ngồi gần cửa" }, new PlanningRow(9, "Khách mới", ExpectedPeople: 2).Named()]);
+        var changed = new PlanningImport([Five()[0] with { Note = "Ngồi gần cửa" }, new PlanningRow(9, "Khách mới").Named(2)]);
         var changedPreview = await Check(changed);
         Assert.Equal("NEED_DECISION", changedPreview.Rows[0].Status);
         Assert.Contains("SHARED_PHONE", changedPreview.Rows[0].Reasons);
-        Assert.Contains("MATCHES_EXISTING_MEMBER", changedPreview.Rows[0].Reasons);
+        Assert.Contains(changedPreview.Rows[0].Matches, candidate => candidate.GuestId == first.Items[0].GuestId);
         var missingDecisions = await Send(Commit(changed, changedPreview) with { Decisions = [] }, Guid.NewGuid());
         Assert.Equal(HttpStatusCode.UnprocessableEntity, missingDecisions.StatusCode);
         var changedResponse = await Send(Commit(changed, changedPreview, 2), Guid.NewGuid()); Assert.Equal(HttpStatusCode.Created, changedResponse.StatusCode);
@@ -107,7 +109,7 @@ public sealed class PlanningImportPreviewApiTests
             .ExecuteUpdateAsync(x => x.SetProperty(g => g.FullName, "Đã đổi"));
         var staleResponse = await Send(Commit(input, stale), Guid.NewGuid()); Assert.Equal(HttpStatusCode.Conflict, staleResponse.StatusCode);
         Assert.Contains("PREVIEW_STALE", await staleResponse.Content.ReadAsStringAsync());
-        var invalid = await Check(new([new(17, "An", ExpectedPeople: 13)])); Assert.Null(invalid.PreviewToken); Assert.Contains(invalid.Errors, x => x.RowNumber == 17);
+        var invalid = await Check(new([new PlanningRow(17, "An").Named(13)])); Assert.Null(invalid.PreviewToken); Assert.Contains(invalid.Errors, x => x.RowNumber == 17);
         var tampered = Commit(input, await Check(input)) with { PreviewToken = "tampered" };
         Assert.Equal(HttpStatusCode.Conflict, (await Send(tampered, Guid.NewGuid())).StatusCode);
         using var outsider = await CoHostPermissionTests.SignIn(factory, "import-preview-outsider");
@@ -119,22 +121,25 @@ public sealed class PlanningImportPreviewApiTests
         var grants = new InviteMe.Application.Features.Weddings.CoHosts.UpdateCoHostScopesInput([
             new("GUEST_EDIT", [GuestGroupKind.RELATIVES]), new("GUEST_VIEW", [GuestGroupKind.RELATIVES])]);
         Assert.True((await owner.PutAsJsonAsync($"/api/weddings/{wedding.Id}/co-hosts/{account.Id}/scopes", grants)).IsSuccessStatusCode);
-        var scopeDenied = await scoped.PostAsJsonAsync(path + "/check", input);
-        Assert.Equal(HttpStatusCode.Forbidden, scopeDenied.StatusCode);
-        Assert.Contains("GUEST_IMPORT_REQUIRES_WEDDING_SCOPE", await scopeDenied.Content.ReadAsStringAsync());
+        var scopedResponse = await scoped.PostAsJsonAsync(path + "/check", input);
+        Assert.Equal(HttpStatusCode.OK, scopedResponse.StatusCode);
+        var restricted = (await scopedResponse.Content.ReadFromJsonAsync<PlanningImportPreview>())!;
+        Assert.Contains(restricted.Errors, error => error.RowNumber == 3 && error.Code == "GROUP_OUT_OF_SCOPE");
+        Assert.DoesNotContain(restricted.Rows.SelectMany(row => row.Matches), match => match.GuestId == first.Items[1].GuestId);
         using var anonymous = factory.CreateHttpsClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsJsonAsync(path + "/check", input)).StatusCode);
         Assert.Equal(6, await db.Set<ReceptionInvitation>().CountAsync());
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task QuotaOnlyCountsSelectedAndConcurrentCommitIsStale() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task QuotaOnlyCountsSelectedAndConcurrentCommitIsStale() => ReceptionFixture.WithApi(async (setup, factory) =>
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "import-quota-owner");
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "import-quota");
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "import-quota");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id);
         var protection = new EphemeralDataProtectionProvider();
         var store = new GuestPlanningStore(db, new TestQuota(db, 3), protection);
-        var input = new PlanningImport([new PlanningRow(2, "Skip 4 suất", ExpectedPeople: 4).Named(), new PlanningRow(3, "Tạo 2 suất", ExpectedPeople: 2).Named()]);
+        var input = new PlanningImport([new PlanningRow(2, "Skip 4 suất").Named(4), new PlanningRow(3, "Tạo 2 suất").Named(2)]);
         var preview = await store.CheckImportAsync(wedding.Id, input, default);
         Assert.Equal(3, preview.QuotaRemaining);
         var quotaError = await Assert.ThrowsAsync<ApplicationProblemException>(() => store.ImportAsync(wedding.Id, Guid.NewGuid(), Commit(input, preview), wedding.OwnerUserId, default));
@@ -142,13 +147,12 @@ public sealed class PlanningImportPreviewApiTests
         Assert.Equal(0, await db.Set<ReceptionInvitation>().CountAsync());
         var result = await store.ImportAsync(wedding.Id, Guid.NewGuid(), Commit(input, preview, 2), wedding.OwnerUserId, default);
         Assert.Equal(2, result.Result!.CreatedGuestCount);
-        var next = new PlanningImport([new(8, "Cùng một khách", ExpectedPeople: 1)]);
+        var next = new PlanningImport([new(8, "Cùng một khách")]);
         var before = await store.CheckImportAsync(wedding.Id, next, default);
         var commit = Commit(next, before);
-        var options = new DbContextOptionsBuilder<InviteMeDbContext>().UseNpgsql(db.Database.GetConnectionString(), n => n.MigrationsHistoryTable("__EFMigrationsHistory", "inviteme")).Options;
         async Task<bool> Attempt()
         {
-            await using var connection = new InviteMeDbContext(options);
+            await using var connection = ReceptionFixture.Scoped(setup, wedding.Id, db.CurrentReceptionId!.Value);
             var worker = new GuestPlanningStore(connection, new TestQuota(connection, 3), protection);
             try { await worker.ImportAsync(wedding.Id, Guid.NewGuid(), commit, wedding.OwnerUserId, default); return true; }
             catch (ApplicationProblemException error) { Assert.Equal("PREVIEW_STALE", error.Code); return false; }
@@ -156,12 +160,12 @@ public sealed class PlanningImportPreviewApiTests
         var outcomes = await Task.WhenAll(Attempt(), Attempt()); Assert.Single(outcomes, x => x);
         Assert.Equal(3, await db.Set<ReceptionInvitation>().SumAsync(x => x.Members.Count(s => s.ArchivedAt == null)));
         var larger = new GuestPlanningStore(db, new TestQuota(db, 10), protection);
-        var retryInput = new PlanningImport([new(20, "Retry đồng thời", ExpectedPeople: 1)]);
+        var retryInput = new PlanningImport([new(20, "Retry đồng thời")]);
         var retryBody = Commit(retryInput, await larger.CheckImportAsync(wedding.Id, retryInput, default));
         var sameKey = Guid.NewGuid();
         async Task<PlanningImportOutcome> Retry()
         {
-            await using var connection = new InviteMeDbContext(options);
+            await using var connection = ReceptionFixture.Scoped(setup, wedding.Id, db.CurrentReceptionId!.Value);
             return await new GuestPlanningStore(connection, new TestQuota(connection, 10), protection)
                 .ImportAsync(wedding.Id, sameKey, retryBody, wedding.OwnerUserId, default);
         }
@@ -177,23 +181,26 @@ public sealed class PlanningImportPreviewApiTests
         Assert.Equal("PREVIEW_STALE", expiredError.Code);
         var elsewhere = await CoHostPermissionTests.CreateWedding(db, owner, "import-quota-elsewhere");
         var fresh = Commit(retryInput, await larger.CheckImportAsync(wedding.Id, retryInput, default));
-        var foreignError = await Assert.ThrowsAsync<ApplicationProblemException>(() => larger.ImportAsync(elsewhere.Id, Guid.NewGuid(), fresh, elsewhere.OwnerUserId, default));
+        await using var foreignDb = await ReceptionFixture.ForWedding(setup, elsewhere.Id);
+        var foreign = new GuestPlanningStore(foreignDb, new TestQuota(foreignDb, 10), protection);
+        var foreignError = await Assert.ThrowsAsync<ApplicationProblemException>(() => foreign.ImportAsync(elsewhere.Id, Guid.NewGuid(), fresh, elsewhere.OwnerUserId, default));
         Assert.Equal("PREVIEW_STALE", foreignError.Code);
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task MidTransactionFailureRollsBackAndArchivedOrInvalidOldContactsDoNotBlock() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task MidTransactionFailureRollsBackAndArchivedOrInvalidOldContactsDoNotBlock() => ReceptionFixture.WithApi(async (setup, factory) =>
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "import-rollback-owner");
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "import-rollback");
-        var old = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyName = "Archived", AdditionalGuestAllowance = 1, ArchivedAt = DateTimeOffset.UtcNow };
-        var bad = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyName = "Old", AdditionalGuestAllowance = 1 };
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "import-rollback");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id);
+        var old = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyName = "Archived", AdditionalGuestLimitOverride = 1, ArchivedAt = DateTimeOffset.UtcNow };
+        var bad = new ReceptionInvitation { Id = Guid.NewGuid(), WeddingId = wedding.Id, PartyName = "Old", AdditionalGuestLimitOverride = 1 };
         db.AddRange(old, bad);
         db.Add(new Guest { Id = Guid.NewGuid(), WeddingId = wedding.Id, ReceptionInvitationId = bad.Id, InvitationOrder = 1, FullName = "Old", Phone = "invalid old" });
         await db.SaveChangesAsync();
         var existingSlots = await db.Set<Guest>().IgnoreQueryFilters().Select(s => s.Id).OrderBy(id => id).ToArrayAsync();
         var store = new GuestPlanningStore(db, new TestQuota(db, 100), new EphemeralDataProtectionProvider());
-        var input = new PlanningImport([new(2, "Archived", ExpectedPeople: 1), new PlanningRow(3, "New", ExpectedPeople: 2, Phone: "0912345678").Named()]);
+        var input = new PlanningImport([new(2, "Archived"), new PlanningRow(3, "New", Phone: "0912345678").Named(2)]);
         var preview = await store.CheckImportAsync(wedding.Id, input, default);
         Assert.All(preview.Rows, x => Assert.Empty(x.Matches));
         await db.Database.ExecuteSqlRawAsync("CREATE FUNCTION inviteme.test_fail_import() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.\"Position\"=2 THEN RAISE EXCEPTION 'test import rollback'; END IF; RETURN NEW; END $$; CREATE TRIGGER test_fail_import BEFORE INSERT ON inviteme.guests FOR EACH ROW EXECUTE FUNCTION inviteme.test_fail_import();");
@@ -211,12 +218,12 @@ public sealed class PlanningImportPreviewApiTests
     private sealed class TestQuota(InviteMeDbContext db, int maximum) : IWeddingEntitlements
     {
         private Task<int> Used(Guid id, CancellationToken ct) => db.Set<ReceptionInvitation>().Where(x => x.WeddingId == id && x.ArchivedAt == null).SumAsync(x => x.Members.Count(s => s.ArchivedAt == null), ct);
-        public async Task<WeddingPlanDto> GetAsync(Guid id, CancellationToken ct) => new(id, "TEST", "Test", false, new PlanLimits(GuestPlaces: maximum), new(await Used(id, ct)), null);
+        public async Task<WeddingPlanDto> GetAsync(Guid id, CancellationToken ct) => new(id, "TEST", "Test", false, new PlanLimits(Guests: maximum), new(await Used(id, ct)), null);
         public async Task RequireQuotaAsync(Guid id, PlanQuota quota, int adding, CancellationToken ct)
         { if (await Used(id, ct) + adding > maximum) throw new ApplicationProblemException(ProblemKind.Forbidden, "PLAN_LIMIT_REACHED", "Vượt quota"); }
         public Task<IReadOnlyList<PlanDto>> PlansAsync(CancellationToken ct) => throw new NotSupportedException();
         public Task RequireFeatureAsync(Guid id, PlanFeature feature, CancellationToken ct) => throw new NotSupportedException();
-        public Task<PlanLimits> LimitsAsync(Guid id, CancellationToken ct) => Task.FromResult(new PlanLimits(GuestPlaces: maximum));
+        public Task<PlanLimits> LimitsAsync(Guid id, CancellationToken ct) => Task.FromResult(new PlanLimits(Guests: maximum));
         public Task<bool> BrandingBadgeForSlugAsync(string slug, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> BrandingBadgeForGuestAsync(string token, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool?> PublicLinkOpenAsync(string slug, CancellationToken ct) => throw new NotSupportedException();

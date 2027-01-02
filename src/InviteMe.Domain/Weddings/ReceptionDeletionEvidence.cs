@@ -58,7 +58,7 @@ public sealed class RetiredGiftReference
 {
     public string Code { get; set; } = "";
     public Guid WeddingId { get; set; }
-    public Guid SourceGuestId { get; set; }
+    public Guid SourceReceptionInvitationId { get; set; }
     public string GiverNameSnapshot { get; set; } = "";
     public DateTimeOffset RetiredAt { get; set; }
 }

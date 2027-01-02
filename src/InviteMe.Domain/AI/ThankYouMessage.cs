@@ -5,8 +5,8 @@ public sealed class ThankYouMessage
 {
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
-    public Guid? GuestId { get; private set; }
-    public Guid? SourceGuestId { get; private set; }
+    public Guid? ReceptionInvitationId { get; private set; }
+    public Guid? SourceReceptionInvitationId { get; private set; }
     public string? RecipientNameSnapshot { get; private set; }
     public string Tone { get; private set; } = "WARM";
     public string Content { get; private set; } = "";
@@ -24,13 +24,13 @@ public sealed class ThankYouMessage
 
     public void SnapshotRecipient(Guid guestId, string name)
     {
-        if (GuestId != guestId || string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A matching recipient is required.");
-        SourceGuestId = guestId; RecipientNameSnapshot = name;
+        if (ReceptionInvitationId != guestId || string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A matching recipient is required.");
+        SourceReceptionInvitationId = guestId; RecipientNameSnapshot = name;
     }
     public void RetireRecipient(string name)
     {
-        if (GuestId is not { } id) return;
-        SnapshotRecipient(id, name); GuestId = null;
+        if (ReceptionInvitationId is not { } id) return;
+        SnapshotRecipient(id, name); ReceptionInvitationId = null;
     }
 
     public static ThankYouMessage Create(Guid weddingId, Guid guestId, Guid actor, string tone, string content,
@@ -43,7 +43,7 @@ public sealed class ThankYouMessage
             throw new ArgumentException("Invalid personalized thank-you message.");
         return new()
         {
-            Id = Guid.NewGuid(), WeddingId = weddingId, GuestId = guestId, CreatedBy = actor, Tone = tone,
+            Id = Guid.NewGuid(), WeddingId = weddingId, ReceptionInvitationId = guestId, CreatedBy = actor, Tone = tone,
             Content = content, IncludesGiftAmount = includesGiftAmount, GiftAmount = giftAmount, Model = model,
             UsedFallback = usedFallback, CreatedAt = now, UpdatedAt = now
         };
@@ -98,8 +98,8 @@ public sealed class ThankYouSendJob
     public Guid WeddingId { get; private set; }
     public Guid? MessageId { get; private set; }
     public Guid? TemplateId { get; private set; }
-    public Guid? GuestId { get; private set; }
-    public Guid? SourceGuestId { get; private set; }
+    public Guid? ReceptionInvitationId { get; private set; }
+    public Guid? SourceReceptionInvitationId { get; private set; }
     public string? RecipientNameSnapshot { get; private set; }
     public string Channel { get; private set; } = "EMAIL";
     public string Recipient { get; private set; } = "";
@@ -120,26 +120,26 @@ public sealed class ThankYouSendJob
 
     public void SnapshotRecipient(Guid guestId, string name)
     {
-        if (GuestId != guestId || string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A matching recipient is required.");
-        SourceGuestId = guestId; RecipientNameSnapshot = name;
+        if (ReceptionInvitationId != guestId || string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A matching recipient is required.");
+        SourceReceptionInvitationId = guestId; RecipientNameSnapshot = name;
     }
     public void RetireRecipient(string name)
     {
-        if (GuestId is not { } id) return;
-        SnapshotRecipient(id, name); GuestId = null;
+        if (ReceptionInvitationId is not { } id) return;
+        SnapshotRecipient(id, name); ReceptionInvitationId = null;
     }
 
     public static ThankYouSendJob Create(Guid batchId, Guid weddingId, Guid messageId, Guid guestId, string channel,
         string recipient, string content, DateTimeOffset now) => new()
     {
-        Id = Guid.NewGuid(), BatchId = batchId, WeddingId = weddingId, MessageId = messageId, GuestId = guestId,
+        Id = Guid.NewGuid(), BatchId = batchId, WeddingId = weddingId, MessageId = messageId, ReceptionInvitationId = guestId,
         Channel = channel, Recipient = recipient, ContentSnapshot = content, LetterSnapshot = content, NextAttemptAt = now
     };
 
     public static ThankYouSendJob CreateForTemplate(Guid batchId, Guid weddingId, Guid templateId, Guid guestId,
         string channel, string recipient, string deliveryContent, string letterSnapshot, DateTimeOffset now) => new()
     {
-        Id = Guid.NewGuid(), BatchId = batchId, WeddingId = weddingId, TemplateId = templateId, GuestId = guestId,
+        Id = Guid.NewGuid(), BatchId = batchId, WeddingId = weddingId, TemplateId = templateId, ReceptionInvitationId = guestId,
         Channel = channel, Recipient = recipient, ContentSnapshot = deliveryContent, LetterSnapshot = letterSnapshot, NextAttemptAt = now
     };
 

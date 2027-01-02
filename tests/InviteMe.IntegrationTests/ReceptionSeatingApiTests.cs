@@ -30,9 +30,9 @@ public sealed class ReceptionSeatingApiTests
 
         // Side remains independent of Reception type: BRIDE-side guest in GROOM reception is valid.
         var groomGuest = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, groom.Id,
-            new CreatePlanningGuest("Khách nhà trai", ExpectedPeople: 1, Side: "BRIDE", Group: GuestGroupKind.FRIENDS)), HttpStatusCode.Created);
+            new CreatePlanningGuest("Khách nhà trai", Side: "BRIDE", Group: GuestGroupKind.FRIENDS)), HttpStatusCode.Created);
         var brideGuest = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, bride.Id,
-            new CreatePlanningGuest("Khách nhà gái", ExpectedPeople: 1, Side: "GROOM", Group: GuestGroupKind.FAMILY)), HttpStatusCode.Created);
+            new CreatePlanningGuest("Khách nhà gái", Side: "GROOM", Group: GuestGroupKind.FAMILY)), HttpStatusCode.Created);
 
         var groomSeating = $"/api/weddings/{wedding.Id}/receptions/{groom.Id}/guest-planning/seating-plan";
         var brideSeating = $"/api/weddings/{wedding.Id}/receptions/{bride.Id}/guest-planning/seating-plan";
@@ -49,12 +49,12 @@ public sealed class ReceptionSeatingApiTests
 
         // Cross-reception place assignment must be rejected.
         var crossAssign = await owner.PatchAsJsonAsync(groomSeating,
-            new ChangePlanningSeating(groomPlan.Version, "MOVE_PLACES", TableId: groomPlan.Tables[0].Id, SeatNumber: 1, PlaceIds: [bridePlan.Places[0].Id]));
+            new ChangePlanningSeating(groomPlan.Version, "MOVE_PLACES", TableId: groomPlan.Tables[0].Id, SeatNumber: 1, GuestIds: [bridePlan.Places[0].Id]));
         Assert.Equal(HttpStatusCode.NotFound, crossAssign.StatusCode);
 
         // Assign each guest in their own reception.
         groomPlan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(groomSeating,
-            new ChangePlanningSeating(groomPlan.Version, "MOVE_PLACES", TableId: groomPlan.Tables[0].Id, SeatNumber: 1, PlaceIds: [groomPlan.Places[0].Id])), HttpStatusCode.OK);
+            new ChangePlanningSeating(groomPlan.Version, "MOVE_PLACES", TableId: groomPlan.Tables[0].Id, SeatNumber: 1, GuestIds: [groomPlan.Places[0].Id])), HttpStatusCode.OK);
         Assert.Single(groomPlan.Assignments);
 
         // Publishing GROOM seating never publishes BRIDE seating.

@@ -128,7 +128,7 @@ public sealed class AdminStore(
         var rsvpRows = await (
             from guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             join wedding in db.Weddings.AsNoTracking() on guest.WeddingId equals wedding.Id
-            join rsvp in db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking() on guest.Id equals rsvp.GuestId into guestRsvps
+            join rsvp in db.Set<RsvpResponse>().IgnoreQueryFilters().AsNoTracking() on guest.Id equals rsvp.ReceptionInvitationId into guestRsvps
             from rsvp in guestRsvps.DefaultIfEmpty()
             where guest.ArchivedAt == null && wedding.Status != "ARCHIVED"
             group rsvp by rsvp == null ? "NO_RESPONSE" : rsvp.Status into statusGroup
@@ -542,7 +542,7 @@ public sealed class AdminStore(
                               UserName = user == null ? null : user.FullName, WeddingTitle = wedding == null ? null : wedding.Title })
             .Skip((page.Page - 1) * page.PageSize).Take(page.PageSize).ToListAsync(ct);
         var items = rows.Select(x => new AdminAuditLogDto(x.Log.Id, x.Log.WeddingId, x.WeddingTitle, x.Log.ActorType,
-            x.Log.ActorUserId, x.UserEmail, x.UserName, x.Log.ActorGuestId, x.Log.Action, x.Log.EntityType,
+            x.Log.ActorUserId, x.UserEmail, x.UserName, x.Log.Action, x.Log.EntityType,
             x.Log.EntityId, SafeMetadata(x.Log.Metadata), x.Log.CreatedAt)).ToArray();
         return new(items, page.Page, page.PageSize, checked((int)total));
     }

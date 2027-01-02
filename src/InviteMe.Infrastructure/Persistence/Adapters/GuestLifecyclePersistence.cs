@@ -12,8 +12,8 @@ internal static class GuestLifecyclePersistence
     public static Task<bool> Published(InviteMeDbContext db, Guid weddingId, Guid partyId, CancellationToken ct) =>
         db.Set<ReceptionInvitation>().IgnoreQueryFilters().AnyAsync(g => g.WeddingId == weddingId && g.Id == partyId &&
             (db.Set<WeddingReception>().Any(r => r.Id == EF.Property<Guid?>(g, "ReceptionId") && r.RsvpOpensAt <= DateTimeOffset.UtcNow)
-             || db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.GuestId == g.Id)
-             || db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters().Any(c => c.GuestId == g.Id)), ct);
+             || db.Set<RsvpResponse>().IgnoreQueryFilters().Any(r => r.ReceptionInvitationId == g.Id)
+             || db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters().Any(c => c.Guest.ReceptionInvitationId == g.Id)), ct);
 
     public static async Task<string> Phase(InviteMeDbContext db, ReceptionInvitation invitation, CancellationToken ct)
     {
@@ -24,7 +24,7 @@ internal static class GuestLifecyclePersistence
         var now = DateTimeOffset.UtcNow;
         var common = rec is null ? await db.WeddingSettings.Where(w => w.WeddingId == invitation.WeddingId).Select(w => w.RsvpDeadline).SingleOrDefaultAsync(ct) : null;
         var phase = rec?.RsvpPhase(now) ?? (common <= now ? "EXPIRED" : "OPEN");
-        return phase == "OPEN" && await db.Set<InvitationRsvpLock>().IgnoreQueryFilters().AnyAsync(l => l.GuestId == invitation.Id, ct) ? "LOCKED" : phase;
+        return phase == "OPEN" && await db.Set<InvitationRsvpLock>().IgnoreQueryFilters().AnyAsync(l => l.ReceptionInvitationId == invitation.Id, ct) ? "LOCKED" : phase;
     }
 
     public static async Task RequireMemberEdit(InviteMeDbContext db, ReceptionInvitation invitation, CancellationToken ct, bool response = false)
