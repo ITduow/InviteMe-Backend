@@ -190,6 +190,67 @@ public sealed class SeatingWhileReceivingTests
         Assert.Equal(reserve[1], (await desk.Page()).Items.Single(i => i.Id == walkInOnSecond.Id).TableId);
     });
 
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task CounterStaffCanReassignSeatsWithEmptyDeclinedSwapAndDisplaceRules() => Desk("seat-counter-reassign", 30, 30, async desk =>
+    {
+        var tableA = await AddTable(desk, "Bàn 1", 4);
+        var tableB = await AddTable(desk, "Bàn 2", 4);
+        var plan = await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(desk.Seating,
+            new ChangePlanningSeating((await Plan(desk)).Version, "SET_RESERVE_TABLES", Capacity: 6, TableCount: 1)));
+        var closedReserve = plan.Tables.Single(t => t.IsReserve).Id;
+
+        var (groupA, a) = await Seated(desk, tableA, ("An", "ATTENDING"), ("Bình", "ATTENDING"));
+        var (groupB, b) = await Seated(desk, tableB, ("Chi", "ATTENDING"), ("Dũng", "DECLINED"), ("Em", "ATTENDING"));
+        await desk.Start();
+
+        await Read<CheckInResultDto>(await desk.CheckIn(desk.Staff, groupA, [a[0]]));
+        await Read<CheckInResultDto>(await desk.CheckIn(desk.Staff, groupB, [b[0]]));
+
+        // Unauthorized viewer & stranger are rejected; CHECKIN_MANAGE staff can read and reassign.
+        Assert.Equal(HttpStatusCode.Forbidden, (await desk.Viewer.PatchAsJsonAsync(desk.Seating,
+            new ChangePlanningSeating((await Plan(desk)).Version, "REASSIGN_AT_COUNTER", tableB, GuestIds: [a[0]], SeatNumbers: [4], ConflictResolution: SeatConflictResolution.EmptyOnly))).StatusCode);
+        Assert.False((await desk.Stranger.PatchAsJsonAsync(desk.Seating,
+            new ChangePlanningSeating((await Plan(desk)).Version, "REASSIGN_AT_COUNTER", tableB, GuestIds: [a[0]], SeatNumbers: [4], ConflictResolution: SeatConflictResolution.EmptyOnly))).IsSuccessStatusCode);
+
+        // Closed reserve table is refused.
+        await Refused(await desk.Staff.PatchAsJsonAsync(desk.Seating,
+            new ChangePlanningSeating((await Plan(desk)).Version, "REASSIGN_AT_COUNTER", closedReserve, GuestIds: [a[0]], ConflictResolution: SeatConflictResolution.EmptyOnly)),
+            "RESERVE_TABLE_CLOSED");
+
+        // 1. Move checked-in An into empty seat 4 on Table B.
+        plan = await Read<PlanningSeatingDto>(await desk.Staff.PatchAsJsonAsync(desk.Seating,
+            new ChangePlanningSeating((await Plan(desk)).Version, "REASSIGN_AT_COUNTER", tableB, GuestIds: [a[0]], SeatNumbers: [4], ConflictResolution: SeatConflictResolution.EmptyOnly, Reason: "Ngồi cùng nhóm bạn")));
+        Assert.Equal((tableB, 4), plan.Assignments.Where(x => x.GuestId == a[0]).Select(x => (x.TableId, x.SeatNumber)).Single());
+
+        // 2. Move checked-in An into seat 2 (occupied by DECLINED Dũng) -> releases Dũng automatically.
+        plan = await Read<PlanningSeatingDto>(await desk.Staff.PatchAsJsonAsync(desk.Seating,
+            new ChangePlanningSeating(plan.Version, "REASSIGN_AT_COUNTER", tableB, GuestIds: [a[0]], SeatNumbers: [2], ConflictResolution: SeatConflictResolution.ReleaseDeclined)));
+        Assert.Equal((tableB, 2), plan.Assignments.Where(x => x.GuestId == a[0]).Select(x => (x.TableId, x.SeatNumber)).Single());
+        Assert.DoesNotContain(plan.Assignments, x => x.GuestId == b[1]);
+
+        // 3. Swap checked-in An (Table B seat 2) with unarrived Em (Table B seat 3) -> Em takes An's old seat 2.
+        plan = await Read<PlanningSeatingDto>(await desk.Staff.PatchAsJsonAsync(desk.Seating,
+            new ChangePlanningSeating(plan.Version, "REASSIGN_AT_COUNTER", tableB, GuestIds: [a[0]], SeatNumbers: [3], ConflictResolution: SeatConflictResolution.SwapUnarrived)));
+        Assert.Equal((tableB, 3), plan.Assignments.Where(x => x.GuestId == a[0]).Select(x => (x.TableId, x.SeatNumber)).Single());
+        Assert.Equal((tableB, 2), plan.Assignments.Where(x => x.GuestId == b[2]).Select(x => (x.TableId, x.SeatNumber)).Single());
+
+        // 4. Displacing an already checked-in guest (Chi at seat 1) is strictly refused.
+        await Refused(await desk.Staff.PatchAsJsonAsync(desk.Seating,
+            new ChangePlanningSeating(plan.Version, "REASSIGN_AT_COUNTER", tableB, GuestIds: [a[0]], SeatNumbers: [1], ConflictResolution: SeatConflictResolution.DisplaceUnarrived)),
+            "TARGET_GUEST_ALREADY_CHECKED_IN");
+
+        // 5. Displace unarrived Em (seat 2) -> Em becomes unassigned and CheckInNoSeat notification is emitted.
+        var alertsBefore = await desk.Db.Set<Notification>().IgnoreQueryFilters()
+            .CountAsync(n => n.WeddingId == desk.WeddingId && n.NotificationType == NotificationTypes.CheckInNoSeat);
+        plan = await Read<PlanningSeatingDto>(await desk.Staff.PatchAsJsonAsync(desk.Seating,
+            new ChangePlanningSeating(plan.Version, "REASSIGN_AT_COUNTER", tableB, GuestIds: [a[0]], SeatNumbers: [2], ConflictResolution: SeatConflictResolution.DisplaceUnarrived, Reason: "Khách xin ngồi sát bạn")));
+        Assert.Equal((tableB, 2), plan.Assignments.Where(x => x.GuestId == a[0]).Select(x => (x.TableId, x.SeatNumber)).Single());
+        Assert.DoesNotContain(plan.Assignments, x => x.GuestId == b[2]);
+        var alertsAfter = await desk.Db.Set<Notification>().IgnoreQueryFilters()
+            .CountAsync(n => n.WeddingId == desk.WeddingId && n.NotificationType == NotificationTypes.CheckInNoSeat);
+        Assert.True(alertsAfter > alertsBefore);
+    });
+
     private static async Task<PlanningSeatingDto> Plan(DeskContext desk) => (await desk.Owner.GetFromJsonAsync<PlanningSeatingDto>(desk.Seating))!;
 
     private static async Task<PlanningSeatingDto> Change(DeskContext desk, string action, Guid? table, Guid[]? places = null) =>

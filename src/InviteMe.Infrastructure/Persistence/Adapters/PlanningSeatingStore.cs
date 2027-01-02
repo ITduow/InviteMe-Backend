@@ -86,7 +86,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
         var scopeIds = groupScope?.ToArray();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
-        if (input.Action is "ADD_RESERVE_TABLE" or "OPEN_RESERVE_TABLE" or "DELETE_TABLE")
+        if (input.Action is "ADD_RESERVE_TABLE" or "OPEN_RESERVE_TABLE" or "DELETE_TABLE" or "REASSIGN_AT_COUNTER")
             await db.RequireActiveReceptionAsync(weddingId, ct);
         if (input.Action is "SET_RESERVE_TABLES" or "CREATE_TABLE" or "CREATE_TABLES" or "UPDATE_TABLE")
             await db.RequirePreparationAsync(weddingId, ct);
@@ -118,7 +118,7 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                 await db.RequirePreparationAsync(weddingId, ct);
             }
         }
-        if (table?.IsReserve == true && input.Action == "MOVE_PLACES" && table.ReserveOpenedAt is null)
+        if (table?.IsReserve == true && input.Action is "MOVE_PLACES" or "REASSIGN_AT_COUNTER" && table.ReserveOpenedAt is null)
             throw Rule("RESERVE_TABLE_CLOSED", "Bàn dự phòng chưa mở. Hãy mở bàn ở quầy đón khách trước khi chuyển khách vào.");
         if (scopeIds is not null && input.Side is not null && input.Action == "UPDATE_TABLE") throw Rule("SEATING_LAYOUT_REQUIRES_WEDDING_SCOPE", "Layout requires wedding-wide access.");
         if (input.Side is not null && table is not null)
@@ -187,6 +187,12 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                 ? input.GuestIds!.Concat(rel).Distinct().ToArray()
                 : input.GuestIds,
             "SWAP_PLACES" => input.GuestIds,
+            "REASSIGN_AT_COUNTER" => (await db.Set<SeatAssignment>()
+                .Where(x => x.TableId == input.TableId)
+                .Select(x => x.GuestId).ToArrayAsync(ct))
+                .Concat(input.GuestIds ?? [])
+                .Distinct()
+                .ToArray(),
             "MERGE_TABLES" => await db.Set<SeatAssignment>()
                 .Where(x => x.TableId == input.TableId || (input.ArrivedOnly && x.TableId == input.TargetTableId))
                 .Select(x => x.GuestId).ToArrayAsync(ct),
@@ -575,6 +581,147 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
             }
             if (!targetTable.IsReserve && sourceTable.Group != targetTable.Group)
                 targetTable.Group = null;
+        }
+        else if (input.Action == "REASSIGN_AT_COUNTER")
+        {
+            var movingIds = input.GuestIds!;
+            var targetTable = table!;
+            var movingInfo = await namedMembers.Where(p => movingIds.Contains(p.Id)).ToListAsync(ct);
+            if (movingInfo.Count != movingIds.Count) throw Missing("PLACE_NOT_FOUND");
+            if (scopeIds is not null)
+            {
+                if (targetTable.Group is null || movingInfo.Any(m => m.Group != targetTable.Group))
+                    throw Rule("SEATING_CROSS_GROUP_MOVE_DENIED", "Không thể chuyển khách sang bàn thuộc nhóm ngoài phạm vi được giao.");
+            }
+
+            var currentMovingAssignments = await db.Set<SeatAssignment>()
+                .Where(a => movingIds.Contains(a.GuestId))
+                .ToListAsync(ct);
+            var targetTableAssignments = await db.Set<SeatAssignment>()
+                .Where(a => a.TableId == targetTable.Id)
+                .ToListAsync(ct);
+            var targetTableArrivals = await db.Set<ReceptionArrivalRecord>().AsNoTracking()
+                .Where(a => a.WeddingId == weddingId && a.DeletedAt == null && a.Status != ReceptionArrivalRecord.Official && a.TableId == targetTable.Id)
+                .Select(a => a.SeatNumbers)
+                .ToListAsync(ct);
+
+            var targetOccupantGuestIds = targetTableAssignments.Select(a => a.GuestId).Distinct().ToArray();
+            var checkedInSet = targetOccupantGuestIds.Length == 0
+                ? []
+                : await db.Set<GuestCheckIn>().AsNoTracking()
+                    .Where(c => targetOccupantGuestIds.Contains(c.GuestId))
+                    .Select(c => c.GuestId)
+                    .ToHashSetAsync(ct);
+            var targetGuestInfo = targetOccupantGuestIds.Length == 0
+                ? new Dictionary<Guid, (string AttendanceStatus, bool SeatReleased, Guid InvitationId, string FullName)>()
+                : (await db.Set<Guest>().AsNoTracking()
+                    .Where(g => targetOccupantGuestIds.Contains(g.Id))
+                    .Select(g => new { g.Id, g.AttendanceStatus, SeatReleased = g.SeatReleasedAt != null, g.ReceptionInvitationId, g.FullName })
+                    .ToListAsync(ct))
+                    .ToDictionary(x => x.Id, x => (x.AttendanceStatus, x.SeatReleased, InvitationId: x.ReceptionInvitationId, x.FullName));
+
+            var occupantsBySeat = new Dictionary<int, CounterSeatOccupant>();
+            foreach (var arrivalSeats in targetTableArrivals)
+            {
+                foreach (var seatNum in arrivalSeats)
+                    occupantsBySeat[seatNum] = new CounterSeatOccupant(null, IsArrivalSeat: true, IsCheckedIn: true, IsDeclined: false, IsSeatReleased: false);
+            }
+            foreach (var assign in targetTableAssignments)
+            {
+                var info = targetGuestInfo.GetValueOrDefault(assign.GuestId);
+                occupantsBySeat[assign.SeatNumber] = new CounterSeatOccupant(
+                    assign.GuestId,
+                    IsArrivalSeat: false,
+                    IsCheckedIn: checkedInSet.Contains(assign.GuestId),
+                    IsDeclined: info.AttendanceStatus == RsvpResponse.Declined,
+                    IsSeatReleased: info.SeatReleased);
+            }
+
+            var currentByGuest = currentMovingAssignments.ToDictionary(a => a.GuestId, a => (a.TableId, a.SeatNumber));
+            var reassignPlan = CounterSeatReassignmentEngine.BuildPlan(new CounterSeatReassignPlanInput(
+                MovingGuestIds: movingIds,
+                TargetTableId: targetTable.Id,
+                TargetTableCapacity: targetTable.Capacity,
+                RequestedSeatNumbers: input.SeatNumbers,
+                ConflictResolution: input.ConflictResolution ?? SeatConflictResolution.EmptyOnly,
+                ConfirmSwapCheckedIn: input.ConfirmSwapCheckedIn,
+                CurrentAssignmentsByGuest: currentByGuest,
+                TargetTableOccupantsBySeat: occupantsBySeat));
+
+            var removeSet = reassignPlan.RemovedAssignmentGuestIds.ToHashSet();
+            var toRemove = currentMovingAssignments
+                .Concat(targetTableAssignments)
+                .DistinctBy(a => a.GuestId)
+                .Where(a => removeSet.Contains(a.GuestId))
+                .ToList();
+            if (toRemove.Count > 0)
+            {
+                db.RemoveRange(toRemove);
+                await db.SaveChangesAsync(ct);
+            }
+
+            db.AddRange(reassignPlan.NewAssignments.Select(a => new SeatAssignment
+            {
+                GuestId = a.GuestId,
+                TableId = a.TableId,
+                SeatNumber = a.SeatNumber
+            }));
+
+            await db.Set<Guest>()
+                .Where(p => movingIds.Contains(p.Id) && p.SeatReleasedAt != null)
+                .ExecuteUpdateAsync(p => p.SetProperty(x => x.SeatReleasedAt, (DateTimeOffset?)null), ct);
+
+            var cleanReason = string.IsNullOrWhiteSpace(input.Reason) ? null : input.Reason.Trim();
+            db.AuditLogs.Add(AuditLog.ForEntity(
+                weddingId,
+                "seat_assignments",
+                targetTable.Id,
+                "SEAT_REASSIGNED_AT_COUNTER",
+                user.UserId,
+                JsonSerializer.Serialize(new
+                {
+                    targetTableId = targetTable.Id,
+                    targetTableName = targetTable.Name,
+                    movingGuestIds = movingIds,
+                    conflictResolution = input.ConflictResolution ?? SeatConflictResolution.EmptyOnly,
+                    swappedTargetGuestIds = reassignPlan.SwappedTargetGuestIds,
+                    releasedDeclinedGuestIds = reassignPlan.ReleasedDeclinedGuestIds,
+                    displacedUnarrivedGuestIds = reassignPlan.DisplacedUnarrivedGuestIds,
+                    reason = cleanReason
+                })));
+
+            if (reassignPlan.DisplacedUnarrivedGuestIds.Count > 0)
+            {
+                var receptionName = db.CurrentReceptionId is { } rid
+                    ? await db.Set<WeddingReception>().AsNoTracking()
+                        .Where(r => r.Id == rid && r.WeddingId == weddingId)
+                        .Select(r => r.Name)
+                        .SingleOrDefaultAsync(ct)
+                    : null;
+
+                foreach (var group in reassignPlan.DisplacedUnarrivedGuestIds
+                    .Where(targetGuestInfo.ContainsKey)
+                    .GroupBy(id => targetGuestInfo[id].InvitationId))
+                {
+                    var displacedIds = group.ToArray();
+                    var firstName = targetGuestInfo[displacedIds[0]].FullName;
+                    await notifier.ReceptionAsync(
+                        weddingId,
+                        NotificationTypes.CheckInNoSeat,
+                        new ReceptionNotificationData(
+                            db.CurrentReceptionId,
+                            receptionName,
+                            group.Key,
+                            firstName,
+                            displacedIds.Length,
+                            TableId: targetTable.Id,
+                            TableName: targetTable.Name,
+                            GuestIds: displacedIds),
+                        [WeddingPermission.SEATING_EDIT],
+                        excludeActorId: null,
+                        ct);
+                }
+            }
         }
         else
         {
