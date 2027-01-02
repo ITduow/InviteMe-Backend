@@ -841,7 +841,8 @@ public sealed class PlanningSeatingStore(InviteMeDbContext db, ISeatingDragLease
                     new PlanningPersonDto(person.Id, person.FullName, "MEMBER", person.AttendanceStatus),
                     person.AttendanceStatus == RsvpResponse.Declined,
                     checkedInKeys.Contains((person.Id, invitation.Id)),
-                    person.SeatReleasedAt != null)))
+                    person.SeatReleasedAt != null,
+                    person.Origin == GuestOrigin.WalkIn)))
             .ToList();
         var visibleGuestIds = scopeIds is null && !db.CurrentReceptionId.HasValue ? null : places.Select(p => p.Id).ToHashSet();
         var rawAssignments = await (from a in db.Set<SeatAssignment>().AsNoTracking()

@@ -169,6 +169,8 @@ public sealed class SeatingWhileReceivingTests
             new ChangePlanningSeating((await Plan(desk)).Version, "SET_RESERVE_TABLES", Capacity: 8, TableCount: 2)));
         var reserve = plan.Tables.Where(t => t.IsReserve).Select(t => t.Id).ToArray();
         await desk.Start();
+        foreach (var id in reserve)
+            Assert.Equal(HttpStatusCode.NoContent, (await desk.Owner.PostAsync($"{desk.Planning}/reserve-tables/{id}/open", null)).StatusCode);
         async Task<ArrivalDto> Seat(ArrivalDto row, Guid table) => await Read<ArrivalDto>(await desk.Staff.PutAsJsonAsync($"{desk.Arrivals}/{row.Id}/table", new AssignArrivalTable(row.Version, table)));
         async Task<HttpResponseMessage> Delete(Guid table) => await desk.Owner.PatchAsJsonAsync(desk.Seating, new ChangePlanningSeating((await Plan(desk)).Version, "DELETE_TABLE", table));
 

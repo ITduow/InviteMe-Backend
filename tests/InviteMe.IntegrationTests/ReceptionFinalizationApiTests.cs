@@ -187,6 +187,9 @@ public sealed class ReceptionFinalizationApiTests
         Assert.Equal(1_000_000m, summary.GiftSummary!.ConfirmedAmountVnd);
         Assert.Single(summary.SeatingAndCapacity.Tables);
         Assert.Equal(1, summary.SeatingAndCapacity.CheckedInWithAssignedSeat);
+        Assert.Equal(2, summary.SeatingAndCapacity.CheckedInWithoutSeat); // 2 exception people have no seat assignment
+        Assert.Equal(summary.Overview.ActualEnteredTotal, summary.SeatingAndCapacity.CheckedInWithAssignedSeat + summary.SeatingAndCapacity.CheckedInWithoutSeat);
+        Assert.Equal(1, summary.SeatingAndCapacity.ActiveTablesWithCheckedIn);
 
         // 9. Desk staff (check-in + gift recording, no GIFT_VIEW) read the summary without any gift figures
         using var desk = await CoHostPermissionTests.SignIn(factory, "reception-finalize-desk");

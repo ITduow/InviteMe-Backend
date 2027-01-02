@@ -241,7 +241,10 @@ public sealed class Gift
         amount is >= MinAmount and <= MaxAmount ? amount : throw new ArgumentOutOfRangeException(nameof(amount));
 
     /// <summary>Status shown to people: QR gifts PENDING/CLAIMED past the code lifetime read as EXPIRED.</summary>
-    public string DisplayStatus(DateTimeOffset now) => Method == Qr && Status is Pending or Claimed && now >= ExpiresAt ? Expired : Status;
+    public string DisplayStatus(DateTimeOffset now) => ResolveDisplayStatus(Method, Status, ExpiresAt, now);
+
+    public static string ResolveDisplayStatus(string method, string status, DateTimeOffset expiresAt, DateTimeOffset now) =>
+        method == Qr && status is Pending or Claimed && now >= expiresAt ? Expired : status;
 
     /// <summary>The guest says "I have transferred": waits for the bank or the couple.</summary>
     public bool Claim(DateTimeOffset now)

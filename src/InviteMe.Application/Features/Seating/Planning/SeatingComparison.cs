@@ -376,7 +376,7 @@ public static class SeatingComparisonEngine
                 currTable.Name,
                 currAssign.SeatNumber,
                 isCheckedIn,
-                false,
+                currentPlace?.IsWalkIn == true,
                 SeatChangeKind.AddedNew));
         }
 
