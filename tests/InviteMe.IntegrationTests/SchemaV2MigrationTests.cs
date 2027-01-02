@@ -67,6 +67,61 @@ public sealed class SchemaV2MigrationTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task UnifySeatAssignmentAndRetireRsvpSettingsReconcileLegacyRows() => InDatabase(async db =>
+    {
+        await db.GetService<IMigrator>().MigrateAsync("20270101155041_SimplifyGuestCheckInToSingleGuestId");
+
+        var userId = Guid.Parse("20000000-0000-0000-0000-000000000001");
+        var weddingId = Guid.Parse("20000000-0000-0000-0000-000000000002");
+        var receptionId = Guid.Parse("20000000-0000-0000-0000-000000000003");
+        var invitationId = Guid.Parse("20000000-0000-0000-0000-000000000004");
+        var tableId = Guid.Parse("20000000-0000-0000-0000-000000000005");
+        var cleanGuestId = Guid.Parse("20000000-0000-0000-0000-000000000011");
+        var nullPersonGuestId = Guid.Parse("20000000-0000-0000-0000-000000000012");
+        var remappedGuestId = Guid.Parse("20000000-0000-0000-0000-000000000013");
+        var legacyPlaceForRemap = Guid.Parse("20000000-0000-0000-0000-000000000098");
+        var orphanPlaceId = Guid.Parse("20000000-0000-0000-0000-000000000099");
+
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO inviteme.users(id,email,full_name) VALUES ({userId},'seat-mig@example.test','Seat Owner');
+            INSERT INTO inviteme.weddings(id,owner_user_id,title,slug) VALUES ({weddingId},{userId},'Seat Mig','seat-mig');
+            INSERT INTO inviteme.wedding_settings(wedding_id) VALUES ({weddingId});
+            INSERT INTO inviteme.wedding_receptions("Id","WeddingId","Name","Status","Timezone","Version","CreatedAt","UpdatedAt","IsLegacy")
+                VALUES ({receptionId},{weddingId},'Tiệc chính','ACTIVE','Asia/Ho_Chi_Minh',1,NOW(),NOW(),FALSE);
+            INSERT INTO inviteme.reception_invitations("Id","WeddingId","ReceptionId","RecipientName","GuestCount","Side","GroupId","GroupName","Version","CreatedAt","UpdatedAt")
+                VALUES ({invitationId},{weddingId},{receptionId},'Gia đình Minh',3,'GROOM','FAMILY','Gia đình',1,NOW(),NOW());
+            INSERT INTO inviteme.guests("Id","WeddingId","ReceptionId","ReceptionInvitationId","Position","FullName","AttendanceStatus","IsGuest","IsDeclined","CreatedAt","UpdatedAt")
+                VALUES
+                    ({cleanGuestId},{weddingId},{receptionId},{invitationId},1,'Khách 1','ATTENDING',TRUE,FALSE,NOW(),NOW()),
+                    ({nullPersonGuestId},{weddingId},{receptionId},{invitationId},2,'Khách 2','ATTENDING',TRUE,FALSE,NOW(),NOW()),
+                    ({remappedGuestId},{weddingId},{receptionId},{invitationId},3,'Khách 3','ATTENDING',TRUE,FALSE,NOW(),NOW());
+            INSERT INTO inviteme.seating_plans("Id","WeddingId","ReceptionId","Version","CreatedAt","UpdatedAt")
+                VALUES ({Guid.NewGuid()},{weddingId},{receptionId},1,NOW(),NOW());
+            INSERT INTO inviteme.seating_tables("Id","WeddingId","ReceptionId","Name","Capacity","Side","TableNumber","Row","Column","CreatedAt","UpdatedAt")
+                VALUES ({tableId},{weddingId},{receptionId},'Bàn 1',10,'GROOM',1,1,1,NOW(),NOW());
+            INSERT INTO inviteme.seat_assignments("PlaceId","PersonGuestId","TableId","SeatNumber")
+                VALUES
+                    ({cleanGuestId},{cleanGuestId},{tableId},1),
+                    ({nullPersonGuestId},NULL,{tableId},2),
+                    ({legacyPlaceForRemap},{remappedGuestId},{tableId},3),
+                    ({orphanPlaceId},NULL,{tableId},4);
+            INSERT INTO inviteme.wedding_rsvp_settings(wedding_id,reception_id,allow_walk_ins,auto_approve_extra_limit,auto_reminders_enabled,rsvp_check_in_policy,version)
+                VALUES ({weddingId},NULL,TRUE,2,TRUE,'OPTIONAL',1);
+            """);
+
+        await db.Database.MigrateAsync();
+
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync());
+        Assert.Equal(3L, await Scalar<long>(db, $"SELECT count(*) FROM inviteme.seat_assignments WHERE \"TableId\" = '{tableId}'"));
+        Assert.Equal(1L, await Scalar<long>(db, $"SELECT count(*) FROM inviteme.seat_assignments WHERE \"GuestId\" = '{cleanGuestId}'"));
+        Assert.Equal(1L, await Scalar<long>(db, $"SELECT count(*) FROM inviteme.seat_assignments WHERE \"GuestId\" = '{nullPersonGuestId}'"));
+        Assert.Equal(1L, await Scalar<long>(db, $"SELECT count(*) FROM inviteme.seat_assignments WHERE \"GuestId\" = '{remappedGuestId}'"));
+        Assert.Equal(0L, await Scalar<long>(db, $"SELECT count(*) FROM inviteme.seat_assignments WHERE \"GuestId\" = '{orphanPlaceId}'"));
+        Assert.Equal("OPTIONAL", await Scalar<string>(db, $"SELECT \"RsvpCheckInPolicy\" FROM inviteme.reception_rsvp_policies WHERE \"ReceptionId\" = '{receptionId}'"));
+        Assert.True(await Scalar<bool>(db, $"SELECT \"AllowWalkIns\" FROM inviteme.reception_rsvp_policies WHERE \"ReceptionId\" = '{receptionId}'"));
+    });
+
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task InvalidLegacyRsvpAbortsWithoutChangingData() => InDatabase(async db =>
     {
         await db.GetService<IMigrator>().MigrateAsync(LegacyMigration);
