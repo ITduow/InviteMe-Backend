@@ -93,7 +93,7 @@ public sealed class DemoRealDataPrecedenceTests
         var realCheckIn = await Read<CheckInResultDto>(
             await owner.PostAsJsonAsync(groomRoot + "/guest-planning/check-ins", new CheckInGuests(null, invited.Id, [place.Id])),
             HttpStatusCode.OK);
-        Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single(realCheckIn.Places).Result);
+        Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single(realCheckIn.Guests).Result);
 
         var upgradedRow = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
             .SingleAsync(x => x.GuestId == place.Id);
@@ -105,7 +105,7 @@ public sealed class DemoRealDataPrecedenceTests
         var repeatCheckIn = await Read<CheckInResultDto>(
             await owner.PostAsJsonAsync(groomRoot + "/guest-planning/check-ins", new CheckInGuests(null, invited.Id, [place.Id])),
             HttpStatusCode.OK);
-        Assert.Equal(CheckInOutcome.AlreadyCheckedIn, Assert.Single(repeatCheckIn.Places).Result);
+        Assert.Equal(CheckInOutcome.AlreadyCheckedIn, Assert.Single(repeatCheckIn.Guests).Result);
 
         // The rule is only locked once the reception is receiving guests.
         var current = (await owner.GetFromJsonAsync<ReceptionDto[]>($"/api/weddings/{wedding.Id}/receptions"))!.Single(r => r.Id == groom.Id);
@@ -135,7 +135,7 @@ public sealed class DemoRealDataPrecedenceTests
             await owner.PostAsJsonAsync(brideRoot + "/guest-planning/check-ins",
                 new CheckInGuests(null, unconfirmed.Id, [unconfirmedPlace.Id])),
             HttpStatusCode.OK);
-        Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single(upgradedUnconfirmed.Places).Result);
+        Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single(upgradedUnconfirmed.Guests).Result);
         var upgradedUnconfirmedRow = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
             .SingleAsync(x => x.GuestId == unconfirmedPlace.Id);
         Assert.Null(upgradedUnconfirmedRow.ExceptionReason);
@@ -386,7 +386,7 @@ public sealed class DemoRealDataPrecedenceTests
                 await owner.PostAsJsonAsync(root + "/guest-planning/check-ins",
                     new CheckInGuests(null, guestA.Id, [leaderSlot.Id, companionSlot.Id])),
                 HttpStatusCode.OK);
-            Assert.All(upgradedA.Places, p => Assert.Equal(CheckInOutcome.CheckedIn, p.Result));
+            Assert.All(upgradedA.Guests, p => Assert.Equal(CheckInOutcome.CheckedIn, p.Result));
 
             var upgradedCompanionRow = await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
                 .SingleAsync(x => x.GuestId == companionSlot.Id);
@@ -409,7 +409,7 @@ public sealed class DemoRealDataPrecedenceTests
                 await owner.PostAsJsonAsync(root + "/guest-planning/check-ins",
                     new CheckInGuests(null, guestB.Id, [guestBSlot.Id])),
                 HttpStatusCode.OK);
-            Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single(checkedInB.Places).Result);
+            Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single(checkedInB.Guests).Result);
 
             var finalSummary = await Read<CheckInSummaryDto>(
                 await owner.GetAsync(root + "/guest-planning/check-ins/summary"),

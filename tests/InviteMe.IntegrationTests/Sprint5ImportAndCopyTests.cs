@@ -223,7 +223,7 @@ public sealed class Sprint5ImportAndCopyTests
 
             // Plan quota = 6 guest places
             var free = await db.Plans.SingleAsync(p => p.Code == Plan.Free);
-            free.Update(free.Name, 0, (PlanLimits.Unlimited with { GuestPlaces = 6 }).ToJson(), Plan.Active);
+            free.Update(free.Name, 0, (PlanLimits.Unlimited with { Guests = 6 }).ToJson(), Plan.Active);
             db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
             await db.SaveChangesAsync();
 

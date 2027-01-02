@@ -129,7 +129,7 @@ public sealed class UpdatePlanValidator : AbstractValidator<UpdatePlan>
         RuleFor(x => x.Price).InclusiveBetween(0, 100_000_000).Must(x => x == decimal.Truncate(x)).WithMessage("Giá là số nguyên VND.");
         RuleFor(x => x.Status).Must(x => x is Plan.Active or Plan.Inactive).WithMessage("Status must be ACTIVE or INACTIVE.");
         RuleFor(x => x.Limits).NotNull();
-        RuleFor(x => x.Limits).Must(l => new int?[] { l.GuestPlaces, l.MediaImages, l.EmailInvites, l.SmsInvites, l.ReminderRounds, l.CoHosts,
+        RuleFor(x => x.Limits).Must(l => new int?[] { l.Guests, l.MediaImages, l.EmailInvites, l.SmsInvites, l.ReminderRounds, l.CoHosts,
             l.SeatingTables, l.AiThankYouRuns, l.PublicLinkDaysAfterWedding, l.RetentionDaysAfterWedding }.All(x => x is null or >= 0))
             .When(x => x.Limits is not null).WithMessage("Hạn mức không được âm (để trống = không giới hạn).");
         RuleFor(x => x.Limits.Receptions).Must(x => x is null or >= 1).When(x => x.Limits is not null)

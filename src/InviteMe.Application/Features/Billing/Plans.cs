@@ -11,7 +11,7 @@ namespace InviteMe.Application.Features.Billing;
 /// admin form never leaves a wedding without a reception, and PremiumTemplates defaults to true because all templates are free.
 /// </summary>
 public sealed record PlanLimits(
-    int? GuestPlaces = 0, int? MediaImages = 0, int? EmailInvites = 0, int? SmsInvites = 0, int? ReminderRounds = 0,
+    int? Guests = 0, int? MediaImages = 0, int? EmailInvites = 0, int? SmsInvites = 0, int? ReminderRounds = 0,
     int? CoHosts = 0, int? SeatingTables = 0, bool Checkin = false, bool GiftQr = false, bool GiftExport = false,
     int? AiThankYouRuns = 0, bool PremiumTemplates = true, bool BrandingBadge = true, bool CustomSlug = false,
     int? PublicLinkDaysAfterWedding = 0, bool PublicSeatLookup = false, int? RetentionDaysAfterWedding = 0, int? Receptions = 1)
@@ -31,16 +31,16 @@ public sealed record PlanLimits(
 public sealed record PlanDto(string Code, string Name, decimal Price, string Currency, PlanLimits Limits);
 
 /// <summary>Counted limits. The JSON name of each is the camelCase field of PlanLimits.</summary>
-public enum PlanQuota { GuestPlaces, MediaImages, EmailInvites, SmsInvites, ReminderRounds, CoHosts, SeatingTables, AiThankYouRuns, Receptions }
+public enum PlanQuota { Guests, MediaImages, EmailInvites, SmsInvites, ReminderRounds, CoHosts, SeatingTables, AiThankYouRuns, Receptions }
 
 /// <summary>On/off features.</summary>
 public enum PlanFeature { CustomSlug, Checkin, GiftQr, GiftExport, PremiumTemplates, PublicSeatLookup }
 
 /// <summary>Usage counted against the plan of one wedding (same units as PlanLimits).</summary>
-public sealed record WeddingPlanUsage(int GuestPlaces, int MediaImages = 0, int EmailInvites = 0, int SmsInvites = 0, int ReminderRounds = 0,
+public sealed record WeddingPlanUsage(int Guests, int MediaImages = 0, int EmailInvites = 0, int SmsInvites = 0, int ReminderRounds = 0,
     int CoHosts = 0, int SeatingTables = 0, int AiThankYouRuns = 0, int Receptions = 0);
 
-public sealed record ReceptionPlanUsageDto(Guid ReceptionId, string Name, string Status, int GuestPlaces, int SeatingTables);
+public sealed record ReceptionPlanUsageDto(Guid ReceptionId, string Name, string Status, int Guests, int SeatingTables);
 
 /// <summary>Legacy = the wedding predates plans and keeps every feature without a subscription row.</summary>
 public sealed record WeddingPlanDto(Guid WeddingId, string PlanCode, string PlanName, bool Legacy, PlanLimits Limits,
@@ -83,7 +83,7 @@ public static class PlanRules
 
     public static int? Limit(PlanLimits l, PlanQuota quota) => quota switch
     {
-        PlanQuota.GuestPlaces => l.GuestPlaces, PlanQuota.MediaImages => l.MediaImages, PlanQuota.EmailInvites => l.EmailInvites,
+        PlanQuota.Guests => l.Guests, PlanQuota.MediaImages => l.MediaImages, PlanQuota.EmailInvites => l.EmailInvites,
         PlanQuota.SmsInvites => l.SmsInvites, PlanQuota.ReminderRounds => l.ReminderRounds, PlanQuota.CoHosts => l.CoHosts,
         PlanQuota.SeatingTables => l.SeatingTables, PlanQuota.AiThankYouRuns => l.AiThankYouRuns, PlanQuota.Receptions => l.Receptions,
         _ => throw new ArgumentOutOfRangeException(nameof(quota))
@@ -101,7 +101,7 @@ public static class PlanRules
 
     public static string Label(PlanQuota quota) => quota switch
     {
-        PlanQuota.GuestPlaces => "khách mời", PlanQuota.MediaImages => "ảnh", PlanQuota.EmailInvites => "lượt gửi thiệp qua email",
+        PlanQuota.Guests => "khách mời", PlanQuota.MediaImages => "ảnh", PlanQuota.EmailInvites => "lượt gửi thiệp qua email",
         PlanQuota.SmsInvites => "lượt gửi thiệp qua SMS", PlanQuota.ReminderRounds => "đợt nhắc RSVP", PlanQuota.CoHosts => "co-host",
         PlanQuota.SeatingTables => "bàn tiệc", PlanQuota.AiThankYouRuns => "lần tạo lời cảm ơn bằng AI", PlanQuota.Receptions => "tiệc",
         _ => throw new ArgumentOutOfRangeException(nameof(quota))

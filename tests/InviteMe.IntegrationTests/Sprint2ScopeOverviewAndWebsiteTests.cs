@@ -80,9 +80,9 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
             Assert.Single(cohostMetrics.Receptions);
             Assert.Equal(recA.Id, cohostMetrics.Receptions[0].ReceptionId);
             Assert.Equal(1, cohostMetrics.Receptions[0].InvitedParties);
-            Assert.Equal(4, cohostMetrics.Receptions[0].InvitedPlaces);
+            Assert.Equal(4, cohostMetrics.Receptions[0].InvitedGuests);
             Assert.Null(cohostMetrics.Receptions[0].AttendingRegistrations); // No RSVP_VIEW granted
-            Assert.Equal(4, cohostMetrics.TotalInvitedPlacesAcrossReceptions);
+            Assert.Equal(4, cohostMetrics.TotalInvitedGuestsAcrossReceptions);
 
             // Direct access to Reception B or C by co-host returns 404.
             Assert.Equal(HttpStatusCode.NotFound, (await cohost.GetAsync($"/api/weddings/{weddingId}/receptions/{recB.Id}")).StatusCode);
@@ -159,18 +159,18 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
                 .CountAsync(s => s.WeddingId == weddingId && s.ArchivedAt == null && db.Set<ReceptionInvitation>().IgnoreQueryFilters().Any(i => i.Id == s.ReceptionInvitationId && EF.Property<Guid?>(i, "ReceptionId") == recB.Id));
             Assert.Equal(200, sqlPlacesA);
             Assert.Equal(300, sqlPlacesB);
-            Assert.Equal(500, overview.TotalInvitedPlacesAcrossReceptions);
+            Assert.Equal(500, overview.TotalInvitedGuestsAcrossReceptions);
 
             var metricA = overview.Receptions.Single(r => r.ReceptionId == recA.Id);
             var metricB = overview.Receptions.Single(r => r.ReceptionId == recB.Id);
             Assert.Equal(20, metricA.InvitedParties);
-            Assert.Equal(200, metricA.InvitedPlaces);
+            Assert.Equal(200, metricA.InvitedGuests);
             Assert.Equal(200, metricA.NamedGuests); // every person of the 20 parties has a name
             Assert.Equal(1, metricA.AttendingRegistrations); // The 9 silent people on responded MA are NOT counted as responded people!
             Assert.Equal(19, metricA.UnrespondedParties);
-            Assert.Equal(190, metricA.UnrespondedPlaces);
+            Assert.Equal(190, metricA.UnrespondedGuests);
             Assert.Equal(30, metricB.InvitedParties);
-            Assert.Equal(300, metricB.InvitedPlaces);
+            Assert.Equal(300, metricB.InvitedGuests);
 
             // 2. Adding standalone "Lễ gia tiên" milestone does NOT create a WeddingReception or guest list!
             var recCountBefore = await db.Set<WeddingReception>().AsNoTracking().CountAsync(r => r.WeddingId == weddingId);
@@ -259,7 +259,7 @@ public sealed class Sprint2ScopeOverviewAndWebsiteTests
     {
         var premium = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Premium);
         premium.Update(premium.Name, premium.Price,
-            (PlanLimits.Parse(premium.LimitsJson) with { Receptions = 3, GuestPlaces = 600 }).ToJson(), premium.Status);
+            (PlanLimits.Parse(premium.LimitsJson) with { Receptions = 3, Guests = 600 }).ToJson(), premium.Status);
         foreach (var sub in await db.Set<Subscription>().Where(s => s.WeddingId == weddingId && s.Status == Subscription.Active).ToListAsync())
             sub.Cancel();
         var ownerId = await db.Weddings.AsNoTracking().Where(w => w.Id == weddingId).Select(w => w.OwnerUserId).SingleAsync();

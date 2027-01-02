@@ -25,7 +25,7 @@ public sealed class ReceptionCounterScopeTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "counter-scope-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "counter-scope");
         var free = await db.Plans.SingleAsync(p => p.Code == Plan.Free);
-        free.Update(free.Name, 0, (PlanLimits.Unlimited with { GuestPlaces = 5 }).ToJson(), Plan.Active);
+        free.Update(free.Name, 0, (PlanLimits.Unlimited with { Guests = 5 }).ToJson(), Plan.Active);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow)); await db.SaveChangesAsync();
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 5 }));
         var bride = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà gái", maxCapacity = 5 }));
@@ -46,7 +46,7 @@ public sealed class ReceptionCounterScopeTests
         Assert.Equal(PlanRules.LimitReached, (await rejection.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
         var companion = await Post(groom.Id, "walk-ins", new AddWalkIn(invited.Id, null, 1, Names: ["Groom walk-in companion"]));
         Assert.Equal(HttpStatusCode.Forbidden, companion.StatusCode);
-        Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
+        Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.Guests);
         Assert.Equal(2, await db.Set<Guest>().CountAsync(p => p.ReceptionInvitationId == invited.Id));
         Assert.Equal(HttpStatusCode.NotFound, (await Post(bride.Id, "walk-ins", new AddWalkIn(invited.Id, null, 1))).StatusCode);
         var token = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == invited.Id).Select(g => g.InvitationToken).SingleAsync();
@@ -70,7 +70,7 @@ public sealed class ReceptionCounterScopeTests
         Assert.Equal("WRONG_RECEPTION", wrongCheckInBody.GetProperty("code").GetString());
         Assert.Equal("Tiệc nhà trai", wrongCheckInBody.GetProperty("receptionType").GetString());
         var arrived = await Read<CheckInResultDto>(await Post(groom.Id, "check-ins", new CheckInGuests(null, invited.Id, places)));
-        Assert.All(arrived.Places, p => Assert.Equal(CheckInMethod.CounterVerified, p.CheckInMethod));
+        Assert.All(arrived.Guests, p => Assert.Equal(CheckInMethod.CounterVerified, p.CheckInMethod));
         Assert.Equal(2, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.Guest.ReceptionInvitationId == invited.Id && EF.Property<Guid?>(c, "ReceptionId") == groom.Id));
         await Read<VoidCheckInResultDto>(await Post(groom.Id, $"check-ins/{places[0]}/void", new VoidCheckIn("Wrong scan")));
         // The rule is only locked once the reception is receiving guests.

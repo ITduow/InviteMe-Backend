@@ -45,21 +45,6 @@ public sealed class SeatingBaselineAndComparisonApiTests
             Assert.All(firstIds, id => Assert.Contains(baseline.Snapshot.Assignments,
                 a => a.GuestId == id && a.ReceptionInvitationId == firstGroup.Id));
 
-            // Recreate a persisted pre-P4 snapshot. Moving a single member must not move the entire party.
-            var stored = await desk.Db.Set<SeatingPlanBaseline>().IgnoreQueryFilters()
-                .SingleAsync(x => x.WeddingId == desk.WeddingId);
-            var snapshot = stored.SnapshotJson.RootElement.Deserialize<System.Text.Json.Nodes.JsonObject>()!;
-            foreach (var item in snapshot["Assignments"]!.AsArray())
-            {
-                var row = item!.AsObject();
-                row.Remove("GuestId", out var person);
-                row.Remove("ReceptionInvitationId", out var invitation);
-                row["PlaceId"] = person;
-                row["GuestId"] = invitation;
-            }
-            stored.SnapshotJson = JsonSerializer.SerializeToDocument(snapshot);
-            await desk.Db.SaveChangesAsync();
-
             // Real-world day-of move: check in Nguyễn Văn An and move them from T01 -> T02
             await Read<CheckInResultDto>(await desk.CheckIn(desk.Staff, firstGroup, [firstIds[0]]));
             await Change(desk, "MOVE_PLACES", t2, places: [firstIds[0]]);

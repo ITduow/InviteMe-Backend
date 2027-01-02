@@ -218,12 +218,12 @@ public sealed class PlanningImportPreviewApiTests
     private sealed class TestQuota(InviteMeDbContext db, int maximum) : IWeddingEntitlements
     {
         private Task<int> Used(Guid id, CancellationToken ct) => db.Set<ReceptionInvitation>().Where(x => x.WeddingId == id && x.ArchivedAt == null).SumAsync(x => x.Members.Count(s => s.ArchivedAt == null), ct);
-        public async Task<WeddingPlanDto> GetAsync(Guid id, CancellationToken ct) => new(id, "TEST", "Test", false, new PlanLimits(GuestPlaces: maximum), new(await Used(id, ct)), null);
+        public async Task<WeddingPlanDto> GetAsync(Guid id, CancellationToken ct) => new(id, "TEST", "Test", false, new PlanLimits(Guests: maximum), new(await Used(id, ct)), null);
         public async Task RequireQuotaAsync(Guid id, PlanQuota quota, int adding, CancellationToken ct)
         { if (await Used(id, ct) + adding > maximum) throw new ApplicationProblemException(ProblemKind.Forbidden, "PLAN_LIMIT_REACHED", "Vượt quota"); }
         public Task<IReadOnlyList<PlanDto>> PlansAsync(CancellationToken ct) => throw new NotSupportedException();
         public Task RequireFeatureAsync(Guid id, PlanFeature feature, CancellationToken ct) => throw new NotSupportedException();
-        public Task<PlanLimits> LimitsAsync(Guid id, CancellationToken ct) => Task.FromResult(new PlanLimits(GuestPlaces: maximum));
+        public Task<PlanLimits> LimitsAsync(Guid id, CancellationToken ct) => Task.FromResult(new PlanLimits(Guests: maximum));
         public Task<bool> BrandingBadgeForSlugAsync(string slug, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool> BrandingBadgeForGuestAsync(string token, CancellationToken ct) => throw new NotSupportedException();
         public Task<bool?> PublicLinkOpenAsync(string slug, CancellationToken ct) => throw new NotSupportedException();

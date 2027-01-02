@@ -76,9 +76,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("character varying(150)")
                         .HasColumnName("recipient_name_snapshot");
 
-                    b.Property<Guid?>("SourceGuestId")
+                    b.Property<Guid?>("SourceReceptionInvitationId")
                         .HasColumnType("uuid")
-                        .HasColumnName("source_guest_id");
+                        .HasColumnName("source_reception_invitation_id");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -274,9 +274,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("sent_at");
 
-                    b.Property<Guid?>("SourceGuestId")
+                    b.Property<Guid?>("SourceReceptionInvitationId")
                         .HasColumnType("uuid")
-                        .HasColumnName("source_guest_id");
+                        .HasColumnName("source_reception_invitation_id");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -473,10 +473,6 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("varchar(100)")
                         .HasColumnName("entity_type");
 
-                    b.Property<Guid?>("LegacyActorGuestId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("legacy_actor_guest_id");
-
                     b.Property<string>("Metadata")
                         .HasColumnType("jsonb")
                         .HasColumnName("metadata");
@@ -499,9 +495,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
 
                     b.ToTable("audit_logs", "inviteme", t =>
                         {
-                            t.HasCheckConstraint("ck_audit_logs_actor_shape", "( actor_type = 'USER' AND actor_user_id IS NOT NULL AND legacy_actor_guest_id IS NULL ) OR ( actor_type = 'WEDDING_GUEST' AND legacy_actor_guest_id IS NOT NULL AND actor_user_id IS NULL ) OR ( actor_type IN ('SYSTEM', 'AI') AND actor_user_id IS NULL AND legacy_actor_guest_id IS NULL )");
+                            t.HasCheckConstraint("ck_audit_logs_actor_shape", "( actor_type = 'USER' AND actor_user_id IS NOT NULL ) OR ( actor_type IN ('SYSTEM', 'AI') AND actor_user_id IS NULL )");
 
-                            t.HasCheckConstraint("ck_audit_logs_actor_type", "actor_type IN ('USER', 'WEDDING_GUEST', 'SYSTEM', 'AI')");
+                            t.HasCheckConstraint("ck_audit_logs_actor_type", "actor_type IN ('USER', 'SYSTEM', 'AI')");
                         });
                 });
 
@@ -1133,9 +1129,9 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("source_guest_id");
 
-                    b.Property<Guid?>("SourceParticipantId")
+                    b.Property<Guid?>("SourceReceptionInvitationId")
                         .HasColumnType("uuid")
-                        .HasColumnName("source_participant_id");
+                        .HasColumnName("source_reception_invitation_id");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -1311,7 +1307,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("size");
 
-                    b.Property<Guid?>("SourceGuestId")
+                    b.Property<Guid?>("SourceReceptionInvitationId")
                         .HasColumnType("uuid");
 
                     b.Property<string>("StorageKey")
@@ -3732,7 +3728,7 @@ namespace InviteMe.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("RetiredAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<Guid>("SourceGuestId")
+                    b.Property<Guid>("SourceReceptionInvitationId")
                         .HasColumnType("uuid");
 
                     b.Property<Guid>("WeddingId")

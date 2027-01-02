@@ -47,13 +47,13 @@ public sealed class ReceptionWalkInApiTests
         var key = Guid.NewGuid().ToString();
         var dung = await Read<WalkInResultDto>(await Send(owner, path, key, stranger));
         Assert.Equal((true, false, "Phạm Thị Dung & Bé Na"), (dung.NewGuest, dung.OverCapacity, dung.RecipientName));
-        Assert.Equal(new[] { "Phạm Thị Dung", "Bé Na" }, dung.Places.Select(x => x.PersonName));
-        Assert.All(dung.Places, x => Assert.Equal((CheckInOutcome.CheckedIn, CheckInKind.WalkIn), (x.Result, x.Kind)));
+        Assert.Equal(new[] { "Phạm Thị Dung", "Bé Na" }, dung.Guests.Select(x => x.PersonName));
+        Assert.All(dung.Guests, x => Assert.Equal((CheckInOutcome.CheckedIn, CheckInKind.WalkIn), (x.Result, x.Kind)));
 
         // A retry with the same key replays; the same key with another body is refused.
         var replay = await Read<WalkInResultDto>(await Send(owner, path, key, stranger));
         Assert.Equal(dung.ReceptionInvitationId, replay.ReceptionInvitationId);
-        Assert.Equal(dung.Places.Select(x => x.GuestId), replay.Places.Select(x => x.GuestId));
+        Assert.Equal(dung.Guests.Select(x => x.GuestId), replay.Guests.Select(x => x.GuestId));
         Assert.Equal(1, await scoped.Set<ReceptionInvitation>().CountAsync(x => x.Members.Any(m => m.FullName.Contains("Phạm Thị Dung"))));
         await Problem(HttpStatusCode.Conflict, "IDEMPOTENCY_KEY_REUSED", await Send(owner, path, key, stranger with { People = 1, Names = null }));
 
@@ -63,7 +63,7 @@ public sealed class ReceptionWalkInApiTests
         await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 5));
         await db.Set<WeddingReception>().Where(x => x.Id == policy.ReceptionId).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 5));
         var added = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), extra));
-        var cuongExtra = Assert.Single(added.Places);
+        var cuongExtra = Assert.Single(added.Guests);
         Assert.Equal((false, false, 3, "Bé Bi"), (added.NewGuest, added.OverCapacity, cuongExtra.Position, cuongExtra.PersonName));
         Assert.Null((await scoped.Set<GuestCheckIn>().SingleAsync(x => x.GuestId == cuongExtra.GuestId)).ExceptionReason);
         var lookup = await Read<SeatLookupDto>(await owner.GetAsync(path + $"/seat-lookup?code={cuong.InvitationToken}"));
@@ -74,7 +74,7 @@ public sealed class ReceptionWalkInApiTests
         Assert.Equal((1, 3, 2, 0, 1), (summary.ConfirmedGuestCount, summary.CheckedIn, summary.CheckedInWalkIns, summary.CheckedInConfirmed, summary.CheckedInInvitedCompanions));
 
         // Undo: a reason is required; a walk-in person stops attending and frees the capacity; voiding twice is 404.
-        var na = dung.Places[1].GuestId;
+        var na = dung.Guests[1].GuestId;
         await Problem(HttpStatusCode.BadRequest, "VALIDATION_FAILED", await owner.PostAsJsonAsync(path + $"/check-ins/{na}/void", new VoidCheckIn(" ")));
         var voided = await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{na}/void", new VoidCheckIn("Bấm nhầm")));
         Assert.Equal((dung.ReceptionInvitationId, na), (voided.ReceptionInvitationId, voided.GuestId));
@@ -89,7 +89,7 @@ public sealed class ReceptionWalkInApiTests
         await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{cuongMain}/void", new VoidCheckIn("Nhầm người")));
         Assert.Equal("ATTENDING", (await scoped.Set<Guest>().AsNoTracking().SingleAsync(x => x.Id == main.Id)).AttendanceStatus);
         Assert.Equal(CheckInOutcome.CheckedIn, Assert.Single((await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins",
-            new CheckInGuests(null, first, [cuongMain])))).Places).Result);
+            new CheckInGuests(null, first, [cuongMain])))).Guests).Result);
 
         var audits = await scoped.AuditLogs.AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToListAsync();
         Assert.Equal(1, audits.Count(x => x.Action == "GUEST_WALK_IN"));
@@ -134,7 +134,7 @@ public sealed class ReceptionWalkInApiTests
         await Problem(HttpStatusCode.NotFound, "GUEST_NOT_FOUND", await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(tam.Id, null, 1, Names: ["Khách đi cùng"])));
         Assert.Equal(1, await scoped.Set<Guest>().IgnoreQueryFilters().CountAsync(x => x.ReceptionInvitationId == tam.Id));
         var walkIn = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(null, "Ngô Thị Hoa", 2, Names: ["Ngô Văn Hải"])));
-        Assert.Equal((true, false, 2), (walkIn.NewGuest, walkIn.OverCapacity, walkIn.Places.Count));
+        Assert.Equal((true, false, 2), (walkIn.NewGuest, walkIn.OverCapacity, walkIn.Guests.Count));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
@@ -215,7 +215,7 @@ public sealed class ReceptionWalkInApiTests
         await db.Weddings.Where(x => x.Id == wedding.Id).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 5));
         await db.Set<WeddingReception>().Where(x => x.Id == policy.ReceptionId).ExecuteUpdateAsync(x => x.SetProperty(w => w.MaxCapacity, 5));
         var comp = await Read<WalkInResultDto>(await Send(owner, path, Guid.NewGuid().ToString(), new AddWalkIn(g2.Id, null, 1, Names: ["Khách Đi Thêm"])));
-        var compPlaceId = Assert.Single(comp.Places).GuestId;
+        var compPlaceId = Assert.Single(comp.Guests).GuestId;
         // Explicitly voiding a counter-added companion archives its slot and blocks re-checking it in.
         var voidedComp = await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync(path + $"/check-ins/{compPlaceId}/void", new VoidCheckIn("Thêm nhầm")));
         Assert.DoesNotContain(voidedComp.Seats, x => x.GuestId == compPlaceId);

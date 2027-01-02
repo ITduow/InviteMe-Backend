@@ -59,7 +59,7 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
         var updatedDetail = await owner.GetFromJsonAsync<JsonElement>(path + $"/guests/{guest.Id}");
         Assert.Equal("VIP", updatedDetail.GetProperty("group").GetString());
-        Assert.Equal("PENDING", updatedDetail.GetProperty("places")[0].GetProperty("person").GetProperty("attendanceStatus").GetString());
+        Assert.Equal("PENDING", updatedDetail.GetProperty("members")[0].GetProperty("person").GetProperty("attendanceStatus").GetString());
         guest = guest with { Version = updatedDetail.GetProperty("version").GetInt32() };
 
         var planPath = path + "/seating-plan";
@@ -262,7 +262,7 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(0, await db.Set<ReceptionInvitation>().SumAsync(x => x.AdditionalGuestAllowance));
         Assert.Equal(HttpStatusCode.Conflict, (await Import(new([good]), key)).StatusCode);
         var detail = await owner.GetFromJsonAsync<JsonElement>(path + "/guests/" + result.Items[0].GuestId);
-        var places = detail.GetProperty("places").EnumerateArray().ToArray();
+        var places = detail.GetProperty("members").EnumerateArray().ToArray();
         Assert.Equal("0900123456", detail.GetProperty("phone").GetString());
         Assert.Equal("an@example.com", detail.GetProperty("email").GetString());
         Assert.False(detail.TryGetProperty("invitationToken", out _));

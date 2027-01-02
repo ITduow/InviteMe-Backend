@@ -46,7 +46,7 @@ public sealed class ReceptionGuestRsvpApiTests
         var own = GuestPath(wedding.Id, ownReception);
         var other = GuestPath(wedding.Id, otherReception);
         Assert.Contains($"/receptions/{ownReception}/", responses.Single(x => x.StatusCode == HttpStatusCode.Created).Headers.Location!.ToString());
-        Assert.Equal(49, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
+        Assert.Equal(49, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.Guests);
         Assert.Empty((await owner.GetFromJsonAsync<PlanningGuestPage>(other + "/guests"))!.Items);
         Assert.Equal(HttpStatusCode.NotFound, (await owner.GetAsync(other + $"/guests/{guest.Id}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await owner.DeleteAsync(other + $"/guests/{guest.Id}?expectedVersion={guest.Version}")).StatusCode);
@@ -56,7 +56,7 @@ public sealed class ReceptionGuestRsvpApiTests
         var filling = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, otherReception, new CreatePlanningGuest("Other allocation").Named(4)), HttpStatusCode.Created);
         var restore = own + $"/guests/{guest.Id}/restore?expectedVersion={archived.Version}";
         Assert.Equal(HttpStatusCode.Forbidden, (await owner.PostAsync(restore, null)).StatusCode);
-        Assert.Equal(50, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
+        Assert.Equal(50, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.Guests);
         await Read<ArchivePlanningGuestResult>(await owner.DeleteAsync(other + $"/guests/{filling.Id}?expectedVersion={filling.Version}"), HttpStatusCode.OK);
         var restored = await Read<PlanningGuestDto>(await owner.PostAsync(restore, null), HttpStatusCode.OK);
         Assert.Equal(49, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id && x.ArchivedAt == null).SumAsync(x => x.Members.Count(s => s.ArchivedAt == null)));
@@ -82,7 +82,7 @@ public sealed class ReceptionGuestRsvpApiTests
         Assert.Equal(3, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(x => x.ReceptionInvitationId == restored.Id && x.ArchivedAt == null));
         Assert.Equal(HttpStatusCode.Forbidden, (await CreateGuest(owner, wedding.Id, otherReception, new CreatePlanningGuest("Over the plan").Named(2))).StatusCode);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await ChangeAllowance(-1)).StatusCode); // cannot go below the named people
-        Assert.Equal(49, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
+        Assert.Equal(49, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.Guests);
         var retained = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(x => x.Id == legacyId)
             .Select(x => new { NamedGuestCount = x.Members.Count(m => m.ArchivedAt == null), x.Version, x.InvitationToken, ReceptionId = EF.Property<Guid?>(x, "ReceptionId") })
@@ -141,7 +141,7 @@ public sealed class ReceptionGuestRsvpApiTests
         Assert.Equal(2, accepted.PartySize);
         Assert.Equal("EXTRA_PEOPLE", accepted.PendingRequest!.Reason);
         Assert.Equal(bride.Id, accepted.ReceptionId);
-        Assert.Equal(4, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
+        Assert.Equal(4, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.Guests);
         Assert.NotNull(queued.PendingRequest);
         Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsync($"/api/weddings/{wedding.Id}/receptions/{bride.Id}/rsvps/requests/{queued.PendingRequest!.Id}/approve", null)).StatusCode);
         var groomEntity = await db.Set<WeddingReception>().SingleAsync(x => x.Id == groom.Id);

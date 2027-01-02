@@ -219,11 +219,11 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
     {
         if (requested is not { } capacity) return;
         var plan = await entitlements.GetAsync(weddingId, ct);
-        if (plan.Limits.GuestPlaces is not { } limit || capacity <= limit) return;
+        if (plan.Limits.Guests is not { } limit || capacity <= limit) return;
         var plans = await entitlements.PlansAsync(ct);
         var currentPrice = plans.FirstOrDefault(p => p.Code == plan.PlanCode)?.Price;
-        var required = PlanRules.RequiredPlan(plans, l => l.GuestPlaces is null || l.GuestPlaces >= capacity, currentPrice);
-        throw PlanRules.Limit(PlanRules.Name(PlanQuota.GuestPlaces), limit, plan.Usage.GuestPlaces, capacity, required,
+        var required = PlanRules.RequiredPlan(plans, l => l.Guests is null || l.Guests >= capacity, currentPrice);
+        throw PlanRules.Limit(PlanRules.Name(PlanQuota.Guests), limit, plan.Usage.Guests, capacity, required,
             $"Gói hiện tại giới hạn {limit} khách. Nâng cấp gói để đặt sức chứa {capacity} người.");
     }
     private async Task<Wedding> LockWedding(Guid weddingId, Guid actorId, CancellationToken ct)
@@ -420,13 +420,13 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
         return new WeddingOperationalOverviewDto(
             metrics,
             metrics.Sum(m => m.InvitedParties ?? 0),
-            metrics.Sum(m => m.InvitedPlaces ?? 0),
+            metrics.Sum(m => m.InvitedGuests ?? 0),
             metrics.Sum(m => m.NamedGuests ?? 0),
             metrics.Sum(m => m.AttendingRegistrations ?? 0),
             metrics.Sum(m => m.MaybeRegistrations ?? 0),
             metrics.Sum(m => m.DeclinedRegistrations ?? 0),
             metrics.Sum(m => m.UnrespondedParties ?? 0),
-            metrics.Sum(m => m.UnrespondedPlaces ?? 0),
+            metrics.Sum(m => m.UnrespondedGuests ?? 0),
             metrics.Sum(m => m.CheckedInCount ?? 0));
     }
 

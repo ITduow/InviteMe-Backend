@@ -22,7 +22,7 @@ public sealed class ReceptionArrivalTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "arrival-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "arrival-main");
         var free = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Free);
-        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = 3, Checkin = true }).ToJson(), free.Status);
+        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { Guests = 3, Checkin = true }).ToJson(), free.Status);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow)); await db.SaveChangesAsync();
         var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 3 }));
         var root = $"/api/weddings/{wedding.Id}/receptions/{rec.Id}"; var path = root + "/guest-planning/arrivals";
@@ -46,7 +46,7 @@ public sealed class ReceptionArrivalTests
         var results = await Task.WhenAll(owner.PostAsJsonAsync(path + $"/{row.Id}/admit", named), owner.PostAsJsonAsync(path + $"/{row.Id}/admit", named));
         var a = await Read<ArrivalDto>(results[0]); var b = await Read<ArrivalDto>(results[1]);
         Assert.Equal(a.LinkedReceptionInvitationId, b.LinkedReceptionInvitationId); Assert.Equal("OFFICIAL", a.Status);
-        Assert.Equal(3, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
+        Assert.Equal(3, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.Guests);
         Assert.Equal(1, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().CountAsync(g => g.WeddingId == wedding.Id));
         var report = (await owner.GetFromJsonAsync<ArrivalPage>(path))!;
         Assert.Equal((3, 3, 3, 0), (report.Summary.RecordedPeople, report.Summary.OfficialCheckedIn, report.Summary.ActualEntered, report.Summary.WaitingPeople));
@@ -119,7 +119,7 @@ public sealed class ReceptionArrivalTests
         using var owner = await CoHostPermissionTests.SignIn(factory, "reserve-operations");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "reserve-operations");
         var free = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Free);
-        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = 12, SeatingTables = 5, Checkin = true, Receptions = 3 }).ToJson(), free.Status);
+        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { Guests = 12, SeatingTables = 5, Checkin = true, Receptions = 3 }).ToJson(), free.Status);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
         var root = $"/api/weddings/{wedding.Id}/receptions";

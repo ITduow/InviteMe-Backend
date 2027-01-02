@@ -77,8 +77,8 @@ public sealed class Gift
     public Guid WeddingId { get; private set; }
     public Guid? ReceptionId { get; private set; }
     public Guid? ReceptionInvitationId { get; private set; }
+    public Guid? SourceReceptionInvitationId { get; private set; }
     public Guid? SourceGuestId { get; private set; }
-    public Guid? SourceParticipantId { get; private set; }
     public Gift RecordedAtReception(Guid? receptionId)
     {
         ReceptionId = receptionId;
@@ -90,7 +90,7 @@ public sealed class Gift
     public void NumberAtDesk(int number) => DeskNumber ??= number;
     public void RetireRecipient(string name)
     {
-        SourceGuestId ??= ReceptionInvitationId; SourceParticipantId ??= GiverGuestId;
+        SourceReceptionInvitationId ??= ReceptionInvitationId; SourceGuestId ??= GiverGuestId;
         if (string.IsNullOrWhiteSpace(GiverName)) GiverName = name;
         ReceptionInvitationId = null; GiverGuestId = null;
     }

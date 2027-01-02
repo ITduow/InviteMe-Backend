@@ -90,7 +90,7 @@ public sealed class GuestManagementLifecycleTests
         await db.SaveChangesAsync();
         await PlanApiTests.UseBasicPlan(db, wedding.Id);
         var basic = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Basic);
-        basic.Update(basic.Name, basic.Price, (PlanLimits.Parse(basic.LimitsJson) with { GuestPlaces = 6 }).ToJson(), basic.Status);
+        basic.Update(basic.Name, basic.Price, (PlanLimits.Parse(basic.LimitsJson) with { Guests = 6 }).ToJson(), basic.Status);
         await db.SaveChangesAsync();
         var path = $"/api/weddings/{wedding.Id}";
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(path + "/receptions", new CreateReception("Tiệc nhà trai", MaxCapacity: 4)));
@@ -127,7 +127,7 @@ public sealed class GuestManagementLifecycleTests
         Assert.Equal(HttpStatusCode.Forbidden, quota.StatusCode);
         Assert.Contains("PLAN_LIMIT_REACHED", await quota.Content.ReadAsStringAsync());
         wedding.UpdateSetup(wedding.Title, wedding.Slug, 6, null);
-        basic.Update(basic.Name, basic.Price, (PlanLimits.Parse(basic.LimitsJson) with { GuestPlaces = 7 }).ToJson(), basic.Status);
+        basic.Update(basic.Name, basic.Price, (PlanLimits.Parse(basic.LimitsJson) with { Guests = 7 }).ToJson(), basic.Status);
         await db.SaveChangesAsync();
         var capacity = await Save("Over wedding capacity", rejected, Guid.NewGuid(), ["Companion one", "Companion two"]);
         Assert.Equal(HttpStatusCode.UnprocessableEntity, capacity.StatusCode);

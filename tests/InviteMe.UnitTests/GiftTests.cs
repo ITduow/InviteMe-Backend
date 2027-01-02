@@ -188,7 +188,7 @@ public sealed class GiftTests
         envelope.RetireRecipient("Gia đình chú Tư");
         Assert.Null(envelope.ReceptionInvitationId);
         Assert.Null(envelope.GiverGuestId);
-        Assert.Equal((guestId, participantId, "Gia đình chú Tư"), (envelope.SourceGuestId, envelope.SourceParticipantId, envelope.GiverName));
+        Assert.Equal((guestId, participantId, "Gia đình chú Tư"), (envelope.SourceReceptionInvitationId, envelope.SourceGuestId, envelope.GiverName));
 
         var transfer = Gift.FromHallTransfer(weddingId, null, "Bạn Hùng", 500_000, null, null, actor, Now, "tr-1")
             .RecordedAtReception(groomReceptionId);

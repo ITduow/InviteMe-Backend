@@ -113,8 +113,8 @@ public sealed class PlanPaymentApiTests
         var basicPlan = plans.Single(x => x.Code == Plan.Basic);
         var oldPrice = await Read<PlanOrderDto>(await owner.PostAsJsonAsync(orders, new CreatePlanOrder("BASIC")), HttpStatusCode.Created);
         var edited = await Read<AdminPlanDto>(await admin.PutAsJsonAsync("/api/admin/plans/basic",
-            new UpdatePlan("Cơ bản+", 349_000, Plan.Active, basicPlan.Limits with { GuestPlaces = 350 })), HttpStatusCode.OK);
-        Assert.Equal((349_000m, (int?)350), (edited.Price, edited.Limits.GuestPlaces));
+            new UpdatePlan("Cơ bản+", 349_000, Plan.Active, basicPlan.Limits with { Guests = 350 })), HttpStatusCode.OK);
+        Assert.Equal((349_000m, (int?)350), (edited.Price, edited.Limits.Guests));
         Assert.Equal(PlanOrder.Cancelled, (await owner.GetFromJsonAsync<PlanOrderDto>($"{orders}/{oldPrice.Id}"))!.Status);
         Assert.Equal(HttpStatusCode.OK, (await Webhook(sepay, 70006, oldPrice.Code, 299_000)).StatusCode); // paid at the old price after the change: an admin decides
         Assert.Equal(3, (await admin.GetFromJsonAsync<PagedResult<AdminPlanPaymentDto>>("/api/admin/plan-payments?status=REVIEW"))!.TotalCount);

@@ -34,24 +34,24 @@ public sealed record ReceptionOperationalMetricsDto(
     bool CanViewRsvp,
     bool CanViewCheckIn,
     int? InvitedParties,
-    int? InvitedPlaces,
+    int? InvitedGuests,
     int? NamedGuests,
     int? AttendingRegistrations,
     int? MaybeRegistrations,
     int? DeclinedRegistrations,
     int? UnrespondedParties,
-    int? UnrespondedPlaces,
+    int? UnrespondedGuests,
     int? CheckedInCount);
 public sealed record WeddingOperationalOverviewDto(
     IReadOnlyList<ReceptionOperationalMetricsDto> Receptions,
     int TotalInvitedPartiesAcrossReceptions,
-    int TotalInvitedPlacesAcrossReceptions,
+    int TotalInvitedGuestsAcrossReceptions,
     int TotalNamedRegistrationsAcrossReceptions,
     int TotalAttendingRegistrations,
     int TotalMaybeRegistrations,
     int TotalDeclinedRegistrations,
     int TotalUnrespondedParties,
-    int TotalUnrespondedPlaces,
+    int TotalUnrespondedGuests,
     int TotalCheckedInRegistrations);
 public sealed record StartReception(int ExpectedVersion, bool EnableWalkIns = false, string? RsvpCheckInPolicy = null);
 public sealed record SetReceptionRsvp(int ExpectedVersion, DateTimeOffset? OpensAt, DateTimeOffset? Deadline, bool Locked, bool? AllowAdditionalGuestRequests = null);

@@ -119,8 +119,8 @@ public sealed class PlanningRowValidator : AbstractValidator<PlanningRow>
             .WithMessage("Ghi chú tối đa 2000 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
         RuleFor(x => x.DietaryNote).Must(PlanningText.ValidDietaryNote).WithErrorCode("INVALID_TEXT")
             .WithMessage(GuestPlanningLimits.DietaryNoteLimitMessage);
-        RuleFor(x => x.Members).Must(x => (x?.Count ?? 0) < GuestPlanningLimits.MaxPartyPlacesPerReception).WithErrorCode("PARTY_SIZE_LIMIT")
-            .WithMessage($"Mỗi nhóm tối đa {GuestPlanningLimits.MaxPartyPlacesPerReception} khách tại một tiệc.");
+        RuleFor(x => x.Members).Must(x => (x?.Count ?? 0) < GuestPlanningLimits.MaxPartyGuestsPerReception).WithErrorCode("PARTY_SIZE_LIMIT")
+            .WithMessage($"Mỗi nhóm tối đa {GuestPlanningLimits.MaxPartyGuestsPerReception} khách tại một tiệc.");
         RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE")
             .WithMessage("Phía khách mời không hợp lệ.");
         RuleFor(x => x.Group).Must(x => x is null || Enum.IsDefined(x.Value)).WithErrorCode("INVALID_GROUP")
@@ -233,10 +233,10 @@ public sealed class CreatePlanningGuestValidator : AbstractValidator<CreatePlann
             .WithMessage("Họ và tên bắt buộc (1–150 ký tự) và không được bắt đầu bằng =, +, @ hoặc -.");
         RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithErrorCode("INVALID_TEXT")
             .WithMessage("Danh xưng tối đa 50 ký tự và không được bắt đầu bằng =, +, @ hoặc -.");
-        RuleFor(x => x.AdditionalGuestAllowance).InclusiveBetween(0, GuestPlanningLimits.MaxPartyPlacesPerReception - 1)
+        RuleFor(x => x.AdditionalGuestAllowance).InclusiveBetween(0, GuestPlanningLimits.MaxPartyGuestsPerReception - 1)
             .When(x => x.AdditionalGuestAllowance.HasValue)
             .WithErrorCode("PARTY_SIZE_LIMIT")
-            .WithMessage(GuestPlanningLimits.PartyPlacesLimitMessage);
+            .WithMessage(GuestPlanningLimits.PartyGuestsLimitMessage);
         RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithErrorCode("INVALID_SIDE")
             .WithMessage("Phía khách mời không hợp lệ.");
         RuleFor(x => x.Group).IsInEnum().WithErrorCode("INVALID_GROUP")

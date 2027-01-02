@@ -436,13 +436,13 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Contains("Lê Hoàng Nam", visibleRow.RecipientName);
         Assert.Equal(groom.Id, Assert.Single(visibleRow.Receptions).ReceptionId);
 
-        // 6. Walk-in check-in + VoidAsync archives slots, archives walk-in Party, revokes token, and restores GuestPlaces usage!
-        var placesBeforeWalkIn = (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces;
+        // 6. Walk-in check-in + VoidAsync archives slots, archives walk-in Party, revokes token, and restores Guests usage!
+        var placesBeforeWalkIn = (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.Guests;
         using var walkInReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/walk-ins")
         { Content = JsonContent.Create(new AddWalkIn(null, "Khách Vãng Lai Quầy", 1)) };
         walkInReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var walkIn = await Read<WalkInResultDto>(await owner.SendAsync(walkInReq));
-        Assert.Equal(placesBeforeWalkIn + 1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
+        Assert.Equal(placesBeforeWalkIn + 1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.Guests);
 
         var walkInPartyId = walkIn.ReceptionInvitationId;
         var walkInToken = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
@@ -455,7 +455,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         voidWalkInReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.OK, (await owner.SendAsync(voidWalkInReq)).StatusCode);
 
-        Assert.Equal(placesBeforeWalkIn, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
+        Assert.Equal(placesBeforeWalkIn, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.Guests);
         var voidedWalkInParty = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking().SingleAsync(p => p.Id == walkInPartyId);
         Assert.NotNull(voidedWalkInParty.ArchivedAt);
         Assert.Null(voidedWalkInParty.InvitationToken);

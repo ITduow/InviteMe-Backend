@@ -66,7 +66,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         var identityIds = recipients.Where(x => x.IdentityId.HasValue).Select(x => x.IdentityId!.Value).Distinct().ToArray();
         var previouslyQueued = await (from job in db.ThankYouSendJobs.AsNoTracking()
                                       join guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                                          on (job.ReceptionInvitationId ?? job.SourceGuestId) equals guest.Id
+                                          on (job.ReceptionInvitationId ?? job.SourceReceptionInvitationId) equals guest.Id
                                       where job.WeddingId == weddingId && job.Status != "SIMULATED" &&
                                           (guestIds.Contains(guest.Id) ||
                                            (guest.ThankYouIdentityId.HasValue && identityIds.Contains(guest.ThankYouIdentityId.Value)))
@@ -154,7 +154,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         var identityIds = rawRows.Where(x => x.Dto.ThankYouIdentityId.HasValue).Select(x => x.Dto.ThankYouIdentityId!.Value).Distinct().ToArray();
         var statuses = await (from job in db.ThankYouSendJobs.AsNoTracking()
                               join guest in db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
-                                  on (job.ReceptionInvitationId ?? job.SourceGuestId) equals guest.Id
+                                  on (job.ReceptionInvitationId ?? job.SourceReceptionInvitationId) equals guest.Id
                               where job.WeddingId == weddingId && job.Status != "SIMULATED" &&
                                   (guestIds.Contains(guest.Id) ||
                                    (guest.ThankYouIdentityId.HasValue && identityIds.Contains(guest.ThankYouIdentityId.Value)))
@@ -554,7 +554,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
         var batch = await db.ThankYouSendBatches.AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.Id == batchId, ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "THANK_YOU_BATCH_NOT_FOUND", "Send batch is unavailable in this wedding.");
         var jobs = await db.ThankYouSendJobs.AsNoTracking().Where(x => x.BatchId == batchId)
-            .OrderBy(x => x.Id).Select(x => new ThankYouSendJobDto(x.Id, x.MessageId, x.TemplateId, x.ReceptionInvitationId ?? x.SourceGuestId ?? Guid.Empty, x.Channel,
+            .OrderBy(x => x.Id).Select(x => new ThankYouSendJobDto(x.Id, x.MessageId, x.TemplateId, x.ReceptionInvitationId ?? x.SourceReceptionInvitationId ?? Guid.Empty, x.Channel,
                 x.Recipient, x.Status, x.AttemptCount, x.SentAt, x.ErrorCode, x.ProviderAcceptedAt, x.DeliveredAt)).ToListAsync(ct);
         var sent = jobs.Count(x => x.Status is "SENT" or "DELIVERED"); var failed = jobs.Count(x => x.Status == "FAILED");
         var accepted = jobs.Count(x => x.Status == "ACCEPTED"); var delivered = jobs.Count(x => x.Status == "DELIVERED");
@@ -753,7 +753,7 @@ public sealed class ThankYouMessageStore(InviteMeDbContext db, TimeProvider cloc
             .SingleOrDefaultAsync(x => x.Id == message.ReceptionInvitationId && x.WeddingId == message.WeddingId, ct))?.RecipientName ?? message.RecipientNameSnapshot ?? "Guest";
         return Dto(message, name);
     }
-    private static ThankYouMessageDto Dto(ThankYouMessage x, string name) => new(x.Id, x.WeddingId, x.ReceptionInvitationId ?? x.SourceGuestId ?? Guid.Empty, name, x.Tone,
+    private static ThankYouMessageDto Dto(ThankYouMessage x, string name) => new(x.Id, x.WeddingId, x.ReceptionInvitationId ?? x.SourceReceptionInvitationId ?? Guid.Empty, name, x.Tone,
         x.Content, x.IncludesGiftAmount, x.GiftAmount, x.Status, x.Model, x.UsedFallback, x.Version, x.CreatedAt, x.UpdatedAt, x.ApprovedAt);
     private static string Short(string value, int max) => value.Length <= max ? value : value[..max];
     private static ApplicationProblemException Conflict(string code, string detail) => new(ProblemKind.Conflict, code, detail);

@@ -103,7 +103,7 @@ public sealed partial class DemoRsvpJob
                             && (g.ReceptionId == receptionId
                                 || (g.IdempotencyKey != null && (g.IdempotencyKey.StartsWith(giftKeyPrefix) || g.IdempotencyKey.StartsWith(legacyKeyPrefix)))
                                 || (g.ReceptionInvitationId != null && invIds.Contains(g.ReceptionInvitationId.Value))
-                                || (g.SourceGuestId != null && invIds.Contains(g.SourceGuestId.Value)))
+                                || (g.SourceReceptionInvitationId != null && invIds.Contains(g.SourceReceptionInvitationId.Value)))
                             && !db.Set<GiftTransaction>().Any(t => t.GiftId == g.Id))
                         .ExecuteDeleteAsync(ct);
 
@@ -186,15 +186,15 @@ public sealed partial class DemoRsvpJob
                 : await db.Set<Gift>().AsNoTracking()
                     .Where(g => g.WeddingId == weddingId && g.Status != Gift.Cancelled
                         && ((g.ReceptionInvitationId != null && siblingGuestIds.Contains(g.ReceptionInvitationId.Value))
-                            || (g.SourceGuestId != null && siblingGuestIds.Contains(g.SourceGuestId.Value))))
-                    .Select(g => new { GuestId = g.ReceptionInvitationId, g.SourceGuestId, g.Message })
+                            || (g.SourceReceptionInvitationId != null && siblingGuestIds.Contains(g.SourceReceptionInvitationId.Value))))
+                    .Select(g => new { GuestId = g.ReceptionInvitationId, g.SourceReceptionInvitationId, g.Message })
                     .ToListAsync(ct);
 
             var realGiftPartyIds = new HashSet<Guid>();
             var demoGiftPartyIds = new HashSet<Guid>();
             foreach (var row in giftRows)
             {
-                var linkedId = row.GuestId ?? row.SourceGuestId;
+                var linkedId = row.GuestId ?? row.SourceReceptionInvitationId;
                 if (linkedId is null || !partyByGuestId.TryGetValue(linkedId.Value, out var pid))
                     continue;
                 if (DemoMarkers.IsDemoGift(row.Message))
@@ -317,7 +317,7 @@ public sealed partial class DemoRsvpJob
                         var siblingGiftMessages = await db.Set<Gift>().AsNoTracking()
                             .Where(g => g.WeddingId == run.WeddingId && g.Status != Gift.Cancelled
                                 && ((g.ReceptionInvitationId != null && siblingIds.Contains(g.ReceptionInvitationId.Value))
-                                    || (g.SourceGuestId != null && siblingIds.Contains(g.SourceGuestId.Value))))
+                                    || (g.SourceReceptionInvitationId != null && siblingIds.Contains(g.SourceReceptionInvitationId.Value))))
                             .Select(g => g.Message)
                             .ToListAsync(itemCt);
 

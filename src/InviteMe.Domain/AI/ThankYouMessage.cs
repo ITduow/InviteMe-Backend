@@ -6,7 +6,7 @@ public sealed class ThankYouMessage
     public Guid Id { get; private set; }
     public Guid WeddingId { get; private set; }
     public Guid? ReceptionInvitationId { get; private set; }
-    public Guid? SourceGuestId { get; private set; }
+    public Guid? SourceReceptionInvitationId { get; private set; }
     public string? RecipientNameSnapshot { get; private set; }
     public string Tone { get; private set; } = "WARM";
     public string Content { get; private set; } = "";
@@ -25,7 +25,7 @@ public sealed class ThankYouMessage
     public void SnapshotRecipient(Guid guestId, string name)
     {
         if (ReceptionInvitationId != guestId || string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A matching recipient is required.");
-        SourceGuestId = guestId; RecipientNameSnapshot = name;
+        SourceReceptionInvitationId = guestId; RecipientNameSnapshot = name;
     }
     public void RetireRecipient(string name)
     {
@@ -99,7 +99,7 @@ public sealed class ThankYouSendJob
     public Guid? MessageId { get; private set; }
     public Guid? TemplateId { get; private set; }
     public Guid? ReceptionInvitationId { get; private set; }
-    public Guid? SourceGuestId { get; private set; }
+    public Guid? SourceReceptionInvitationId { get; private set; }
     public string? RecipientNameSnapshot { get; private set; }
     public string Channel { get; private set; } = "EMAIL";
     public string Recipient { get; private set; } = "";
@@ -121,7 +121,7 @@ public sealed class ThankYouSendJob
     public void SnapshotRecipient(Guid guestId, string name)
     {
         if (ReceptionInvitationId != guestId || string.IsNullOrWhiteSpace(name)) throw new ArgumentException("A matching recipient is required.");
-        SourceGuestId = guestId; RecipientNameSnapshot = name;
+        SourceReceptionInvitationId = guestId; RecipientNameSnapshot = name;
     }
     public void RetireRecipient(string name)
     {

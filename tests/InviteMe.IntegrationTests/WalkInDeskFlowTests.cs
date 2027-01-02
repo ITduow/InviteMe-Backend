@@ -118,7 +118,7 @@ public sealed class WalkInDeskFlowTests
         {
             var overview = await desk.Owner.GetFromJsonAsync<WeddingOperationalOverviewDto>($"/api/weddings/{desk.WeddingId}/receptions/overview-metrics");
             var plan = await desk.Owner.GetFromJsonAsync<JsonElement>($"/api/weddings/{desk.WeddingId}/plan");
-            return (plan.GetProperty("usage").GetProperty("guestPlaces").GetInt32(), overview!.TotalInvitedPlacesAcrossReceptions,
+            return (plan.GetProperty("usage").GetProperty("guests").GetInt32(), overview!.TotalInvitedGuestsAcrossReceptions,
                 overview.Receptions[0].NamedGuests!.Value, overview.Receptions[0].InvitedParties!.Value, overview.Receptions[0].CheckedInCount!.Value);
         }
         Assert.Equal((3, 3, 3, 2, 0), await Numbers());
@@ -132,7 +132,7 @@ public sealed class WalkInDeskFlowTests
         await Refused(await desk.Rename(rec, 4), "CAPACITY_BELOW_ALLOCATED");
         await Read<ReceptionDto>(await desk.Rename(rec, 5));
         var impact = await desk.Owner.GetFromJsonAsync<ReceptionDeletionImpact>($"/api/weddings/{desk.WeddingId}/receptions/{desk.ReceptionId}/deletion-preview");
-        Assert.Equal((5, 5, 0), (impact!.InvitedPlaces, impact.CurrentGuestPlaces, impact.ProjectedGuestPlaces));
+        Assert.Equal((5, 5, 0), (impact!.InvitedGuests, impact.CurrentGuests, impact.ProjectedGuests));
 
         await desk.Void(official.OfficialIds(desk.Db)[0]);
         Assert.Equal((4, 3, 3, 2, 1), await Numbers()); // Voiding one walk-in returns one guest to the plan allowance.
@@ -322,7 +322,7 @@ public sealed class WalkInDeskFlowTests
         // Room for the hall is what these tests are about, so the wedding itself sets no limit.
         await db.Weddings.Where(w => w.Id == wedding.Id).ExecuteUpdateAsync(s => s.SetProperty(w => w.MaxCapacity, (int?)null));
         var free = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Free);
-        PlanLimits Limits(int places) => PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = places, SeatingTables = 5, Checkin = true, Receptions = 3, CoHosts = 5 };
+        PlanLimits Limits(int places) => PlanLimits.Parse(free.LimitsJson) with { Guests = places, SeatingTables = 5, Checkin = true, Receptions = 3, CoHosts = 5 };
         free.Update(free.Name, free.Price, Limits(Math.Max(planPlaces, capacity)).ToJson(), free.Status);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();

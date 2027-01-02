@@ -158,7 +158,7 @@ public sealed class ReceptionDeskFixesTests
             var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "desk-main");
             await CoHostPermissionTests.CreateWedding(db, stranger, "desk-foreign");
             var free = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Free);
-            free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = 40, SeatingTables = 5, Checkin = true, GiftQr = true, Receptions = 3, CoHosts = 5 }).ToJson(), free.Status);
+            free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { Guests = 40, SeatingTables = 5, Checkin = true, GiftQr = true, Receptions = 3, CoHosts = 5 }).ToJson(), free.Status);
             db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
             await db.SaveChangesAsync();
             await CoHostPermissionTests.AddCoHostAsync(owner, staff, wedding.Id, "GIFT_RECORD");

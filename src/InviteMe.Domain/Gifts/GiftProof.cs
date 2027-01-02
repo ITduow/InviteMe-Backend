@@ -17,9 +17,9 @@ public sealed class GiftProof
     public int Size { get; private set; }
     public Guid? UploadedBy { get; private set; }
     public Guid? ReceptionInvitationId { get; private set; }
-    public Guid? SourceGuestId { get; private set; }
+    public Guid? SourceReceptionInvitationId { get; private set; }
     public string? GiverNameSnapshot { get; private set; }
-    public void RetireGuest(string name) { SourceGuestId ??= ReceptionInvitationId; GiverNameSnapshot ??= name; ReceptionInvitationId = null; }
+    public void RetireGuest(string name) { SourceReceptionInvitationId ??= ReceptionInvitationId; GiverNameSnapshot ??= name; ReceptionInvitationId = null; }
     public DateTimeOffset CreatedAt { get; private set; }
 
     public static GiftProof Create(Guid weddingId, string storageKey, string contentType, int size, Guid actor, DateTimeOffset now) =>

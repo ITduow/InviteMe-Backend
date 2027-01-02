@@ -30,7 +30,7 @@ public sealed class AbsentGuestSeatReleaseTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "release-main");
         var foreign = await CoHostPermissionTests.CreateWedding(db, stranger, "release-foreign");
         var free = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Free);
-        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = 20, SeatingTables = 5, Checkin = true, Receptions = 3, CoHosts = 5 }).ToJson(), free.Status);
+        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { Guests = 20, SeatingTables = 5, Checkin = true, Receptions = 3, CoHosts = 5 }).ToJson(), free.Status);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
         await CoHostPermissionTests.AddCoHostAsync(owner, staff, wedding.Id, "CHECKIN_MANAGE");

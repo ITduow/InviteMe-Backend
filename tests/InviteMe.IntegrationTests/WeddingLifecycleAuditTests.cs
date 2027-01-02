@@ -92,7 +92,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         Assert.Equal(1, await db.Set<RsvpResponseHistory>().CountAsync(x => x.RsvpId == answer.RsvpId));
         output.WriteLine("05: Post-arrival cancellation is rejected (422) and retains actual4, seats4, reserved11, and the original RSVP history row.");
         output.WriteLine("06: Delivery/reminders are covered by separate stubbed worker tests. Completion cannot be simulated: no completion API/state.");
-        async Task<int> Usage() => (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces;
+        async Task<int> Usage() => (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.Guests;
         Task<int> Arrivals() => db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.Guest.ReceptionInvitationId == g.Id);
     });
 
@@ -175,7 +175,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "audit-rsvp-quota");
         var reception = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new { name = "Tiệc nhà trai", maxCapacity = 100 }));
         var free = await db.Plans.SingleAsync(x => x.Code == Plan.Free);
-        free.Update(free.Name, 0, (PlanLimits.Unlimited with { GuestPlaces = 2 }).ToJson(), Plan.Active);
+        free.Update(free.Name, 0, (PlanLimits.Unlimited with { Guests = 2 }).ToJson(), Plan.Active);
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
         var root = $"/api/weddings/{wedding.Id}/receptions/{reception.Id}";
@@ -189,7 +189,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         Assert.Equal(2, answer.PartySize);
         Assert.False(answer.OverLimit);
         Assert.Equal("EXTRA_PEOPLE", answer.PendingRequest?.Reason);
-        Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.GuestPlaces);
+        Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{wedding.Id}/plan"))!.Usage.Guests);
         Assert.Equal(2, await db.Set<Guest>().CountAsync(x => x.ReceptionInvitationId == g.Id));
         var addition = await Post(owner, root + "/guest-planning/walk-ins", new AddWalkIn(g.Id, null, 1, Names: ["Khách đi cùng thêm"]));
         Assert.Equal(HttpStatusCode.Forbidden, addition.StatusCode);

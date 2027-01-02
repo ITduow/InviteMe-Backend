@@ -292,7 +292,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
             var basePath = $"/api/weddings/{wedding.Id}";
 
             var free = await db.Plans.SingleAsync(p => p.Code == Plan.Free);
-            free.Update(free.Name, 0, (PlanLimits.Unlimited with { Receptions = 3, GuestPlaces = 8 }).ToJson(), Plan.Active);
+            free.Update(free.Name, 0, (PlanLimits.Unlimited with { Receptions = 3, Guests = 8 }).ToJson(), Plan.Active);
             db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
             await db.SaveChangesAsync();
 
@@ -384,16 +384,16 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
             Assert.Equal("EXTRA_PEOPLE", submit6Dto.PendingRequest!.Reason);
 
             // Dashboard, quota, and active slots match before approval (2 + 1 + 2 = 5 allocated slots)
-            Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
+            Assert.Equal(5, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.Guests);
             Assert.Equal(5, await db.Set<Guest>().CountAsync(s => s.WeddingId == wedding.Id && s.ArchivedAt == null));
             var dashBefore = (await owner.GetFromJsonAsync<RsvpDashboardDto>($"{basePath}/receptions/{rec.Id}/rsvps/dashboard"))!;
             Assert.Equal(3, dashBefore.People.Expected);
 
-            // Approve invited2 (+2 => total allocated 7 <= MaxCapacity 7 and <= Plan GuestPlaces 8)
+            // Approve invited2 (+2 => total allocated 7 <= MaxCapacity 7 and <= Plan Guests 8)
             var approved4 = await ReadAsync<RsvpDto>(await owner.PostAsync(
                 $"{basePath}/receptions/{rec.Id}/rsvps/requests/{submit4Dto.PendingRequest.Id}/approve", null));
             Assert.Equal(4, approved4.PartySize);
-            Assert.Equal(7, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
+            Assert.Equal(7, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.Guests);
             Assert.Equal(7, await db.Set<Guest>().CountAsync(s => s.WeddingId == wedding.Id && s.ArchivedAt == null));
             var dashAfter = (await owner.GetFromJsonAsync<RsvpDashboardDto>($"{basePath}/receptions/{rec.Id}/rsvps/dashboard"))!;
             Assert.Equal(5, dashAfter.People.Expected);
@@ -623,7 +623,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
                 return await ReadAsync<CheckInResultDto>(await owner.SendAsync(req));
             }
             var concurrentResults = await Task.WhenAll(CheckInAAsync(), CheckInAAsync());
-            var outcomes = concurrentResults.Select(r => Assert.Single(r.Places).Result).ToArray();
+            var outcomes = concurrentResults.Select(r => Assert.Single(r.Guests).Result).ToArray();
             Assert.Contains("CHECKED_IN", outcomes);
             Assert.Equal(1, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.Guest.ReceptionInvitationId == ma.Id));
             Assert.Equal(0, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(c => c.Guest.ReceptionInvitationId == mb.Id));
@@ -635,7 +635,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
             };
             walkInReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             var walkIn = await ReadAsync<WalkInResultDto>(await owner.SendAsync(walkInReq));
-            Assert.Equal(2, walkIn.Places.Count);
+            Assert.Equal(2, walkIn.Guests.Count);
             Assert.Equal(HttpStatusCode.Forbidden,
                 (await PostIdempotentAsync(staffB, $"{basePath}/receptions/{recB.Id}/guest-planning/walk-ins", new AddWalkIn(null, "Unauthorized WalkIn", 1))).StatusCode);
 

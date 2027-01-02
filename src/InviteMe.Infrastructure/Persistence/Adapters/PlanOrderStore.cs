@@ -230,7 +230,7 @@ public sealed class PlanOrderStore(InviteMeDbContext db, TimeProvider clock, Bil
         await CancelUnpaidOrders(x => x.WeddingId == weddingId, actor, "Admin đã đặt gói cho đám cưới", ct);
         await db.SaveChangesAsync(ct); // the unique "one ACTIVE per wedding" index is checked row by row
         db.Add(Subscription.ForWedding(wedding.OwnerUserId, plan.Id, weddingId, clock.GetUtcNow()));
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "subscriptions", weddingId, "PLAN_GRANTED", actor, null,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "subscriptions", weddingId, "PLAN_GRANTED", actor,
             JsonSerializer.Serialize(new { plan = plan.Code, note = input.Note }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return await entitlements.GetAsync(weddingId, ct);
@@ -360,7 +360,7 @@ public sealed class PlanOrderStore(InviteMeDbContext db, TimeProvider clock, Bil
 
     private static AuditLog Audit(PlanOrder order, string action, Guid? actor, long? transferAmount = null) =>
         order.WeddingId is { } weddingId
-            ? AuditLog.ForEntity(weddingId, "plan_orders", order.Id, action, actor, null, Metadata(order, transferAmount))
+            ? AuditLog.ForEntity(weddingId, "plan_orders", order.Id, action, actor, Metadata(order, transferAmount))
             : AuditLog.ForPlatform(actor ?? Guid.Empty, "plan_orders", order.Id, action, Metadata(order, transferAmount));
 
     private static string Metadata(PlanOrder order, long? transferAmount) =>

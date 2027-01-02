@@ -73,11 +73,11 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
         var plan = await entitlements.GetAsync(weddingId, ct);
         var arrivals = await Owned<InviteMe.Domain.CheckIn.ReceptionArrivalRecord>(weddingId, receptionId).AsNoTracking().OrderBy(x => x.Id).ToListAsync(ct);
         var hash = Hash(JsonSerializer.Serialize(new { reception, arrivals, guests, tables, rsvps, jobs, thanks, gifts, invitation, places, checkIns, reminders, policy, requests, seating, receipts, tasks, participants, assignments,
-            plan.Usage.GuestPlaces, plan.Usage.SeatingTables }));
+            plan.Usage.Guests, plan.Usage.SeatingTables }));
         var allocations = await GuestCapacity.Allocations(db, weddingId, ct, weddingWide: true);
         var invited = guests.Sum(g => allocations.GetValueOrDefault(g.Id));
         return new(receptionId, reception.Name, reception.Version, hash, guests.Count, invited, tables.Count,
-            plan.Usage.GuestPlaces, plan.Usage.GuestPlaces - invited, plan.Usage.SeatingTables, plan.Usage.SeatingTables - tables.Count,
+            plan.Usage.Guests, plan.Usage.Guests - invited, plan.Usage.SeatingTables, plan.Usage.SeatingTables - tables.Count,
             jobs.Count, thanks.Count, gifts.Count, options.Enabled && options.CompatibilityValidated && db.ReceptionContext is { Enabled: true });
     }
     public async Task<ReceptionDeletionStatus> RequestAsync(Guid weddingId, Guid receptionId, Guid owner, string key, DeleteReception input, CancellationToken ct)
@@ -106,7 +106,7 @@ public sealed partial class ReceptionDeletionStore(InviteMeDbContext db, IWeddin
             RequestedBy = owner, IdempotencyKey = keyHash, RequestHash = requestHash, CreatedAt = now, NextAttemptAt = now };
         db.Add(operation);
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", receptionId, "RECEPTION_DELETION_REQUESTED", owner,
-            metadata: JsonSerializer.Serialize(new { operation.Id, impact.Guests, impact.InvitedPlaces, impact.Tables })));
+            metadata: JsonSerializer.Serialize(new { operation.Id, impact.Guests, impact.InvitedGuests, impact.Tables })));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct); await tx.DisposeAsync();
         try { await lifecycle.FencedAsync(weddingId, receptionId, operation.Id, ct); }
         catch (Exception error) when (error is not OperationCanceledException || !ct.IsCancellationRequested)

@@ -196,8 +196,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         if (db.CurrentReceptionId is { } itemRecId)
             gift.RecordedAtReception(itemRecId);
         db.Add(gift);
-        // audit_logs.legacy_actor_guest_id points to the legacy guests table: the planning guest goes in the metadata.
-        db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_ITEM_DECLARED", null, null,
+        db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_ITEM_DECLARED", null,
             JsonSerializer.Serialize(new { guestId = guest.Id, gift.ItemName, gift.ItemQuantity }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(GuestDto(gift, null, guest), true, wedding.Id);
@@ -214,7 +213,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
             throw Rule("GIFT_CLOSED", "Quà mừng này đã được ghi nhận hoặc đã huỷ.");
         var changed = gift.CancelByGuest();
         if (changed)
-            db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_ITEM_WITHDRAWN", null, null,
+            db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_ITEM_WITHDRAWN", null,
                 JsonSerializer.Serialize(new { guestId = gift.ReceptionInvitationId ?? guest!.Id, gift.ItemName, gift.ItemQuantity }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(GuestDto(gift, null, guest), changed, wedding.Id);
@@ -243,7 +242,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var account = GiftBankAccount.Create(weddingId, input.BankBin, bank.Name, number,
             GiftRules.Ascii(input.AccountName), GiftRules.Clean(input.Label), clock.GetUtcNow());
         db.Add(account);
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_bank_accounts", account.Id, "GIFT_ACCOUNT_ADDED", actor, null,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_bank_accounts", account.Id, "GIFT_ACCOUNT_ADDED", actor,
             JsonSerializer.Serialize(new { account.BankName, last4 = number[^Math.Min(4, number.Length)..] }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return Dto(account);
@@ -306,7 +305,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
                 account = GiftBankAccount.Create(weddingId, bank.Bin, bank.Name, Cut(number, 30),
                     Cut(GiftRules.Ascii(hub.HolderName ?? "") is { Length: > 0 } name ? name : bank.Name, 100), null, clock.GetUtcNow());
                 db.Add(account); accounts.Add(account);
-                db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_bank_accounts", account.Id, "GIFT_ACCOUNT_ADDED", actor, null,
+                db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "gift_bank_accounts", account.Id, "GIFT_ACCOUNT_ADDED", actor,
                     JsonSerializer.Serialize(new { account.BankName, last4 = number[^Math.Min(4, number.Length)..], bankHub = true }, Json)));
             }
             if (account.BankHubAccountXid == hub.Xid) continue;
@@ -409,7 +408,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         var key = string.IsNullOrWhiteSpace(idempotencyKey) ? null : "H:" + idempotencyKey;
         var itemName = input.Method == Gift.Item ? GiftRules.Clean(input.ItemName) : null;
         if (key is not null && await db.Set<Gift>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.IdempotencyKey == key, ct) is { } prior)
-            return prior.ReceptionId == effectiveReceptionId && (prior.ReceptionInvitationId ?? prior.SourceGuestId) == input.ReceptionInvitationId
+            return prior.ReceptionId == effectiveReceptionId && (prior.ReceptionInvitationId ?? prior.SourceReceptionInvitationId) == input.ReceptionInvitationId
                    && (input.ReceptionInvitationId is not null || prior.GiverName == GiftRules.Clean(input.GiverName)) && prior.Method == input.Method && (prior.AmountReceived ?? prior.AmountExpected) == input.Amount && prior.ItemName == itemName
                    && prior.GiverGuestId == input.GiverGuestId && prior.ProofId == input.ProofId
                    && prior.ItemQuantity == (itemName is null ? null : input.Quantity ?? 1) ? Dto(prior, clock.GetUtcNow())
@@ -473,8 +472,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         db.Add(proof);
         gift.AttachProof(proof.Id);
         gift.Claim(now);
-        // audit_logs.legacy_actor_guest_id points to the legacy guests table: the planning guest goes in the metadata.
-        db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_PROOF_SENT", null, null,
+        db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "gifts", gift.Id, "GIFT_PROOF_SENT", null,
             JsonSerializer.Serialize(new { guestId = proofGuestId, proofId = proof.Id }, Json)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(GuestDto(gift, (await Accounts(wedding.Id, ct)).FirstOrDefault(a => a.Id == gift.AccountId), guest), true, wedding.Id);
@@ -805,7 +803,7 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         t.AccountNumber, t.ReferenceCode, t.TransactionAt, t.ReceivedAt, t.GiftId);
 
     private static AuditLog Audit(Gift gift, string action, Guid? actor, Guid? transactionId = null) =>
-        AuditLog.ForEntity(gift.WeddingId, "gifts", gift.Id, action, actor, null, JsonSerializer.Serialize(new
+        AuditLog.ForEntity(gift.WeddingId, "gifts", gift.Id, action, actor, JsonSerializer.Serialize(new
         {
             gift.Method, gift.Status, gift.AmountExpected, gift.AmountReceived, gift.Code, gift.ItemName, gift.ItemQuantity, transactionId
         }, Json));

@@ -59,10 +59,10 @@ public sealed class ReceptionCheckInApiTests
 
         // Scan and confirm the representative; a repeated scan counts nothing twice.
         var first = await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins", new CheckInGuests(link, null, [ducPlaces[0]])));
-        var seat = Assert.Single(first.Places);
+        var seat = Assert.Single(first.Guests);
         Assert.Equal(("Nguyễn Văn Đức", "Bàn 1", CheckInOutcome.CheckedIn), (seat.PersonName, seat.Table, seat.Result));
         var again = Assert.Single((await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins",
-            new CheckInGuests(duc.InvitationToken, null, [ducPlaces[0]])))).Places);
+            new CheckInGuests(duc.InvitationToken, null, [ducPlaces[0]])))).Guests);
         Assert.Equal((CheckInOutcome.AlreadyCheckedIn, seat.CheckedInAt), (again.Result, again.CheckedInAt));
         Assert.Equal(1, await scoped.Set<GuestCheckIn>().CountAsync());
 
@@ -87,7 +87,7 @@ public sealed class ReceptionCheckInApiTests
         // Two counters confirm the same place at once: one row, one audit entry.
         var racing = await Task.WhenAll(Enumerable.Range(0, 2).Select(_ => owner.PostAsJsonAsync(path + "/check-ins",
             new CheckInGuests(duc.InvitationToken, null, [ducPlaces[2]]))));
-        var outcomes = await Task.WhenAll(racing.Select(async r => Assert.Single((await Read<CheckInResultDto>(r)).Places).Result));
+        var outcomes = await Task.WhenAll(racing.Select(async r => Assert.Single((await Read<CheckInResultDto>(r)).Guests).Result));
         Assert.Equal(new[] { CheckInOutcome.AlreadyCheckedIn, CheckInOutcome.CheckedIn }, outcomes.Order());
         Assert.Equal(1, await scoped.Set<GuestCheckIn>().CountAsync(x => x.GuestId == ducPlaces[2]));
         var audits = await scoped.AuditLogs.AsNoTracking().Where(x => x.EntityType == "guest_check_ins").ToListAsync();
@@ -96,7 +96,7 @@ public sealed class ReceptionCheckInApiTests
 
         // Guest without QR: search by name without accents or by phone, then check in by guest id (no RSVP yet).
         var byName = await Read<List<ReceptionGuestDto>>(await owner.GetAsync(path + "/reception/search?q=nguyen van duc"));
-        Assert.Equal((duc.Id, 3, 3, "Bàn 1"), (Assert.Single(byName).ReceptionInvitationId, byName[0].Places, byName[0].CheckedIn, Assert.Single(byName[0].Tables)));
+        Assert.Equal((duc.Id, 3, 3, "Bàn 1"), (Assert.Single(byName).ReceptionInvitationId, byName[0].GuestCount, byName[0].CheckedIn, Assert.Single(byName[0].Tables)));
         Assert.Equal(ducPlaces, byName[0].Seats.Select(x => x.GuestId));
         Assert.All(byName[0].Seats, x => Assert.NotNull(x.CheckedInAt));
         var byPhone = await owner.GetAsync(path + "/reception/search?q=234567");
@@ -105,7 +105,7 @@ public sealed class ReceptionCheckInApiTests
         Assert.Equal(binh.Id, Assert.Single(await Read<List<ReceptionGuestDto>>(await owner.GetAsync(path + "/reception/search?q=BÌNH"))).ReceptionInvitationId);
         await Problem(HttpStatusCode.BadRequest, "VALIDATION_FAILED", await owner.GetAsync(path + "/reception/search?q=a"));
         var walkUp = Assert.Single((await Read<CheckInResultDto>(await owner.PostAsJsonAsync(path + "/check-ins",
-            new CheckInGuests(null, binh.Id, [binhPlace])))).Places);
+            new CheckInGuests(null, binh.Id, [binhPlace])))).Guests);
         Assert.Equal((RsvpPlaceStatus.Pending, CheckInOutcome.CheckedIn, (string?)null), (walkUp.Status, walkUp.Result, walkUp.Table));
 
         var after = await Read<SeatLookupDto>(await owner.GetAsync(path + $"/seat-lookup?code={duc.InvitationToken}"));
@@ -135,7 +135,7 @@ public sealed class ReceptionCheckInApiTests
         Assert.Equal(binhPlace, Assert.Single(staffSearch).Seats.Single().GuestId);
 
         Assert.Equal(CheckInOutcome.AlreadyCheckedIn, Assert.Single((await Read<CheckInResultDto>(await staff.PostAsJsonAsync(path + "/check-ins",
-            new CheckInGuests(null, binh.Id, [binhPlace])))).Places).Result);
+            new CheckInGuests(null, binh.Id, [binhPlace])))).Guests).Result);
         Assert.Equal(4, (await Read<CheckInSummaryDto>(await staff.GetAsync(path + "/check-ins/summary"))).CheckedIn);
         foreach (var client in new[] { planner, outsider })
         {

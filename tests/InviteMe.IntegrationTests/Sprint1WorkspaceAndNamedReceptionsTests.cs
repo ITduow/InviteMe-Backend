@@ -127,7 +127,7 @@ public sealed class Sprint1WorkspaceAndNamedReceptionsTests
             // Configure W1 plan to allow 3 receptions and 600 guest places (QA fixture W1).
             var premium = await db.Set<Plan>().SingleAsync(p => p.Code == Plan.Premium);
             premium.Update(premium.Name, premium.Price,
-                (PlanLimits.Parse(premium.LimitsJson) with { Receptions = 3, GuestPlaces = 600 }).ToJson(), premium.Status);
+                (PlanLimits.Parse(premium.LimitsJson) with { Receptions = 3, Guests = 600 }).ToJson(), premium.Status);
             foreach (var sub in await db.Set<Subscription>().Where(s => s.WeddingId == weddingId && s.Status == Subscription.Active).ToListAsync())
                 sub.Cancel();
             db.Add(Subscription.ForWedding((await db.Weddings.AsNoTracking().SingleAsync(w => w.Id == weddingId)).OwnerUserId, premium.Id, weddingId, DateTimeOffset.UtcNow));

@@ -30,24 +30,24 @@ public sealed record PlanningImportTaskDto(Guid Id, Guid GuestId, string Recipie
     string Reason, string Path, DateTimeOffset? ResolvedAt);
 public sealed record PlanningImportOutcome(PlanningImportResult? Result, IReadOnlyList<ImportIssue> Errors, bool Replayed = false);
 public sealed record PlanningPersonDto(Guid Id, string FullName, string Role, string AttendanceStatus);
-public sealed record PlanningPlaceDto(Guid Id, PlanningPersonDto? Person);
+public sealed record PlanningGuestMemberDto(Guid Id, PlanningPersonDto? Person);
 public sealed record PlanningGuestDto(Guid Id, int Version, string RecipientName, string? Honorific,
     int GuestCount, string Side, GuestGroupKind Group, string? Phone, string? Note, string? Email = null,
     string? InvitationPath = null, DateTimeOffset? ArchivedAt = null, bool PossibleDuplicate = false, string? RsvpStatus = null,
     Guid? ReceptionId = null, Guid? ThankYouIdentityId = null, string? ThankYouSendStatus = null, Guid? PartyId = null,
     bool InvitationSent = false, bool HandDelivered = false, DateTimeOffset? HandDeliveredAt = null,
     string DeliveryPreference = "UNASSIGNED", DateTimeOffset? PrintedExportedAt = null, DateTimeOffset? LinkSharedAt = null);
-public sealed record PlanningGuestDetail(PlanningGuestDto Guest, IReadOnlyList<PlanningPlaceDto> Places);
+public sealed record PlanningGuestDetail(PlanningGuestDto Guest, IReadOnlyList<PlanningGuestMemberDto> Members);
 public sealed record LocalDuplicateCandidateDto(Guid PartyId, Guid? GuestId, string RecipientName, string? Phone,
     string? Email, GuestGroupKind Group, IReadOnlyList<string> MatchedFields, IReadOnlyList<string> ConflictingFields);
 public sealed record UpdatePlanningGuest(int ExpectedVersion, string RecipientName, string? Honorific, string Side,
     GuestGroupKind Group, string? Phone, string? Note, string? Email, bool ConfirmDuplicate = false);
 public static class GuestPlanningLimits
 {
-    public const int MaxPartyPlacesPerReception = 12;
+    public const int MaxPartyGuestsPerReception = 12;
     public const int DietaryNoteMaxLength = 200;
     public const string DietaryNoteLimitMessage = "Ghi chú ăn uống / dị ứng tối đa 200 ký tự.";
-    public const string PartyPlacesLimitMessage = "Mỗi nhóm chỉ được tối đa 12 khách tại một tiệc.";
+    public const string PartyGuestsLimitMessage = "Mỗi nhóm chỉ được tối đa 12 khách tại một tiệc.";
 }
 
 public sealed record CreatePlanningGuest(string RecipientName, string? Honorific = null, 
@@ -61,7 +61,7 @@ public sealed record GuestContactInput(string FullName, string? Honorific = null
 public sealed record ManualGuestInvitations(IReadOnlyList<string> Companions, IReadOnlyList<ManualReceptionInvitation> Receptions);
 public sealed record ManualReceptionInvitation(Guid ReceptionId, IReadOnlyList<int> CompanionIndexes, int AdditionalGuestAllowance)
 {
-    public int Places => 1 + CompanionIndexes.Count + AdditionalGuestAllowance;
+    public int MaxGuests => 1 + CompanionIndexes.Count + AdditionalGuestAllowance;
 }
 public sealed record CreatePlanningGuestOutcome(PlanningGuestDto Guest, bool Replayed = false);
 public sealed record ArchivePlanningGuestResult(Guid Id, int Version, DateTimeOffset ArchivedAt);
@@ -335,9 +335,9 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
                 throw new ValidationException([new("Invitations.Companions", "Nhóm có tối đa 50 thành viên và mỗi người cần họ tên.")]);
             if (invitations.Receptions is not { Count: > 0 and <= 3 } receptions
                 || receptions.Any(r => r is null || r.ReceptionId == Guid.Empty || r.CompanionIndexes is null
-                    || r.AdditionalGuestAllowance is < 0 or >= GuestPlanningLimits.MaxPartyPlacesPerReception
-                    || r.CompanionIndexes.Count >= GuestPlanningLimits.MaxPartyPlacesPerReception
-                    || r.Places > GuestPlanningLimits.MaxPartyPlacesPerReception
+                    || r.AdditionalGuestAllowance is < 0 or >= GuestPlanningLimits.MaxPartyGuestsPerReception
+                    || r.CompanionIndexes.Count >= GuestPlanningLimits.MaxPartyGuestsPerReception
+                    || r.MaxGuests > GuestPlanningLimits.MaxPartyGuestsPerReception
                     || r.CompanionIndexes.Distinct().Count() != r.CompanionIndexes.Count
                     || r.CompanionIndexes.Any(i => i < 0 || i >= invitations.Companions.Count))
                 || receptions.Select(r => r.ReceptionId).Distinct().Count() != receptions.Count)
@@ -345,7 +345,7 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         }
         if (input.Companions is { Count: > 0 } singleReceptionCompanions)
         {
-            if (singleReceptionCompanions.Count >= GuestPlanningLimits.MaxPartyPlacesPerReception
+            if (singleReceptionCompanions.Count >= GuestPlanningLimits.MaxPartyGuestsPerReception
                 || singleReceptionCompanions.Any(name => !PlanningText.Valid(name, 150, required: true)))
                 throw new ValidationException([new("Companions", "Mỗi nhóm tối đa 12 khách tại một tiệc và mỗi thành viên có tên cần 1–150 ký tự hợp lệ.")]);
         }

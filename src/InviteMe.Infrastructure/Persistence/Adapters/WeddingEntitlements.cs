@@ -27,7 +27,7 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
     {
         var (code, name, _, legacy, limits) = await Current(weddingId, ct);
         var weddingAt = await WeddingAt(weddingId, ct);
-        var usage = new WeddingPlanUsage(await Used(weddingId, PlanQuota.GuestPlaces, ct), await Used(weddingId, PlanQuota.MediaImages, ct),
+        var usage = new WeddingPlanUsage(await Used(weddingId, PlanQuota.Guests, ct), await Used(weddingId, PlanQuota.MediaImages, ct),
             await Used(weddingId, PlanQuota.EmailInvites, ct), await Used(weddingId, PlanQuota.SmsInvites, ct),
             await Used(weddingId, PlanQuota.ReminderRounds, ct), await Used(weddingId, PlanQuota.CoHosts, ct),
             await Used(weddingId, PlanQuota.SeatingTables, ct), await Used(weddingId, PlanQuota.AiThankYouRuns, ct),
@@ -72,9 +72,9 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
         if (adding <= 0) return;
         var current = await Current(weddingId, ct);
         var planLimit = PlanRules.Limit(current.Limits, quota);
-        if (quota == PlanQuota.GuestPlaces)
+        if (quota == PlanQuota.Guests)
         {
-            var usedGuests = await Used(weddingId, PlanQuota.GuestPlaces, ct);
+            var usedGuests = await Used(weddingId, PlanQuota.Guests, ct);
             if (usedGuests + adding > SystemSafetyLimits.MaxGuestsPerWedding)
                 throw new ApplicationProblemException(ProblemKind.BusinessRule, "SYSTEM_GUEST_LIMIT_REACHED",
                     $"Hệ thống giới hạn kỹ thuật tối đa {SystemSafetyLimits.MaxGuestsPerWedding:N0} khách mỗi đám cưới (hiện có {usedGuests:N0}, không thể thêm {adding:N0}).");
@@ -147,7 +147,7 @@ public sealed class WeddingEntitlements(InviteMeDbContext db, TimeProvider clock
         return quota switch
         {
             // Pure count of active guests belonging to active invitations across the wedding (no check-in flag exclusion).
-            PlanQuota.GuestPlaces => await (
+            PlanQuota.Guests => await (
                 from person in db.Set<Guest>().IgnoreQueryFilters()
                 join inv in db.Set<ReceptionInvitation>().IgnoreQueryFilters() on person.ReceptionInvitationId equals inv.Id
                 where inv.WeddingId == weddingId && inv.ArchivedAt == null && person.ArchivedAt == null

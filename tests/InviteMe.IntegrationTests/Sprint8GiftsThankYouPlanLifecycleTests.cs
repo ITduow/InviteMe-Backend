@@ -280,9 +280,9 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
             var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "s8-3-plan-quota");
             var basePath = $"/api/weddings/{wedding.Id}";
 
-            // Configure plan with exact 500 guestPlaces and 5 receptions
+            // Configure plan with exact 500 guests and 5 receptions
             var free = await db.Plans.SingleAsync(p => p.Code == Plan.Free);
-            free.Update(free.Name, 0, (PlanLimits.Unlimited with { GuestPlaces = 500, Receptions = 5, SeatingTables = 60 }).ToJson(), Plan.Active);
+            free.Update(free.Name, 0, (PlanLimits.Unlimited with { Guests = 500, Receptions = 5, SeatingTables = 60 }).ToJson(), Plan.Active);
             if (!await db.Set<Subscription>().AnyAsync(s => s.WeddingId == wedding.Id && s.Status == Subscription.Active))
                 db.Add(Subscription.ForWedding(wedding.OwnerUserId, free.Id, wedding.Id, DateTimeOffset.UtcNow));
             await db.SaveChangesAsync();
@@ -303,17 +303,17 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
                 await CreateGuestAsync(owner, $"{basePath}/receptions/{recC.Id}/guest-planning", new CreatePlanningGuest($"Khách C {AlphaToken(i)}", "Anh", Group: GuestGroupKind.RELATIVES).Named(10));
 
             var plan480 = (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!;
-            Assert.Equal(480, plan480.Usage.GuestPlaces);
+            Assert.Equal(480, plan480.Usage.Guests);
             Assert.NotNull(plan480.ReceptionBreakdown);
             Assert.Equal(3, plan480.ReceptionBreakdown!.Count);
-            Assert.Equal(200, plan480.ReceptionBreakdown.Single(x => x.ReceptionId == recA.Id).GuestPlaces);
-            Assert.Equal(250, plan480.ReceptionBreakdown.Single(x => x.ReceptionId == recB.Id).GuestPlaces);
-            Assert.Equal(30, plan480.ReceptionBreakdown.Single(x => x.ReceptionId == recC.Id).GuestPlaces);
+            Assert.Equal(200, plan480.ReceptionBreakdown.Single(x => x.ReceptionId == recA.Id).Guests);
+            Assert.Equal(250, plan480.ReceptionBreakdown.Single(x => x.ReceptionId == recB.Id).Guests);
+            Assert.Equal(30, plan480.ReceptionBreakdown.Single(x => x.ReceptionId == recC.Id).Guests);
 
             // Remaining = 20: add +15 (10 + 5 => 495/500), then +6 (501 > 500) is blocked with 403 PLAN_LIMIT_REACHED
             await CreateGuestAsync(owner, $"{basePath}/receptions/{recC.Id}/guest-planning", new CreatePlanningGuest("Khách C Bốn", "Anh", Group: GuestGroupKind.RELATIVES).Named(10));
             await CreateGuestAsync(owner, $"{basePath}/receptions/{recC.Id}/guest-planning", new CreatePlanningGuest("Khách C Năm", "Chị", Group: GuestGroupKind.RELATIVES).Named(5));
-            Assert.Equal(495, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
+            Assert.Equal(495, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.Guests);
 
             var overRes = await PostGuestRawAsync(owner, $"{basePath}/receptions/{recC.Id}/guest-planning",
                 new CreatePlanningGuest("Khách Vượt Hạn Mức", "Anh", Group: GuestGroupKind.FRIENDS).Named(6));
@@ -335,7 +335,7 @@ public sealed class Sprint8GiftsThankYouPlanLifecycleTests
             Assert.Equal(1, results.Count(r => r.StatusCode == HttpStatusCode.Created));
             Assert.Equal(1, results.Count(r => r.StatusCode == HttpStatusCode.Forbidden));
             var plan500 = (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!;
-            Assert.Equal(500, plan500.Usage.GuestPlaces);
+            Assert.Equal(500, plan500.Usage.Guests);
         });
 
     [PostgreSqlFact]

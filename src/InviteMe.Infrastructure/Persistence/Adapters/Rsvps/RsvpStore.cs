@@ -387,15 +387,15 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             var policyAutoApproveLimit = await PolicyAutoApproveExtraLimitAsync(wedding.Id, ct);
             var queue = actor is null && RsvpAutoApprovalPolicy.ShouldQueueExtraCompanions(
                 additions, guest.AdditionalGuestAllowance, policyAutoApproveLimit, guest.AutoApprovedExtraCount,
-                requestedPeople, GuestPlanningLimits.MaxPartyPlacesPerReception, allowAdditionalGuestRequests: extraAllowed);
-            if (requestedPeople > GuestPlanningLimits.MaxPartyPlacesPerReception && actor is not null)
-                throw Rule("PARTY_SIZE_LIMIT", GuestPlanningLimits.PartyPlacesLimitMessage);
+                requestedPeople, GuestPlanningLimits.MaxPartyGuestsPerReception, allowAdditionalGuestRequests: extraAllowed);
+            if (requestedPeople > GuestPlanningLimits.MaxPartyGuestsPerReception && actor is not null)
+                throw Rule("PARTY_SIZE_LIMIT", GuestPlanningLimits.PartyGuestsLimitMessage);
             if (!queue)
             {
                 try
                 {
                     await GuestCapacity.Require(db, wedding.Id, additions, ct);
-                    await entitlements.RequireQuotaAsync(wedding.Id, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, additions, ct);
+                    await entitlements.RequireQuotaAsync(wedding.Id, InviteMe.Application.Features.Billing.PlanQuota.Guests, additions, ct);
                 }
                 catch (ApplicationProblemException ex) when (actor is null && ex.Code is "RECEPTION_CAPACITY_EXCEEDED" or "WEDDING_CAPACITY_EXCEEDED" or "CAPACITY_EXCEEDED" or "PLAN_LIMIT_REACHED")
                 { queue = true; }
@@ -529,7 +529,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         if (pending.Count > 0) await db.SaveChangesAsync(ct); // release uq_planning_rsvp_requests_pending_guest
         var request = RsvpChangeRequest.Create(wedding.Id, guest.Id, JsonSerializer.Serialize(input, SnapshotJson), reason, now);
         db.Add(request);
-        db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "rsvp_change_requests", request.Id, "RSVP_CHANGE_REQUESTED", null, null,
+        db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "rsvp_change_requests", request.Id, "RSVP_CHANGE_REQUESTED", null,
             JsonSerializer.Serialize(new { source = RsvpSource.GuestLink, guestId = guest.Id, reason }, SnapshotJson)));
         await db.SaveChangesAsync(ct);
         return new(wedding.Id, await State(guest, ct), Queued: true);
@@ -577,7 +577,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         {
             // The guest's version is kept on purpose: the guest form must not get a conflict because the couple looked at it.
             rsvp.Accept(clock.GetUtcNow());
-            db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "rsvp_responses", rsvp.Id, "RSVP_OVER_LIMIT_ACCEPTED", actor, null,
+            db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "rsvp_responses", rsvp.Id, "RSVP_OVER_LIMIT_ACCEPTED", actor,
                 JsonSerializer.Serialize(new { guestId, acceptedPartySize = rsvp.AcceptedPartySize }, SnapshotJson)));
             await db.SaveChangesAsync(ct);
         }
@@ -613,7 +613,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             affected = added.Count;
         }
         else { db.RemoveRange(existing); affected = existing.Count; }
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "invitation_rsvp_locks", weddingId, input.Locked ? "RSVP_LOCKED" : "RSVP_UNLOCKED", actor, null,
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "invitation_rsvp_locks", weddingId, input.Locked ? "RSVP_LOCKED" : "RSVP_UNLOCKED", actor,
             JsonSerializer.Serialize(new { guests = ids.Count, input.Group }, SnapshotJson)));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
         return new(affected, input.Locked);
@@ -784,10 +784,9 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
     }
 
     // Where the answer came from (committee Q6): the guest link, a host entering an answer received by phone/chat/in person,
-    // or a guest request approved by a host. audit_logs.legacy_actor_guest_id points at the legacy guests table, so a guest-link
-    // change is logged as SYSTEM with the planning guest id.
+    // or a guest request approved by a host. Guest-link changes are logged as SYSTEM with the invitation id in metadata.
     private static AuditLog Audit(Guid weddingId, Guid rsvpId, string action, Guid? actor, Guid guestId, SubmitRsvp input, RsvpChangeRequest? approved) =>
-        AuditLog.ForEntity(weddingId, "rsvp_responses", rsvpId, action, actor, null, JsonSerializer.Serialize(new
+        AuditLog.ForEntity(weddingId, "rsvp_responses", rsvpId, action, actor, JsonSerializer.Serialize(new
         {
             source = approved is not null ? "GUEST_REQUEST" : actor is null ? RsvpSource.GuestLink : input.Source ?? RsvpSource.Other,
             guestId, requestId = approved?.Id

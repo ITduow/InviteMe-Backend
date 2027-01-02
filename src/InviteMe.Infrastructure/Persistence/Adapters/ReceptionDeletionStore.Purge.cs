@@ -48,8 +48,8 @@ public sealed partial class ReceptionDeletionStore
             if (guest.GiftTransferCode is { } code)
             {
                 var retired = await db.Set<RetiredGiftReference>().FindAsync([code], ct);
-                if (retired is not null && (retired.WeddingId != w || retired.SourceGuestId != guest.Id)) throw PlanningPersistence.Conflict("GIFT_REFERENCE_CONFLICT");
-                if (retired is null) db.Add(new RetiredGiftReference { Code = code, WeddingId = w, SourceGuestId = guest.Id,
+                if (retired is not null && (retired.WeddingId != w || retired.SourceReceptionInvitationId != guest.Id)) throw PlanningPersistence.Conflict("GIFT_REFERENCE_CONFLICT");
+                if (retired is null) db.Add(new RetiredGiftReference { Code = code, WeddingId = w, SourceReceptionInvitationId = guest.Id,
                     GiverNameSnapshot = guest.RecipientName, RetiredAt = clock.GetUtcNow() });
             }
         }

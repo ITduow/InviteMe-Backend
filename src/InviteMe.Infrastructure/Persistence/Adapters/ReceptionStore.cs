@@ -186,7 +186,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 """, ct);
             if (rows == 0) continue;
             inserted.Add(place.Id);
-            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guest_check_ins", place.Id, "GUEST_CHECKED_IN", actor, null,
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guest_check_ins", place.Id, "GUEST_CHECKED_IN", actor,
                 JsonSerializer.Serialize(new
                 {
                     receptionInvitationId, guestId = place.Id, placeStatus = place.Status,
@@ -219,9 +219,9 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         return inserted;
     }
 
-    public Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsAsync(Guid weddingId, CancellationToken ct) => PlaceStatsScopedAsync(weddingId, ct, null);
+    public Task<IReadOnlyList<CheckInGuestStats>> GuestStatsAsync(Guid weddingId, CancellationToken ct) => GuestStatsScopedAsync(weddingId, ct, null);
 
-    public async Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope)
+    public async Task<IReadOnlyList<CheckInGuestStats>> GuestStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope)
     {
         var scopeIds = groupScope?.ToArray();
             var members = await (from p in db.Set<Guest>().AsNoTracking()
@@ -235,7 +235,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                                      Method = arrival == null ? null : arrival.CheckInMethod, Original = arrival == null ? null : arrival.OriginalRsvpStatus,
                                      Exception = arrival == null ? null : arrival.ExceptionReason,
                                      Assigned = db.Set<SeatAssignment>().Any(a => a.GuestId == p.Id) }).ToListAsync(ct);
-            return members.Select(p => new CheckInPlaceStats(p.Side,
+            return members.Select(p => new CheckInGuestStats(p.Side,
                 RsvpPlaceStatus.Of(p.AttendanceStatus is Attending or "DECLINED", p.AttendanceStatus == Attending && p.SeatReleasedAt is null, p.AttendanceStatus == "DECLINED"),
                 p.CheckedIn, p.Kind == CheckInKind.WalkIn, p.Kind, p.Method, p.Original, p.Assigned,
                 p.Exception is not null && p.Exception != DemoMarkers.CheckIn)).ToList();
@@ -471,7 +471,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         if (previousExpected + input.People > 500) throw Rule("PARTY_SIZE_LIMIT", "Too many people on one invitation.");
         if (!receivingArrival)
             await GuestCapacity.Require(db, weddingId, input.People, ct);
-        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.GuestPlaces, input.People, ct);
+        await entitlements.RequireQuotaAsync(weddingId, InviteMe.Application.Features.Billing.PlanQuota.Guests, input.People, ct);
         var batch = new IdempotencyReceipt { Id = Guid.NewGuid(), WeddingId = weddingId, Key = key, RequestHash = hash };
         db.Add(batch);
         if (guest is null)
@@ -522,7 +522,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 Kind = newGuest ? CheckInKind.WalkIn : CheckInKind.InvitedCompanion, CheckInMethod = checkInMethod, OriginalRsvpStatus = originalRsvpStatus });
         }
         await ReceptionPolicyPersistence.Lock(db, weddingId, ct);
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guest.Id, newGuest ? "GUEST_WALK_IN" : "INVITED_COMPANIONS_ADDED", actor, null, JsonSerializer.Serialize(new
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", guest.Id, newGuest ? "GUEST_WALK_IN" : "INVITED_COMPANIONS_ADDED", actor, JsonSerializer.Serialize(new
         {
             receptionInvitationId = guest.Id, newGuest, people = input.People, guestIds, capacity, occupiedBefore = occupied, overCapacity,
             checkInMethod, originalRsvpStatus, confirmedDifferentPerson = input.ConfirmDifferentPerson
@@ -656,7 +656,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             person.SeatReleasedAt = now;
             person.Version++;
             var seat = seats.SingleOrDefault(a => a.GuestId == person.Id);
-            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guests", person.Id, "GUEST_SEAT_RELEASED", actor, null,
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guests", person.Id, "GUEST_SEAT_RELEASED", actor,
                 JsonSerializer.Serialize(new { receptionInvitationId, guestId = person.Id, tableId = seat?.TableId, seat?.SeatNumber }, AuditJson)));
         }
         if (seats.Count > 0)
@@ -716,7 +716,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 guest.ArchivedAt = now;
             }
         }
-        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guest_check_ins", guestId, "GUEST_CHECK_IN_VOIDED", actor, null, JsonSerializer.Serialize(new
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guest_check_ins", guestId, "GUEST_CHECK_IN_VOIDED", actor, JsonSerializer.Serialize(new
         {
             receptionInvitationId = guest.Id, guestId, kind = row.Kind, row.CheckInMethod,
             row.OriginalRsvpStatus, row.CheckedInAt, row.CheckedInBy, row.ExceptionReason, reason

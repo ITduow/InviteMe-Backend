@@ -152,7 +152,7 @@ public sealed class RsvpApiTests
 
         // One source of truth: the Guest Planning guest detail shows the RSVP answer of each person.
         var detail = await owner.GetFromJsonAsync<JsonElement>($"/api/weddings/{w}/receptions/{db.CurrentReceptionId}/guest-planning/guests/{a.GuestId}");
-        Assert.All(detail.GetProperty("places").EnumerateArray(), p =>
+        Assert.All(detail.GetProperty("members").EnumerateArray(), p =>
             Assert.Equal("ATTENDING", p.GetProperty("person").GetProperty("attendanceStatus").GetString()));
         var frozen = await HistoryFingerprint(db);
 
@@ -195,7 +195,7 @@ public sealed class RsvpApiTests
         Assert.Equal("DECLINED", first.Participants.Single(x => x.Id == first.Places[3].Id).AttendanceStatus);
         Assert.Equal(4, await db.Set<Guest>().CountAsync(x => x.ReceptionInvitationId == an.GuestId)); // nobody is invented or removed
         var detail = await owner.GetFromJsonAsync<JsonElement>($"/api/weddings/{w}/receptions/{db.CurrentReceptionId}/guest-planning/guests/{an.GuestId}");
-        Assert.Equal("DECLINED", detail.GetProperty("places")[3].GetProperty("person").GetProperty("attendanceStatus").GetString());
+        Assert.Equal("DECLINED", detail.GetProperty("members")[3].GetProperty("person").GetProperty("attendanceStatus").GetString());
 
         // Later the fourth person comes after all: the same place is used again, no new place is created.
         var later = await Read<RsvpDto>(await c.PutAsJsonAsync(an.Url, new SubmitRsvp(first.Version, "ATTENDING", 4)));
@@ -958,7 +958,7 @@ public sealed class RsvpApiTests
         await PlanApiTests.UseBasicPlan(setup, w);
         var basic = await setup.Set<Domain.Billing.Plan>().SingleAsync(x => x.Code == Domain.Billing.Plan.Basic);
         basic.Update(basic.Name, basic.Price,
-            (Application.Features.Billing.PlanLimits.Parse(basic.LimitsJson) with { GuestPlaces = 50 }).ToJson(), basic.Status);
+            (Application.Features.Billing.PlanLimits.Parse(basic.LimitsJson) with { Guests = 50 }).ToJson(), basic.Status);
         await setup.SaveChangesAsync();
         await using var unpublished = await ReceptionFixture.ForWedding(setup, w, openRsvp: false);
         var filler = await Party(unpublished, owner, w, "Nhóm còn lại 1", 10);

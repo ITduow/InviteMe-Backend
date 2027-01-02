@@ -51,7 +51,7 @@ public sealed class PlanApiTests
         using var anonymous = factory.CreateHttpsClient();
         var plans = (await anonymous.GetFromJsonAsync<List<PlanDto>>("/api/plans"))!;
         Assert.Equal(new[] { (Plan.Free, 0m, (int?)50), (Plan.Basic, 299_000m, (int?)null), (Plan.Premium, 699_000m, (int?)null) },
-            plans.Select(x => (x.Code, x.Price, x.Limits.GuestPlaces)).ToArray());
+            plans.Select(x => (x.Code, x.Price, x.Limits.Guests)).ToArray());
         Assert.Equal((false, true, 14), (plans[0].Limits.CustomSlug, plans[0].Limits.BrandingBadge, plans[0].Limits.PublicLinkDaysAfterWedding));
 
         using var owner = await SignIn(factory, "plan-owner");
@@ -60,16 +60,16 @@ public sealed class PlanApiTests
             eventAt, "Hall", "Address", 180, eventAt.AddDays(-7))), HttpStatusCode.Created);
         var w = wedding.Id;
         var plan = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!;
-        Assert.Equal((Plan.Free, false, 0, (int?)50), (plan.PlanCode, plan.Legacy, plan.Usage.GuestPlaces, plan.Limits.GuestPlaces));
+        Assert.Equal((Plan.Free, false, 0, (int?)50), (plan.PlanCode, plan.Legacy, plan.Usage.Guests, plan.Limits.Guests));
         Assert.Equal(eventAt.AddDays(14).ToUnixTimeSeconds(), plan.PublicLinkUntil!.Value.ToUnixTimeSeconds());
 
         // Capacity of the venue is free to set; the plan limits the expected people of the guest list.
         var reception = await ReceptionFixture.Create(db, w);
         Assert.Equal(HttpStatusCode.Created, (await Import(owner, w, reception.Id, 45)).StatusCode);
-        await AssertLimit(await Import(owner, w, reception.Id, 6), "guestPlaces", 50, 45, 6, Plan.Basic);
+        await AssertLimit(await Import(owner, w, reception.Id, 6), "guests", 50, 45, 6, Plan.Basic);
         Assert.Equal(HttpStatusCode.Created, (await AddGuest(owner, w, reception.Id, 5)).StatusCode);
-        await AssertLimit(await AddGuest(owner, w, reception.Id, 1), "guestPlaces", 50, 50, 1, Plan.Basic);
-        Assert.Equal(50, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
+        await AssertLimit(await AddGuest(owner, w, reception.Id, 1), "guests", 50, 50, 1, Plan.Basic);
+        Assert.Equal(50, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.Guests);
 
         // FREE keeps the slug chosen at creation.
         await AssertLimit(await owner.PutAsJsonAsync($"/api/weddings/{w}", Update(wedding, "plan-wedding-new")), "customSlug", null, 0, 1, Plan.Basic);
@@ -189,7 +189,7 @@ public sealed class PlanApiTests
         db.Weddings.Add(legacy); await db.SaveChangesAsync();
 
         var plan = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{legacy.Id}/plan"))!;
-        Assert.Equal((Plan.Premium, true, (int?)null, true), (plan.PlanCode, plan.Legacy, plan.Limits.GuestPlaces, plan.Limits.CustomSlug));
+        Assert.Equal((Plan.Premium, true, (int?)null, true), (plan.PlanCode, plan.Legacy, plan.Limits.Guests, plan.Limits.CustomSlug));
         Assert.Null(plan.PublicLinkUntil);
         var reception = await ReceptionFixture.Create(db, legacy.Id);
         Assert.Equal(HttpStatusCode.Created, (await Import(owner, legacy.Id, reception.Id, 120)).StatusCode);
@@ -240,7 +240,7 @@ public sealed class PlanApiTests
             await AssertLimit(await guest.SendAsync(item), "giftQr", null, 0, 1, Plan.Basic);
         }
         var usage = (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage;
-        Assert.Equal((3, 5, 0), (usage.GuestPlaces, usage.SeatingTables, usage.CoHosts));
+        Assert.Equal((3, 5, 0), (usage.Guests, usage.SeatingTables, usage.CoHosts));
 
         // BASIC opens them; quotas still count.
         await UseBasicPlan(db, w);
@@ -264,10 +264,10 @@ public sealed class PlanApiTests
         var w = await CreateFreeWedding(owner, "reception-plan");
         var path = $"/api/weddings/{w}/receptions";
         await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà trai", MaxCapacity: 51)),
-            "guestPlaces", 50, 0, 51, Plan.Basic);
+            "guests", 50, 0, 51, Plan.Basic);
         var groom = await Read<ReceptionDto>(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà trai", MaxCapacity: 50)), HttpStatusCode.Created);
         var capacityUpdate = new UpdateReception(groom.Version, groom.Name, groom.StartsAt, groom.EndsAt, groom.Timezone, null, null, null, 51);
-        await AssertLimit(await owner.PutAsJsonAsync($"{path}/{groom.Id}", capacityUpdate), "guestPlaces", 50, 0, 51, Plan.Basic);
+        await AssertLimit(await owner.PutAsJsonAsync($"{path}/{groom.Id}", capacityUpdate), "guests", 50, 0, 51, Plan.Basic);
         // Even with the same name, creating a 2nd reception on FREE hits the plan reception limit (A+ allows duplicate names within quota).
         await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà trai")), "receptions", 1, 1, 1, Plan.Basic);
         await AssertLimit(await owner.PostAsJsonAsync(path, new CreateReception("Tiệc nhà gái")), "receptions", 1, 1, 1, Plan.Basic);
@@ -486,11 +486,11 @@ public sealed class PlanApiTests
         await using var factory = ReceptionFixture.Api(db);
         using var owner = await SignIn(factory, "walkin-quota");
         var w = await CreateFreeWedding(owner, "walkin-quota");
-        // Set FREE=2 and BASIC=3 guestPlaces for a tight quota scenario (check-in requires BASIC).
+        // Set FREE=2 and BASIC=3 guests for a tight quota scenario (check-in requires BASIC).
         var free = await db.Set<Plan>().SingleAsync(x => x.Code == Plan.Free);
-        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { GuestPlaces = 2 }).ToJson(), free.Status);
+        free.Update(free.Name, free.Price, (PlanLimits.Parse(free.LimitsJson) with { Guests = 2 }).ToJson(), free.Status);
         var basic = await db.Set<Plan>().SingleAsync(x => x.Code == Plan.Basic);
-        basic.Update(basic.Name, basic.Price, (PlanLimits.Parse(basic.LimitsJson) with { GuestPlaces = 3 }).ToJson(), basic.Status);
+        basic.Update(basic.Name, basic.Price, (PlanLimits.Parse(basic.LimitsJson) with { Guests = 3 }).ToJson(), basic.Status);
         await db.SaveChangesAsync();
         await UseBasicPlan(db, w);
 
@@ -505,7 +505,7 @@ public sealed class PlanApiTests
         using var anonymous = factory.CreateHttpsClient();
         Assert.Equal(HttpStatusCode.Accepted, (await anonymous.PostAsJsonAsync($"/api/rsvp/{token}",
             await anonymous.AnswerFor($"/api/rsvp/{token}", 0, "ATTENDING", 3))).StatusCode);
-        Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
+        Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.Guests);
 
         async Task<HttpResponseMessage> PostWalkIn(AddWalkIn input)
         {
@@ -516,25 +516,25 @@ public sealed class PlanApiTests
 
         // Adding 1 companion charges only 1 (NOT 3 from earlier RSVP growth): Usage goes 1 -> 2.
         var companion = await Read<WalkInResultDto>(await PostWalkIn(new AddWalkIn(invited.Id, null, 1, Names: ["Khách đi cùng"])), HttpStatusCode.OK);
-        Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
+        Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.Guests);
 
         // Voiding that companion returns the slot: Usage goes 2 -> 1.
-        await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync($"{planning}/check-ins/{companion.Places[0].GuestId}/void", new VoidCheckIn("Bấm nhầm")), HttpStatusCode.OK);
-        Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
+        await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync($"{planning}/check-ins/{companion.Guests[0].GuestId}/void", new VoidCheckIn("Bấm nhầm")), HttpStatusCode.OK);
+        Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.Guests);
 
         // Adding a 2-person walk-in uses slots 2 and 3 (3/3 full); another walk-in is blocked.
         var walkIn = await Read<WalkInResultDto>(await PostWalkIn(new AddWalkIn(null, "Khách Vãng Lai", 2, Names: ["Bạn khách vãng lai"])), HttpStatusCode.OK);
-        Assert.Equal(3, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
-        await AssertLimit(await PostWalkIn(new AddWalkIn(null, "Khách Quá Hạn Mức", 1)), "guestPlaces", 3, 3, 1, Plan.Premium);
+        Assert.Equal(3, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.Guests);
+        await AssertLimit(await PostWalkIn(new AddWalkIn(null, "Khách Quá Hạn Mức", 1)), "guests", 3, 3, 1, Plan.Premium);
 
         // Voiding 1st of the 2 walk-in places decrements ExpectedPeople (3 -> 2) without archiving.
-        await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync($"{planning}/check-ins/{walkIn.Places[1].GuestId}/void", new VoidCheckIn("Không đi")), HttpStatusCode.OK);
-        Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
+        await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync($"{planning}/check-ins/{walkIn.Guests[1].GuestId}/void", new VoidCheckIn("Không đi")), HttpStatusCode.OK);
+        Assert.Equal(2, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.Guests);
         Assert.Null((await scoped.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.Id == walkIn.ReceptionInvitationId)).ArchivedAt);
 
         // Voiding the last walk-in place archives the walk-in guest and returns the final slot (2 -> 1).
-        await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync($"{planning}/check-ins/{walkIn.Places[0].GuestId}/void", new VoidCheckIn("Bấm nhầm cả nhóm")), HttpStatusCode.OK);
-        Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.GuestPlaces);
+        await Read<VoidCheckInResultDto>(await owner.PostAsJsonAsync($"{planning}/check-ins/{walkIn.Guests[0].GuestId}/void", new VoidCheckIn("Bấm nhầm cả nhóm")), HttpStatusCode.OK);
+        Assert.Equal(1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"/api/weddings/{w}/plan"))!.Usage.Guests);
         Assert.NotNull((await scoped.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.Id == walkIn.ReceptionInvitationId)).ArchivedAt);
     });
 
@@ -696,19 +696,19 @@ public sealed class PlanApiTests
 
         // Misconfigure BASIC below FREE's default 50: hitting BASIC limit must still suggest PREMIUM, never FREE.
         var basic = await db.Set<Plan>().SingleAsync(x => x.Code == Plan.Basic);
-        basic.Update(basic.Name, basic.Price, (PlanLimits.Parse(basic.LimitsJson) with { GuestPlaces = 3 }).ToJson(), basic.Status);
+        basic.Update(basic.Name, basic.Price, (PlanLimits.Parse(basic.LimitsJson) with { Guests = 3 }).ToJson(), basic.Status);
         await db.SaveChangesAsync();
 
         var reception = await ReceptionFixture.Create(db, w);
         Assert.Equal(HttpStatusCode.Created, (await Import(owner, w, reception.Id, 3)).StatusCode);
-        await AssertLimit(await AddGuest(owner, w, reception.Id, 1), "guestPlaces", 3, 3, 1, Plan.Premium);
+        await AssertLimit(await AddGuest(owner, w, reception.Id, 1), "guests", 3, 3, 1, Plan.Premium);
 
         // On the highest plan (PREMIUM), exceeding its limit yields requiredPlan = null (no pricier upgrade exists).
         foreach (var old in await db.Set<Subscription>().Where(x => x.WeddingId == w && x.Status == Subscription.Active).ToListAsync())
             old.Cancel();
         await db.SaveChangesAsync();
         var premium = await db.Set<Plan>().SingleAsync(x => x.Code == Plan.Premium);
-        premium.Update(premium.Name, premium.Price, (PlanLimits.Parse(premium.LimitsJson) with { GuestPlaces = 3 }).ToJson(), premium.Status);
+        premium.Update(premium.Name, premium.Price, (PlanLimits.Parse(premium.LimitsJson) with { Guests = 3 }).ToJson(), premium.Status);
         var ownerId = (await db.Weddings.AsNoTracking().SingleAsync(x => x.Id == w)).OwnerUserId;
         db.Add(Subscription.ForWedding(ownerId, premium.Id, w, DateTimeOffset.UtcNow));
         await db.SaveChangesAsync();
