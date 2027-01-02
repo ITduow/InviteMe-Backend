@@ -129,28 +129,28 @@ public sealed class WeddingHub(IWeddingPermissionService permissions, ISeatingDr
         return leases.Snapshot(weddingId, receptionId);
     }
 
-    public Task<SeatingDragLease> StartSeatingDrag(Guid weddingId, IReadOnlyList<Guid> placeIds) => StartSeatingDragCore(weddingId, null, placeIds);
-    public Task<SeatingDragLease> StartReceptionSeatingDrag(Guid weddingId, Guid receptionId, IReadOnlyList<Guid> placeIds) => StartSeatingDragCore(weddingId, receptionId, placeIds);
+    public Task<SeatingDragLease> StartSeatingDrag(Guid weddingId, IReadOnlyList<Guid> guestIds) => StartSeatingDragCore(weddingId, null, guestIds);
+    public Task<SeatingDragLease> StartReceptionSeatingDrag(Guid weddingId, Guid receptionId, IReadOnlyList<Guid> guestIds) => StartSeatingDragCore(weddingId, receptionId, guestIds);
 
-    private async Task<SeatingDragLease> StartSeatingDragCore(Guid weddingId, Guid? receptionId, IReadOnlyList<Guid> placeIds)
+    private async Task<SeatingDragLease> StartSeatingDragCore(Guid weddingId, Guid? receptionId, IReadOnlyList<Guid> guestIds)
     {
         await RequireSeating(weddingId, true, receptionId);
-        if (placeIds.Count is < 1 or > 500) throw new HubException("INVALID_DRAG_PLACES");
+        if (guestIds.Count is < 1 or > 500) throw new HubException("INVALID_DRAG_PLACES");
         // Only places inside the caller's seating edit scope can be locked: a group co-host cannot hold other groups' guests.
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.SEATING_EDIT, Context.ConnectionAborted);
         var plan = await seating.GetScopedAsync(weddingId, Context.ConnectionAborted, scope.IsWeddingWide ? null : scope.GroupIds);
-        if (placeIds.Any(id => !plan.Places.Any(p => p.Id == id)))
+        if (guestIds.Any(id => !plan.Places.Any(p => p.Id == id)))
         {
             if (!scope.IsWeddingWide)
             {
                 var fullPlan = await seating.GetAsync(weddingId, Context.ConnectionAborted);
-                if (placeIds.All(id => fullPlan.Places.Any(p => p.Id == id)))
+                if (guestIds.All(id => fullPlan.Places.Any(p => p.Id == id)))
                     throw new HubException("SEATING_SCOPE_DENIED");
             }
             throw new HubException("PLACE_NOT_FOUND");
         }
         var account = await accounts.GetAsync(UserId, Context.ConnectionAborted);
-        return Lease(() => leases.Acquire(weddingId, UserId, Context.ConnectionId, account?.DisplayName ?? "Cohost", placeIds, receptionId));
+        return Lease(() => leases.Acquire(weddingId, UserId, Context.ConnectionId, account?.DisplayName ?? "Cohost", guestIds, receptionId));
     }
 
     public Task<SeatingDragLease> RenewSeatingDrag(Guid weddingId, Guid token) => RenewSeatingDragCore(weddingId, null, token);

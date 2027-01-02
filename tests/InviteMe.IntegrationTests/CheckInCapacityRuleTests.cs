@@ -142,7 +142,7 @@ public sealed class CheckInCapacityRuleTests
         var refusingIds = await desk.People(refusing);
         await desk.Answer(refusing, "DECLINED", (refusingIds[0], "Đỗ Từ Chối", "DECLINED"));
         var plan = await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(desk.Seating, new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Bàn 1", Capacity: 6)));
-        await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(desk.Seating, new ChangePlanningSeating(plan.Version, "MOVE_PLACES", TableId: plan.Tables[0].Id, PlaceIds: [refusingIds[0], early[0]])));
+        await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(desk.Seating, new ChangePlanningSeating(plan.Version, "MOVE_PLACES", TableId: plan.Tables[0].Id, GuestIds: [refusingIds[0], early[0]])));
 
         // A trial check-in before the start does not decide the rule for the day.
         var guest = (await desk.Db.Set<Guest>().AsNoTracking().SingleAsync(g => g.Id == early[0])).ReceptionInvitationId;

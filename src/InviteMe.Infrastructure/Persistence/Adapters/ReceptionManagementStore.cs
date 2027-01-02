@@ -154,7 +154,7 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                 var nextPolicy = input.RsvpCheckInPolicy ?? policy.RsvpCheckInPolicy;
                 if (policy.RsvpCheckInPolicy != nextPolicy || input.EnableWalkIns && !policy.AllowWalkIns)
                 {
-                    if (policy.RsvpCheckInPolicy != nextPolicy && nextPolicy == InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired)
+                    if (policy.RsvpCheckInPolicy != nextPolicy && nextPolicy == InviteMe.Domain.Rsvps.ReceptionRsvpPolicy.CheckInRequired)
                         await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters()
                             .Where(x => x.WeddingId == weddingId && EF.Property<Guid?>(x, "ReceptionId") == receptionId &&
                                 x.ExceptionReason == InviteMe.Domain.Common.DemoMarkers.CheckIn && x.OriginalRsvpStatus != InviteMe.Domain.Rsvps.RsvpResponse.Attending)

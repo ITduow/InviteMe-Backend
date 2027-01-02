@@ -27,11 +27,6 @@ public sealed class ReceptionFinalizationApiTests
         using var outsider = await CoHostPermissionTests.SignIn(factory, "reception-finalize-outsider");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "finalize-wedding");
 
-        var policy = WeddingRsvpSettings.Create(wedding.Id);
-        policy.Update(WeddingRsvpSettings.CheckInOptional, false);
-        db.Add(policy);
-        await db.SaveChangesAsync();
-
         var basePath = $"/api/weddings/{wedding.Id}/receptions";
         var groomRes = await owner.PostAsJsonAsync(basePath, new CreateReception(
             "Tiệc nhà trai",
@@ -44,6 +39,11 @@ public sealed class ReceptionFinalizationApiTests
             200));
         Assert.Equal(HttpStatusCode.Created, groomRes.StatusCode);
         var groom = (await groomRes.Content.ReadFromJsonAsync<ReceptionDto>())!;
+        var policy = new ReceptionRsvpPolicy { WeddingId = wedding.Id, ReceptionId = groom.Id };
+        policy.Update(ReceptionRsvpPolicy.CheckInOptional, false);
+        db.Add(policy);
+        await db.SaveChangesAsync();
+
 
         var openRsvpRes = await owner.PutAsJsonAsync($"{basePath}/{groom.Id}/rsvp-window",
             new SetReceptionRsvp(groom.Version, DateTimeOffset.UtcNow.AddMinutes(-5), null, false));
@@ -67,7 +67,7 @@ public sealed class ReceptionFinalizationApiTests
         var import = new HttpRequestMessage(HttpMethod.Post, groomPlanningPath + "/imports")
         {
             Content = JsonContent.Create(new PlanningImport([
-                new PlanningRow(2, "Nguyễn Văn An", "Anh", 2, "GROOM", Group: GuestGroupKind.FAMILY, Phone: "0901111111").Named()]))
+                new PlanningRow(2, "Nguyễn Văn An", "Anh", "GROOM", Group: GuestGroupKind.FAMILY, Phone: "0901111111").Named(2)]))
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         Assert.Equal(HttpStatusCode.Created, (await owner.SendCheckedImportAsync(import)).StatusCode);
@@ -81,10 +81,10 @@ public sealed class ReceptionFinalizationApiTests
             new ChangePlanningSeating(0, "CREATE_TABLE", Name: "VIP 1", Capacity: 10));
         Assert.Equal(HttpStatusCode.OK, planRes.StatusCode);
         var plan = (await planRes.Content.ReadFromJsonAsync<PlanningSeatingDto>())!;
-        var anPlaces = plan.Places.Where(x => x.GuestId == inv.Id).OrderBy(x => x.Position).Select(x => x.Id).ToList();
+        var anPlaces = plan.Places.Where(x => x.ReceptionInvitationId == inv.Id).OrderBy(x => x.Position).Select(x => x.Id).ToList();
 
         var moveRes = await owner.PatchAsJsonAsync(groomPlanningPath + "/seating-plan",
-            new ChangePlanningSeating(plan.Version, "MOVE_PLACES", plan.Tables.Single().Id, PlaceIds: [anPlaces[0]]));
+            new ChangePlanningSeating(plan.Version, "MOVE_PLACES", plan.Tables.Single().Id, GuestIds: [anPlaces[0]]));
         Assert.Equal(HttpStatusCode.OK, moveRes.StatusCode);
 
         var checkInRes = await owner.PostAsJsonAsync(groomPlanningPath + "/check-ins",

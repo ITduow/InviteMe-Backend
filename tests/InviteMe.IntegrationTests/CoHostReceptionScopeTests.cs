@@ -72,7 +72,7 @@ public sealed class CoHostReceptionScopeTests
         Assert.DoesNotContain("CHECKIN_MANAGE", permissions);
         Assert.Equal(HttpStatusCode.Forbidden, (await cohost.PostAsync(Path(joint.Id) + "/guest-planning/seating-plan/publish", null)).StatusCode);
         var counter = await cohost.GetFromJsonAsync<JsonElement[]>(Path(bride.Id) + "/guest-planning/reception/search?q=Friend");
-        Assert.Equal(friend.Id, Assert.Single(counter!).GetProperty("guestId").GetGuid());
+        Assert.Equal(friend.Id, Assert.Single(counter!).GetProperty("receptionInvitationId").GetGuid());
         var foreignToken = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(g => g.Id == groomGuest.Id)
             .Select(g => g.InvitationToken).SingleAsync();
         Assert.Equal(HttpStatusCode.NotFound, (await cohost.GetAsync(

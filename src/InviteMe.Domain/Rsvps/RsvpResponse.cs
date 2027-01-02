@@ -132,34 +132,6 @@ public sealed class InvitationRsvpLock
 }
 
 /// <summary>
-/// Wedding-wide RSVP policy defaults (auto-approve extra guest threshold, check-in policy, walk-ins, and reminders).
-/// </summary>
-public sealed class WeddingRsvpSettings
-{
-    public const int MaxAutoApproveExtraLimit = 20, MaxPartySize = 50;
-    public const string CheckInRequired = "REQUIRED", CheckInOptional = "OPTIONAL";
-    public Guid WeddingId { get; private set; }
-    public int AutoApproveExtraLimit { get; private set; }
-    public int Version { get; private set; }
-    /// <summary>Guest05: send the automatic reminders 3 days and 1 day before the RSVP deadline (on by default).</summary>
-    public bool AutoRemindersEnabled { get; private set; } = true;
-    public string RsvpCheckInPolicy { get; private set; } = CheckInRequired;
-    public bool AllowWalkIns { get; private set; }
-    public static WeddingRsvpSettings Create(Guid weddingId) => new() { WeddingId = weddingId };
-    public void SetAutoReminders(bool enabled) => AutoRemindersEnabled = enabled;
-    public void Update(string rsvpCheckInPolicy, bool allowWalkIns, int? autoApproveExtraLimit = null)
-    {
-        var nextAutoApprove = autoApproveExtraLimit ?? AutoApproveExtraLimit;
-        if (nextAutoApprove is < 0 or > MaxAutoApproveExtraLimit) throw new ArgumentOutOfRangeException(nameof(autoApproveExtraLimit));
-        if (rsvpCheckInPolicy is not (CheckInRequired or CheckInOptional)) throw new ArgumentOutOfRangeException(nameof(rsvpCheckInPolicy));
-        AutoApproveExtraLimit = nextAutoApprove;
-        RsvpCheckInPolicy = rsvpCheckInPolicy;
-        AllowWalkIns = allowWalkIns;
-        Version++;
-    }
-}
-
-/// <summary>
 /// Pure policy for auto-approving companions added by a guest on their RSVP link vs. routing unusual counts to the couple.
 /// </summary>
 public static class RsvpAutoApprovalPolicy

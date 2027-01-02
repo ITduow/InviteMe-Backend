@@ -147,15 +147,15 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
                 .ToDictionaryAsync(a => a.Id, a => a.Status, ct);
 
         // Live resolution for CHECKIN_NO_SEAT and EXCEPTION_ARRIVAL: resolved once every referenced place is seated or no longer checked in.
-        var noSeatPlaceIds = parsed
+        var noSeatGuestIds = parsed
             .Where(x => x.Row.NotificationType is NotificationTypes.CheckInNoSeat or NotificationTypes.ExceptionArrival)
-            .SelectMany(x => ReadGuidArray(x.Data, "placeIds"))
+            .SelectMany(x => ReadGuestIds(x.Data))
             .Distinct()
             .ToArray();
-        var stillUnseatedCheckedInPlaces = noSeatPlaceIds.Length == 0
+        var stillUnseatedCheckedInPlaces = noSeatGuestIds.Length == 0
             ? new HashSet<Guid>()
             : (await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
-                .Where(c => noSeatPlaceIds.Contains(c.GuestId) && !db.Set<SeatAssignment>().IgnoreQueryFilters().Any(s => s.GuestId == c.GuestId))
+                .Where(c => noSeatGuestIds.Contains(c.GuestId) && !db.Set<SeatAssignment>().IgnoreQueryFilters().Any(s => s.GuestId == c.GuestId))
                 .Select(c => c.GuestId)
                 .Distinct()
                 .ToListAsync(ct)).ToHashSet();
@@ -219,7 +219,7 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
                 NotificationTypes.ExceptionArrival =>
                     ReadGuid(d, "arrivalId") is { } exArrId && arrivalMap.TryGetValue(exArrId, out var exStatus)
                         ? (exStatus == ReceptionArrivalRecord.Waiting ? NotificationBusinessStatuses.Pending : NotificationBusinessStatuses.Resolved)
-                        : ReadGuidArray(d, "placeIds").Count > 0
+                        : ReadGuestIds(d).Count > 0
                             ? ResolveNoSeatStatus(d, stillUnseatedCheckedInPlaces)
                             : NotificationBusinessStatuses.Resolved,
                 NotificationTypes.CapacityExceeded =>
@@ -301,6 +301,10 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
         return value.ValueKind == JsonValueKind.String && Guid.TryParse(value.GetString(), out var guid) ? guid : null;
     }
 
+    // Stored alerts sent before the seating contract changed still contain placeIds.
+    private static IReadOnlyList<Guid> ReadGuestIds(JsonElement data) =>
+        ReadGuidArray(data, data.ValueKind == JsonValueKind.Object && data.TryGetProperty("guestIds", out _) ? "guestIds" : "placeIds");
+
     private static IReadOnlyList<Guid> ReadGuidArray(JsonElement data, string property)
     {
         if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty(property, out var value) || value.ValueKind != JsonValueKind.Array)
@@ -314,7 +318,7 @@ public sealed class NotificationStore(InviteMeDbContext db, TimeProvider clock, 
 
     private static string ResolveNoSeatStatus(JsonElement data, HashSet<Guid> stillUnseated)
     {
-        var ids = ReadGuidArray(data, "placeIds");
+        var ids = ReadGuestIds(data);
         if (ids.Count == 0) return NotificationBusinessStatuses.Resolved;
         return ids.Any(stillUnseated.Contains) ? NotificationBusinessStatuses.Pending : NotificationBusinessStatuses.Resolved;
     }

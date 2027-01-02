@@ -242,7 +242,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
                     Names: guestId is null ? names[1..] : names, ConfirmDifferentPerson: input.ConfirmDifferentPerson), actor, ct);
             row.GuestName = names[0];
             row.MemberNames = names;
-            guestId = outcome.GuestId; places = outcome.PlaceIds.ToArray();
+            guestId = outcome.ReceptionInvitationId; places = outcome.GuestIds.ToArray();
         }
         row.LinkedReceptionInvitationId = guestId; row.OfficialGuestIds = places; row.Status = ReceptionArrivalRecord.Official;
         row.DecidedBy = actor; row.DecidedAt = clock.GetUtcNow(); row.Version++;
@@ -253,7 +253,7 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
             var receptionName = await CurrentReceptionNameAsync(weddingId, ct);
             await notifier.ReceptionAsync(
                 weddingId, NotificationTypes.CheckInNoSeat,
-                new ReceptionNotificationData(db.CurrentReceptionId, receptionName, admittedGuestId, row.GuestName, places.Length, PlaceIds: places),
+                new ReceptionNotificationData(db.CurrentReceptionId, receptionName, admittedGuestId, row.GuestName, places.Length, GuestIds: places),
                 [WeddingPermission.SEATING_EDIT], excludeActorId: null, ct);
         }
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
@@ -287,15 +287,15 @@ public sealed class ReceptionArrivalStore(InviteMeDbContext db, TimeProvider clo
         {
             var shortfall = needed - available.Length;
             var checkedInSet = await Official(weddingId).Select(c => c.GuestId).ToHashSetAsync(ct);
-            var candidatePlaceIds = assignedRows.Select(a => a.GuestId).Where(pid => !checkedInSet.Contains(pid)).ToArray();
-            var declinedPlaceIds = candidatePlaceIds.Length == 0
+            var candidateGuestIds = assignedRows.Select(a => a.GuestId).Where(pid => !checkedInSet.Contains(pid)).ToArray();
+            var declinedGuestIds = candidateGuestIds.Length == 0
                 ? []
                 : await db.Set<Guest>().AsNoTracking()
-                    .Where(p => p.WeddingId == weddingId && p.ArchivedAt == null && p.AttendanceStatus == RsvpResponse.Declined && candidatePlaceIds.Contains(p.Id))
+                    .Where(p => p.WeddingId == weddingId && p.ArchivedAt == null && p.AttendanceStatus == RsvpResponse.Declined && candidateGuestIds.Contains(p.Id))
                     .Select(p => p.Id)
                     .ToHashSetAsync(ct);
             var toRelease = assignedRows
-                .Where(a => declinedPlaceIds.Contains(a.GuestId))
+                .Where(a => declinedGuestIds.Contains(a.GuestId))
                 .OrderBy(a => a.SeatNumber)
                 .Take(shortfall)
                 .ToArray();

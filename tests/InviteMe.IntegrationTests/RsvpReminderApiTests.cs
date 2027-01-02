@@ -36,15 +36,18 @@ public sealed class RsvpReminderApiTests
     private const string Password = "Test-only-Pass123!";
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ManualAndAutomaticRemindersFollowTheAgreedLimits() => WithApi(async (db, factory, sender, owner, ownerId) =>
+    public Task ManualAndAutomaticRemindersFollowTheAgreedLimits() => WithApi(async (setup, factory, sender, owner, ownerId) =>
     {
         var now = DateTimeOffset.UtcNow;
-        var w = await Wedding(db, ownerId, "reminder-flow", deadline: now.AddDays(2));
+        var deadline = now.AddDays(2);
+        var w = await Wedding(setup, ownerId, "reminder-flow", deadline);
+        var reception = await ReceptionFixture.Create(setup, w, NoonZone(), deadline);
+        await using var db = ReceptionFixture.Scoped(setup, w, reception.Id);
         var guests = await Import(db, owner, w, ("An", "an@example.test"), ("Bình", "binh@example.test"), ("Chi", null), ("Dũng", "dung@example.test"));
         await InvitationEmailed(db, w, ownerId, guests["An"], guests["Bình"]);
         using var guestClient = Client(factory);
         await Read<RsvpDto>(await guestClient.PostAsJsonAsync("/api/rsvp/" + await Token(db, guests["Bình"]), new SubmitRsvp(0, "DECLINED")));
-        var path = $"/api/weddings/{w}/rsvps/reminders";
+        var path = $"/api/weddings/{w}/receptions/{db.CurrentReceptionId}/rsvps/reminders";
 
         var preview = await owner.GetFromJsonAsync<RsvpReminderPreviewDto>(path + "/preview");
         Assert.Equal("An", Assert.Single(preview!.Eligible).RecipientName);
@@ -81,10 +84,10 @@ public sealed class RsvpReminderApiTests
         Assert.All(history.Items, x => Assert.Equal(("An", "an@example.test"), (x.RecipientName, x.Recipient)));
 
         var row = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpGuestRowDto>>(
-            $"/api/weddings/{w}/rsvps/dashboard/guests?status=NOT_RESPONDED&search=An"))!.Items);
+            $"/api/weddings/{w}/receptions/{db.CurrentReceptionId}/rsvps/dashboard/guests?status=NOT_RESPONDED&search=An"))!.Items);
         Assert.Equal((2, "SENT"), (row.RemindersSent, row.LastReminderStatus));
         Assert.NotNull(row.LastRemindedAt);
-        var csv = await owner.GetStringAsync($"/api/weddings/{w}/rsvps/dashboard/export");
+        var csv = await owner.GetStringAsync($"/api/weddings/{w}/receptions/{db.CurrentReceptionId}/rsvps/dashboard/export");
         Assert.Contains("Đã nhắc (lần)", csv);
 
         var summary = await owner.GetFromJsonAsync<RsvpReminderSummaryDto>(path + "/summary");
@@ -92,17 +95,20 @@ public sealed class RsvpReminderApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task MaybeGuestsKeepGettingRemindersWithTheirOwnText() => WithApi(async (db, factory, sender, owner, ownerId) =>
+    public Task MaybeGuestsKeepGettingRemindersWithTheirOwnText() => WithApi(async (setup, factory, sender, owner, ownerId) =>
     {
         // Meeting 26/10: "Phân vân" guests are reminded like guests who have not answered; a firm Có/Không is not asked again.
         var now = DateTimeOffset.UtcNow;
-        var w = await Wedding(db, ownerId, "reminder-maybe", deadline: now.AddDays(2));
+        var deadline = now.AddDays(2);
+        var w = await Wedding(setup, ownerId, "reminder-maybe", deadline);
+        var reception = await ReceptionFixture.Create(setup, w, NoonZone(), deadline);
+        await using var db = ReceptionFixture.Scoped(setup, w, reception.Id);
         var guests = await Import(db, owner, w, ("An", "an@example.test"), ("Bình", "binh@example.test"));
         await InvitationEmailed(db, w, ownerId, guests["An"], guests["Bình"]);
         using var guestClient = Client(factory);
         await Read<RsvpDto>(await guestClient.PostAsJsonAsync("/api/rsvp/" + await Token(db, guests["An"]), new SubmitRsvp(0, "MAYBE", 1)));
         await Read<RsvpDto>(await guestClient.PostAsJsonAsync("/api/rsvp/" + await Token(db, guests["Bình"]), new SubmitRsvp(0, "ATTENDING", 1)));
-        var path = $"/api/weddings/{w}/rsvps/reminders";
+        var path = $"/api/weddings/{w}/receptions/{db.CurrentReceptionId}/rsvps/reminders";
 
         var summary = (await owner.GetFromJsonAsync<RsvpReminderSummaryDto>(path + "/summary"))!;
         Assert.Equal((1, 1), (summary.NotResponded, summary.Maybe)); // NotResponded = not settled yet (no answer or MAYBE)
@@ -116,15 +122,18 @@ public sealed class RsvpReminderApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task RemindersStopWhenTheGuestAnswersOrTheHostsTurnThemOff() => WithApi(async (db, factory, sender, owner, ownerId) =>
+    public Task RemindersStopWhenTheGuestAnswersOrTheHostsTurnThemOff() => WithApi(async (setup, factory, sender, owner, ownerId) =>
     {
         var now = DateTimeOffset.UtcNow;
-        var w = await Wedding(db, ownerId, "reminder-stop", deadline: now.AddDays(2));
+        var deadline = now.AddDays(2);
+        var w = await Wedding(setup, ownerId, "reminder-stop", deadline);
+        var reception = await ReceptionFixture.Create(setup, w, NoonZone(), deadline);
+        await using var db = ReceptionFixture.Scoped(setup, w, reception.Id);
         var guests = await Import(db, owner, w, ("Em", "em@example.test"), ("Phúc", "phuc@example.test"),
             ("Giang", "giang@example.test"), ("Hà", "ha@example.test"));
         await InvitationEmailed(db, w, ownerId, guests.Values.ToArray());
         using var guestClient = Client(factory);
-        var path = $"/api/weddings/{w}/rsvps/reminders";
+        var path = $"/api/weddings/{w}/receptions/{db.CurrentReceptionId}/rsvps/reminders";
 
         // Turned off: no automatic round.
         var off = await Read<RsvpReminderSummaryDto>(await owner.PutAsJsonAsync(path + "/settings", new SaveRsvpReminderSettings(false)));
@@ -142,7 +151,7 @@ public sealed class RsvpReminderApiTests
         var giang = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>($"{path}?guestId={guests["Giang"]}"))!.Items);
         Assert.Equal((RsvpReminder.Cancelled, RsvpReminderRules.Responded), (giang.Status, giang.LastErrorCode));
         var ha = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>($"{path}?guestId={guests["Hà"]}"))!.Items);
-        Assert.Equal((RsvpReminder.Pending, 1, "DELIVERY_UNEXPECTED_ERROR"), (ha.Status, ha.AttemptCount, ha.LastErrorCode));
+        Assert.Equal((RsvpReminder.Pending, 1, "SMTP_UNAVAILABLE"), (ha.Status, ha.AttemptCount, ha.LastErrorCode));
 
         // The retry 5 minutes later succeeds.
         run = await RunNow(owner, path, now.AddMinutes(10));
@@ -164,14 +173,17 @@ public sealed class RsvpReminderApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ReminderRoutesNeedTheRightPermissionAndStopAtTheDeadline() => WithApi(async (db, factory, sender, owner, ownerId) =>
+    public Task ReminderRoutesNeedTheRightPermissionAndStopAtTheDeadline() => WithApi(async (setup, factory, sender, owner, ownerId) =>
     {
-        var w = await Wedding(db, ownerId, "reminder-perm", deadline: DateTimeOffset.UtcNow.AddMinutes(-1));
+        var deadline = DateTimeOffset.UtcNow.AddMinutes(-1);
+        var w = await Wedding(setup, ownerId, "reminder-perm", deadline);
+        var reception = await ReceptionFixture.Create(setup, w, NoonZone(), deadline);
+        await using var db = ReceptionFixture.Scoped(setup, w, reception.Id);
         var guests = await Import(db, owner, w, ("An", "an@example.test"));
         await InvitationEmailed(db, w, ownerId, guests["An"]);
         using var viewer = await SignIn(factory, "reminder-viewer"); using var outsider = await SignIn(factory, "reminder-outsider");
         await CoHostPermissionTests.AddCoHostAsync(owner, viewer, w, "RSVP_VIEW");
-        var path = $"/api/weddings/{w}/rsvps/reminders";
+        var path = $"/api/weddings/{w}/receptions/{db.CurrentReceptionId}/rsvps/reminders";
 
         Assert.Equal(HttpStatusCode.OK, (await viewer.GetAsync(path + "/summary")).StatusCode);
         var history = await viewer.GetFromJsonAsync<PagedResult<RsvpReminderDto>>(path);
@@ -183,7 +195,7 @@ public sealed class RsvpReminderApiTests
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.GetAsync(path + "?status=LOST")).StatusCode);
 
         // A co-host limited to one guest group (Couple04 scope) may not remind the whole wedding.
-        using var groupImport = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{w}/guest-planning/imports")
+        using var groupImport = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{w}/receptions/{db.CurrentReceptionId}/guest-planning/imports")
         { Content = JsonContent.Create(new PlanningImport([new PlanningRow(9, "Nhóm khách", Group: GuestGroupKind.RELATIVES)])) };
         groupImport.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         await Read<PlanningImportResult>(await owner.SendCheckedImportAsync(groupImport));
@@ -214,21 +226,28 @@ public sealed class RsvpReminderApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task FailedRemindersCanBeRetriedThroughHttpApi() => WithApi(async (db, factory, sender, owner, ownerId) =>
+    public Task FailedRemindersCanBeRetriedThroughHttpApi() => WithApi(async (setup, factory, sender, owner, ownerId) =>
     {
         var now = DateTimeOffset.UtcNow;
-        var w = await Wedding(db, ownerId, "reminder-retry", deadline: now.AddDays(2));
+        var deadline = now.AddDays(2);
+        var w = await Wedding(setup, ownerId, "reminder-retry", deadline);
+        var reception = await ReceptionFixture.Create(setup, w, NoonZone(), deadline);
+        await using var db = ReceptionFixture.Scoped(setup, w, reception.Id);
         var guests = await Import(db, owner, w, ("An", "an@example.test"), ("Bình", "binh@example.test"));
         await InvitationEmailed(db, w, ownerId, guests["An"], guests["Bình"]);
-        var path = $"/api/weddings/{w}/rsvps/reminders";
+        var path = $"/api/weddings/{w}/receptions/{db.CurrentReceptionId}/rsvps/reminders";
 
         Assert.Equal(2, (await Read<RsvpReminderSendResult>(await owner.PostAsJsonAsync(path + "/send",
             new SendRsvpReminders([guests["An"], guests["Bình"]])))).Queued);
 
-        // Permanently fail An's manual reminder across 3 transient attempts (+0m, +6m > +5m, +12m > +10m); Bình succeeds regardless of GUID order.
+        // Retry after each backoff interval, measured from the previous attempt.
         sender.FailRecipient = "an@example.test";
+        var attemptAt = DateTimeOffset.UtcNow;
         for (var i = 0; i < RsvpReminder.MaxAttempts; i++)
-            await RunNow(owner, path, now.AddMinutes(i * 6));
+        {
+            await RunNow(owner, path, attemptAt);
+            attemptAt = attemptAt.AddMinutes(5 * (i + 1) + 1);
+        }
         sender.FailRecipient = null;
 
         var anFailed = Assert.Single((await owner.GetFromJsonAsync<PagedResult<RsvpReminderDto>>($"{path}?guestId={guests["An"]}"))!.Items);
@@ -321,7 +340,7 @@ public sealed class RsvpReminderApiTests
         run = await RunNow(owner, path, null);
         Assert.Equal((0, 1, 0), (run.Sent, run.Cancelled, run.Postponed));
         Assert.Single(sender.Messages);
-    }, receptions: true);
+    });
 
     private static string NoonZone()
     {
@@ -342,7 +361,7 @@ public sealed class RsvpReminderApiTests
 
     private static async Task<Dictionary<string, Guid>> Import(InviteMeDbContext db, HttpClient owner, Guid weddingId, params (string Name, string? Email)[] rows)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/guest-planning/imports")
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/receptions/{db.CurrentReceptionId}/guest-planning/imports")
         { Content = JsonContent.Create(new PlanningImport(rows.Select((r, i) => new PlanningRow(i + 2, r.Name, Email: r.Email)).ToArray())) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var result = await Read<PlanningImportResult>(await owner.SendCheckedImportAsync(request));
@@ -375,13 +394,12 @@ public sealed class RsvpReminderApiTests
     private static async Task<RsvpReminderRunResult> RunNow(HttpClient owner, string path, DateTimeOffset? at) =>
         await Read<RsvpReminderRunResult>(await owner.PostAsync(path + "/run-now" + (at is { } t ? "?at=" + Uri.EscapeDataString(t.ToString("O")) : ""), null));
 
-    private static Task WithApi(Func<InviteMeDbContext, WebApplicationFactory<Program>, RecordingChannelSender, HttpClient, Guid, Task> test, bool receptions = false) =>
+    private static Task WithApi(Func<InviteMeDbContext, WebApplicationFactory<Program>, RecordingChannelSender, HttpClient, Guid, Task> test) =>
         SchemaV2MigrationTests.InDatabase(async db =>
         {
             await db.Database.MigrateAsync();
             var sender = new RecordingChannelSender();
-            await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!, additionalConfiguration:
-                new Dictionary<string, string?> { ["MultiReception:Enabled"] = receptions ? "true" : "false" });
+            await using var baseFactory = ReceptionFixture.Api(db);
             await using var factory = baseFactory.WithWebHostBuilder(builder =>
             {
                 builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>

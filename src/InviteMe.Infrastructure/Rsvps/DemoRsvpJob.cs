@@ -64,8 +64,8 @@ public sealed partial class DemoRsvpJob(
 
     public static int DeclinedCount(int total) => NonAttendingCounts(total).Declined;
 
-    public static int AttendingPartySize(int index, int expectedPeople) =>
-        expectedPeople <= 1 ? 1 : index % 5 == 2 ? expectedPeople - 1 : expectedPeople;
+    public static int AttendingPartySize(int index, int namedGuestCount) =>
+        namedGuestCount <= 1 ? 1 : index % 5 == 2 ? namedGuestCount - 1 : namedGuestCount;
 
     public static (int Declined, int Maybe) NonAttendingCounts(int total)
     {
@@ -639,7 +639,7 @@ public sealed partial class DemoRsvpJob(
 
         var policy = (await ReceptionPolicyPersistence.Read(db, weddingId, ct)).RsvpCheckInPolicy;
         if (rsvpStatus == RsvpResponse.Declined
-            || (rsvpStatus != RsvpResponse.Attending && policy == WeddingRsvpSettings.CheckInRequired))
+            || (rsvpStatus != RsvpResponse.Attending && policy == ReceptionRsvpPolicy.CheckInRequired))
         {
             return await db.Set<GuestCheckIn>()
                 .Where(c => c.WeddingId == weddingId && c.Guest.ReceptionInvitationId == guestId && c.ExceptionReason == DemoMarkers.CheckIn)

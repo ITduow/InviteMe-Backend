@@ -89,7 +89,7 @@ internal static class SeatingBaselinePersistence
 
         var map = new Dictionary<Guid, (string TableName, int SeatNumber)>(payload.Assignments.Count);
         foreach (var item in payload.Assignments)
-            map.TryAdd(item.PlaceId, (item.TableName, item.SeatNumber));
+            map.TryAdd(item.GuestId, (item.TableName, item.SeatNumber));
         return map;
     }
 
@@ -227,7 +227,7 @@ internal static class SeatingBaselinePersistence
                     p.SeatReleasedAt != null)))
             .ToList();
 
-        var visiblePlaceIds = places.Select(p => p.Id).ToHashSet();
+        var visibleGuestIds = places.Select(p => p.Id).ToHashSet();
         var tableIds = tables.Select(t => t.Id).ToArray();
         var assignments = tableIds.Length == 0
             ? []
@@ -235,7 +235,7 @@ internal static class SeatingBaselinePersistence
                 .Where(a => tableIds.Contains(a.TableId))
                 .Select(a => new PlanningAssignmentDto(a.GuestId, a.TableId, a.SeatNumber))
                 .ToListAsync(ct))
-                .Where(a => visiblePlaceIds.Contains(a.PlaceId))
+                .Where(a => visibleGuestIds.Contains(a.GuestId))
                 .ToList();
 
         var arrivalRows = tableIds.Length == 0
@@ -272,7 +272,29 @@ internal static class SeatingBaselinePersistence
     private static SeatingBaselineSnapshotPayload? DeserializePayload(JsonDocument? doc)
     {
         if (doc is null) return null;
-        try { return doc.Deserialize<SeatingBaselineSnapshotPayload>(JsonOptions); }
+        try
+        {
+            // Old baselines stored the person in PlaceId and the invitation in GuestId.
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return null;
+            if (!root.TryGetProperty("Assignments", out var rows) && !root.TryGetProperty("assignments", out rows))
+                return null;
+            if (rows.ValueKind != JsonValueKind.Array) return null;
+            if (!rows.EnumerateArray().Any(row => row.ValueKind == JsonValueKind.Object &&
+                (row.TryGetProperty("PlaceId", out _) || row.TryGetProperty("placeId", out _))))
+                return doc.Deserialize<SeatingBaselineSnapshotPayload>(JsonOptions);
+
+            var copy = root.Deserialize<System.Text.Json.Nodes.JsonObject>()!;
+            var assignments = (copy["Assignments"] ?? copy["assignments"])!.AsArray();
+            foreach (var row in assignments.OfType<System.Text.Json.Nodes.JsonObject>())
+            {
+                if (!row.Remove("PlaceId", out var person) && !row.Remove("placeId", out person)) continue;
+                if (!row.Remove("GuestId", out var invitation)) row.Remove("guestId", out invitation);
+                row["ReceptionInvitationId"] = invitation;
+                row["GuestId"] = person;
+            }
+            return copy.Deserialize<SeatingBaselineSnapshotPayload>(JsonOptions);
+        }
         catch (JsonException) { return null; }
     }
 }

@@ -60,22 +60,21 @@ internal static class RsvpEndpoints
         // Host / Co-host management.
         var host = endpoints.MapGroup("/api/weddings/{weddingId:guid}").RequireAuthorization().WithTags("RSVP (Host)");
         MapHostRoutes(host, "");
-        host.MapRsvpReminders(endpoints.ServiceProvider.GetRequiredService<IWebHostEnvironment>().IsDevelopment());
         var scoped = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}")
             .RequireAuthorization().WithTags("Reception RSVP").AddEndpointFilter<ReceptionScopeFilter>();
         MapHostRoutes(scoped, "Reception");
+        scoped.MapGet("/rsvp-settings", (Guid weddingId, RsvpHandler h, CancellationToken ct) => h.SettingsAsync(weddingId, ct))
+            .WithName("ReceptionGetRsvpSettings")
+            .Produces<RsvpSettingsDto>().ProducesProblem(StatusCodes.Status403Forbidden);
+        scoped.MapPut("/rsvp-settings", (Guid weddingId, SaveRsvpSettings input, RsvpHandler h, CancellationToken ct) => h.SaveSettingsAsync(weddingId, input, ct))
+            .WithName("ReceptionSaveRsvpSettings")
+            .Produces<RsvpSettingsDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status409Conflict);
         scoped.MapRsvpReminders(endpoints.ServiceProvider.GetRequiredService<IWebHostEnvironment>().IsDevelopment(), "Reception");
         return endpoints;
     }
 
     private static void MapHostRoutes(RouteGroupBuilder host, string namePrefix)
     {
-        host.MapGet("/rsvp-settings", (Guid weddingId, RsvpHandler h, CancellationToken ct) => h.SettingsAsync(weddingId, ct))
-            .WithName(namePrefix + "GetRsvpSettings")
-            .Produces<RsvpSettingsDto>().ProducesProblem(StatusCodes.Status403Forbidden);
-        host.MapPut("/rsvp-settings", (Guid weddingId, SaveRsvpSettings input, RsvpHandler h, CancellationToken ct) => h.SaveSettingsAsync(weddingId, input, ct))
-            .WithName(namePrefix + "SaveRsvpSettings")
-            .Produces<RsvpSettingsDto>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status409Conflict);
         host.MapPut("/rsvps/locks", (Guid weddingId, LockRsvps input, RsvpHandler h, CancellationToken ct) => h.LockAsync(weddingId, input, ct))
             .WithName(namePrefix + "LockRsvps")
             .Produces<LockRsvpsResult>().ProducesValidationProblem().ProducesProblem(StatusCodes.Status403Forbidden).ProducesProblem(StatusCodes.Status404NotFound);

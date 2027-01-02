@@ -89,18 +89,18 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         var groomImportPath = $"{basePath}/receptions/{groom.Id}/guest-planning/imports";
         var identicalCrossRecCheck = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(brideImportPath + "/check",
             new PlanningImport(
-                [new PlanningRow(2, "Trần Văn Bình", ExpectedPeople: 2, Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test").Named()])));
+                [new PlanningRow(2, "Trần Văn Bình", Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test").Named(2)])));
         var identicalRowCheck = Assert.Single(identicalCrossRecCheck.Rows);
         Assert.Equal("NEW", identicalRowCheck.Status);
         Assert.Empty(identicalRowCheck.Matches);
 
         var sameRecExactCheck = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(groomImportPath + "/check",
             new PlanningImport(
-                [new PlanningRow(2, "Trần Văn Bình", ExpectedPeople: 2, Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test").Named()])));
+                [new PlanningRow(2, "Trần Văn Bình", Side: "GROOM", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test").Named(2)])));
         Assert.Equal("NEED_DECISION", Assert.Single(sameRecExactCheck.Rows).Status);
 
         var importInput = new PlanningImport(
-            [new PlanningRow(2, "Trần Văn Bình", ExpectedPeople: 2, Side: "BRIDE", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test").Named()]);
+            [new PlanningRow(2, "Trần Văn Bình", Side: "BRIDE", Group: GuestGroupKind.FRIENDS, Phone: "0902345678", Email: "binh@example.test").Named(2)]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(brideImportPath + "/check", importInput));
         Assert.Empty(preview.Errors);
 
@@ -136,7 +136,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal(HttpStatusCode.NoContent, (await cohost.PostAsJsonAsync("/api/co-host-invitations/accept", new { token = inviteToken })).StatusCode);
 
         Assert.Equal(HttpStatusCode.Forbidden, (await cohost.GetAsync($"{basePath}/guest-planning/wedding-guests?receptionId={bride.Id}")).StatusCode);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, (await cohost.PostAsJsonAsync($"{basePath}/guest-planning/imports/check", importInput)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await cohost.PostAsJsonAsync($"{basePath}/guest-planning/imports/check", importInput)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await cohost.PostAsJsonAsync($"{groomImportPath}/check", importInput)).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await cohost.GetAsync($"{basePath}/receptions/{bride.Id}/guest-planning/guests")).StatusCode);
 
@@ -288,7 +288,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.Equal("WRONG_RECEPTION", (await wrongLookup.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
 
         var groomLookup = await Read<SeatLookupDto>(await owner.GetAsync($"{basePath}/receptions/{groom.Id}/guest-planning/seat-lookup?code={partyToken}"));
-        Assert.Equal(created.Id, groomLookup.GuestId);
+        Assert.Equal(created.Id, groomLookup.ReceptionInvitationId);
 
         using var checkInReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/check-ins")
         {
@@ -296,7 +296,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         };
         checkInReq.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var checkedIn = await Read<CheckInResultDto>(await owner.SendAsync(checkInReq));
-        Assert.Equal(created.Id, checkedIn.GuestId);
+        Assert.Equal(created.Id, checkedIn.ReceptionInvitationId);
 
         // Void check-in, archive Groom invitation, and re-invite same leader to Groom reception -> no 23505 unique slot violation!
         using var voidReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/check-ins/{groomSlot.Id}/void")
@@ -444,11 +444,11 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         var walkIn = await Read<WalkInResultDto>(await owner.SendAsync(walkInReq));
         Assert.Equal(placesBeforeWalkIn + 1, (await owner.GetFromJsonAsync<WeddingPlanDto>($"{basePath}/plan"))!.Usage.GuestPlaces);
 
-        var walkInPartyId = walkIn.GuestId;
+        var walkInPartyId = walkIn.ReceptionInvitationId;
         var walkInToken = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().AsNoTracking()
             .Where(p => p.Id == walkInPartyId).Select(p => p.InvitationToken!).SingleAsync();
         var walkInPlaceId = await db.Set<Guest>().IgnoreQueryFilters().AsNoTracking()
-            .Where(s => s.ReceptionInvitationId == walkIn.GuestId).Select(s => s.Id).SingleAsync();
+            .Where(s => s.ReceptionInvitationId == walkIn.ReceptionInvitationId).Select(s => s.Id).SingleAsync();
 
         using var voidWalkInReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/guest-planning/check-ins/{walkInPlaceId}/void")
         { Content = JsonContent.Create(new VoidCheckIn("Nhập nhầm khách vãng lai")) };
@@ -460,7 +460,7 @@ public sealed class CrossReceptionAndInvitationFlowRegressionTests
         Assert.NotNull(voidedWalkInParty.ArchivedAt);
         Assert.Null(voidedWalkInParty.InvitationToken);
         Assert.Equal(HttpStatusCode.NotFound, (await anon.GetAsync($"/api/guest-invitations/{walkInToken}")).StatusCode);
-        Assert.Equal(0, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(s => s.ReceptionInvitationId == walkIn.GuestId && s.ArchivedAt == null));
+        Assert.Equal(0, await db.Set<Guest>().IgnoreQueryFilters().CountAsync(s => s.ReceptionInvitationId == walkIn.ReceptionInvitationId && s.ArchivedAt == null));
 
         // 7. Walk-in sealed cash envelope at reception counter (ReceptionInvitationId == null, Amount == null) succeeds + multi-reception Thank-You deduplicates Party & sums PAID gifts across Groom + Bride!
         using (var walkInGiftReq = new HttpRequestMessage(HttpMethod.Post, $"{basePath}/receptions/{groom.Id}/gifts")

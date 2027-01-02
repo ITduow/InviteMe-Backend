@@ -15,6 +15,7 @@ internal static class GuestPlanningEndpoints
         var receptions = endpoints.MapGroup("/api/weddings/{weddingId:guid}/receptions/{receptionId:guid}/guest-planning")
             .RequireAuthorization().WithTags("Reception Guests").AddEndpointFilter<ReceptionScopeFilter>();
         MapGuestRoutes(receptions, "Reception");
+        MapImportRoutes(receptions);
         MapSeatingRoutes(receptions);
         return endpoints;
     }
@@ -34,18 +35,6 @@ internal static class GuestPlanningEndpoints
         }).WithName(namePrefix + "CreatePlanningGuest")
             .Produces<PlanningGuestDto>(201).Produces<PlanningGuestDto>(200)
             .ProducesValidationProblem().ProducesProblem(403).ProducesProblem(404).ProducesProblem(409);
-        g.MapPost("/imports/check", (Guid weddingId, PlanningImport input, GuestPlanningHandler handler, CancellationToken ct) =>
-            handler.CheckImportAsync(weddingId, input, ct)).Produces<PlanningImportPreview>();
-        g.MapGet("/imports/tasks", (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct) => handler.ImportTasksAsync(weddingId, ct));
-        g.MapPut("/imports/tasks/{taskId:guid}", async (Guid weddingId, Guid taskId, bool resolved, GuestPlanningHandler handler, CancellationToken ct) =>
-        { await handler.ResolveImportTaskAsync(weddingId, taskId, resolved, ct); return Results.NoContent(); });
-        g.MapPost("/imports", async (Guid weddingId, PlanningImport input, [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
-            GuestPlanningHandler handler, HttpContext http, CancellationToken ct) =>
-        {
-            var outcome = await handler.ImportAsync(weddingId, idempotencyKey, input, ct);
-            if (outcome.Result is null) return Results.UnprocessableEntity(new { code = "IMPORT_VALIDATION_FAILED", errors = outcome.Errors });
-            return outcome.Replayed ? Results.Ok(outcome.Result) : Results.Created($"{http.Request.Path.Value![..^8]}/guests", outcome.Result);
-        }).Produces<PlanningImportResult>(201).Produces<PlanningImportResult>(200).Produces(422);
         g.MapGet("/guests/export", async (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct,
             string? search = null, string? side = null, InviteMe.Domain.Guests.GuestGroupKind? group = null, bool archivedOnly = false,
             string? status = null, string? delivery = null) =>
@@ -108,6 +97,22 @@ internal static class GuestPlanningEndpoints
             Results.Ok(await handler.RevokeInvitationTokenAsync(weddingId, guestId, input.ExpectedVersion, ct)))
             .WithName(namePrefix + "RevokePlanningGuestInvitationToken")
             .Produces<RevokeGuestInvitationTokenResultDto>().ProducesValidationProblem().ProducesProblem(403).ProducesProblem(404).ProducesProblem(409).ProducesProblem(422);
+    }
+
+    private static void MapImportRoutes(RouteGroupBuilder g)
+    {
+        g.MapPost("/imports/check", (Guid weddingId, PlanningImport input, GuestPlanningHandler handler, CancellationToken ct) =>
+            handler.CheckImportAsync(weddingId, input, ct)).Produces<PlanningImportPreview>();
+        g.MapGet("/imports/tasks", (Guid weddingId, GuestPlanningHandler handler, CancellationToken ct) => handler.ImportTasksAsync(weddingId, ct));
+        g.MapPut("/imports/tasks/{taskId:guid}", async (Guid weddingId, Guid taskId, bool resolved, GuestPlanningHandler handler, CancellationToken ct) =>
+        { await handler.ResolveImportTaskAsync(weddingId, taskId, resolved, ct); return Results.NoContent(); });
+        g.MapPost("/imports", async (Guid weddingId, PlanningImport input, [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
+            GuestPlanningHandler handler, HttpContext http, CancellationToken ct) =>
+        {
+            var outcome = await handler.ImportAsync(weddingId, idempotencyKey, input, ct);
+            if (outcome.Result is null) return Results.UnprocessableEntity(new { code = "IMPORT_VALIDATION_FAILED", errors = outcome.Errors });
+            return outcome.Replayed ? Results.Ok(outcome.Result) : Results.Created($"{http.Request.Path.Value![..^8]}/guests", outcome.Result);
+        }).Produces<PlanningImportResult>(201).Produces<PlanningImportResult>(200).Produces(422);
     }
 
     private static void MapSeatingRoutes(RouteGroupBuilder g)

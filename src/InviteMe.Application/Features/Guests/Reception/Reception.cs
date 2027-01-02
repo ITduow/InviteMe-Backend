@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Text.Json.Serialization;
 using FluentValidation;
 using InviteMe.Application.Common.Behaviors;
 using InviteMe.Application.Common.Errors;
@@ -19,11 +20,11 @@ namespace InviteMe.Application.Features.Guests.Reception;
 /// <summary>Search for a guest without a QR. Q matches the recipient or a person's name (accents ignored) or a phone number.</summary>
 public sealed record ReceptionSearchQuery(string Q);
 /// <summary>One invitation found at the counter. Contact details are never returned, only what reception needs.</summary>
-public sealed record ReceptionGuestDto(Guid GuestId, string RecipientName, string? Honorific, string Side, int Places, int CheckedIn,
+public sealed record ReceptionGuestDto(Guid ReceptionInvitationId, string RecipientName, string? Honorific, string Side, int Places, int CheckedIn,
     string RsvpCheckInPolicy, bool AllowWalkIns, IReadOnlyList<string> Tables, IReadOnlyList<ReceptionSeatDto> Seats);
 
 /// <summary>
-/// Confirm arrival of places of one invitation: Code (scanned QR link or token) or GuestId (found by search), not both.
+/// Confirm arrival of places of one invitation: Code (scanned QR link or token) or ReceptionInvitationId (found by search), not both.
 /// The BE always validates the latest per-place RSVP and wedding policy inside the write transaction.
 /// </summary>
 public sealed record CheckInGuests(string? Code, Guid? ReceptionInvitationId, IReadOnlyList<Guid> GuestIds, string? CapacityOverrideReason = null);
@@ -35,23 +36,23 @@ public static class CheckInOutcome
 /// Result per requested place. Result: CHECKED_IN (now) or ALREADY_CHECKED_IN (earlier; nothing is counted twice).
 /// Kind describes the source; CheckInMethod describes normal check-in vs counter verification.
 /// </summary>
-public sealed record CheckInPlaceResult(Guid PlaceId, int Position, string? PersonName, string Status, string? Table, int? SeatNumber,
+public sealed record CheckInPlaceResult(Guid GuestId, int Position, string? PersonName, string Status, string? Table, int? SeatNumber,
     string Result, DateTimeOffset CheckedInAt, string Kind, string? CheckInMethod, string? OriginalRsvpStatus);
-public sealed record CheckInResultDto(Guid GuestId, string RecipientName, string? Honorific, IReadOnlyList<CheckInPlaceResult> Places,
+public sealed record CheckInResultDto(Guid ReceptionInvitationId, string RecipientName, string? Honorific, IReadOnlyList<CheckInPlaceResult> Places,
     int OverCapacityBy = 0);
 
 /// <summary>
-/// Adds companion places to an existing invitation when GuestId is set, or creates a genuinely uninvited walk-in when it is null.
+/// Adds companion places to an existing invitation when ReceptionInvitationId is set, or creates a genuinely uninvited walk-in when it is null.
 /// People includes the recipient for a new walk-in. Each new place is checked in with the same transaction. Capacity is never overridden.
 /// </summary>
-public sealed record AddWalkIn(Guid? GuestId, string? RecipientName, int People, string? Honorific = null, string? Side = null,
+public sealed record AddWalkIn(Guid? ReceptionInvitationId, string? RecipientName, int People, string? Honorific = null, string? Side = null,
     IReadOnlyList<string>? Names = null, bool ConfirmDifferentPerson = false);
-public sealed record WalkInResultDto(Guid GuestId, string RecipientName, string? Honorific, bool NewGuest, bool OverCapacity,
+public sealed record WalkInResultDto(Guid ReceptionInvitationId, string RecipientName, string? Honorific, bool NewGuest, bool OverCapacity,
     IReadOnlyList<CheckInPlaceResult> Places);
 
 /// <summary>Undo a check-in made by mistake. The reason is kept in the audit log.</summary>
 public sealed record VoidCheckIn(string Reason);
-public sealed record VoidCheckInResultDto(Guid GuestId, Guid PlaceId, DateTimeOffset VoidedAt, IReadOnlyList<ReceptionSeatDto> Seats);
+public sealed record VoidCheckInResultDto(Guid ReceptionInvitationId, Guid GuestId, DateTimeOffset VoidedAt, IReadOnlyList<ReceptionSeatDto> Seats);
 
 /// <summary>
 /// Actual attendance. Expected = places with status USED. Checked-in places are split into walk-ins and, for invited places,
@@ -63,16 +64,18 @@ public sealed record CheckInSummaryDto(int ConfirmedGuestCount, int CheckedIn, i
     int ConfirmedGuestsCheckedIn = 0);
 public sealed record CheckInSideStats(string Side, int ConfirmedGuestCount, int CheckedIn, int ConfirmedGuestsCheckedIn);
 
-public sealed record ReceptionGuest(Guid GuestId, string RecipientName, string? Honorific);
-public sealed record ReceptionCandidate(Guid GuestId, string RecipientName, string? Honorific, string Side, string? Phone,
+public sealed record ReceptionGuest(Guid ReceptionInvitationId, string RecipientName, string? Honorific);
+public sealed record ReceptionCandidate(Guid ReceptionInvitationId, string RecipientName, string? Honorific, string Side, string? Phone,
     IReadOnlyList<string> PeopleNames, int Places, int CheckedIn, IReadOnlyList<string> Tables);
 public sealed record CheckInPlaceStats(string Side, string Status, bool CheckedIn, bool WalkIn, string? Kind,
     string? CheckInMethod, string? OriginalRsvpStatus, bool Assigned, bool HasLegacyReason);
-public sealed record WalkInOutcome(Guid GuestId, string RecipientName, string? Honorific, IReadOnlyList<Guid> PlaceIds, bool NewGuest,
+// Retain the JSON keys of previously stored idempotency receipts.
+public sealed record WalkInOutcome([property: JsonPropertyName("GuestId")] Guid ReceptionInvitationId,
+    string RecipientName, string? Honorific, [property: JsonPropertyName("PlaceIds")] IReadOnlyList<Guid> GuestIds, bool NewGuest,
     bool OverCapacity, bool Replayed = false);
-public sealed record VoidedCheckIn(Guid GuestId, DateTimeOffset VoidedAt);
-public sealed record ReleaseSeats(IReadOnlyList<Guid> PlaceIds);
-public sealed record ReleaseSeatsResultDto(Guid GuestId, IReadOnlyList<ReceptionSeatDto> Seats);
+public sealed record VoidedCheckIn(Guid ReceptionInvitationId, DateTimeOffset VoidedAt);
+public sealed record ReleaseSeats(IReadOnlyList<Guid> GuestIds);
+public sealed record ReleaseSeatsResultDto(Guid ReceptionInvitationId, IReadOnlyList<ReceptionSeatDto> Seats);
 
 public interface IReceptionStore
 {
@@ -81,24 +84,24 @@ public interface IReceptionStore
     Task<IReadOnlyList<ReceptionCandidate>> CandidatesAsync(Guid weddingId, CancellationToken ct);
     Task<IReadOnlyList<ReceptionCandidate>> CandidatesScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) => CandidatesAsync(weddingId, ct);
     // Inserts the missing check-ins (existing ones are kept) with one audit row each; returns the places checked in now.
-    Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor, CancellationToken ct);
-    Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor, string? capacityOverrideReason, CancellationToken ct) =>
-        CheckInAsync(weddingId, guestId, placeIds, actor, ct);
+    Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid receptionInvitationId, IReadOnlyList<Guid> guestIds, Guid actor, CancellationToken ct);
+    Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid receptionInvitationId, IReadOnlyList<Guid> guestIds, Guid actor, string? capacityOverrideReason, CancellationToken ct) =>
+        CheckInAsync(weddingId, receptionInvitationId, guestIds, actor, ct);
     // How many people inside exceed the capacity of the hall; 0 when they fit or no capacity is set.
     Task<int> OverCapacityAsync(Guid weddingId, CancellationToken ct) => Task.FromResult(0);
     Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsAsync(Guid weddingId, CancellationToken ct);
     Task<IReadOnlyList<CheckInPlaceStats>> PlaceStatsScopedAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) => PlaceStatsAsync(weddingId, ct);
     Task<CheckInExportData> ExportDataAsync(Guid weddingId, CancellationToken ct, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope) =>
         Task.FromResult(new CheckInExportData(null, "Asia/Ho_Chi_Minh", [], [], []));
-    Task<Guid?> FindGuestIdByPlaceAsync(Guid weddingId, Guid placeId, CancellationToken ct) => Task.FromResult<Guid?>(null);
+    Task<Guid?> FindReceptionInvitationIdByGuestAsync(Guid weddingId, Guid guestId, CancellationToken ct) => Task.FromResult<Guid?>(null);
     // Idempotent by key: the same key and body replays the first outcome. Adds ATTENDING people with WALK_IN check-ins.
     Task<WalkInOutcome> AddWalkInAsync(Guid weddingId, Guid key, AddWalkIn input, Guid actor, CancellationToken ct);
     Task<WalkInOutcome> AdmitNamedArrivalAsync(Guid weddingId, Guid key, AddWalkIn input, Guid actor, CancellationToken ct) =>
         AddWalkInAsync(weddingId, key, input, actor, ct);
     // Removes the check-in (a walk-in person stops attending); null when the place is not checked in.
-    Task<VoidedCheckIn?> VoidAsync(Guid weddingId, Guid placeId, Guid actor, string reason, CancellationToken ct);
+    Task<VoidedCheckIn?> VoidAsync(Guid weddingId, Guid guestId, Guid actor, string reason, CancellationToken ct);
     // Frees the table seat and the capacity of people who did not come; returns false when all were released before.
-    Task<bool> ReleaseSeatsAsync(Guid weddingId, Guid guestId, IReadOnlyList<Guid> placeIds, Guid actor, CancellationToken ct) =>
+    Task<bool> ReleaseSeatsAsync(Guid weddingId, Guid receptionInvitationId, IReadOnlyList<Guid> guestIds, Guid actor, CancellationToken ct) =>
         throw new NotSupportedException();
 }
 
@@ -112,13 +115,13 @@ public sealed class AddWalkInValidator : AbstractValidator<AddWalkIn>
 {
     public AddWalkInValidator()
     {
-        RuleFor(x => x).Must(x => string.IsNullOrWhiteSpace(x.RecipientName) != (x.GuestId is null))
+        RuleFor(x => x).Must(x => string.IsNullOrWhiteSpace(x.RecipientName) != (x.ReceptionInvitationId is null))
             .WithMessage("Send either the guest id (extra people) or the recipient name (new walk-in).");
         RuleFor(x => x.People).InclusiveBetween(1, 20);
         RuleFor(x => x.RecipientName).Must(x => PlanningText.Valid(x, 150)).WithMessage("Recipient name is at most 150 characters.");
         RuleFor(x => x.Honorific).Must(x => PlanningText.Valid(x, 50)).WithMessage("Honorific is at most 50 characters.");
         RuleFor(x => x.Side).Must(PlanningText.ValidSide).WithMessage("Side is BRIDE, GROOM, MUTUAL or UNSPECIFIED.");
-        RuleFor(x => x).Must(x => (x.Names?.Count ?? 0) <= (x.GuestId is null ? x.People - 1 : x.People))
+        RuleFor(x => x).Must(x => (x.Names?.Count ?? 0) <= (x.ReceptionInvitationId is null ? x.People - 1 : x.People))
             .WithMessage("More names than walk-in people.");
         RuleForEach(x => x.Names).Must(x => PlanningText.Valid(x, 150, required: true)).WithMessage("Each name is 1 to 150 characters.");
     }
@@ -132,7 +135,7 @@ public sealed class VoidCheckInValidator : AbstractValidator<VoidCheckIn>
 
 public sealed class ReleaseSeatsValidator : AbstractValidator<ReleaseSeats>
 {
-    public ReleaseSeatsValidator() => RuleFor(x => x.PlaceIds).NotNull()
+    public ReleaseSeatsValidator() => RuleFor(x => x.GuestIds).NotNull()
         .Must(x => x is { Count: >= 1 and <= 50 } && x.Distinct().Count() == x.Count).WithMessage("Choose 1 to 50 different places.");
 }
 
@@ -173,9 +176,9 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
         foreach (var candidate in candidates)
         {
             ct.ThrowIfCancellationRequested();
-            result.Add(new ReceptionGuestDto(candidate.GuestId, candidate.RecipientName, candidate.Honorific,
+            result.Add(new ReceptionGuestDto(candidate.ReceptionInvitationId, candidate.RecipientName, candidate.Honorific,
                 candidate.Side, candidate.Places, candidate.CheckedIn, policy.RsvpCheckInPolicy, policy.AllowWalkIns, candidate.Tables,
-                await access.SeatsAsync(candidate.GuestId, ct)));
+                await access.SeatsAsync(candidate.ReceptionInvitationId, ct)));
         }
         return result;
     }
@@ -187,13 +190,13 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
         await checkInValidation.ValidateAsync(input, ct);
         var actor = Actor();
         var guest = await Guest(weddingId, input, ct);
-        var inserted = await store.CheckInAsync(weddingId, guest.GuestId, input.GuestIds, actor, input.CapacityOverrideReason, ct);
-        if (inserted.Count > 0) await changes.PublishAsync(weddingId, new("GuestCheckedIn", guest.GuestId), ct);
+        var inserted = await store.CheckInAsync(weddingId, guest.ReceptionInvitationId, input.GuestIds, actor, input.CapacityOverrideReason, ct);
+        if (inserted.Count > 0) await changes.PublishAsync(weddingId, new("GuestCheckedIn", guest.ReceptionInvitationId), ct);
 
-        var after = (await access.SeatsAsync(guest.GuestId, ct)).ToDictionary(x => x.PlaceId);
-        return new(guest.GuestId, guest.RecipientName, guest.Honorific, input.GuestIds.Select(id => after[id]).Select(x => new CheckInPlaceResult(
-            x.PlaceId, x.Position, x.PersonName, x.Status, x.Table, x.SeatNumber,
-            inserted.Contains(x.PlaceId) ? CheckInOutcome.CheckedIn : CheckInOutcome.AlreadyCheckedIn, x.CheckedInAt!.Value,
+        var after = (await access.SeatsAsync(guest.ReceptionInvitationId, ct)).ToDictionary(x => x.GuestId);
+        return new(guest.ReceptionInvitationId, guest.RecipientName, guest.Honorific, input.GuestIds.Select(id => after[id]).Select(x => new CheckInPlaceResult(
+            x.GuestId, x.Position, x.PersonName, x.Status, x.Table, x.SeatNumber,
+            inserted.Contains(x.GuestId) ? CheckInOutcome.CheckedIn : CheckInOutcome.AlreadyCheckedIn, x.CheckedInAt!.Value,
             x.CheckInKind!, x.CheckInMethod, x.OriginalRsvpStatus)).ToList(),
             inserted.Count > 0 ? await store.OverCapacityAsync(weddingId, ct) : 0);
     }
@@ -201,7 +204,7 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
     // A new, uninvited guest needs WALK_IN_MANAGE. Adding a companion to an existing invitation uses CHECKIN_MANAGE.
     public async Task<WalkInResultDto> WalkInAsync(Guid weddingId, string? idempotencyKey, AddWalkIn input, CancellationToken ct)
     {
-        await permissions.RequireAsync(weddingId, input.GuestId is null ? WeddingPermission.WALK_IN_MANAGE : WeddingPermission.CHECKIN_MANAGE, ct);
+        await permissions.RequireAsync(weddingId, input.ReceptionInvitationId is null ? WeddingPermission.WALK_IN_MANAGE : WeddingPermission.CHECKIN_MANAGE, ct);
         await plans.RequireFeatureAsync(weddingId, InviteMe.Application.Features.Billing.PlanFeature.Checkin, ct);
         if (!Guid.TryParse(idempotencyKey, out var key) || key == Guid.Empty)
             throw new ValidationException([new("Idempotency-Key", "Idempotency-Key must be a non-empty UUID.")]);
@@ -209,37 +212,37 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
         var outcome = await store.AddWalkInAsync(weddingId, key, input, Actor(), ct);
         if (!outcome.Replayed)
         {
-            await changes.PublishAsync(weddingId, new("PlanningWalkInAdded", outcome.GuestId), ct);
-            await changes.PublishAsync(weddingId, new("GuestCheckedIn", outcome.GuestId), ct);
+            await changes.PublishAsync(weddingId, new("PlanningWalkInAdded", outcome.ReceptionInvitationId), ct);
+            await changes.PublishAsync(weddingId, new("GuestCheckedIn", outcome.ReceptionInvitationId), ct);
         }
-        var seats = await access.SeatsAsync(outcome.GuestId, ct);
-        return new(outcome.GuestId, outcome.RecipientName, outcome.Honorific, outcome.NewGuest, outcome.OverCapacity, seats
-            .Where(x => outcome.PlaceIds.Contains(x.PlaceId) && x.CheckedInAt is not null)
-            .Select(x => new CheckInPlaceResult(x.PlaceId, x.Position, x.PersonName, x.Status, x.Table, x.SeatNumber, CheckInOutcome.CheckedIn,
+        var seats = await access.SeatsAsync(outcome.ReceptionInvitationId, ct);
+        return new(outcome.ReceptionInvitationId, outcome.RecipientName, outcome.Honorific, outcome.NewGuest, outcome.OverCapacity, seats
+            .Where(x => outcome.GuestIds.Contains(x.GuestId) && x.CheckedInAt is not null)
+            .Select(x => new CheckInPlaceResult(x.GuestId, x.Position, x.PersonName, x.Status, x.Table, x.SeatNumber, CheckInOutcome.CheckedIn,
                 x.CheckedInAt!.Value, x.CheckInKind!, x.CheckInMethod, x.OriginalRsvpStatus)).ToList());
     }
 
-    public async Task<VoidCheckInResultDto> VoidAsync(Guid weddingId, Guid placeId, VoidCheckIn input, CancellationToken ct)
+    public async Task<VoidCheckInResultDto> VoidAsync(Guid weddingId, Guid guestId, VoidCheckIn input, CancellationToken ct)
     {
         await permissions.RequireAsync(weddingId, WeddingPermission.CHECKIN_MANAGE, ct);
         await plans.RequireFeatureAsync(weddingId, InviteMe.Application.Features.Billing.PlanFeature.Checkin, ct);
         await voidValidation.ValidateAsync(input, ct);
-        var guestId = await store.FindGuestIdByPlaceAsync(weddingId, placeId, ct);
-        if (guestId is null) throw new ApplicationProblemException(ProblemKind.NotFound, "CHECK_IN_NOT_FOUND", "This place is not checked in.");
-        var voided = await store.VoidAsync(weddingId, placeId, Actor(), PlanningText.Clean(input.Reason), ct)
+        var receptionInvitationId = await store.FindReceptionInvitationIdByGuestAsync(weddingId, guestId, ct);
+        if (receptionInvitationId is null) throw new ApplicationProblemException(ProblemKind.NotFound, "CHECK_IN_NOT_FOUND", "This place is not checked in.");
+        var voided = await store.VoidAsync(weddingId, guestId, Actor(), PlanningText.Clean(input.Reason), ct)
             ?? throw new ApplicationProblemException(ProblemKind.NotFound, "CHECK_IN_NOT_FOUND", "This place is not checked in.");
-        await changes.PublishAsync(weddingId, new("GuestCheckInVoided", voided.GuestId), ct);
-        return new(voided.GuestId, placeId, voided.VoidedAt, await access.SeatsAsync(voided.GuestId, ct));
+        await changes.PublishAsync(weddingId, new("GuestCheckInVoided", voided.ReceptionInvitationId), ct);
+        return new(voided.ReceptionInvitationId, guestId, voided.VoidedAt, await access.SeatsAsync(voided.ReceptionInvitationId, ct));
     }
 
-    public async Task<ReleaseSeatsResultDto> ReleaseSeatsAsync(Guid weddingId, Guid guestId, ReleaseSeats input, CancellationToken ct)
+    public async Task<ReleaseSeatsResultDto> ReleaseSeatsAsync(Guid weddingId, Guid receptionInvitationId, ReleaseSeats input, CancellationToken ct)
     {
         await permissions.RequireAsync(weddingId, WeddingPermission.CHECKIN_MANAGE, ct);
         await plans.RequireFeatureAsync(weddingId, InviteMe.Application.Features.Billing.PlanFeature.Checkin, ct);
         await releaseValidation.ValidateAsync(input, ct);
-        if (await store.ReleaseSeatsAsync(weddingId, guestId, input.PlaceIds, Actor(), ct))
+        if (await store.ReleaseSeatsAsync(weddingId, receptionInvitationId, input.GuestIds, Actor(), ct))
             await changes.PublishAsync(weddingId, new("PlanningSeatingChanged", weddingId), ct);
-        return new(guestId, await access.SeatsAsync(guestId, ct));
+        return new(receptionInvitationId, await access.SeatsAsync(receptionInvitationId, ct));
     }
 
     // Reception and the couple's dashboard (RSVP_VIEW) both read the actual attendance.

@@ -61,7 +61,7 @@ public sealed class ReceptionGuestRsvpApiTests
         var restored = await Read<PlanningGuestDto>(await owner.PostAsync(restore, null), HttpStatusCode.OK);
         Assert.Equal(49, await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id && x.ArchivedAt == null).SumAsync(x => x.Members.Count(s => s.ArchivedAt == null)));
         // Under A+ Sprint 5, reception-scoped import rejects UPDATE; slot resizing uses the party reception-slots endpoint.
-        var retiredUpdate = new PlanningImport([new(2, restored.RecipientName, ExpectedPeople: 4)],
+        var retiredUpdate = new PlanningImport([new(2, restored.RecipientName)],
             Decisions: [new(2, "UPDATE")]);
         var retiredCheck = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(own + "/imports/check", retiredUpdate), HttpStatusCode.OK);
         Assert.Contains(retiredCheck.Errors, e => e.Code == "IMPORT_ACTION_NOT_SUPPORTED");
@@ -113,7 +113,7 @@ public sealed class ReceptionGuestRsvpApiTests
             new SetAdditionalGuestAllowance(0, a.Version, bride.Id))).StatusCode);
         var b = await Read<PlanningGuestDto>(await CreateGuest(owner, wedding.Id, bride.Id, new CreatePlanningGuest("Groom guest", Phone: "0901234567").Named(2)), HttpStatusCode.Created);
         Assert.Equal(HttpStatusCode.Conflict, (await CreateGuest(owner, wedding.Id, groom.Id, new("Groom guest", Phone: "0901234567"))).StatusCode);
-        var input = new PlanningImport([new(2, "New import", ExpectedPeople: 1)]);
+        var input = new PlanningImport([new(2, "New import")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(groomPath + "/imports/check", input), HttpStatusCode.OK);
         using var wrongPreview = new HttpRequestMessage(HttpMethod.Post, bridePath + "/imports")
         { Content = JsonContent.Create(input with { PreviewToken = preview.PreviewToken, Decisions = [new(2, "CREATE_SEPARATE")] }) };
@@ -123,7 +123,7 @@ public sealed class ReceptionGuestRsvpApiTests
         await Read<RsvpSettingsDto>(await owner.PutAsJsonAsync(groomPolicyPath, new SaveRsvpSettings(0)), HttpStatusCode.OK);
         var bridePolicy = (await owner.GetFromJsonAsync<RsvpSettingsDto>($"/api/weddings/{wedding.Id}/receptions/{bride.Id}/rsvp-settings"))!;
         Assert.Equal((0, bride.Id), (bridePolicy.AutoApproveExtraLimit, bridePolicy.ReceptionId));
-        Assert.Equal(0, await db.Set<InviteMe.Domain.Rsvps.WeddingRsvpSettings>().CountAsync());
+        Assert.Null(await db.Database.SqlQueryRaw<string?>("SELECT to_regclass('inviteme.wedding_rsvp_settings')::text AS \"Value\"").SingleAsync());
         var tokens = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().Where(x => x.WeddingId == wedding.Id)
             .ToDictionaryAsync(x => x.Id, x => x.InvitationToken!);
         foreach (var reception in new[] { groom, bride })

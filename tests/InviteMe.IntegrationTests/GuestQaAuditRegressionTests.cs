@@ -62,7 +62,7 @@ public sealed class GuestQaAuditRegressionTests
             // 2. BUG-K16 & BUG-IMP-07: member phone error reports row 3 + field "phone" in Vietnamese
             var checkErr = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{pathA}/imports/check",
-                new PlanningImport([new PlanningRow(2, "Hoàng Hợp Lệ", Phone: "0912000111", ExpectedPeople: 2,
+                new PlanningImport([new PlanningRow(2, "Hoàng Hợp Lệ", Phone: "0912000111",
                     Members: [new PlanningImportMember(3, "Giang Lỗi SĐT", Phone: "123")])])));
             var phoneIssue = Assert.Single(checkErr.Errors);
             Assert.Equal(3, phoneIssue.RowNumber);
@@ -138,10 +138,10 @@ public sealed class GuestQaAuditRegressionTests
             // 8. Round-trip import into RecB preserves PartyName & DietaryNote
             var rtRows = new PlanningRow[]
             {
-                new(2, "Trần Văn Minh", "Anh", 2, "GROOM", GuestGroupKind.COLLEAGUES, "0912000999", null, null, null,
+                new(2, "Trần Văn Minh", "Anh", "GROOM", GuestGroupKind.COLLEAGUES, "0912000999", null, null,
                     [new PlanningImportMember(3, "Nguyễn Ngọc Lan", "0912000888", null, "Chị", "BRIDE", GuestGroupKind.COLLEAGUES, "Ghi chú Lan", "Không ăn hải sản")],
                     PartyName: "Hội Đồng Hương", DietaryNote: null),
-                new(4, "Bùi Đức Mạnh", "Anh", 1, "BRIDE", GuestGroupKind.FRIENDS, "+84 912 345 678", "Ghi chú Mạnh", "manh@example.test", null, null,
+                new(4, "Bùi Đức Mạnh", "Anh", "BRIDE", GuestGroupKind.FRIENDS, "+84 912 345 678", "Ghi chú Mạnh", "manh@example.test", null,
                     PartyName: null, DietaryNote: "Ăn chay trường")
             };
             var rtPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
@@ -167,7 +167,7 @@ public sealed class GuestQaAuditRegressionTests
             // 9. BUG-IMP-05: SHARED_PHONE warning returns matching guest name while staying WARNING
             var sharedPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{pathA}/imports/check",
-                new PlanningImport([new PlanningRow(2, "Trần Dũng", Phone: "0912345678", ExpectedPeople: 1)])));
+                new PlanningImport([new PlanningRow(2, "Trần Dũng", Phone: "0912345678")])));
             var sharedRow = Assert.Single(sharedPreview.Rows);
             Assert.Equal("WARNING", sharedRow.Status);
             Assert.Contains("SHARED_PHONE", sharedRow.Reasons);

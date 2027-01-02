@@ -112,7 +112,7 @@ public sealed class DemoRealDataPrecedenceTests
         await Read<ReceptionDto>(await owner.PostAsJsonAsync(groomRoot + "/start-reception", new StartReception(current.Version)), HttpStatusCode.OK);
         await AssertProblem(HttpStatusCode.UnprocessableEntity, "CHECKIN_POLICY_LOCKED",
             await owner.PutAsJsonAsync(groomRoot + "/rsvp-settings",
-                new SaveRsvpSettings(updatedSettings.Version, WeddingRsvpSettings.CheckInOptional, updatedSettings.AllowWalkIns)));
+                new SaveRsvpSettings(updatedSettings.Version, ReceptionRsvpPolicy.CheckInOptional, updatedSettings.AllowWalkIns)));
 
         // 5. Upgrading a NOT_RESPONDED demo check-in under OPTIONAL policy at MaxCapacity == 1 does NOT double-count capacity.
         var bride = await Read<ReceptionDto>(
@@ -122,7 +122,7 @@ public sealed class DemoRealDataPrecedenceTests
         var brideRoot = $"/api/weddings/{wedding.Id}/receptions/{bride.Id}";
         await Read<RsvpSettingsDto>(
             await owner.PutAsJsonAsync(brideRoot + "/rsvp-settings",
-                new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                new SaveRsvpSettings(0, ReceptionRsvpPolicy.CheckInOptional, AllowWalkIns: false)),
             HttpStatusCode.OK);
 
         var unconfirmed = await CreateGuest(owner, wedding.Id, bride.Id, new("Lê Thu Hà", Side: "BRIDE"));
@@ -220,7 +220,7 @@ public sealed class DemoRealDataPrecedenceTests
             HttpStatusCode.OK);
         var optionalSettings = await Read<RsvpSettingsDto>(
             await owner.PutAsJsonAsync(groomRoot + "/rsvp-settings",
-                new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                new SaveRsvpSettings(0, ReceptionRsvpPolicy.CheckInOptional, AllowWalkIns: false)),
             HttpStatusCode.OK);
 
         var unconfirmedGuest = await CreateGuest(owner, wedding.Id, groom.Id, new("Đặng Văn Nam", Side: "GROOM"));
@@ -243,9 +243,9 @@ public sealed class DemoRealDataPrecedenceTests
 
         var requiredSettings = await Read<RsvpSettingsDto>(
             await owner.PutAsJsonAsync(groomRoot + "/rsvp-settings",
-                new SaveRsvpSettings(optionalSettings.Version, WeddingRsvpSettings.CheckInRequired, AllowWalkIns: false)),
+                new SaveRsvpSettings(optionalSettings.Version, ReceptionRsvpPolicy.CheckInRequired, AllowWalkIns: false)),
             HttpStatusCode.OK);
-        Assert.Equal(WeddingRsvpSettings.CheckInRequired, requiredSettings.RsvpCheckInPolicy);
+        Assert.Equal(ReceptionRsvpPolicy.CheckInRequired, requiredSettings.RsvpCheckInPolicy);
         Assert.False(await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
             .AnyAsync(x => x.Guest.ReceptionInvitationId == unconfirmedGuest.Id));
         Assert.True(await db.Set<GuestCheckIn>().IgnoreQueryFilters().AsNoTracking()
@@ -318,7 +318,7 @@ public sealed class DemoRealDataPrecedenceTests
                 HttpStatusCode.OK);
             await Read<RsvpSettingsDto>(
                 await owner.PutAsJsonAsync(root + "/rsvp-settings",
-                    new SaveRsvpSettings(0, WeddingRsvpSettings.CheckInOptional, AllowWalkIns: false)),
+                    new SaveRsvpSettings(0, ReceptionRsvpPolicy.CheckInOptional, AllowWalkIns: false)),
                 HttpStatusCode.OK);
 
             var guestA = await CreateGuest(owner, wedding.Id, reception.Id,
@@ -401,7 +401,7 @@ public sealed class DemoRealDataPrecedenceTests
                     && x.EntityId == companionSlot.Id
                     && x.Action == "GUEST_CHECKED_IN");
             Assert.Equal(companionSlot.Id,
-                JsonDocument.Parse(companionAudit.Metadata!).RootElement.GetProperty("participantId").GetGuid());
+                JsonDocument.Parse(companionAudit.Metadata!).RootElement.GetProperty("guestId").GetGuid());
 
             // 5. Checking in unanswered Guest B (1 slot) at exact MaxCapacity == 3 WITHOUT an override reason succeeds,
             //    proving Guest A's upgraded companion slot is counted once (2 committed total), never double-counted as 3.

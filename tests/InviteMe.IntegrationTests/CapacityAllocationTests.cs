@@ -32,7 +32,7 @@ public sealed class CapacityAllocationTests
         var approve = root + $"/rsvps/requests/{saved.PendingRequest.Id}/approve";
         Assert.Equal(HttpStatusCode.UnprocessableEntity, (await owner.PostAsync(approve, null)).StatusCode);
         Assert.Equal(2, (await anon.GetFromJsonAsync<RsvpDto>($"/api/rsvp/{token}"))!.PartySize);
-        var import = new PlanningImport([new(2, "Another", ExpectedPeople: 1)], Decisions: [new(2, "CREATE_SEPARATE")]);
+        var import = new PlanningImport([new(2, "Another")], Decisions: [new(2, "CREATE_SEPARATE")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", import), HttpStatusCode.OK);
         Assert.Equal(0, preview.CapacityRemaining);
         var commit = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/imports") { Content = JsonContent.Create(import with { PreviewToken = preview.PreviewToken }) };
@@ -93,19 +93,19 @@ public sealed class CapacityAllocationTests
         guest = await Read<PlanningGuestDto>(await owner.PostAsync(root + $"/guest-planning/guests/{guest.Id}/restore?expectedVersion={archived.Version}", null), HttpStatusCode.OK);
         // A+ Sprint 5 retired UPDATE in reception-scoped import (only CREATE_SEPARATE and SKIP are supported).
         var unsupportedUpdate = new PlanningImport(
-            [new(2, "Original", ExpectedPeople: 1)],
+            [new(2, "Original")],
             Decisions: [new(2, "UPDATE")]);
         var unsupportedPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", unsupportedUpdate), HttpStatusCode.OK);
         Assert.Contains(unsupportedPreview.Errors, e => e.Code == "IMPORT_ACTION_NOT_SUPPORTED");
 
-        var import = new PlanningImport([new(2, "Created", ExpectedPeople: 1), new PlanningRow(3, "Skipped", ExpectedPeople: 10).Named()],
+        var import = new PlanningImport([new(2, "Created"), new PlanningRow(3, "Skipped").Named(10)],
             Decisions: [new(2, "CREATE_SEPARATE"), new(3, "SKIP")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", import), HttpStatusCode.OK);
         Assert.Equal(1, preview.CapacityRemaining);
         var request = new HttpRequestMessage(HttpMethod.Post, root + "/guest-planning/imports") { Content = JsonContent.Create(import with { PreviewToken = preview.PreviewToken }) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var result = await Read<PlanningImportResult>(await owner.SendAsync(request), HttpStatusCode.Created);
-        Assert.Equal((1, 0, 1), (result.CreatedGroupCount, result.UpdatedGuestCount, result.SkippedCount));
+        Assert.Equal((1, 0, 1), (result.CreatedGroupCount, result.Items.Count(i => i.Action != "CREATE_SEPARATE"), result.SkippedCount));
         var capacity = await owner.GetFromJsonAsync<PlanningCapacityDto>(root + "/guest-planning/capacity");
         Assert.Equal(3, capacity!.Allocated);
         Assert.Equal(0, capacity.Remaining);

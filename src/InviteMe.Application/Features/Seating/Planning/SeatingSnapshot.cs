@@ -12,7 +12,7 @@ public static class SeatingSnapshot
         var canonical = new { source.WeddingId, source.Version, source.BrideTablesPerRow, source.GroomTablesPerRow, source.PositionPriority,
             ReceptionMode = source.CanvasLayout?.ReceptionMode,
             Tables = source.Tables.OrderBy(x => x.Id), Guests = source.Guests.OrderBy(x => x.Id),
-            Places = source.Places.OrderBy(x => x.Id), Assignments = source.Assignments.OrderBy(x => x.PlaceId) };
+            Places = source.Places.OrderBy(x => x.Id), Assignments = source.Assignments.OrderBy(x => x.GuestId) };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(canonical))));
     }
 

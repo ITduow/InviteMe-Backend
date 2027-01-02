@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.CompilerServices;
 using InviteMe.Application.Features.Invitations.Messaging;
+using InviteMe.Infrastructure.Notifications;
 
 namespace InviteMe.IntegrationTests;
 
@@ -22,7 +23,7 @@ internal sealed class RecordingChannelSender : IInvitationChannelSender
     /// <summary>Set to false to simulate that no e-mail or SMS channel is configured.</summary>
     public bool Available { get; set; } = true;
 
-    /// <summary>Set to true to make the next send fail once with an unexpected transport error.</summary>
+    /// <summary>Set to true to make the next send fail once with a confirmed transient transport error.</summary>
     public bool FailNext { get; set; }
 
     /// <summary>When set, every send to this recipient fails with a transport error regardless of claim order.</summary>
@@ -38,11 +39,11 @@ internal sealed class RecordingChannelSender : IInvitationChannelSender
         lock (_gate)
         {
             if (FailRecipient is { } target && string.Equals(message.Recipient, target, StringComparison.OrdinalIgnoreCase))
-                throw new InvalidOperationException("mail server down");
+                throw new InvitationDeliveryException("SMTP_UNAVAILABLE", transient: true);
             if (FailNext)
             {
                 FailNext = false;
-                throw new InvalidOperationException("mail server down");
+                throw new InvitationDeliveryException("SMTP_UNAVAILABLE", transient: true);
             }
             _messages.Add(message);
         }

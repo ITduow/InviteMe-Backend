@@ -22,15 +22,14 @@ public sealed partial class ReceptionDeletionStore
         var ids = guests.Select(g => g.Id).ToArray(); var names = guests.ToDictionary(g => g.Id, g => g.RecipientName);
         var participants = await db.Set<Guest>().AsNoTracking().Where(p => ids.Contains(p.ReceptionInvitationId)).ToListAsync(ct);
         var personIds = participants.Select(p => p.Id).ToArray();
-        var placeIds = personIds;
         var tableIds = await Owned<SeatingTable>(w, r).Select(t => t.Id).ToListAsync(ct);
         var rsvpIds = await Owned<RsvpResponse>(w, r).Select(x => x.Id).ToListAsync(ct);
-        var assignments = await db.Set<SeatAssignment>().AsNoTracking().Where(a => placeIds.Contains(a.GuestId) || tableIds.Contains(a.TableId)).ToListAsync(ct);
+        var assignments = await db.Set<SeatAssignment>().AsNoTracking().Where(a => personIds.Contains(a.GuestId) || tableIds.Contains(a.TableId)).ToListAsync(ct);
         if (await db.Set<GuestImportTask>().IgnoreQueryFilters().AnyAsync(t => t.ReceptionInvitationId.HasValue && ids.Contains(t.ReceptionInvitationId.Value) && (t.WeddingId != w || EF.Property<Guid?>(t, "ReceptionId") != r), ct) ||
             await db.Set<RsvpResponseHistory>().AnyAsync(h => rsvpIds.Contains(h.RsvpId) && h.ActorReceptionInvitationId.HasValue && !ids.Contains(h.ActorReceptionInvitationId.Value), ct) ||
             await db.Set<RsvpResponse>().IgnoreQueryFilters().AnyAsync(t => ids.Contains(t.ReceptionInvitationId) && (t.WeddingId != w || EF.Property<Guid?>(t, "ReceptionId") != r), ct) ||
             await db.Set<RsvpReminder>().IgnoreQueryFilters().AnyAsync(t => ids.Contains(t.ReceptionInvitationId) && (t.WeddingId != w || EF.Property<Guid?>(t, "ReceptionId") != r), ct) ||
-            assignments.Any(a => !placeIds.Contains(a.GuestId) || !tableIds.Contains(a.TableId)) ||
+            assignments.Any(a => !personIds.Contains(a.GuestId) || !tableIds.Contains(a.TableId)) ||
             await db.Set<RsvpResponseHistory>().AnyAsync(h => h.ActorReceptionInvitationId.HasValue && ids.Contains(h.ActorReceptionInvitationId.Value) && !rsvpIds.Contains(h.RsvpId), ct) ||
             await db.InvitationSendJobs.IgnoreQueryFilters().AnyAsync(j => j.ReceptionInvitationId.HasValue && ids.Contains(j.ReceptionInvitationId.Value) &&
                 (j.WeddingId != w || EF.Property<Guid?>(j, "ReceptionId") != r), ct) ||
@@ -95,7 +94,7 @@ public sealed partial class ReceptionDeletionStore
 
         await db.SaveChangesAsync(ct);
 
-        await db.Set<SeatAssignment>().Where(a => placeIds.Contains(a.GuestId)).ExecuteDeleteAsync(ct);
+        await db.Set<SeatAssignment>().Where(a => personIds.Contains(a.GuestId)).ExecuteDeleteAsync(ct);
         await Owned<GuestCheckIn>(w, r).ExecuteDeleteAsync(ct);
         await Owned<RsvpReminder>(w, r).ExecuteDeleteAsync(ct);
         await Owned<InvitationRsvpLock>(w, r).ExecuteDeleteAsync(ct);
@@ -103,7 +102,6 @@ public sealed partial class ReceptionDeletionStore
         await db.Database.ExecuteSqlInterpolatedAsync($"SELECT set_config('inviteme.reception_purge_operation', {op.Id.ToString()}, true)", ct);
         await db.Set<RsvpResponseHistory>().Where(h => rsvpIds.Contains(h.RsvpId)).ExecuteDeleteAsync(ct);
         await Owned<RsvpResponse>(w, r).ExecuteDeleteAsync(ct);
-        await Owned<WeddingRsvpSettings>(w, r).ExecuteDeleteAsync(ct);
         await Owned<InvitationSendJob>(w, r).ExecuteDeleteAsync(ct);
         await Owned<InvitationSendBatch>(w, r).ExecuteDeleteAsync(ct);
         await Owned<InvitationDraft>(w, r).ExecuteDeleteAsync(ct);

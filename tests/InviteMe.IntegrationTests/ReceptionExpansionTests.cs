@@ -11,6 +11,41 @@ namespace InviteMe.IntegrationTests;
 
 public sealed class ReceptionExpansionTests
 {
+    [PostgreSqlFact, Trait("Category", "PostgreSQL")]
+    public Task RetiringSettingsRefusesAmbiguousPoliciesAndKeepsReceptionOverrides() => SchemaV2MigrationTests.InDatabase(async db =>
+    {
+        await db.GetService<IMigrator>().MigrateAsync("20270102010003_ClarifyArrivalAndAuditIdentities");
+        var owner = Guid.NewGuid();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO inviteme.users(id,email,full_name) VALUES ({owner},'policy@example.test','Owner');
+            INSERT INTO inviteme.weddings(id,owner_user_id,title,slug) VALUES
+                ({first},{owner},'First','first'),({second},{owner},'Second','second');
+            """);
+        var a = WeddingReception.Create(first, "A", DateTimeOffset.UtcNow);
+        var b = WeddingReception.Create(second, "B", DateTimeOffset.UtcNow);
+        var existing = new Domain.Rsvps.ReceptionRsvpPolicy { WeddingId = second, ReceptionId = b.Id };
+        existing.LockCheckInPolicy();
+        db.AddRange(a, b, existing);
+        await db.SaveChangesAsync();
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO inviteme.wedding_rsvp_settings(wedding_id, reception_id, allow_walk_ins, version)
+            VALUES ({first}, NULL, true, 3), ({second}, {b.Id}, true, 2);
+            """);
+        var failure = await Assert.ThrowsAsync<PostgresException>(() => db.Database.MigrateAsync());
+        Assert.Contains("Reconcile unscoped", failure.MessageText);
+        await db.Database.ExecuteSqlInterpolatedAsync($"""
+            UPDATE inviteme.wedding_rsvp_settings SET reception_id = {a.Id} WHERE wedding_id = {first}
+            """);
+        await db.Database.MigrateAsync();
+        var policies = await db.Set<Domain.Rsvps.ReceptionRsvpPolicy>().AsNoTracking().ToDictionaryAsync(x => x.ReceptionId);
+        Assert.True(policies[a.Id].AllowWalkIns);
+        Assert.Equal(3, policies[a.Id].Version);
+        Assert.False(policies[b.Id].AllowWalkIns);
+        Assert.True(policies[b.Id].CheckInPolicyLocked);
+    });
+
     private const string PreviousMigration = "20261119161951_AddBankDirectoryCache";
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]

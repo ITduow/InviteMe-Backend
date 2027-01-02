@@ -68,18 +68,18 @@ public sealed class NotificationTests
         // Normal seated non-VIP guest after reception already started produces ZERO bell notifications (anti-spam).
         var normal = ReceptionNotifications.ForCheckIn(new CheckInNotificationContext(
             receptionId, "Tiệc tối", Guest, "Anh Nam", 2, InviteMe.Domain.Guests.GuestGroupKind.FRIENDS,
-            IsFirstCheckIn: false, UnseatedPlaceIds: [], TableName: "Bàn 5", OverCapacityBy: 0));
+            IsFirstCheckIn: false, UnseatedGuestIds: [], TableName: "Bàn 5", OverCapacityBy: 0));
         Assert.Empty(normal);
 
         // First VIP guest arriving with 1 unseated place and hall over capacity produces all 4 distinct alerts.
         var critical = ReceptionNotifications.ForCheckIn(new CheckInNotificationContext(
             receptionId, "Tiệc tối", Guest, "Bác Minh", 2, InviteMe.Domain.Guests.GuestGroupKind.VIP,
-            IsFirstCheckIn: true, UnseatedPlaceIds: [place1, place2], TableName: "Bàn 1", OverCapacityBy: 3));
+            IsFirstCheckIn: true, UnseatedGuestIds: [place1, place2], TableName: "Bàn 1", OverCapacityBy: 3));
         Assert.Equal(
             [NotificationTypes.ReceptionStarted, NotificationTypes.VipGuestArrived, NotificationTypes.CheckInNoSeat, NotificationTypes.CapacityExceeded],
             critical.Select(x => x.Type).ToArray());
         Assert.Equal(2, critical.Single(x => x.Type == NotificationTypes.CheckInNoSeat).Data.People);
-        Assert.Equal([place1, place2], critical.Single(x => x.Type == NotificationTypes.CheckInNoSeat).Data.PlaceIds);
+        Assert.Equal([place1, place2], critical.Single(x => x.Type == NotificationTypes.CheckInNoSeat).Data.GuestIds);
         Assert.Equal(3, critical.Single(x => x.Type == NotificationTypes.CapacityExceeded).Data.OverCapacityBy);
         Assert.Equal("VIP", critical.Single(x => x.Type == NotificationTypes.VipGuestArrived).Data.Group);
     }
@@ -115,7 +115,7 @@ public sealed class NotificationTests
 
         var alerts = ReceptionNotifications.ForCheckIn(new CheckInNotificationContext(
             receptionId, "Tiệc trưa", Guest, "Chú Sáu", 2, InviteMe.Domain.Guests.GuestGroupKind.FRIENDS,
-            IsFirstCheckIn: false, UnseatedPlaceIds: [place1], TableName: null, OverCapacityBy: 0,
+            IsFirstCheckIn: false, UnseatedGuestIds: [place1], TableName: null, OverCapacityBy: 0,
             PreviousArrived: 48, CurrentArrived: 50, ExpectedGuestCount: 100, IsExceptionArrival: true));
 
         Assert.Contains(alerts, a => a.Type == NotificationTypes.ArrivalMilestone

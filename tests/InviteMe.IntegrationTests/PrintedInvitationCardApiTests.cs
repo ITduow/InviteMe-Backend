@@ -212,11 +212,10 @@ public sealed class PrintedInvitationCardApiTests
                     2,
                     "Trần Thị Đổi Tên Sau Khi Giao Thiệp",
                     "Cô",
-                    2,
                     "GROOM",
                     GuestGroupKind.RELATIVES,
                     "0901000002",
-                    Email: "hand-pending@example.test")
+                    Email: "hand-pending@example.test").Named(2)
             ],
             Decisions:
             [
@@ -236,11 +235,10 @@ public sealed class PrintedInvitationCardApiTests
                     2,
                     "Phạm Hoàng Chưa Giao",
                     "Bạn",
-                    2,
                     "GROOM",
                     GuestGroupKind.OTHER,
                     "0901000004",
-                    Email: "none@example.test")
+                    Email: "none@example.test").Named(2)
             ],
             Decisions:
             [
@@ -476,7 +474,7 @@ public sealed class PrintedInvitationCardApiTests
             var lookupResp = await owner.GetAsync(
                 $"{root}/receptions/{groom.Id}/guest-planning/seat-lookup?code={Uri.EscapeDataString(card.InvitationUrl)}");
             var lookup = await Read<SeatLookupDto>(lookupResp, HttpStatusCode.OK);
-            Assert.Equal(card.GuestId, lookup.GuestId);
+            Assert.Equal(card.GuestId, lookup.ReceptionInvitationId);
             Assert.Equal(card.GuestCount, lookup.Seats.Count);
         }
 

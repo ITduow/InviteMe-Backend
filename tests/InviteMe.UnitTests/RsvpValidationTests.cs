@@ -137,10 +137,10 @@ public sealed class RsvpValidationTests
     public void ReceptionPolicyDefaultsAutoApproveExtraLimitToZeroAndValidatorBoundsIt()
     {
         var receptionPolicy = new InviteMe.Domain.Rsvps.ReceptionRsvpPolicy { WeddingId = Guid.NewGuid(), ReceptionId = Guid.NewGuid() };
-        receptionPolicy.Update(policy: InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired, allowWalkIns: false);
+        receptionPolicy.Update(policy: InviteMe.Domain.Rsvps.ReceptionRsvpPolicy.CheckInRequired, allowWalkIns: false);
         Assert.Equal(0, receptionPolicy.AutoApproveExtraLimit);
 
-        receptionPolicy.Update(policy: InviteMe.Domain.Rsvps.WeddingRsvpSettings.CheckInRequired, allowWalkIns: false, autoApproveExtraLimit: 2);
+        receptionPolicy.Update(policy: InviteMe.Domain.Rsvps.ReceptionRsvpPolicy.CheckInRequired, allowWalkIns: false, autoApproveExtraLimit: 2);
         Assert.Equal(2, receptionPolicy.AutoApproveExtraLimit);
 
         var validator = new SaveRsvpSettingsValidator();

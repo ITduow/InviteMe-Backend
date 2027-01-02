@@ -19,7 +19,7 @@ public static class SeatingExcelExport
         var placesById = plan.Places.ToDictionary(p => p.Id);
         var assignmentsByTable = plan.Assignments.ToLookup(a => a.TableId);
         var arrivalsByTable = (plan.ArrivalSeats ?? []).ToLookup(a => a.TableId);
-        var assignedPlaceIds = plan.Assignments.Select(a => a.PlaceId).ToHashSet();
+        var assignedGuestIds = plan.Assignments.Select(a => a.GuestId).ToHashSet();
 
         var orderedTables = plan.Tables
             .OrderBy(t => t.IsReserve ? 1 : 0)
@@ -61,7 +61,7 @@ public static class SeatingExcelExport
             var tableArrivals = arrivalsByTable[table.Id].ToArray();
             var occupied = tableAssignments.Length + tableArrivals.Length;
             var free = Math.Max(0, table.Capacity - occupied);
-            var checkedIn = tableAssignments.Count(a => placesById.TryGetValue(a.PlaceId, out var p) && p.IsCheckedIn)
+            var checkedIn = tableAssignments.Count(a => placesById.TryGetValue(a.GuestId, out var p) && p.IsCheckedIn)
                             + tableArrivals.Length;
 
             totalCapacity += table.Capacity;
@@ -116,8 +116,8 @@ public static class SeatingExcelExport
             var regularRows = assignmentsByTable[table.Id]
                 .Select(a =>
                 {
-                    placesById.TryGetValue(a.PlaceId, out var place);
-                    var guest = place is not null && guestsById.TryGetValue(place.GuestId, out var g) ? g : null;
+                    placesById.TryGetValue(a.GuestId, out var place);
+                    var guest = place is not null && guestsById.TryGetValue(place.ReceptionInvitationId, out var g) ? g : null;
                     var guestName = place?.Person?.FullName
                         ?? (place?.Position == 1 ? guest?.RecipientName : $"Người đi kèm {place?.Position}")
                         ?? "Chưa có tên";
@@ -190,16 +190,16 @@ public static class SeatingExcelExport
         var s3Header = row3++;
 
         var unseated = plan.Places
-            .Where(p => !assignedPlaceIds.Contains(p.Id) && !(p.IsDeclined && !p.IsCheckedIn))
+            .Where(p => !assignedGuestIds.Contains(p.Id) && !(p.IsDeclined && !p.IsCheckedIn))
             .OrderByDescending(p => p.IsCheckedIn)
-            .ThenBy(p => guestsById.TryGetValue(p.GuestId, out var g) ? g.RecipientName : "", StringComparer.Ordinal)
+            .ThenBy(p => guestsById.TryGetValue(p.ReceptionInvitationId, out var g) ? g.RecipientName : "", StringComparer.Ordinal)
             .ThenBy(p => p.Position)
             .ToArray();
 
         for (var i = 0; i < unseated.Length; i++)
         {
             var place = unseated[i];
-            guestsById.TryGetValue(place.GuestId, out var guest);
+            guestsById.TryGetValue(place.ReceptionInvitationId, out var guest);
             var guestName = place.Person?.FullName
                 ?? (place.Position == 1 ? guest?.RecipientName : $"Người đi kèm {place.Position}")
                 ?? "Chưa có tên";

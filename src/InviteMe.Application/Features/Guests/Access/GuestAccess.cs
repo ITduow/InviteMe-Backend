@@ -31,12 +31,12 @@ public sealed record GuestReceptionSeatingMapDto(Guid? ReceptionId, string Recep
 public sealed record GuestSeatingMapDto(string RecipientName, string? Honorific, bool Published, IReadOnlyList<GuestReceptionSeatingMapDto> Receptions);
 // Reception view of a place: the place id to confirm check-in (Cohost04), when it was checked in and how
 // (CheckInKind INVITED, or WALK_IN for a place added at the counter).
-public sealed record ReceptionSeatDto(Guid PlaceId, int Position, Guid? ParticipantId, string? PersonName, string Status, string? Table,
+public sealed record ReceptionSeatDto(Guid GuestId, int Position, string? PersonName, string Status, string? Table,
     int? SeatNumber, DateTimeOffset? CheckedInAt, string? CheckInKind = null, string? CheckInMethod = null,
     string? OriginalRsvpStatus = null, DateTimeOffset? SeatReleasedAt = null,
     string? PlannedTable = null, int? PlannedSeatNumber = null);
 public sealed record ReceptionPolicyDto(string RsvpCheckInPolicy, bool AllowWalkIns);
-public sealed record SeatLookupDto(Guid GuestId, string RecipientName, string? Honorific, bool Published,
+public sealed record SeatLookupDto(Guid ReceptionInvitationId, string RecipientName, string? Honorific, bool Published,
     string RsvpCheckInPolicy, bool AllowWalkIns, IReadOnlyList<ReceptionSeatDto> Seats);
 public sealed record SeatingPublicationDto(bool Published, DateTimeOffset? PublishedAt, Guid? PublishedBy);
 public sealed record SeatLookupQuery(string Code);

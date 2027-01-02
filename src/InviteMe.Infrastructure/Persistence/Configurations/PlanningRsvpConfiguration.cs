@@ -72,8 +72,7 @@ public sealed class PlanningRsvpConfiguration : IEntityTypeConfiguration<RsvpRes
 
 }
 
-public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<RsvpChangeRequest>, IEntityTypeConfiguration<InvitationRsvpLock>,
-    IEntityTypeConfiguration<WeddingRsvpSettings>
+public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<RsvpChangeRequest>, IEntityTypeConfiguration<InvitationRsvpLock>
 {
     public void Configure(EntityTypeBuilder<RsvpChangeRequest> b)
     {
@@ -111,23 +110,5 @@ public sealed class PlanningRsvpRuleConfiguration : IEntityTypeConfiguration<Rsv
         b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_locks_wedding");
         b.HasOne<ReceptionInvitation>().WithMany().HasForeignKey(x => x.ReceptionInvitationId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_locks_guest");
         b.HasOne<ApplicationUser>().WithMany().HasForeignKey(x => x.LockedBy).OnDelete(DeleteBehavior.Restrict).HasConstraintName("fk_planning_rsvp_locks_user");
-    }
-
-    public void Configure(EntityTypeBuilder<WeddingRsvpSettings> b)
-    {
-        b.ToTable("wedding_rsvp_settings", t =>
-        {
-            t.HasCheckConstraint("ck_planning_rsvp_settings_auto_approve_extra", "auto_approve_extra_limit BETWEEN 0 AND 20");
-            t.HasCheckConstraint("ck_planning_rsvp_settings_checkin_policy", "rsvp_check_in_policy IN ('REQUIRED','OPTIONAL')");
-        });
-        b.HasKey(x => x.WeddingId);
-        b.Property(x => x.WeddingId).HasColumnName("wedding_id");
-        b.Property(x => x.AutoApproveExtraLimit).HasColumnName("auto_approve_extra_limit").HasDefaultValue(0);
-        b.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken();
-        // Sentinel true: a new row keeps the DB default (true) while an explicit false is still written.
-        b.Property(x => x.AutoRemindersEnabled).HasColumnName("auto_reminders_enabled").HasDefaultValue(true).HasSentinel(true);
-        b.Property(x => x.RsvpCheckInPolicy).HasColumnName("rsvp_check_in_policy").HasMaxLength(12).HasDefaultValue(WeddingRsvpSettings.CheckInRequired);
-        b.Property(x => x.AllowWalkIns).HasColumnName("allow_walk_ins").HasDefaultValue(false);
-        b.HasOne<Wedding>().WithMany().HasForeignKey(x => x.WeddingId).OnDelete(DeleteBehavior.Cascade).HasConstraintName("fk_planning_rsvp_settings_wedding");
     }
 }

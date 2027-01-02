@@ -286,7 +286,7 @@ public sealed class ThankYouMessageApiTests
     {
         await db.Database.MigrateAsync();
         var ai = new TestAi();
-        await using var source = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        await using var source = ReceptionFixture.Api(db);
         await using var factory = source.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
         {
             foreach (var registration in services.Where(x => x.ServiceType == typeof(Microsoft.Extensions.Hosting.IHostedService) &&
@@ -297,17 +297,22 @@ public sealed class ThankYouMessageApiTests
         using var owner = factory.CreateClient(new() { BaseAddress = new Uri("https://localhost"), AllowAutoRedirect = false, HandleCookies = false });
         await SignIn(owner, "thank-you-shared-owner");
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "thank-you-shared-test");
-        using var import = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/guest-planning/imports")
+        await using var scoped = await ReceptionFixture.ForWedding(db, wedding.Id);
+        using var import = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{scoped.CurrentReceptionId}/guest-planning/imports")
         {
             Content = JsonContent.Create(new PlanningImport([
-                new PlanningRow(2, "Personalized Guest", ExpectedPeople: 1, Side: "BRIDE", Email: "guest@example.test", Phone: "+84912345678"),
-                new PlanningRow(3, "Second Guest", ExpectedPeople: 1, Side: "GROOM", Email: "second@example.test", Phone: "+84912345679")
+                new PlanningRow(2, "Personalized Guest", Side: "BRIDE", Email: "guest@example.test", Phone: "+84912345678"),
+                new PlanningRow(3, "Second Guest", Side: "GROOM", Email: "second@example.test", Phone: "+84912345679")
             ]))
         };
         import.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var imported = await Read<PlanningImportResult>(await owner.SendCheckedImportAsync(import));
         var ids = imported!.Items.Select(x => x.GuestId).ToArray();
-        var guest = await db.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.Id == ids[0]);
+        var guest = await scoped.Set<ReceptionInvitation>().AsNoTracking().SingleAsync(x => x.Id == ids[0]);
+        var now = DateTimeOffset.UtcNow;
+        await db.Set<InviteMe.Domain.Weddings.WeddingReception>().Where(r => r.Id == scoped.CurrentReceptionId)
+            .ExecuteUpdateAsync(set => set.SetProperty(r => r.StartsAt, now.AddHours(-4))
+                .SetProperty(r => r.EndsAt, now.AddHours(-1)).SetProperty(r => r.RsvpOpensAt, now.AddDays(-1)));
         await test(db, new Fixture(factory, owner, ids[0], ids[1], wedding.Id, wedding.OwnerUserId, guest.InvitationToken!, ai));
     });
 

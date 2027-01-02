@@ -15,13 +15,12 @@ namespace InviteMe.IntegrationTests;
 public sealed class GuestPlanningApiTests
 {
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ManualCreateIsIdempotentAndArchiveRevokesAccessAndRemovesActiveSeats() => SchemaV2MigrationTests.InDatabase(async db =>
+    public Task ManualCreateIsIdempotentAndArchiveRevokesAccessAndRemovesActiveSeats() => ReceptionFixture.WithApi(async (setup, factory) =>
     {
-        await db.Database.MigrateAsync();
-        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         using var owner = await CoHostPermissionTests.SignIn(factory, "manual-guest-owner");
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "manual-guest-test");
-        var path = $"/api/weddings/{wedding.Id}/guest-planning";
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "manual-guest-test");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id, openRsvp: false);
+        var path = $"/api/weddings/{wedding.Id}/receptions/{db.CurrentReceptionId}/guest-planning";
         var groupScope = await owner.GetFromJsonAsync<PlanningGroupList>(path + "/groups");
         Assert.True(groupScope!.IsWeddingWide);
         Assert.Contains(GuestGroupKind.FAMILY, groupScope.Items);
@@ -69,10 +68,10 @@ public sealed class GuestPlanningApiTests
             Name: "Bàn kiểm thử", Capacity: 4));
         Assert.Equal(HttpStatusCode.OK, table.StatusCode);
         plan = await owner.GetFromJsonAsync<PlanningSeatingDto>(planPath);
-        Assert.Equal(1, plan!.Places.Count(x => x.GuestId == guest.Id));
+        Assert.Equal(1, plan!.Places.Count(x => x.ReceptionInvitationId == guest.Id));
         Assert.Single(plan.Tables);
         var move = await owner.PatchAsJsonAsync(planPath, new ChangePlanningSeating(plan.Version, "MOVE_PLACES",
-            TableId: plan.Tables[0].Id, PlaceIds: [plan.Places.First(x => x.GuestId == guest.Id).Id]));
+            TableId: plan.Tables[0].Id, GuestIds: [plan.Places.First(x => x.ReceptionInvitationId == guest.Id).Id]));
         Assert.Equal(HttpStatusCode.OK, move.StatusCode);
         plan = await owner.GetFromJsonAsync<PlanningSeatingDto>(planPath);
         Assert.Single(plan!.Assignments);
@@ -127,13 +126,12 @@ public sealed class GuestPlanningApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ManualCreateRejectsNormalizedDuplicatePhone() => SchemaV2MigrationTests.InDatabase(async db =>
+    public Task ManualCreateRequiresConfirmationForSameNameAndNormalizedPhone() => ReceptionFixture.WithApi(async (setup, factory) =>
     {
-        await db.Database.MigrateAsync();
-        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         using var owner = await CoHostPermissionTests.SignIn(factory, "manual-guest-duplicate-owner");
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "manual-guest-duplicate-test");
-        var path = $"/api/weddings/{wedding.Id}/guest-planning/guests";
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "manual-guest-duplicate-test");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id);
+        var path = $"/api/weddings/{wedding.Id}/receptions/{db.CurrentReceptionId}/guest-planning/guests";
 
         async Task<PlanningGuestDto> Create(CreatePlanningGuest input)
         {
@@ -146,21 +144,22 @@ public sealed class GuestPlanningApiTests
 
         var first = await Create(new("An Nguyễn", Phone: "+84 (900) 123-456"));
         var duplicateRequest = new HttpRequestMessage(HttpMethod.Post, path)
-        { Content = JsonContent.Create(new CreatePlanningGuest("Khách khác", Phone: "84900123456")) };
+        { Content = JsonContent.Create(new CreatePlanningGuest("An Nguyễn", Phone: "0900123456")) };
         duplicateRequest.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var duplicate = await owner.SendAsync(duplicateRequest);
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, duplicate.StatusCode);
-        Assert.Equal("GUEST_CONTACT_IN_USE", (await duplicate.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.Equal("LOCAL_DUPLICATE_CONFIRMATION_REQUIRED", (await duplicate.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("code").GetString());
         Assert.False(first.PossibleDuplicate);
         Assert.Equal(1, await db.Set<ReceptionInvitation>().CountAsync(x => x.WeddingId == wedding.Id));
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ScopedCoHostCanOnlyCreateManualGuestsInsideAssignedGroup() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task ScopedCoHostCanOnlyCreateManualGuestsInsideAssignedGroup() => ReceptionFixture.WithApi(async (setup, factory) =>
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "manual-guest-scoped-owner");
         using var cohost = await CoHostPermissionTests.SignIn(factory, "manual-guest-scoped-cohost");
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "manual-guest-scoped-test");
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "manual-guest-scoped-test");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id);
         var assigned = GuestGroupKind.RELATIVES;
         var other = GuestGroupKind.FRIENDS;
         await CoHostPermissionTests.AddCoHostAsync(owner, cohost, wedding.Id, "GUEST_VIEW", "GUEST_EDIT");
@@ -171,7 +170,7 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(HttpStatusCode.OK, (await owner.PutAsJsonAsync(
             $"/api/weddings/{wedding.Id}/co-hosts/{cohostAccount.Id}/scopes", scope)).StatusCode);
 
-        var path = $"/api/weddings/{wedding.Id}/guest-planning";
+        var path = $"/api/weddings/{wedding.Id}/receptions/{db.CurrentReceptionId}/guest-planning";
         var ownerCreate = new HttpRequestMessage(HttpMethod.Post, path + "/guests")
         {
             Content = JsonContent.Create(new CreatePlanningGuest("Thông tin riêng", Group: other, Phone: "0900123456"))
@@ -194,11 +193,8 @@ public sealed class GuestPlanningApiTests
         Assert.Equal(HttpStatusCode.NotFound, missingGroup.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await Create(new("Ngoài scope", Group: other))).StatusCode);
         var valid = await Create(new("Trong scope", Group: assigned, Phone: "0900123456"));
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, valid.StatusCode);
-        var contactError = await valid.Content.ReadAsStringAsync();
-        Assert.Contains("GUEST_CONTACT_IN_USE", contactError);
-        Assert.DoesNotContain("Thông tin riêng", contactError);
-        valid = await Create(new("Trong scope", Group: assigned, Phone: "0900123457"));
+        // A shared phone alone must not expose an out-of-scope invitation.
+        Assert.DoesNotContain("Thông tin riêng", await valid.Content.ReadAsStringAsync());
         Assert.True(valid.StatusCode == HttpStatusCode.Created, await valid.Content.ReadAsStringAsync());
         var guest = (await valid.Content.ReadFromJsonAsync<PlanningGuestDto>())!;
         Assert.Equal(assigned, guest.Group);
@@ -208,17 +204,16 @@ public sealed class GuestPlanningApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ImportIsAtomicIdempotentScopedAndCreatesReservedPlaces() => SchemaV2MigrationTests.InDatabase(async db =>
+    public Task ImportIsAtomicIdempotentScopedAndCreatesReservedPlaces() => ReceptionFixture.WithApi(async (setup, factory) =>
     {
-        await db.Database.MigrateAsync();
-        await using var factory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
         using var owner = factory.CreateHttpsClient();
         const string password = "Test-only-Pass123!";
         await owner.PostAsJsonAsync("/api/auth/register", new RegisterAccount("planning@example.test", password, "Planning"));
         var login = await owner.PostAsJsonAsync("/api/auth/login", new LoginAccount("planning@example.test", password));
         owner.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await login.Content.ReadFromJsonAsync<TokenDto>())!.AccessToken);
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "planning-test");
-        var path = $"/api/weddings/{wedding.Id}/guest-planning";
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "planning-test");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id);
+        var path = $"/api/weddings/{wedding.Id}/receptions/{db.CurrentReceptionId}/guest-planning";
         using var anonymous = factory.CreateHttpsClient();
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(path + "/guests")).StatusCode);
         using var outsider = factory.CreateHttpsClient();
@@ -234,18 +229,18 @@ public sealed class GuestPlanningApiTests
             return await owner.SendCheckedImportAsync(request);
         }
         var group = GuestGroupKind.FAMILY;
-        var good = new PlanningRow(2, "Nguyễn Văn An", "Bác", 4, "BRIDE", group,
+        var good = new PlanningRow(2, "Nguyễn Văn An", "Bác", "BRIDE", group,
             Phone: "0900123456", Email: " an@example.com ");
         var badContact = await Import(new([good, new(7, "Nam", Phone: "abc", Email: "invalid")]), Guid.NewGuid());
         Assert.Equal(HttpStatusCode.UnprocessableEntity, badContact.StatusCode);
         var contactErrors = (await badContact.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errors");
         Assert.Contains(contactErrors.EnumerateArray(), x => x.GetProperty("rowNumber").GetInt32() == 7 && x.GetProperty("field").GetString() == "email");
         Assert.Equal(0, await db.Set<ReceptionInvitation>().CountAsync());
-        var invalid = await Import(new([good, new(3, "Hoa", ExpectedPeople: 0)]), Guid.NewGuid());
+        var invalid = await Import(new([good, new(3, "Hoa", Members: Enumerable.Range(30, 12).Select(i => new PlanningImportMember(i, "Guest")).ToArray())]), Guid.NewGuid());
         Assert.Equal(HttpStatusCode.UnprocessableEntity, invalid.StatusCode);
         Assert.Equal(0, await db.Set<ReceptionInvitation>().CountAsync());
         var key = Guid.NewGuid();
-        var body = new PlanningImport([good, new(3, "Trần Thị Hoa", ExpectedPeople: 2, Group: GuestGroupKind.VIP)]);
+        var body = new PlanningImport([good, new(3, "Trần Thị Hoa", Group: GuestGroupKind.VIP)]);
         var response = await Import(body, key);
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         var result = (await response.Content.ReadFromJsonAsync<PlanningImportResult>())!;

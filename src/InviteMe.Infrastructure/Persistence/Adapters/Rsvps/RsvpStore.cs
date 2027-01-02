@@ -52,8 +52,8 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             && (scopedReceptionId == null || r.Id == scopedReceptionId.Value)).ToListAsync(ct);
         if (publicReceptions.Count > 0 && publicReceptions.All(r => r.RsvpPhase(clock.GetUtcNow()) is "NOT_OPEN" or "CLOSED"))
             throw Rule("RSVP_UNAVAILABLE", "Chưa có tiệc mở nhận phản hồi hoặc các tiệc đã kết thúc.");
-        if (input.Members is null || input.Members.Count == 0 || input.Members.Count > WeddingRsvpSettings.MaxPartySize)
-            throw Rule("PARTY_MEMBER_LIMIT_REACHED", $"Một lần gửi tối đa {WeddingRsvpSettings.MaxPartySize} thành viên.");
+        if (input.Members is null || input.Members.Count == 0 || input.Members.Count > ReceptionRsvpPolicy.MaxPartySize)
+            throw Rule("PARTY_MEMBER_LIMIT_REACHED", $"Một lần gửi tối đa {ReceptionRsvpPolicy.MaxPartySize} thành viên.");
         foreach (var candidate in input.Members)
         {
             if (candidate is null || candidate.RequestId == Guid.Empty || !InviteMe.Application.Features.Guests.Planning.PlanningText.Valid(candidate.FullName, 150, required: true))
@@ -74,8 +74,8 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                 var prior = JsonSerializer.Deserialize<RsvpMemberDto>(receipt.ResultJson)!;
                 created.Add(new(member.RequestId, prior.Id, prior.FullName)); continue;
             }
-            if (existingMemberCount >= WeddingRsvpSettings.MaxPartySize)
-                throw Rule("PARTY_MEMBER_LIMIT_REACHED", $"Một nhóm khách tối đa {WeddingRsvpSettings.MaxPartySize} thành viên.");
+            if (existingMemberCount >= ReceptionRsvpPolicy.MaxPartySize)
+                throw Rule("PARTY_MEMBER_LIMIT_REACHED", $"Một nhóm khách tối đa {ReceptionRsvpPolicy.MaxPartySize} thành viên.");
             existingMemberCount++;
             // Only the name is kept: the hosts' limits decide, when the answer is sent, whether this person joins the invitation.
             var draft = new RsvpDraft(Guid.NewGuid(), cleanedName, inv.Id);
@@ -221,18 +221,12 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
     public async Task<RsvpSettingsDto> SettingsAsync(Guid weddingId, CancellationToken ct)
     {
         if (!await db.Weddings.AnyAsync(x => x.Id == weddingId, ct)) throw Missing("WEDDING_NOT_FOUND");
-        if (db.CurrentReceptionId is { } receptionId)
-        {
-            var policy = await db.Set<ReceptionRsvpPolicy>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.ReceptionId == receptionId, ct);
-            var allowExtra = await AllowAdditionalGuestRequestsAsync(weddingId, ct);
-            return new(weddingId, policy?.Version ?? 0, await Deadline(weddingId, ct),
-                policy?.RsvpCheckInPolicy ?? WeddingRsvpSettings.CheckInRequired, policy?.AllowWalkIns ?? false, receptionId,
-                policy?.AutoApproveExtraLimit ?? 0, allowExtra);
-        }
-        var settings = await db.Set<WeddingRsvpSettings>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
-        return new(weddingId, settings?.Version ?? 0, await Deadline(weddingId, ct),
-            settings?.RsvpCheckInPolicy ?? WeddingRsvpSettings.CheckInRequired, settings?.AllowWalkIns ?? false,
-            AutoApproveExtraLimit: settings?.AutoApproveExtraLimit ?? 0, AllowAdditionalGuestRequests: true);
+        var receptionId = ReceptionPolicyPersistence.RequireReception(db);
+        var policy = await db.Set<ReceptionRsvpPolicy>().AsNoTracking().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.ReceptionId == receptionId, ct);
+        var allowExtra = await AllowAdditionalGuestRequestsAsync(weddingId, ct);
+        return new(weddingId, policy?.Version ?? 0, await Deadline(weddingId, ct),
+            policy?.RsvpCheckInPolicy ?? ReceptionRsvpPolicy.CheckInRequired, policy?.AllowWalkIns ?? false, receptionId,
+            policy?.AutoApproveExtraLimit ?? 0, allowExtra);
     }
 
     public async Task<RsvpDashboardData> DashboardAsync(Guid weddingId, IReadOnlySet<InviteMe.Domain.Guests.GuestGroupKind>? groupScope, CancellationToken ct)
@@ -362,9 +356,9 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         var members = await db.Set<Guest>().Where(p => p.ReceptionInvitationId == guest.Id && p.ArchivedAt == null)
             .OrderBy(p => p.InvitationOrder).ThenBy(p => p.Id).ToListAsync(ct);
         var memberIds = members.Select(p => p.Id).ToHashSet();
-        bool AlreadyNamed(RsvpAttendee attendee) => (attendee.ParticipantId ?? attendee.GuestId) is { } id && memberIds.Contains(id);
-        if (input.Attendees is { } detail && detail.Any(p => p.ParticipantId.HasValue &&
-            (!AlreadyNamed(p) || p.GuestId.HasValue && p.ParticipantId != p.GuestId)))
+        bool AlreadyNamed(RsvpAttendee attendee) => (attendee.NamedGuestId ?? attendee.GuestId) is { } id && memberIds.Contains(id);
+        if (input.Attendees is { } detail && detail.Any(p => p.NamedGuestId.HasValue &&
+            (!AlreadyNamed(p) || p.GuestId.HasValue && p.NamedGuestId != p.GuestId)))
             throw Rule("RSVP_INVALID_PARTICIPANT", "Người tham dự không thuộc lời mời này. Vui lòng tải lại biểu mẫu.");
         if (input.Attendees is { } listed && listed.Any(p => p.GuestId.HasValue && !AlreadyNamed(p)))
         {
@@ -428,10 +422,25 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         _ => (0, 0)
     };
 
+    // Older responses and pending requests used participantId for an existing named guest.
+    private static string NormalizeStoredGuestIds(string payload)
+    {
+        if (!payload.Contains("\"participantId\"", StringComparison.Ordinal)) return payload;
+        var snapshot = System.Text.Json.Nodes.JsonNode.Parse(payload)!;
+        foreach (var key in new[] { "attendees", "people" })
+        {
+            if (snapshot[key] is not System.Text.Json.Nodes.JsonArray entries) continue;
+            foreach (var item in entries.OfType<System.Text.Json.Nodes.JsonObject>())
+                if (item.Remove("participantId", out var id) && !item.ContainsKey("namedGuestId"))
+                    item["namedGuestId"] = id;
+        }
+        return snapshot.ToJsonString();
+    }
+
     private static bool SameResponse(string? left, string? right)
     {
         if (left is null || right is null) return left == right;
-        using var a = JsonDocument.Parse(left);
+        using var a = JsonDocument.Parse(NormalizeStoredGuestIds(left));
         using var b = JsonDocument.Parse(right);
         return JsonElement.DeepEquals(a.RootElement, b.RootElement);
     }
@@ -475,7 +484,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         if (input.Attendees is not null && (current.Response?.Attendees is not { } savedAttendees ||
             !SameAttendeeList(savedAttendees, input.Attendees))) return null;
         if (input.People is { Count: > 0 } names && names.Any(p => !current.Participants.Any(member =>
-            (p.ParticipantId == null || p.ParticipantId == member.Id) && Normalize(p.FullName) == Normalize(member.FullName)))) return null;
+            (p.NamedGuestId == null || p.NamedGuestId == member.Id) && Normalize(p.FullName) == Normalize(member.FullName)))) return null;
         if (input.Attendees is null && current.Response?.Attendees is not null) return null;
         return new(guest.WeddingId, current, Queued: false);
     }
@@ -492,7 +501,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             return saved.Attendees is not null && incoming.Attendees is not null && SameAttendeeList(saved.Attendees, incoming.Attendees);
         if (saved.People is not null || incoming.People is not null)
             return saved.People is not null && incoming.People is not null && saved.People.Count == incoming.People.Count
-                && saved.People.Zip(incoming.People).All(pair => pair.First.ParticipantId == pair.Second.ParticipantId
+                && saved.People.Zip(incoming.People).All(pair => pair.First.NamedGuestId == pair.Second.NamedGuestId
                     && Normalize(pair.First.FullName) == Normalize(pair.Second.FullName));
         return true;
     }
@@ -504,7 +513,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
         {
             var s = saved[i];
             var a = incoming[i];
-            if (s.Decision != a.Decision || s.GuestId != a.GuestId || s.ParticipantId != a.ParticipantId)
+            if (s.Decision != a.Decision || s.GuestId != a.GuestId || s.NamedGuestId != a.NamedGuestId)
                 return false;
             if (a.GuestId is null && Normalize(a.FullName) != Normalize(s.FullName))
                 return false;
@@ -614,58 +623,30 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(weddingId, ct);
-        if (db.CurrentReceptionId is { } receptionId)
-        {
-            await db.RequireActiveReceptionAsync(weddingId, ct);
-            var policy = await db.Set<ReceptionRsvpPolicy>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.ReceptionId == receptionId, ct);
-            if ((policy?.Version ?? 0) != input.ExpectedVersion) throw Conflict("CONCURRENCY_CONFLICT");
-            if (policy is null) { policy = new ReceptionRsvpPolicy { WeddingId = weddingId, ReceptionId = receptionId }; db.Add(policy); }
-            var oldScopedPolicy = policy.RsvpCheckInPolicy;
-            var scopedNextPolicy = input.RsvpCheckInPolicy ?? policy.RsvpCheckInPolicy;
-            var scopedNextWalkIns = input.AllowWalkIns ?? policy.AllowWalkIns;
-            // A trial check-in before the start does not decide the rule; the owner confirms it when the reception starts.
-            if ((policy.RsvpCheckInPolicy != scopedNextPolicy || policy.AllowWalkIns && !scopedNextWalkIns) &&
-                await db.ReceptionHasStartedAsync(weddingId, ct) &&
-                (policy.CheckInPolicyLocked || await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId && x.ExceptionReason != DemoMarkers.CheckIn, ct)))
-                throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
-            policy.Update(scopedNextPolicy, scopedNextWalkIns, input.AutoApproveExtraLimit);
-            if (oldScopedPolicy == WeddingRsvpSettings.CheckInOptional && scopedNextPolicy == WeddingRsvpSettings.CheckInRequired)
-            {
-                await db.Set<GuestCheckIn>()
-                    .Where(x => x.WeddingId == weddingId && x.ExceptionReason == DemoMarkers.CheckIn && x.OriginalRsvpStatus != RsvpResponse.Attending)
-                    .ExecuteDeleteAsync(ct);
-            }
-            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_rsvp_policies", receptionId, "RSVP_POLICY_CHANGED", actor));
-            await db.SaveChangesAsync(ct);
-            await tx.CommitAsync(ct);
-            return await SettingsAsync(weddingId, ct);
-        }
-        var settings = await db.Set<WeddingRsvpSettings>().SingleOrDefaultAsync(x => x.WeddingId == weddingId, ct);
-        if ((settings?.Version ?? 0) != input.ExpectedVersion) throw Conflict("CONCURRENCY_CONFLICT");
-        if (settings is null) { settings = WeddingRsvpSettings.Create(weddingId); db.Add(settings); }
-        var oldPolicy = settings.RsvpCheckInPolicy;
-        var oldWalkIns = settings.AllowWalkIns;
-        var nextPolicy = input.RsvpCheckInPolicy ?? oldPolicy;
-        var nextWalkIns = input.AllowWalkIns ?? oldWalkIns;
-        if ((oldPolicy != nextPolicy || oldWalkIns && !nextWalkIns) &&
-            (await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId && x.ExceptionReason != DemoMarkers.CheckIn, ct) ||
-             await db.AuditLogs.AnyAsync(x => x.WeddingId == weddingId &&
-                 (((x.EntityType == "guest_check_ins" || x.EntityType == "planning_check_ins") && x.Action == "GUEST_CHECKED_IN") ||
-                  ((x.EntityType == "reception_invitations" || x.EntityType == "planning_guests") && (x.Action == "GUEST_WALK_IN" || x.Action == "INVITED_COMPANIONS_ADDED"))), ct)))
+        var receptionId = ReceptionPolicyPersistence.RequireReception(db);
+        await db.RequireActiveReceptionAsync(weddingId, ct);
+        var policy = await db.Set<ReceptionRsvpPolicy>().SingleOrDefaultAsync(x => x.WeddingId == weddingId && x.ReceptionId == receptionId, ct);
+        if ((policy?.Version ?? 0) != input.ExpectedVersion) throw Conflict("CONCURRENCY_CONFLICT");
+        if (policy is null) { policy = new ReceptionRsvpPolicy { WeddingId = weddingId, ReceptionId = receptionId }; db.Add(policy); }
+        var oldPolicy = policy.RsvpCheckInPolicy;
+        var nextPolicy = input.RsvpCheckInPolicy ?? policy.RsvpCheckInPolicy;
+        var nextWalkIns = input.AllowWalkIns ?? policy.AllowWalkIns;
+        // A trial check-in before the start does not decide the rule; the owner confirms it when the reception starts.
+        if ((policy.RsvpCheckInPolicy != nextPolicy || policy.AllowWalkIns && !nextWalkIns) &&
+            await db.ReceptionHasStartedAsync(weddingId, ct) &&
+            (policy.CheckInPolicyLocked || await db.Set<GuestCheckIn>().AnyAsync(x => x.WeddingId == weddingId && x.ExceptionReason != DemoMarkers.CheckIn, ct)))
             throw Rule("CHECKIN_POLICY_LOCKED", "Check-in policy cannot be changed after the first arrival has been recorded.");
-        settings.Update(nextPolicy, nextWalkIns, input.AutoApproveExtraLimit);
-        if (oldPolicy == WeddingRsvpSettings.CheckInOptional && nextPolicy == WeddingRsvpSettings.CheckInRequired)
+        policy.Update(nextPolicy, nextWalkIns, input.AutoApproveExtraLimit);
+        if (oldPolicy == ReceptionRsvpPolicy.CheckInOptional && nextPolicy == ReceptionRsvpPolicy.CheckInRequired)
         {
             await db.Set<GuestCheckIn>()
                 .Where(x => x.WeddingId == weddingId && x.ExceptionReason == DemoMarkers.CheckIn && x.OriginalRsvpStatus != RsvpResponse.Attending)
                 .ExecuteDeleteAsync(ct);
         }
-        if (oldPolicy != nextPolicy || oldWalkIns != nextWalkIns)
-            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_rsvp_settings", weddingId, "CHECKIN_POLICY_CHANGED", actor, null,
-                JsonSerializer.Serialize(new { oldPolicy, newPolicy = nextPolicy, oldWalkIns, newWalkIns = nextWalkIns }, SnapshotJson)));
-        await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
-        return new(weddingId, settings.Version, await Deadline(weddingId, ct), settings.RsvpCheckInPolicy, settings.AllowWalkIns,
-            AutoApproveExtraLimit: settings.AutoApproveExtraLimit, AllowAdditionalGuestRequests: true);
+        db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_rsvp_policies", receptionId, "RSVP_POLICY_CHANGED", actor));
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return await SettingsAsync(weddingId, ct);
     }
 
     // ---------- helpers ----------
@@ -716,7 +697,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                 : pending is not null ? RsvpMessages.Locked : over ? RsvpMessages.OverLimit(threshold) : null), rsvp?.Note, members.FirstOrDefault()?.DietaryNote,
             members.Select(p => new RsvpPlaceDto(p.Id, p.InvitationOrder,
                 RsvpPlaceStatus.Of(answered && p.AttendanceStatus is not (Pending or RsvpResponse.Maybe),
-                    p.AttendanceStatus == Attending, p.AttendanceStatus == Declined), p.Id)).ToList(),
+                    p.AttendanceStatus == Attending, p.AttendanceStatus == Declined))).ToList(),
             members.Select(p => new RsvpParticipantDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus, p.Id, p.DietaryNote)).ToList(),
             locked, deadline, pendingRequest, rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId, response,
             useRequest || rejected ? latest!.RequestedAt : rsvp?.UpdatedAt, Address(receipt), rsvp?.MaybePartySize ?? 0, phase, rejected,
@@ -737,9 +718,7 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             return await db.Set<ReceptionRsvpPolicy>().AsNoTracking()
                 .Where(x => x.WeddingId == weddingId && x.ReceptionId == receptionId)
                 .Select(x => (int?)x.AutoApproveExtraLimit).SingleOrDefaultAsync(ct) ?? 0;
-        return await db.Set<WeddingRsvpSettings>().AsNoTracking()
-            .Where(x => x.WeddingId == weddingId)
-            .Select(x => (int?)x.AutoApproveExtraLimit).SingleOrDefaultAsync(ct) ?? 0;
+        return 0;
     }
 
     // Public receipts describe what was received, or politely that a change could not be applied; never who decided or why.
@@ -755,11 +734,11 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
     private static RsvpRequestDto ToDto(RsvpChangeRequest request, string recipientName, IReadOnlyCollection<Guest> members)
     {
         var names = members.ToDictionary(m => m.Id, m => m.FullName);
-        bool Named(RsvpAttendee a) => (a.GuestId ?? a.ParticipantId) is { } id && names.ContainsKey(id);
+        bool Named(RsvpAttendee a) => (a.GuestId ?? a.NamedGuestId) is { } id && names.ContainsKey(id);
         var change = ReadChange(request.Payload);
         var pending = request.Status == RsvpChangeRequest.Pending;
         if (pending && WithoutRemoved(change, members) is { Attendees.Count: > 0 } left) change = left;
-        change = change with { Attendees = change.Attendees?.Select(a => Named(a) ? a with { FullName = names[(a.GuestId ?? a.ParticipantId)!.Value] } : a).ToArray() };
+        change = change with { Attendees = change.Attendees?.Select(a => Named(a) ? a with { FullName = names[(a.GuestId ?? a.NamedGuestId)!.Value] } : a).ToArray() };
         // Who the hosts decide about: the people asked for who are not on the invitation yet.
         var extra = pending && request.Reason == RsvpChangeRequest.ExtraPeopleReason
             ? (change.Attendees ?? []).Where(a => a.Decision != Declined && !Named(a)).ToArray() : null;
@@ -770,14 +749,17 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
     private static SubmitRsvp WithoutRemoved(SubmitRsvp change, IEnumerable<Guest> members)
     {
         var removed = members.Where(m => m.ArchivedAt != null).Select(m => m.Id).ToHashSet();
-        return change.Attendees is { } people && people.Any(a => (a.GuestId ?? a.ParticipantId) is { } id && removed.Contains(id))
-            ? Canonical(change with { Attendees = people.Where(a => (a.GuestId ?? a.ParticipantId) is not { } id || !removed.Contains(id)).ToArray() }) : change;
+        return change.Attendees is { } people && people.Any(a => (a.GuestId ?? a.NamedGuestId) is { } id && removed.Contains(id))
+            ? Canonical(change with { Attendees = people.Where(a => (a.GuestId ?? a.NamedGuestId) is not { } id || !removed.Contains(id)).ToArray() }) : change;
     }
 
     // Requests stored before 27/10/2026 hold participantIds / plusOnes instead of partySize: read them as a number of people.
     private static SubmitRsvp ReadChange(string payload)
     {
-        try { return JsonSerializer.Deserialize<SubmitRsvp>(payload, SnapshotJson)!; }
+        try
+        {
+            return JsonSerializer.Deserialize<SubmitRsvp>(NormalizeStoredGuestIds(payload), SnapshotJson)!;
+        }
         catch (JsonException)
         {
             using var doc = JsonDocument.Parse(payload);

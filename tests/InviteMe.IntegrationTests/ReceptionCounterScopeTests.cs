@@ -81,7 +81,7 @@ public sealed class ReceptionCounterScopeTests
         Assert.Equal(3, all!.Items.Count);
         var filtered = await owner.GetFromJsonAsync<PlanningGuestPage>($"/api/weddings/{wedding.Id}/ai/thank-you-messages/recipients?receptionId={bride.Id}");
         Assert.All(filtered!.Items, g => Assert.Equal(bride.Id, g.ReceptionId));
-        Assert.Contains(filtered.Items, g => g.Id == walkIn.GuestId);
+        Assert.Contains(filtered.Items, g => g.Id == walkIn.ReceptionInvitationId);
     });
 
     private static async Task<T> Read<T>(HttpResponseMessage response)

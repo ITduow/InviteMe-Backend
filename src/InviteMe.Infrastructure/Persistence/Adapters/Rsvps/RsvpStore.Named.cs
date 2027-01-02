@@ -40,11 +40,11 @@ public sealed partial class RsvpStore
             var answers = new List<RsvpAttendee>(attendees.Count);
             foreach (var entry in attendees)
             {
-                var id = entry.GuestId ?? entry.ParticipantId;
+                var id = entry.GuestId ?? entry.NamedGuestId;
                 var member = id.HasValue ? members.Find(p => p.Id == id) : null;
                 if (entry.Decision == Declined && member is null)
                 {
-                    answers.Add(entry with { ParticipantId = null, FullName = Normalize(entry.FullName) });
+                    answers.Add(entry with { NamedGuestId = null, FullName = Normalize(entry.FullName) });
                     continue;
                 }
                 if (member is null)
@@ -69,7 +69,7 @@ public sealed partial class RsvpStore
                     hasAttendeeDietary = true;
                     member.DietaryNote = entry.Decision == Declined ? null : Normalize(entry.DietaryNote);
                 }
-                answers.Add(entry with { ParticipantId = member.Id, GuestId = member.Id, FullName = member.FullName });
+                answers.Add(entry with { NamedGuestId = member.Id, GuestId = member.Id, FullName = member.FullName });
             }
             input = input with { Attendees = answers };
         }
@@ -81,11 +81,11 @@ public sealed partial class RsvpStore
                 targets[member.Id] = index < accepted ? status : status == Declined || member.AttendanceStatus != Pending ? Declined : Pending;
             if (input.People is { } names)
             {
-                var specified = names.Where(p => p.ParticipantId.HasValue).Select(p => p.ParticipantId!.Value).ToHashSet();
+                var specified = names.Where(p => p.NamedGuestId.HasValue).Select(p => p.NamedGuestId!.Value).ToHashSet();
                 var available = new Queue<Guest>(ordered.Where(p => !specified.Contains(p.Id) && targets[p.Id] == status));
                 foreach (var name in names)
                 {
-                    var person = name.ParticipantId is { } id ? members.Find(p => p.Id == id) : available.Count == 0 ? null : available.Dequeue();
+                    var person = name.NamedGuestId is { } id ? members.Find(p => p.Id == id) : available.Count == 0 ? null : available.Dequeue();
                     if (person is null || targets[person.Id] != status) throw Rule("RSVP_INVALID_PARTICIPANT", "Danh sách tên không khớp với số người tham dự.");
                     if (allowIdentityEdits && Normalize(name.FullName) is { } text && person.FullName != text)
                     { person.FullName = text; person.Version++; }

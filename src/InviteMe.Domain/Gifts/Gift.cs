@@ -174,7 +174,7 @@ public sealed class Gift
     };
 
     /// <summary>The person of the invitation who gave the gift (main guest or companion).</summary>
-    public Gift GivenBy(Guid? participantId) { GiverGuestId = participantId; return this; }
+    public Gift GivenBy(Guid? giverGuestId) { GiverGuestId = giverGuestId; return this; }
 
     /// <summary>A transfer a guest shows at the reception desk: the couple still has to see the money and confirm it.</summary>
     public static Gift FromHallTransfer(Guid weddingId, Guid? guestId, string giverName, long amount, string? message, Guid? proofId,

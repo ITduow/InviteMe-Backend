@@ -642,7 +642,7 @@ public sealed class Sprint7DeliveryRsvpSeatingCheckInTests
             var planA = await ReadAsync<PlanningSeatingDto>(await owner.GetAsync($"{basePath}/receptions/{recA.Id}/guest-planning/seating-plan"));
             await EnsureStatusAsync(await owner.PatchAsJsonAsync(
                 $"{basePath}/receptions/{recA.Id}/guest-planning/seating-plan",
-                new ChangePlanningSeating(planA.Version, "MOVE_PLACES", TableId: tableA06.Id, PlaceIds: [slotA], SeatNumber: 3)), HttpStatusCode.OK);
+                new ChangePlanningSeating(planA.Version, "MOVE_PLACES", TableId: tableA06.Id, GuestIds: [slotA], SeatNumber: 3)), HttpStatusCode.OK);
             var lookupAAfterMove = await ReadAsync<SeatLookupDto>(await owner.GetAsync($"{basePath}/receptions/{recA.Id}/guest-planning/seat-lookup?code={tokenMA}"));
             Assert.Equal("Bàn 06", Assert.Single(lookupAAfterMove.Seats).Table);
             var lookupBUnchanged = await ReadAsync<SeatLookupDto>(await staffB.GetAsync($"{basePath}/receptions/{recB.Id}/guest-planning/seat-lookup?code={tokenMB}"));

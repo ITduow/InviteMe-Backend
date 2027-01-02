@@ -46,7 +46,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         output.WriteLine("01: Wedding + GROOM/BRIDE/JOINT; same family independently reserves 4+4=8 commercial places.");
 
         // Preview, explicit decisions and receipt replay through the actual import API.
-        var input = new PlanningImport([new(2, "No contact guest", ExpectedPeople: 1), new PlanningRow(3, "Declining family", ExpectedPeople: 2).Named()],
+        var input = new PlanningImport([new(2, "No contact guest"), new PlanningRow(3, "Declining family").Named(2)],
             Decisions: [new(2, "CREATE_SEPARATE"), new(3, "CREATE_SEPARATE")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(Root(groom.Id) + "/guest-planning/imports/check", input));
         var importKey = Guid.NewGuid();
@@ -73,8 +73,8 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
 
         var seatingPath = Root(groom.Id) + "/guest-planning/seating-plan";
         var plan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(seatingPath, new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Family", Capacity: 4)));
-        var places = plan.Places.Where(x => x.GuestId == g.Id).OrderBy(x => x.Position).Select(x => x.Id).ToArray();
-        plan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(seatingPath, new ChangePlanningSeating(plan.Version, "MOVE_PLACES", plan.Tables.Single().Id, PlaceIds: places)));
+        var places = plan.Places.Where(x => x.ReceptionInvitationId == g.Id).OrderBy(x => x.Position).Select(x => x.Id).ToArray();
+        plan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(seatingPath, new ChangePlanningSeating(plan.Version, "MOVE_PLACES", plan.Tables.Single().Id, GuestIds: places)));
         Assert.Equal(4, plan.Assignments.Count);
         var checkPath = Root(groom.Id) + "/guest-planning/check-ins";
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(checkPath, new CheckInGuests(null, g.Id, places.Take(2).ToArray())));
@@ -110,7 +110,7 @@ public sealed class WeddingLifecycleAuditTests(ITestOutputHelper output)
         var places = await db.Set<Guest>().Where(x => x.ReceptionInvitationId == g.Id).OrderBy(x => x.InvitationOrder).Select(x => x.Id).ToArrayAsync();
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(root + "/guest-planning/check-ins", new CheckInGuests(null, g.Id, [places[3]])));
         Assert.Equal(1, await db.Set<GuestCheckIn>().IgnoreQueryFilters().CountAsync(x => x.Guest.ReceptionInvitationId == g.Id));
-        var input = new PlanningImport([new(2, g.RecipientName, ExpectedPeople: 2)],
+        var input = new PlanningImport([new(2, g.RecipientName)],
             Decisions: [new(2, "UPDATE")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", input));
         var response = await Post(owner, root + "/guest-planning/imports", input with { PreviewToken = preview.PreviewToken });

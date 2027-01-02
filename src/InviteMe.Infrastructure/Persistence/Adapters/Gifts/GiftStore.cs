@@ -745,21 +745,21 @@ public sealed class GiftStore(InviteMeDbContext db, TimeProvider clock, InviteMe
         return retired is null ? null : (retired.WeddingId, null, null, retired.GiverNameSnapshot);
     }
 
-    private async Task<string> GiverName(Guid weddingId, Guid? guestId, string? giverName, CancellationToken ct, Guid? participantId = null)
+    private async Task<string> GiverName(Guid weddingId, Guid? receptionInvitationId, string? giverName, CancellationToken ct, Guid? giverGuestId = null)
     {
-        await ReceptionGuestPersistence.RequireActive(db, weddingId, guestId, ct);
+        await ReceptionGuestPersistence.RequireActive(db, weddingId, receptionInvitationId, ct);
         // A companion gives in their own name: the person must belong to the chosen invitation of this wedding.
-        if (participantId is { } personId)
+        if (giverGuestId is { } personId)
         {
             var person = await db.Set<Guest>().AsNoTracking()
                 .Where(p => p.Id == personId && p.WeddingId == weddingId && p.ArchivedAt == null &&
-                    p.ReceptionInvitationId == guestId)
+                    p.ReceptionInvitationId == receptionInvitationId)
                 .Select(p => p.FullName).SingleOrDefaultAsync(ct) ?? throw Missing("PARTICIPANT_NOT_FOUND");
             return !string.IsNullOrWhiteSpace(giverName) ? GiftRules.Clean(giverName)! : person;
         }
-        // A guest id must belong to this wedding even when a giver name is typed as well.
-        var guestName = guestId is null ? null
-            : (await db.Set<ReceptionInvitation>().Include(x => x.Members).IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x => x.Id == guestId && x.WeddingId == weddingId, ct))?.RecipientName
+        // An invitation ID must belong to this wedding even when a giver name is typed as well.
+        var guestName = receptionInvitationId is null ? null
+            : (await db.Set<ReceptionInvitation>().Include(x => x.Members).IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(x => x.Id == receptionInvitationId && x.WeddingId == weddingId, ct))?.RecipientName
               ?? throw Missing("GUEST_NOT_FOUND");
         return !string.IsNullOrWhiteSpace(giverName) ? GiftRules.Clean(giverName)! : guestName ?? throw Missing("GUEST_NOT_FOUND");
     }

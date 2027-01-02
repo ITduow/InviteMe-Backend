@@ -19,11 +19,11 @@ internal static class NamedGuestFixture
             : guest with { Companions = Others(guest.RecipientName, people).ToArray() };
 
     /// <summary>Same for an import row; companion lines get row numbers no real line uses.</summary>
-    internal static PlanningRow Named(this PlanningRow row) =>
-        row.ExpectedPeople is not > 1 || row.Members is not null ? row
+    internal static PlanningRow Named(this PlanningRow row, int people) =>
+        people <= 1 || row.Members is not null ? row
             : row with
             {
-                Members = Others(row.RecipientName!, row.ExpectedPeople.Value)
+                Members = Others(row.RecipientName!, people)
                     .Select((name, i) => new PlanningImportMember(row.RowNumber * 1000 + i, name, Side: row.Side, Group: row.Group)).ToArray()
             };
 

@@ -114,7 +114,7 @@ public sealed partial class ReceptionManagementStore
             ? []
             : await db.Set<Guest>().AsNoTracking()
                 .Where(p => p.WeddingId == weddingId && p.ArchivedAt == null && invitationIds.Contains(p.ReceptionInvitationId))
-                .Select(p => new { p.Id, InvitationId = p.ReceptionInvitationId, ParticipantId = (Guid?)p.Id,
+                .Select(p => new { p.Id, InvitationId = p.ReceptionInvitationId,
                     Role = db.Set<GuestCheckIn>().IgnoreQueryFilters().Any(c => c.GuestId == p.Id && c.Kind == CheckInKind.WalkIn) ? "WALK_IN" : "MEMBER", p.AttendanceStatus })
                 .ToListAsync(ct);
 
@@ -174,7 +174,7 @@ public sealed partial class ReceptionManagementStore
             ? []
             : await db.Set<SeatAssignment>().IgnoreQueryFilters().AsNoTracking()
                 .Where(a => tableIds.Contains(a.TableId))
-                .Select(a => new { a.TableId, PlaceId = a.GuestId })
+                .Select(a => new { a.TableId, a.GuestId })
                 .ToListAsync(ct);
 
         var gifts = await db.Set<Gift>().AsNoTracking()
@@ -192,7 +192,7 @@ public sealed partial class ReceptionManagementStore
         // --- Metrics computation ---
         var slotCountByInvitation = slots.GroupBy(s => s.InvitationId).ToDictionary(g => g.Key, g => g.Count());
         var invitedPlaces = slots.Count;
-        var namedInvitedPlaces = slots.Count(s => s.ParticipantId != null);
+        var namedInvitedPlaces = slots.Count;
 
         var attendingPlaces = slots.Count(s => s.AttendanceStatus == "ATTENDING");
         var maybePlaces = slots.Count(s => s.AttendanceStatus == "MAYBE");
@@ -282,13 +282,13 @@ public sealed partial class ReceptionManagementStore
         var varianceVsConfirmed = actualEnteredTotal - attendingPlaces;
 
         // Seating breakdown
-        var checkedInPlaceIds = checkIns.Select(c => c.GuestId).ToHashSet();
-        var assignedPlaceIds = assignments.Select(a => a.PlaceId).ToHashSet();
-        var checkedInWithAssignedSeat = checkIns.Count(c => assignedPlaceIds.Contains(c.GuestId));
+        var checkedInGuestIds = checkIns.Select(c => c.GuestId).ToHashSet();
+        var assignedGuestIds = assignments.Select(a => a.GuestId).ToHashSet();
+        var checkedInWithAssignedSeat = checkIns.Count(c => assignedGuestIds.Contains(c.GuestId));
         var checkedInWithoutSeat = checkedInTotal - checkedInWithAssignedSeat;
         var allocatedByTable = assignments.GroupBy(a => a.TableId).ToDictionary(g => g.Key, g => g.Count());
         var checkedInByTable = assignments
-            .Where(a => checkedInPlaceIds.Contains(a.PlaceId))
+            .Where(a => checkedInGuestIds.Contains(a.GuestId))
             .GroupBy(a => a.TableId)
             .ToDictionary(g => g.Key, g => g.Count());
         var configuredSeats = tables.Sum(t => t.Capacity);

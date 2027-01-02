@@ -156,56 +156,6 @@ public sealed partial class GuestPlanningStore
         };
     }
 
-    private static void CheckImportContacts(PlanningImport input, IReadOnlyList<ImportGuestSnapshot> guests,
-        List<ImportIssue> errors)
-    {
-        var creates = (input.Decisions ?? []).Where(x => x.Action == "CREATE_SEPARATE")
-            .Select(x => x.RowNumber).ToHashSet();
-        var confirmedShared = (input.Decisions ?? []).Where(x => x.Action == "CREATE_SEPARATE" && x.AllowSharedContact)
-            .Select(x => x.RowNumber).ToHashSet();
-        var newRows = input.Rows!.OfType<PlanningRow>().Where(x => creates.Contains(x.RowNumber) && !confirmedShared.Contains(x.RowNumber)).ToArray();
-        var finalKeys = guests.SelectMany(guest => ContactKeys(guest.Phone, guest.Email))
-            .Concat(newRows.SelectMany(row => ContactKeys(row.Phone, row.Email)))
-            .GroupBy(key => key).ToDictionary(group => group.Key, group => group.Count());
-
-        var ownersByKey = new Dictionary<(string Field, string Key), List<(Guid? Id, Guid? PartyId, string Name)>>();
-        foreach (var guest in guests)
-        {
-            foreach (var key in ContactKeys(guest.Phone, guest.Email))
-            {
-                if (!ownersByKey.TryGetValue(key, out var list)) ownersByKey[key] = list = [];
-                list.Add((guest.Id, guest.PartyId, guest.RecipientName));
-            }
-        }
-
-        string FormatConflict(string field, (string Field, string Key) key, Guid? selfPartyId, Guid? selfGuestId)
-        {
-            if (ownersByKey.TryGetValue(key, out var owners))
-            {
-                var others = owners
-                    .Where(o => (selfPartyId is null || o.PartyId != selfPartyId) && (selfGuestId is null || o.Id != selfGuestId))
-                    .Select(o => o.Name)
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
-                if (others.Length > 0)
-                {
-                    var label = field == "phone" ? "SĐT" : "Email";
-                    return $"{label} đã được dùng cho {string.Join(", ", others)} trong đám cưới.";
-                }
-            }
-            return ContactConflictMessage(field);
-        }
-
-        void Check(int row, IEnumerable<(string Field, string Key)> keys, Guid? selfPartyId = null, Guid? selfGuestId = null)
-        {
-            foreach (var key in keys)
-                if (finalKeys.GetValueOrDefault(key) > 1)
-                    errors.Add(new(row, key.Field, "GUEST_CONTACT_IN_USE", FormatConflict(key.Field, key, selfPartyId, selfGuestId)));
-        }
-
-        foreach (var row in newRows) Check(row.RowNumber, ContactKeys(row.Phone, row.Email));
-    }
-
     private async Task UpdateSoloMemberAsync(ReceptionInvitation invitation, string? recipientName = null, string? honorific = null, string? side = null, GuestGroupKind? group = null, string? note = null, string? phone = null, string? email = null, bool setName = false, bool setHonorific = false, bool setSide = false, bool setGroup = false, bool setNote = false, bool setPhone = false, bool setEmail = false, CancellationToken ct = default)
     {
         var members = await db.Set<Guest>().Where(x => x.WeddingId == invitation.WeddingId && x.ReceptionInvitationId == invitation.Id && x.ArchivedAt == null).Take(2).ToListAsync(ct);

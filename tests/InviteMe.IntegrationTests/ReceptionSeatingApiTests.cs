@@ -49,12 +49,12 @@ public sealed class ReceptionSeatingApiTests
 
         // Cross-reception place assignment must be rejected.
         var crossAssign = await owner.PatchAsJsonAsync(groomSeating,
-            new ChangePlanningSeating(groomPlan.Version, "MOVE_PLACES", TableId: groomPlan.Tables[0].Id, SeatNumber: 1, PlaceIds: [bridePlan.Places[0].Id]));
+            new ChangePlanningSeating(groomPlan.Version, "MOVE_PLACES", TableId: groomPlan.Tables[0].Id, SeatNumber: 1, GuestIds: [bridePlan.Places[0].Id]));
         Assert.Equal(HttpStatusCode.NotFound, crossAssign.StatusCode);
 
         // Assign each guest in their own reception.
         groomPlan = await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(groomSeating,
-            new ChangePlanningSeating(groomPlan.Version, "MOVE_PLACES", TableId: groomPlan.Tables[0].Id, SeatNumber: 1, PlaceIds: [groomPlan.Places[0].Id])), HttpStatusCode.OK);
+            new ChangePlanningSeating(groomPlan.Version, "MOVE_PLACES", TableId: groomPlan.Tables[0].Id, SeatNumber: 1, GuestIds: [groomPlan.Places[0].Id])), HttpStatusCode.OK);
         Assert.Single(groomPlan.Assignments);
 
         // Publishing GROOM seating never publishes BRIDE seating.

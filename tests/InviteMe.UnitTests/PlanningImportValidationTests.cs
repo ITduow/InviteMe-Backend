@@ -6,6 +6,18 @@ namespace InviteMe.UnitTests;
 public sealed class PlanningImportValidationTests
 {
     [Theory]
+    [InlineData("UPDATE")]
+    [InlineData("ALLOCATE_EXISTING")]
+    [InlineData("UNKNOWN")]
+    public void UnsupportedActionReportsOriginalSpreadsheetLine(string action)
+    {
+        var input = new PlanningImport([new(17, "An")], Decisions: [new(17, action)]);
+        var errors = new PlanningImportValidator().Validate(input).Errors;
+        var issue = Assert.Single(PlanningImportValidator.Issues(input, errors));
+        Assert.Equal((17, "action", "IMPORT_ACTION_NOT_SUPPORTED"), (issue.RowNumber, issue.Field, issue.Code));
+    }
+
+    [Theory]
     [InlineData(1, true)]
     [InlineData(12, true)]
     [InlineData(0, false)]
@@ -13,9 +25,10 @@ public sealed class PlanningImportValidationTests
     [InlineData(500, false)]
     public void ImportCountAndManualAllowanceRespectPartyLimit(int count, bool valid)
     {
-        var row = new PlanningRow(2, "An", ExpectedPeople: count);
+        var row = new PlanningRow(2, count == 0 ? "" : "An", Members: Enumerable.Range(1, Math.Max(0, count - 1))
+            .Select(i => new PlanningImportMember(i + 2, $"Guest {i}")).ToArray());
         var importErrors = Validate(new([row]));
-        Assert.Equal(valid, !importErrors.Any(x => x.Field == "expectedPeople"));
+        Assert.Equal(valid, importErrors.Count == 0);
         var create = new CreatePlanningGuest("An", AdditionalGuestAllowance: count - 1);
         var createErrors = new CreatePlanningGuestValidator().Validate(create).Errors;
         Assert.Equal(valid, !createErrors.Any(x => x.PropertyName == "AdditionalGuestAllowance"));
@@ -72,12 +85,12 @@ public sealed class PlanningImportValidationTests
     public void InvalidRowsAndUnknownEnumGroupsAreRejectedTogether()
     {
         var errors = Validate(new([
-            new(2, "An", ExpectedPeople: 0, Side: "Nhà gái"),
+            new(2, "An", Members: Enumerable.Range(30, 12).Select(i => new PlanningImportMember(i, "Guest")).ToArray(), Side: "Nhà gái"),
             new(2, "Hoa", Group: (GuestGroupKind)99),
             new(4, "Nam", Group: GuestGroupKind.FRIENDS),
             new(5, "Linh", Group: GuestGroupKind.OTHER), null
         ]));
-        Assert.Contains(errors, x => x.Field == "expectedPeople");
+        Assert.Contains(errors, x => x.Field == "members");
         Assert.Contains(errors, x => x.Field == "side");
         Assert.Contains(errors, x => x.Field == "rowNumber");
         Assert.Contains(errors, x => x.Code == "INVALID_GROUP");
@@ -96,8 +109,8 @@ public sealed class PlanningImportValidationTests
     [Fact]
     public void ValidationErrorsUseSpreadsheetLineRatherThanArrayIndex()
     {
-        var errors = Validate(new([new(17, "An", ExpectedPeople: 0), new(17, "Hoa")]));
-        Assert.Contains(errors, x => x.RowNumber == 17 && x.Field == "expectedPeople" && x.Code == "INVALID_EXPECTED_PEOPLE");
+        var errors = Validate(new([new(17, "An", Members: Enumerable.Range(30, 12).Select(i => new PlanningImportMember(i, "Guest")).ToArray()), new(17, "Hoa")]));
+        Assert.Contains(errors, x => x.RowNumber == 17 && x.Field == "members" && x.Code == "PARTY_SIZE_LIMIT");
         Assert.Contains(errors, x => x.RowNumber == 17 && x.Field == "rowNumber" && x.Code == "INVALID_ROW_NUMBER");
         Assert.All(errors, x => Assert.Equal(17, x.RowNumber));
     }

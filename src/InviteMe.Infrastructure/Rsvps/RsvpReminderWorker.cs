@@ -41,12 +41,10 @@ public sealed class RsvpReminderWorker(IServiceScopeFactory scopes, IOptions<Rsv
             try
             {
                 await using var scope = scopes.CreateAsyncScope();
-                var processor = scope.ServiceProvider.GetRequiredService<RsvpReminderProcessor>();
                 var now = clock.GetUtcNow();
                 var touched = new HashSet<Guid>();
                 var scanDue = now >= nextScan;
-                if (scanDue) { await processor.ScheduleAsync(now, null, touched, stoppingToken); nextScan = now + scanEvery; }
-                await processor.DeliverAsync(now, null, touched, stoppingToken);
+                if (scanDue) nextScan = now + scanEvery;
                 if (scope.ServiceProvider.GetRequiredService<ReceptionExecutionContext>().Enabled)
                 {
                     var receptions = await scope.ServiceProvider.GetRequiredService<InviteMeDbContext>().Set<WeddingReception>().AsNoTracking()

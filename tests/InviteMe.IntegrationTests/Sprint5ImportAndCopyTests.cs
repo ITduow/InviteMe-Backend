@@ -64,7 +64,7 @@ public sealed class Sprint5ImportAndCopyTests
             var importPathA = $"{basePath}/receptions/{recA.Id}/guest-planning/imports";
             var importPathB = $"{basePath}/receptions/{recB.Id}/guest-planning/imports";
 
-            // 1. Explicit ExpectedPeople lower than named members (1 < 3) returns row validation error
+            // A representative and twelve companions exceed the per-reception limit.
             var invalidSlotsPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{importPathA}/check",
                 new PlanningImport(
@@ -72,27 +72,21 @@ public sealed class Sprint5ImportAndCopyTests
                     new PlanningRow(
                         2,
                         "Trần Thị Hoa",
-                        ExpectedPeople: 1,
                         Group: GuestGroupKind.FAMILY,
                         Phone: "0902345678",
-                        Members:
-                        [
-                            new PlanningImportMember(3, "Lê Văn Hùng"),
-                            new PlanningImportMember(4, "Bé An")
-                        ])
+                        Members: Enumerable.Range(3, 12).Select(i => new PlanningImportMember(i, $"Guest {i}")).ToArray())
                 ])));
             Assert.Null(invalidSlotsPreview.PreviewToken);
-            Assert.Contains(invalidSlotsPreview.Errors, e => e.RowNumber == 2 && e.Code == "EXPECTED_PEOPLE_BELOW_MEMBERS");
+            Assert.Contains(invalidSlotsPreview.Errors, e => e.RowNumber == 2 && e.Code == "PARTY_SIZE_LIMIT");
 
-            // 2. Clean import into RecA: empty ExpectedPeople defaults to Max(DefaultPartySlots=2, 1+companions) -> 1 + 3 = 4 named places
+            // Import four named guests into reception A.
             var cleanRows = new[]
             {
-                new PlanningRow(2, "Nguyễn Văn Minh", "Anh", null, "GROOM", GuestGroupKind.FRIENDS, "0901234567", "Khách sảnh chính", "minh@example.test"),
+                new PlanningRow(2, "Nguyễn Văn Minh", "Anh", "GROOM", GuestGroupKind.FRIENDS, "0901234567", "Khách sảnh chính", "minh@example.test"),
                 new PlanningRow(
                     3,
                     "Trần Thị Hoa",
                     "Chị",
-                    null,
                     "BRIDE",
                     GuestGroupKind.FAMILY,
                     "0902345678",
@@ -119,7 +113,7 @@ public sealed class Sprint5ImportAndCopyTests
                     cleanRows,
                     cleanPreviewA.PreviewToken,
                     [new(2, "CREATE_SEPARATE"), new(3, "CREATE_SEPARATE")]));
-            Assert.Equal((2, 4, 0, 0), (cleanResultA.CreatedGroupCount, cleanResultA.CreatedGuestCount, cleanResultA.UpdatedGuestCount, cleanResultA.SkippedCount));
+            Assert.Equal((2, 4, 0, 0), (cleanResultA.CreatedGroupCount, cleanResultA.CreatedGuestCount, cleanResultA.Items.Count(i => i.Action != "CREATE_SEPARATE"), cleanResultA.SkippedCount));
 
             // 3. Re-importing same file into RecA flags NEED_DECISION, never updates, and blocks legacy UPDATE/ALLOCATE_EXISTING payloads
             var recheckA = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
@@ -172,8 +166,8 @@ public sealed class Sprint5ImportAndCopyTests
             // 5. Intra-file duplicate rows: Row 10 is candidate, Row 11 is NEED_DECISION (EXACT_DUPLICATE_IN_FILE), AND confirming CREATE_SEPARATE on both creates both!
             var dupInFileRows = new[]
             {
-                new PlanningRow(10, "Đặng Quốc Bảo", "Anh", 2, "GROOM", GuestGroupKind.COLLEAGUES, "0908889999", null, "bao@example.test").Named(),
-                new PlanningRow(11, "Đặng Quốc Bảo", "Anh", 2, "GROOM", GuestGroupKind.COLLEAGUES, "+84 908 889 999", null, "BAO@EXAMPLE.TEST").Named()
+                new PlanningRow(10, "Đặng Quốc Bảo", "Anh", "GROOM", GuestGroupKind.COLLEAGUES, "0908889999", null, "bao@example.test").Named(2),
+                new PlanningRow(11, "Đặng Quốc Bảo", "Anh", "GROOM", GuestGroupKind.COLLEAGUES, "+84 908 889 999", null, "BAO@EXAMPLE.TEST").Named(2)
             };
             var dupFilePreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{importPathA}/check",
@@ -194,8 +188,8 @@ public sealed class Sprint5ImportAndCopyTests
             // 6. One incoming row matching TWO profiles in RecA + another row sharing phone with different name (WARNING, non-blocking)
             var mixedRows = new[]
             {
-                new PlanningRow(20, "Đặng Quốc Bảo", "Anh", 1, "GROOM", GuestGroupKind.COLLEAGUES, "0908889999", null, "bao@example.test"),
-                new PlanningRow(21, "Đặng Thị Vợ Bảo", "Chị", 1, "GROOM", GuestGroupKind.COLLEAGUES, "0908889999", null, null)
+                new PlanningRow(20, "Đặng Quốc Bảo", "Anh", "GROOM", GuestGroupKind.COLLEAGUES, "0908889999", null, "bao@example.test"),
+                new PlanningRow(21, "Đặng Thị Vợ Bảo", "Chị", "GROOM", GuestGroupKind.COLLEAGUES, "0908889999", null, null)
             };
             var mixedPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{importPathA}/check",
@@ -240,15 +234,14 @@ public sealed class Sprint5ImportAndCopyTests
                 $"{basePath}/receptions",
                 new CreateReception("Tiệc B", MaxCapacity: 6)));
 
-            // 1. Unscoped import endpoint requires reception scope (422 RECEPTION_SCOPE_REQUIRED)
+            // 1. Only reception-scoped import endpoints are registered.
             var unscopedRes = await owner.PostAsJsonAsync(
                 $"{basePath}/guest-planning/imports/check",
-                new PlanningImport([new PlanningRow(2, "Khách Lẻ", ExpectedPeople: 1)]));
-            Assert.Equal(HttpStatusCode.UnprocessableEntity, unscopedRes.StatusCode);
-            Assert.Contains("RECEPTION_SCOPE_REQUIRED", await unscopedRes.Content.ReadAsStringAsync());
+                new PlanningImport([new PlanningRow(2, "Khách Lẻ")]));
+            Assert.Equal(HttpStatusCode.NotFound, unscopedRes.StatusCode);
 
             // 2. Boundary validations: > 500 rows, > 12 places, invalid email/phone
-            var rows501 = Enumerable.Range(2, 501).Select(i => new PlanningRow(i, $"Khách {i}", ExpectedPeople: 1)).ToArray();
+            var rows501 = Enumerable.Range(2, 501).Select(i => new PlanningRow(i, $"Khách {i}")).ToArray();
             var over500Preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{basePath}/receptions/{recA.Id}/guest-planning/imports/check",
                 new PlanningImport(rows501)));
@@ -259,14 +252,14 @@ public sealed class Sprint5ImportAndCopyTests
                 $"{basePath}/receptions/{recA.Id}/guest-planning/imports/check",
                 new PlanningImport(
                 [
-                    new PlanningRow(2, "Sai SĐT", ExpectedPeople: 1, Phone: "123abc"),
-                    new PlanningRow(3, "Sai Email", ExpectedPeople: 1, Email: "bad@@mail"),
-                    new PlanningRow(4, "Quá Suất", ExpectedPeople: 13)
+                    new PlanningRow(2, "Sai SĐT", Phone: "123abc"),
+                    new PlanningRow(3, "Sai Email", Email: "bad@@mail"),
+                    new PlanningRow(4, "Quá Suất").Named(13)
                 ])));
             Assert.Null(badFieldsPreview.PreviewToken);
             Assert.Contains(badFieldsPreview.Errors, e => e.RowNumber == 2 && e.Code == "INVALID_PHONE");
             Assert.Contains(badFieldsPreview.Errors, e => e.RowNumber == 3 && e.Code == "INVALID_EMAIL");
-            Assert.Contains(badFieldsPreview.Errors, e => e.RowNumber == 4 && e.Code == "INVALID_EXPECTED_PEOPLE");
+            Assert.Contains(badFieldsPreview.Errors, e => e.RowNumber == 4 && e.Code == "PARTY_SIZE_LIMIT");
 
             // 3. Co-host restricted to RecA x FRIENDS
             // Seed a VIP guest in RecA to verify zero cross-group duplicate leak
@@ -300,13 +293,13 @@ public sealed class Sprint5ImportAndCopyTests
                 HttpStatusCode.NotFound,
                 (await cohost.PostAsJsonAsync(
                     $"{basePath}/receptions/{recB.Id}/guest-planning/imports/check",
-                    new PlanningImport([new PlanningRow(2, "Bạn B", ExpectedPeople: 1, Group: GuestGroupKind.FRIENDS)]))).StatusCode);
+                    new PlanningImport([new PlanningRow(2, "Bạn B", Group: GuestGroupKind.FRIENDS)]))).StatusCode);
 
             // Co-host importing out-of-scope group (RELATIVES) gets GROUP_OUT_OF_SCOPE; VIP duplicate is NOT leaked!
             var cohostMixed = new[]
             {
-                new PlanningRow(2, "Khách Bí Mật VIP", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS, Phone: "0999888777").Named(),
-                new PlanningRow(3, "Họ Hàng Ngoài Quyền", ExpectedPeople: 1, Group: GuestGroupKind.RELATIVES)
+                new PlanningRow(2, "Khách Bí Mật VIP", Group: GuestGroupKind.FRIENDS, Phone: "0999888777").Named(2),
+                new PlanningRow(3, "Họ Hàng Ngoài Quyền", Group: GuestGroupKind.RELATIVES)
             };
             var cohostPreview = await Read<PlanningImportPreview>(await cohost.PostAsJsonAsync(
                 $"{basePath}/receptions/{recA.Id}/guest-planning/imports/check",
@@ -344,7 +337,7 @@ public sealed class Sprint5ImportAndCopyTests
 
             // 4. Capacity race after preview -> PREVIEW_STALE (0 partial writes), and quota exact vs exceed
             // Currently RecA has 1 (VIP) + 2 (co-host) = 3 places used out of 5 capacity, wedding total = 3 out of 6 quota.
-            var raceRows = new[] { new PlanningRow(2, "Tranh Chỗ", ExpectedPeople: 2, Group: GuestGroupKind.FRIENDS).Named() };
+            var raceRows = new[] { new PlanningRow(2, "Tranh Chỗ", Group: GuestGroupKind.FRIENDS).Named(2) };
             var stalePreview = await Read<PlanningImportPreview>(await cohost.PostAsJsonAsync(
                 $"{basePath}/receptions/{recA.Id}/guest-planning/imports/check",
                 new PlanningImport(raceRows)));
@@ -367,7 +360,7 @@ public sealed class Sprint5ImportAndCopyTests
             }
 
             // 5. Revoke co-host GUEST_EDIT permission after preview -> commit rejected with 403
-            var beforeRevokeRows = new[] { new PlanningRow(2, "Sau Thu Hồi", ExpectedPeople: 1, Group: GuestGroupKind.FRIENDS) };
+            var beforeRevokeRows = new[] { new PlanningRow(2, "Sau Thu Hồi", Group: GuestGroupKind.FRIENDS) };
             var beforeRevokePreview = await Read<PlanningImportPreview>(await cohost.PostAsJsonAsync(
                 $"{basePath}/receptions/{recA.Id}/guest-planning/imports/check",
                 new PlanningImport(beforeRevokeRows)));
@@ -384,7 +377,7 @@ public sealed class Sprint5ImportAndCopyTests
             }
 
             // 6. Quota exact fit (currently 4/6 used -> import 2 places in RecB succeeds = 6/6; next 1 place fails with PLAN_LIMIT_REACHED)
-            var exactQuotaRows = new[] { new PlanningRow(2, "Vừa Đủ Quota", ExpectedPeople: 2).Named() };
+            var exactQuotaRows = new[] { new PlanningRow(2, "Vừa Đủ Quota").Named(2) };
             var exactQuotaPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{basePath}/receptions/{recB.Id}/guest-planning/imports/check",
                 new PlanningImport(exactQuotaRows)));
@@ -394,7 +387,7 @@ public sealed class Sprint5ImportAndCopyTests
                 new PlanningImport(exactQuotaRows, exactQuotaPreview.PreviewToken, [new(2, "CREATE_SEPARATE")]));
             Assert.Equal(2, exactCommit.CreatedGuestCount);
 
-            var overQuotaRows = new[] { new PlanningRow(2, "Vượt Quota 1 Suất", ExpectedPeople: 1) };
+            var overQuotaRows = new[] { new PlanningRow(2, "Vượt Quota 1 Suất") };
             var overQuotaPreview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(
                 $"{basePath}/receptions/{recB.Id}/guest-planning/imports/check",
                 new PlanningImport(overQuotaRows)));

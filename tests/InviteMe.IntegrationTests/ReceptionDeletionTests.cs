@@ -218,7 +218,7 @@ public sealed class ReceptionDeletionTests
             HttpRequestMessage change;
             if (mode == "IMPORT")
             {
-                var input = new PlanningImport([new(1, "Imported " + mode, null, 1, "GROOM")]);
+                var input = new PlanningImport([new(1, "Imported " + mode, null, "GROOM")]);
                 var checkedInput = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(root + "/guest-planning/imports/check", input));
                 Assert.Empty(checkedInput.Errors);
                 change = new(HttpMethod.Post, root + "/guest-planning/imports") { Content = JsonContent.Create(input with { PreviewToken = checkedInput.PreviewToken, Decisions = [new(1, "CREATE_SEPARATE")] }) };
@@ -508,7 +508,7 @@ public sealed class ReceptionDeletionTests
         await RecordAttendance(owner, w, bride.Id, target.Id);
         async Task<PlanningSeatingDto> Table(Guid r) => await Read<PlanningSeatingDto>(await owner.PatchAsJsonAsync(Root(w, r) + "/guest-planning/seating-plan", new ChangePlanningSeating(0, "CREATE_TABLE", Name: "Table", Capacity: 10)));
         var targetPlan = await Table(bride.Id); await Table(groom.Id);
-        var position = targetPlan.Places.First(p => p.GuestId == target.Id).Id;
+        var position = targetPlan.Places.First(p => p.ReceptionInvitationId == target.Id).Id;
         await Read<CheckInResultDto>(await owner.PostAsJsonAsync(Root(w, bride.Id) + "/guest-planning/check-ins", new CheckInGuests(null, target.Id, [position])));
         var card = await Read<InvitationDesignDto>(await owner.PutAsJsonAsync(Root(w, bride.Id) + "/invitation-design", new SaveInvitationDesign(0, PublicationLifecycleTests.Design("Bride card"))));
         await Read<InvitationDesignDto>(await owner.PostAsJsonAsync(Root(w, bride.Id) + "/invitation-design/publish", new PublishInvitationDesign(card.Version, 0)));

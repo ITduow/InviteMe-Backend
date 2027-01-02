@@ -13,10 +13,11 @@ namespace InviteMe.IntegrationTests;
 public sealed class PlanningImportDecisionApiTests
 {
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task RetiredActionsRejectEntireBatchAndPreserveMembersSeatAndLock() => CoHostPermissionTests.WithApi(async (db, factory) =>
+    public Task RetiredActionsRejectEntireBatchAndPreserveMembersSeatAndLock() => ReceptionFixture.WithApi(async (setup, factory) =>
     {
         using var owner = await CoHostPermissionTests.SignIn(factory, "merge-import-slot-owner");
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "merge-import-slot");
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "merge-import-slot");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id, openRsvp: false);
         var store = Store(db);
         var invitation = await Seed(db, store, wedding.Id, wedding.OwnerUserId, named: true);
         var slots = await db.Set<Guest>().Where(s => s.ReceptionInvitationId == invitation.Id).OrderBy(s => s.InvitationOrder).ToListAsync();
@@ -62,32 +63,34 @@ public sealed class PlanningImportDecisionApiTests
     }
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task ActiveContactCannotBeReusedByManualCreateOrImport() => CoHostPermissionTests.WithApi(async (db, factory) => {
+    public Task MatchingNameAndContactRequireConfirmationBeforeCreatingASeparateParty() => ReceptionFixture.WithApi(async (setup, factory) => {
         using var owner = await CoHostPermissionTests.SignIn(factory, "contact-unique");
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "contact-unique");
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "contact-unique");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id, openRsvp: false);
         var store = Store(db);
         var guest = await Seed(db, store, wedding.Id, wedding.OwnerUserId);
-        var duplicate = new CreatePlanningGuest("Bình", Phone: "+84901111111");
+        var duplicate = new CreatePlanningGuest("Nguyễn Văn An", Phone: "+84901111111");
         var error = await Assert.ThrowsAsync<ApplicationProblemException>(() =>
             store.CreateAsync(wedding.Id, Guid.NewGuid(), duplicate, wedding.OwnerUserId, default));
-        Assert.Equal("GUEST_CONTACT_IN_USE", error.Code);
+        Assert.Equal("LOCAL_DUPLICATE_CONFIRMATION_REQUIRED", error.Code);
 
-        var row = new PlanningRow(2, "Bình", Phone: "+84901111111");
+        var row = new PlanningRow(2, "Nguyễn Văn An", Phone: "+84901111111");
         var preview = await store.CheckImportAsync(wedding.Id, new([row]), default);
-        Assert.Equal("WARNING", Assert.Single(preview.Rows).Status);
+        Assert.Equal("NEED_DECISION", Assert.Single(preview.Rows).Status);
+        Assert.Equal(guest.Id, (await db.Set<ReceptionInvitation>().SingleAsync()).Id);
         var body = await Checked(store, wedding.Id, [row], new PlanningImportDecision(2, "CREATE_SEPARATE"));
         var result = await store.ImportAsync(wedding.Id, Guid.NewGuid(), body, wedding.OwnerUserId, default);
-        Assert.Contains(result.Errors, x => x.Field == "phone" && x.Code == "GUEST_CONTACT_IN_USE");
-        Assert.Equal(guest.Id, (await db.Set<ReceptionInvitation>().SingleAsync()).Id);
+        Assert.Empty(result.Errors);
+        Assert.NotEqual(guest.Id, Assert.Single(result.Result!.Items).GuestId);
+        Assert.Equal(2, await db.Set<ReceptionInvitation>().CountAsync());
 
-        var other = await store.CreateAsync(wedding.Id, Guid.NewGuid(),
-            new("Bình", Email: "binh@example.com"), wedding.OwnerUserId, default);
+        await store.CreateAsync(wedding.Id, Guid.NewGuid(),
+            new("Nguyễn Văn An", Email: "binh@example.com"), wedding.OwnerUserId, default);
         var edit = new UpdatePlanningGuest(guest.Version, guest.RecipientName, guest.Honorific, guest.Side,
             GuestGroupKind.RELATIVES, guest.Phone, guest.Note, "BINH@example.com");
         var editError = await Assert.ThrowsAsync<ApplicationProblemException>(() =>
             store.UpdateAsync(wedding.Id, guest.Id, edit, wedding.OwnerUserId, default));
-        Assert.Equal("GUEST_CONTACT_IN_USE", editError.Code);
-
+        Assert.Equal("LOCAL_DUPLICATE_CONFIRMATION_REQUIRED", editError.Code);
     });
 
     private sealed class Quota(InviteMeDbContext db, int max) : IWeddingEntitlements

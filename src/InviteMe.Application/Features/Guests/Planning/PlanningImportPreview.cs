@@ -41,11 +41,7 @@ public static class PlanningImportChecks
         row.Group ?? GuestGroupKind.OTHER, row.Phone, row.Email, PlanningText.Clean(row.Note));
 
     public static string Hash(object? value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(value))));
-    // Exclude ReceptionAllocations / DefaultReceptionIds from RowsHash so Couple can adjust per-reception ticks in Preview without invalidating PreviewToken.
-    public static string RowsHash(PlanningImport input) => Hash(input.Rows?.Select(r => r is null ? null : new
-    {
-        r.RowNumber, r.RecipientName, r.Honorific, r.ExpectedPeople, r.Side, r.Group, r.Phone, r.Note, r.Email, r.Members
-    }).ToArray());
+    public static string RowsHash(PlanningImport input) => Hash(input.Rows);
     public static string SnapshotHash(IEnumerable<ImportGuestSnapshot> guests, int? remaining) =>
         Hash(new { guests = guests.OrderBy(x => x.Id).ToArray(), remaining });
 

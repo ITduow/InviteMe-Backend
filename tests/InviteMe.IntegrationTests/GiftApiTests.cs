@@ -290,7 +290,7 @@ public sealed class GiftApiTests
         await AssertProblem(HttpStatusCode.NotFound, "GIFT_PROOF_NOT_FOUND", await Send(owner, path,
             new RecordGift(Gift.Transfer, 200_000, GiverName: "Lại ảnh cũ", ProofId: proof.Id), "owner-book-3"));
         // A sealed envelope in the gift box: only who gave it, here Lan's companion; the couple counts the money later.
-        var invitation = await db.Set<ReceptionInvitation>().SingleAsync(i => i.Id == guests["Lan"].Id);
+        var invitation = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleAsync(i => i.Id == guests["Lan"].Id && i.WeddingId == w);
         var hoa = new Guest { Id = Guid.NewGuid(), WeddingId = w, ReceptionInvitationId = invitation.Id, FullName = "Chị Hoa" };
         db.Add(hoa);
         hoa.ReceptionInvitationId = invitation.Id; hoa.InvitationOrder = 99;
@@ -514,11 +514,12 @@ public sealed class GiftApiTests
 
     private static async Task<Dictionary<string, (Guid Id, string Token)>> Import(InviteMeDbContext db, HttpClient owner, Guid weddingId, params string[] names)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/guest-planning/imports")
+        await using var scoped = await ReceptionFixture.ForWedding(db, weddingId);
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{weddingId}/receptions/{scoped.CurrentReceptionId}/guest-planning/imports")
         { Content = JsonContent.Create(new PlanningImport(names.Select((n, i) => new PlanningRow(i + 2, n)).ToArray())) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         var ids = (await Read<PlanningImportResult>(await owner.SendCheckedImportAsync(request), HttpStatusCode.Created)).Items.Select(x => x.GuestId).ToList();
-        return await db.Set<ReceptionInvitation>().AsNoTracking().Where(x => ids.Contains(x.Id))
+        return await scoped.Set<ReceptionInvitation>().AsNoTracking().Where(x => ids.Contains(x.Id))
             .ToDictionaryAsync(x => x.RecipientName, x => (x.Id, x.InvitationToken!));
     }
 
@@ -528,7 +529,7 @@ public sealed class GiftApiTests
             await db.Database.MigrateAsync();
             db.Add(BankDirectoryCache.Create("""[{"bin":"970422","name":"MBBank"},{"bin":"970436","name":"Vietcombank"},{"bin":"970407","name":"Techcombank"}]""", DateTimeOffset.UtcNow));
             await db.SaveChangesAsync();
-            await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+            await using var baseFactory = ReceptionFixture.Api(db);
             await using var factory = baseFactory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
             {
                 foreach (var registration in services.Where(x => x.ServiceType == typeof(IHostedService) &&

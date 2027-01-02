@@ -324,7 +324,7 @@ public sealed class GuestManagementLifecycleTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "member-details");
         var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc", MaxCapacity: 50)));
         var path = $"/api/weddings/{wedding.Id}/receptions/{rec.Id}/guest-planning";
-        var input = new PlanningImport([new(2, "An", ExpectedPeople: 2, Side: "GROOM", Group: GuestGroupKind.FRIENDS, Note: "University",
+        var input = new PlanningImport([new(2, "An", Side: "GROOM", Group: GuestGroupKind.FRIENDS, Note: "University",
             Members: [new(3, "Mai", Side: "BRIDE", Group: GuestGroupKind.COLLEAGUES, Note: "Work")])], Decisions: [new(2, "CREATE_SEPARATE")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(path + "/imports/check", input));
         using var request = new HttpRequestMessage(HttpMethod.Post, path + "/imports") { Content = JsonContent.Create(input with { PreviewToken = preview.PreviewToken }) };
@@ -367,11 +367,11 @@ public sealed class GuestManagementLifecycleTests
         var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "default-slots");
         var rec = await Read<ReceptionDto>(await owner.PostAsJsonAsync($"/api/weddings/{wedding.Id}/receptions", new CreateReception("Tiệc nhà trai", AllowAdditionalGuestRequests: false, MaxCapacity: 50)));
         var unscopedPath = $"/api/weddings/{wedding.Id}/guest-planning/imports";
-        await Problem("RECEPTION_SCOPE_REQUIRED", await owner.PostAsJsonAsync(unscopedPath + "/check",
-            new PlanningImport([new(2, "An", ExpectedPeople: null)], Decisions: [new(2, "CREATE_SEPARATE")])));
+        Assert.Equal(HttpStatusCode.NotFound, (await owner.PostAsJsonAsync(unscopedPath + "/check",
+            new PlanningImport([new(2, "An")], Decisions: [new(2, "CREATE_SEPARATE")]))).StatusCode);
 
         var path = $"/api/weddings/{wedding.Id}/receptions/{rec.Id}/guest-planning/imports";
-        var input = new PlanningImport([new(2, "An", ExpectedPeople: null)], Decisions: [new(2, "CREATE_SEPARATE")]);
+        var input = new PlanningImport([new(2, "An")], Decisions: [new(2, "CREATE_SEPARATE")]);
         var preview = await Read<PlanningImportPreview>(await owner.PostAsJsonAsync(path + "/check", input));
         Assert.Equal(1, preview.ProposedGuestCount); // named people only; the second default place is an allowance
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(input with { PreviewToken = preview.PreviewToken }) };

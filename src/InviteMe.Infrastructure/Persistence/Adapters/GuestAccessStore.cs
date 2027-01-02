@@ -202,7 +202,7 @@ public sealed class GuestAccessStore(InviteMeDbContext db, TimeProvider clock) :
                         ? $"{rLabel} · {planned.TableName}" : planned.TableName;
                     plannedSeat = planned.SeatNumber;
                 }
-                return new ReceptionSeatDto(p.Id, p.InvitationOrder, p.Id, p.FullName, status, table, p.SeatNumber,
+                return new ReceptionSeatDto(p.Id, p.InvitationOrder, p.FullName, status, table, p.SeatNumber,
                     p.CheckedInAt, p.Kind, p.Method, p.Kind == CheckInKind.WalkIn ? null : p.Original ?? rsvp?.Status ?? "NOT_RESPONDED", p.SeatReleasedAt,
                     plannedTable, plannedSeat);
             }).ToList();

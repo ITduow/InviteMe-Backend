@@ -24,12 +24,12 @@ namespace InviteMe.IntegrationTests;
 public sealed class InvitationMessagingApiTests
 {
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task GeneratesPreviewsQueuesIdempotentlyAndTestSendsToAccountEmail() => SchemaV2MigrationTests.InDatabase(async db =>
+    public Task GeneratesPreviewsQueuesIdempotentlyAndTestSendsToAccountEmail() => SchemaV2MigrationTests.InDatabase(async setup =>
     {
-        await db.Database.MigrateAsync();
+        await setup.Database.MigrateAsync();
         var sender = new RecordingChannelSender();
         var ai = new InvitationAi();
-        await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        await using var baseFactory = ReceptionFixture.Api(setup);
         await using var factory = baseFactory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -64,15 +64,20 @@ public sealed class InvitationMessagingApiTests
         await owner.PostAsJsonAsync("/api/auth/register", new RegisterAccount("invitation-messaging@example.test", password, "Messaging Owner"));
         var login = await owner.PostAsJsonAsync("/api/auth/login", new LoginAccount("invitation-messaging@example.test", password));
         owner.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", (await login.Content.ReadFromJsonAsync<TokenDto>())!.AccessToken);
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "message-test");
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "message-test");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id, openRsvp: false);
         var coverUrl = $"/media/wedding-covers/{wedding.Id:N}/{new string('a', 48)}.jpg";
         wedding.UpdateSetup("Minh & Lan", wedding.Slug, wedding.MaxCapacity!.Value, coverUrl);
+        var reception = await setup.Set<InviteMe.Domain.Weddings.WeddingReception>().SingleAsync(x => x.Id == db.CurrentReceptionId);
+        reception.Configure(reception.StartsAt, reception.EndsAt, reception.Timezone,
+            "Nhà hàng Hoa Sen", "12 Đường Hoa, TP. Hồ Chí Minh", null, wedding.MaxCapacity, DateTimeOffset.UtcNow);
+        await setup.SaveChangesAsync();
         var settings = WeddingSettings.Create(wedding.Id);
         settings.SetMainEvent(new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.FromHours(7)),
             "Nhà hàng Hoa Sen", "12 Đường Hoa, TP. Hồ Chí Minh");
         db.WeddingSettings.Add(settings);
         await db.SaveChangesAsync();
-        var guestsPath = $"/api/weddings/{wedding.Id}/guest-planning";
+        var guestsPath = $"/api/weddings/{wedding.Id}/receptions/{db.CurrentReceptionId}/guest-planning";
         using var importRequest = new HttpRequestMessage(HttpMethod.Post, guestsPath + "/imports")
         {
             Content = JsonContent.Create(new PlanningImport([
@@ -85,7 +90,7 @@ public sealed class InvitationMessagingApiTests
         var importResult = (await imported.Content.ReadFromJsonAsync<PlanningImportResult>())!;
         var guestId = importResult.Items.Single().GuestId;
         var groupId = GuestGroupKind.RELATIVES;
-        var path = $"/api/weddings/{wedding.Id}/invitation-messages";
+        var path = $"/api/weddings/{wedding.Id}/receptions/{db.CurrentReceptionId}/invitation-messages";
 
         var generated = await owner.PostAsJsonAsync(path + "/draft/generate", new GenerateInvitationDraft());
         Assert.Equal(HttpStatusCode.OK, generated.StatusCode);
@@ -375,9 +380,9 @@ public sealed class InvitationMessagingApiTests
     });
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
-    public Task SmsPreflightReportsMissingPhoneAndOverSixSegmentLimitAndGeneratesWithoutExistingDraft() => SchemaV2MigrationTests.InDatabase(async db =>
+    public Task SmsPreflightReportsMissingPhoneAndOverSixSegmentLimitAndGeneratesWithoutExistingDraft() => SchemaV2MigrationTests.InDatabase(async setup =>
     {
-        await db.Database.MigrateAsync();
+        await setup.Database.MigrateAsync();
         var ai = new InvitationAi
         {
             SmsText = System.Text.Json.JsonSerializer.Serialize(new
@@ -385,7 +390,7 @@ public sealed class InvitationMessagingApiTests
                 template = "Thân mời {{GuestName}} dự cưới {{CoupleNames}} vào {{EventDateTime}} tại {{VenueName}}. {{RsvpButton: Xác nhận}}"
             })
         };
-        await using var baseFactory = new DatabaseApiFactory(db.Database.GetConnectionString()!);
+        await using var baseFactory = ReceptionFixture.Api(setup);
         await using var factory = baseFactory.WithWebHostBuilder(builder =>
         {
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
@@ -406,13 +411,14 @@ public sealed class InvitationMessagingApiTests
             });
         });
         using var owner = await CoHostPermissionTests.SignIn(factory, "sms-preflight-owner");
-        var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "sms-preflight");
+        var wedding = await CoHostPermissionTests.CreateWedding(setup, owner, "sms-preflight");
+        await using var db = await ReceptionFixture.ForWedding(setup, wedding.Id, openRsvp: false);
         var settings = WeddingSettings.Create(wedding.Id);
         settings.SetMainEvent(new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.FromHours(7)), "Nhà hàng Hoa Sen", null);
         db.WeddingSettings.Add(settings);
         await db.SaveChangesAsync();
 
-        var guestsPath = $"/api/weddings/{wedding.Id}/guest-planning";
+        var guestsPath = $"/api/weddings/{wedding.Id}/receptions/{db.CurrentReceptionId}/guest-planning";
         using var importRequest = new HttpRequestMessage(HttpMethod.Post, guestsPath + "/imports")
         {
             Content = JsonContent.Create(new PlanningImport([
@@ -424,7 +430,7 @@ public sealed class InvitationMessagingApiTests
         var importResult = (await (await owner.SendCheckedImportAsync(importRequest)).Content.ReadFromJsonAsync<PlanningImportResult>())!;
         var withPhone = importResult.Items.Single(x => x.RowNumber == 1).GuestId;
         var withoutPhone = importResult.Items.Single(x => x.RowNumber == 2).GuestId;
-        var path = $"/api/weddings/{wedding.Id}/invitation-messages";
+        var path = $"/api/weddings/{wedding.Id}/receptions/{db.CurrentReceptionId}/invitation-messages";
 
         // Generating SMS when no draft exists yet (ExpectedVersion = 0) creates the initial draft.
         var generated = await owner.PostAsJsonAsync(path + "/draft/generate-sms", new GenerateInvitationSmsDraft(0));

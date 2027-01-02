@@ -35,19 +35,20 @@ public sealed class PublicationLifecycleTests
 
     [PostgreSqlFact, Trait("Category", "PostgreSQL")]
     public Task InvitationPublishesDesignAndWordingTogetherAndPersonalizesOnlyAtReadTime() =>
-        CoHostPermissionTests.WithApi(async (db, factory) =>
+        ReceptionFixture.WithApi(async (db, factory) =>
         {
             using var owner = await CoHostPermissionTests.SignIn(factory, "publication-owner");
             using var other = await CoHostPermissionTests.SignIn(factory, "publication-other");
             var wedding = await CoHostPermissionTests.CreateWedding(db, owner, "publication-invitation");
-            using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/guest-planning/imports")
+            await using var scoped = await ReceptionFixture.ForWedding(db, wedding.Id);
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"/api/weddings/{wedding.Id}/receptions/{scoped.CurrentReceptionId}/guest-planning/imports")
             {
                 Content = JsonContent.Create(new PlanningImport([
                     new PlanningRow(1, "An", Honorific: "Bác"), new PlanningRow(2, "Bình", Honorific: "Bạn")]))
             };
             request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
             await Ok<PlanningImportResult>(await owner.SendCheckedImportAsync(request));
-            var guests = (await db.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToArrayAsync()).OrderBy(x => x.RecipientName).ToArray();
+            var guests = (await scoped.Set<ReceptionInvitation>().Include(x => x.Members).AsNoTracking().Where(x => x.WeddingId == wedding.Id).ToArrayAsync()).OrderBy(x => x.RecipientName).ToArray();
             var publicPath = $"/api/guest-invitations/{guests[0].InvitationToken}";
             var path = $"/api/weddings/{wedding.Id}/invitation-design";
             var wordingPath = $"/api/weddings/{wedding.Id}/invitation-wording";
