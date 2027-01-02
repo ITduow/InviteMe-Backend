@@ -164,7 +164,8 @@ public interface IGuestPlanningStore
     Task<WeddingGuestRowDto> UpdatePartyAsync(Guid weddingId, Guid partyId, UpdateParty input, Guid actorId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
     Task RemovePartyMemberAsync(Guid weddingId, Guid partyId, Guid memberId, int expectedVersion, Guid actorId, CancellationToken ct,
-        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null,
+        string? remainingPlusOneAction = null) => throw new NotSupportedException();
     Task<PartyMemberDto> CreatePartyMemberAsync(Guid weddingId, Guid partyId, CreatePartyMember input, Guid actorId, CancellationToken ct,
         IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null) => throw new NotSupportedException();
     Task<WeddingGuestListPage> ListWeddingGuestsAsync(Guid weddingId, int page, int pageSize, string? search,
@@ -243,12 +244,13 @@ public sealed class GuestPlanningHandler(IGuestPlanningStore store, IWeddingPerm
         await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", partyId), ct);
         return await VisibleParty(weddingId, result, ct);
     }
-    public async Task RemovePartyMemberAsync(Guid weddingId, Guid partyId, Guid memberId, int expectedVersion, CancellationToken ct)
+    public async Task RemovePartyMemberAsync(Guid weddingId, Guid partyId, Guid memberId, int expectedVersion, CancellationToken ct,
+        string? remainingPlusOneAction = null)
     {
         var scope = await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_EDIT, ct);
         await permissions.RequireScopeAsync(weddingId, WeddingPermission.GUEST_VIEW, ct);
         await store.RemovePartyMemberAsync(weddingId, partyId, memberId, expectedVersion, current.UserId!.Value, ct,
-            scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds);
+            scope.IsWeddingWide ? null : scope.GroupIds, scope.ReceptionIds, remainingPlusOneAction);
         await changes.PublishAsync(weddingId, new("PlanningGuestUpdated", partyId), ct);
     }
     public async Task<PartyMemberDto> CreatePartyMemberAsync(Guid weddingId, Guid partyId, CreatePartyMember input, CancellationToken ct)

@@ -14,7 +14,8 @@ namespace InviteMe.Application.Features.Rsvps;
 /// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SubmitRsvp(int ExpectedVersion, string Decision, int? PartySize = null, string? Note = null,
-    string? DietaryNote = null, string? Source = null, IReadOnlyList<RsvpPersonName>? People = null, IReadOnlyList<RsvpAttendee>? Attendees = null);
+    string? DietaryNote = null, string? Source = null, IReadOnlyList<RsvpPersonName>? People = null,
+    IReadOnlyList<RsvpAttendee>? Attendees = null, IReadOnlyList<Guid>? RemoveGuestIds = null);
 
 public sealed record RsvpPersonName(Guid? NamedGuestId, string FullName);
 
@@ -32,7 +33,8 @@ public static class RsvpSource
 }
 
 public sealed record RsvpParticipantDto(Guid Id, string FullName, string Role, string AttendanceStatus, Guid? GuestId = null, string? DietaryNote = null,
-    string Origin = InviteMe.Domain.Guests.GuestOrigin.HostInvited);
+    string Origin = InviteMe.Domain.Guests.GuestOrigin.HostInvited, bool CanGuestEditName = false, bool CanGuestRemove = false,
+    string? GuestRemoveBlockedReason = null);
 
 public sealed record RsvpHubCompanionDto(Guid GuestId, string FullName, string SourceReceptionType);
 public sealed record RsvpHubReceptionDto(Guid ReceptionInvitationId, Guid ReceptionId, string ReceptionType,
@@ -177,6 +179,12 @@ public sealed class SubmitRsvpValidator : AbstractValidator<SubmitRsvp>
              && people.Where(p => p.NamedGuestId is not null).Select(p => p.NamedGuestId).Distinct().Count()
                 == people.Count(p => p.NamedGuestId is not null)))
             .WithMessage("Provide one name (1–150 characters) for each person, without duplicate participant IDs.");
+        RuleFor(x => x.RemoveGuestIds).Must(ids => ids is null ||
+            (ids.Count <= ReceptionRsvpPolicy.MaxPartySize && ids.All(id => id != Guid.Empty) && ids.Distinct().Count() == ids.Count))
+            .WithMessage("Danh sách người cần gỡ không hợp lệ.");
+        RuleFor(x => x).Must(x => x.RemoveGuestIds is null || x.Attendees is null ||
+            !x.Attendees.Any(a => (a.GuestId ?? a.NamedGuestId) is { } id && x.RemoveGuestIds.Contains(id)))
+            .WithMessage("Không thể vừa cập nhật vừa gỡ cùng một người trong một lần gửi.");
         RuleFor(x => x.Source).Must(x => x is null || RsvpSource.HostEntered.Contains(x))
             .WithMessage("Source must be PHONE, CHAT, IN_PERSON or OTHER.");
     }

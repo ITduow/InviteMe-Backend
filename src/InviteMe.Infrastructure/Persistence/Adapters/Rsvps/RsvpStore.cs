@@ -268,7 +268,8 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
                          p.DietaryNote,
                          db.Set<SeatAssignment>().Any(a => a.GuestId == p.Id),
                          p.FullName,
-                         p.Id)).ToListAsync(ct))
+                         p.Id,
+                         p.Origin)).ToListAsync(ct))
             .ToLookup(x => x.GuestId);
         var locked = (await db.Set<InvitationRsvpLock>().AsNoTracking().Where(x => x.WeddingId == weddingId).Select(x => x.ReceptionInvitationId).ToListAsync(ct)).ToHashSet();
         var pending = (await db.Set<RsvpChangeRequest>().AsNoTracking().Where(x => x.WeddingId == weddingId && x.Status == RsvpChangeRequest.Pending)
@@ -380,12 +381,62 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             throw Rule("RSVP_COMPANION_NAME_REQUIRED", "Vui lòng nhập tên người đi cùng.");
         var requestedPeople = members.Count + additions;
 
+        var removeIds = input.RemoveGuestIds is { Count: > 0 } toRemove ? toRemove.ToHashSet() : null;
+        if (removeIds is not null)
+        {
+            if (actor is not null && approved is null)
+                throw Rule("RSVP_REMOVE_FORBIDDEN", "Chủ tiệc hãy gỡ thành viên tại màn Quản lý khách.");
+            if (removeIds.Any(id => !memberIds.Contains(id)))
+                throw Rule("RSVP_INVALID_PARTICIPANT", "Người cần gỡ không thuộc lời mời này. Vui lòng tải lại biểu mẫu.");
+            if (removeIds.Any(id => members.Single(m => m.Id == id).Origin != GuestOrigin.GuestPlusOne))
+                throw Rule("RSVP_REMOVE_FORBIDDEN", "Chỉ có thể gỡ người đi cùng do nhóm tự thêm.");
+            var checkedInRemoved = await db.Set<GuestCheckIn>().AsNoTracking()
+                .Where(c => removeIds.Contains(c.GuestId) && c.ExceptionReason != DemoMarkers.CheckIn)
+                .Select(c => c.GuestId).ToListAsync(ct);
+            if (checkedInRemoved.Count > 0)
+                throw Rule("RSVP_ALREADY_CHECKED_IN", "Khách đã check-in, không thể gỡ khỏi thiệp.");
+            var giftLinkedRemoved = await db.Set<InviteMe.Domain.Gifts.Gift>().AsNoTracking()
+                .Where(g => g.WeddingId == wedding.Id && g.GiverGuestId != null && removeIds.Contains(g.GiverGuestId.Value))
+                .Select(g => g.GiverGuestId!.Value).ToListAsync(ct);
+            if (giftLinkedRemoved.Count > 0)
+                throw Rule("RSVP_GUEST_HAS_GIFT", "Người này đã được ghi nhận trong sổ quà mừng, không thể gỡ khỏi thiệp.");
+            if (members.Count - removeIds.Count <= 0 && (input.Attendees?.Count(a => a.Decision != Declined && !AlreadyNamed(a)) ?? 0) == 0)
+                throw Rule("RSVP_REMOVE_FORBIDDEN", "Không thể gỡ toàn bộ thành viên khỏi thiệp.");
+        }
+
         // 2. Locked (deadline passed or locked by the couple): a guest change is stored as a request for the couple.
         if (actor is null && await LockReason(wedding.Id, guest.Id, now, ct) is { } reason)
         {
             if (await IsLockedNoOpAsync(guest, rsvp, input, status, ct) is { } unchangedResult)
                 return unchangedResult;
             return await Queue(wedding, guest, input, reason, now, ct);
+        }
+
+        var removedSeatsAttention = false;
+        if (removeIds is not null)
+        {
+            var removedSeats = await db.Set<SeatAssignment>().Where(s => removeIds.Contains(s.GuestId)).ToListAsync(ct);
+            if (removedSeats.Count > 0)
+            {
+                db.RemoveRange(removedSeats);
+                removedSeatsAttention = true;
+                foreach (var seat in removedSeats)
+                    db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "seat_assignments", seat.GuestId, "SEAT_NEEDS_ATTENTION", actor));
+            }
+            foreach (var person in members.Where(m => removeIds.Contains(m.Id)).ToList())
+            {
+                person.ArchivedAt = now;
+                person.InvitationOrder = 0;
+                person.AttendanceStatus = Pending;
+                person.DietaryNote = null;
+                person.Version++;
+                members.Remove(person);
+                memberIds.Remove(person.Id);
+                db.AuditLogs.Add(AuditLog.ForEntity(wedding.Id, "guests", person.Id, "RSVP_PLUS_ONE_REMOVED", actor,
+                    metadata: JsonSerializer.Serialize(new { receptionInvitationId = guest.Id, fullName = person.FullName }, SnapshotJson)));
+            }
+            guest.Version++;
+            requestedPeople = members.Count + additions;
         }
 
         if (additions > 0)
@@ -412,13 +463,14 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             if (queue)
             {
                 if (!extraAllowed) throw Rule("RSVP_EXTRA_PEOPLE", "Không còn chỗ hoặc lời mời đã hết giới hạn người đi cùng.");
-                var baseChange = input with { People = null, Attendees = input.Attendees!.Where(AlreadyNamed).ToArray() };
+                var baseChange = input with { People = null, RemoveGuestIds = null, Attendees = input.Attendees!.Where(AlreadyNamed).ToArray() };
                 var saved = await Submit(wedding, guest, null, baseChange, mode, null, ct);
-                var queued = await Queue(wedding, guest, input, RsvpChangeRequest.ExtraPeopleReason, now, ct);
-                return queued with { SeatsNeedAttention = saved.SeatsNeedAttention, OverLimit = true };
+                var queued = await Queue(wedding, guest, input with { RemoveGuestIds = null }, RsvpChangeRequest.ExtraPeopleReason, now, ct);
+                return queued with { SeatsNeedAttention = saved.SeatsNeedAttention || removedSeatsAttention, OverLimit = true };
             }
         }
-        return await SaveNamedRsvp(wedding, guest, rsvp, members, actor, input, status, allowIdentityEdits, approved, now, ct);
+        var written = await SaveNamedRsvp(wedding, guest, rsvp, members, actor, input, status, allowIdentityEdits, approved, now, ct, forceChanged: removeIds is not null);
+        return removedSeatsAttention ? written with { SeatsNeedAttention = true } : written;
     }
 
     // Accepted attendance, after the allocation/request gate above; MAYBE is tracked separately.
@@ -704,6 +756,17 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             guest.AdditionalGuestLimitOverride, defaultLimit, usedPlusOne, members.Count, GuestPlanningLimits.MaxPartyGuestsPerReception);
         var pendingExtraCount = pendingRequest?.ExtraAttendees?.Count ?? 0;
         var threshold = members.Count + remaining;
+        var activeMemberIds = members.Select(p => p.Id).ToArray();
+        var checkedInIds = activeMemberIds.Length == 0
+            ? new HashSet<Guid>()
+            : (await db.Set<GuestCheckIn>().AsNoTracking()
+                .Where(c => activeMemberIds.Contains(c.GuestId) && c.ExceptionReason != DemoMarkers.CheckIn)
+                .Select(c => c.GuestId).ToListAsync(ct)).ToHashSet();
+        var giftGiverIds = activeMemberIds.Length == 0
+            ? new HashSet<Guid>()
+            : (await db.Set<InviteMe.Domain.Gifts.Gift>().AsNoTracking()
+                .Where(g => g.WeddingId == guest.WeddingId && g.GiverGuestId != null && activeMemberIds.Contains(g.GiverGuestId.Value))
+                .Select(g => g.GiverGuestId!.Value).ToListAsync(ct)).ToHashSet();
         var over = rsvp?.OverThreshold(threshold) ?? false;
         var answered = rsvp is not null && status is Attending or Declined;
         return new(guest.Id, guest.RecipientName, rsvp?.Version ?? 0, rsvp?.Id, status,
@@ -715,7 +778,19 @@ public sealed partial class RsvpStore(InviteMeDbContext db, TimeProvider clock, 
             members.Select(p => new RsvpPlaceDto(p.Id, p.InvitationOrder,
                 RsvpPlaceStatus.Of(answered && p.AttendanceStatus is not (Pending or RsvpResponse.Maybe),
                     p.AttendanceStatus == Attending, p.AttendanceStatus == Declined))).ToList(),
-            members.Select(p => new RsvpParticipantDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus, p.Id, p.DietaryNote, p.Origin)).ToList(),
+            members.Select(p =>
+            {
+                var isPlusOne = p.Origin == GuestOrigin.GuestPlusOne;
+                var blockedReason = !isPlusOne ? null
+                    : checkedInIds.Contains(p.Id) ? "CHECKED_IN"
+                    : giftGiverIds.Contains(p.Id) ? "HAS_GIFT"
+                    : null;
+                return new RsvpParticipantDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus, p.Id, p.DietaryNote,
+                    p.Origin,
+                    CanGuestEditName: !locked && isPlusOne,
+                    CanGuestRemove: !locked && isPlusOne && blockedReason is null,
+                    GuestRemoveBlockedReason: blockedReason);
+            }).ToList(),
             locked, deadline, pendingRequest, rsvp?.SubmittedAt, rsvp?.UpdatedAt, db.CurrentReceptionId, response,
             useRequest || rejected ? latest!.RequestedAt : rsvp?.UpdatedAt, Address(receipt), rsvp?.MaybePartySize ?? 0, phase, rejected,
             guest.AdditionalGuestLimitOverride, effectiveLimit, usedPlusOne, remaining, pendingExtraCount, extraAllowed);

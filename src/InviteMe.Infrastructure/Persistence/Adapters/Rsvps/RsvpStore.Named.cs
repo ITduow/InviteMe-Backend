@@ -17,7 +17,7 @@ public sealed partial class RsvpStore
 {
     private async Task<RsvpWriteResult> SaveNamedRsvp(Wedding wedding, ReceptionInvitation invitation, RsvpResponse? response,
         List<Guest> members, Guid? actor, SubmitRsvp input, string status, bool allowIdentityEdits,
-        RsvpChangeRequest? approved, DateTimeOffset now, CancellationToken ct)
+        RsvpChangeRequest? approved, DateTimeOffset now, CancellationToken ct, bool forceChanged = false)
     {
         var original = members.ToDictionary(p => p.Id, p => p.AttendanceStatus);
         var originalNames = members.ToDictionary(p => p.Id, p => p.FullName);
@@ -59,10 +59,17 @@ public sealed partial class RsvpStore
                 if (!claimed.Add(member.Id)) throw Rule("RSVP_INVALID_PARTICIPANT", "Mỗi người chỉ được phản hồi một lần.");
                 if (member.InvitationOrder == 0) member.InvitationOrder = ++orders;
                 if (!members.Contains(member)) members.Add(member);
-                if (allowIdentityEdits && Normalize(entry.FullName) is { } corrected && member.FullName != corrected)
+                var canRename = allowIdentityEdits || (actor is null && approved is null && member.Origin == GuestOrigin.GuestPlusOne);
+                if (canRename && entry.FullName is not null)
                 {
-                    member.FullName = corrected;
-                    member.Version++;
+                    if (!PlanningText.Valid(entry.FullName, 150, required: true))
+                        throw Rule("RSVP_COMPANION_NAME_REQUIRED", "Vui lòng nhập tên người đi cùng hợp lệ.");
+                    var corrected = PlanningText.Clean(entry.FullName);
+                    if (member.FullName != corrected)
+                    {
+                        member.FullName = corrected;
+                        member.Version++;
+                    }
                 }
                 targets[member.Id] = entry.Decision;
                 if (entry.DietaryNote is not null)
@@ -115,7 +122,7 @@ public sealed partial class RsvpStore
         var note = input.Note is null ? response?.Note : Normalize(input.Note);
         var payload = input.Attendees is null ? null : JsonSerializer.Serialize(input with { ExpectedVersion = 0, Source = null }, SnapshotJson);
         var additions = members.Count - original.Count;
-        var changed = originalStatus != status || originalSize != confirm || response?.MaybePartySize != maybe ||
+        var changed = forceChanged || originalStatus != status || originalSize != confirm || response?.MaybePartySize != maybe ||
             members.Any(p => original.GetValueOrDefault(p.Id) != targets[p.Id]);
         var otherChanges = !SameResponse(response?.ResponsePayload, payload) || note != response?.Note ||
             first?.DietaryNote != originalDietary ||

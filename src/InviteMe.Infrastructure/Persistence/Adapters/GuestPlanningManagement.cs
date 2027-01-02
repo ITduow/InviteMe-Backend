@@ -99,24 +99,66 @@ public sealed partial class GuestPlanningStore
     }
 
     public async Task RemovePartyMemberAsync(Guid weddingId, Guid partyId, Guid memberId, int expectedVersion, Guid actorId, CancellationToken ct,
-        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null)
+        IReadOnlySet<GuestGroupKind>? groupScope = null, IReadOnlySet<Guid>? receptionScope = null, string? remainingPlusOneAction = null)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockWedding(db, weddingId, ct);
         var party = await db.Set<ReceptionInvitation>().IgnoreQueryFilters().SingleOrDefaultAsync(p => p.Id == partyId && p.WeddingId == weddingId && p.ArchivedAt == null, ct) ?? throw Missing("GUEST_NOT_FOUND");
         await VerifyPartyScope(party, groupScope, receptionScope, ct);
         if (party.Version != expectedVersion) throw Conflict("GUEST_VERSION_CONFLICT");
-        if (!await db.Set<Guest>().AnyAsync(g => g.WeddingId == weddingId && g.ReceptionInvitationId == partyId && g.Id != memberId && g.ArchivedAt == null, ct))
-            throw Rule("PARTY_LAST_MEMBER", "Hãy lưu trữ nhóm nếu không còn người nào được mời.");
+        var activeMembers = await db.Set<Guest>().Where(g => g.WeddingId == weddingId && g.ReceptionInvitationId == partyId && g.ArchivedAt == null).ToListAsync(ct);
         var person = await db.Set<Guest>().SingleOrDefaultAsync(g => g.Id == memberId && g.ReceptionInvitationId == partyId && g.WeddingId == weddingId, ct) ?? throw Missing("PARTICIPANT_NOT_FOUND");
         if (person.ArchivedAt is not null) return;
+        var remaining = activeMembers.Where(g => g.Id != memberId).ToList();
+        if (remaining.Count == 0)
+            throw Rule("PARTY_LAST_MEMBER", "Hãy lưu trữ nhóm nếu không còn người nào được mời.");
         if (await GuestLifecyclePersistence.Phase(db, party, ct) == "CLOSED")
             throw Rule("RECEPTION_CLOSED", "Tiệc đã kết thúc. Không thể xóa thành viên khỏi nhóm.");
         if (await db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters().AnyAsync(s => s.GuestId == memberId, ct))
             throw Rule("SEATED_PLACE_LOCKED", "Thành viên đang được xếp ghế. Hãy gỡ ghế trên sơ đồ trước khi xóa khỏi nhóm.");
-        if (person.AttendanceStatus != "PENDING")
+
+        var action = string.IsNullOrWhiteSpace(remainingPlusOneAction) ? null : remainingPlusOneAction.Trim().ToUpperInvariant();
+        if (action is not (null or "PROMOTE" or "ARCHIVE_INVITATION"))
+            throw Rule("INVALID_REMAINING_PLUS_ONE_ACTION", "Lựa chọn xử lý người đi cùng không hợp lệ.");
+
+        var removingLastHostInvited = person.Origin == GuestOrigin.HostInvited && remaining.All(g => g.Origin != GuestOrigin.HostInvited);
+        if (removingLastHostInvited && action is null)
+            throw Rule("LAST_HOST_INVITED_HAS_PLUS_ONES", "Đây là khách mời gốc cuối cùng trong thiệp nhưng vẫn còn người đi cùng. Hãy chọn giữ họ làm khách chính thức hoặc lưu trữ cả thiệp.");
+
+        var now = DateTimeOffset.UtcNow;
+        if (removingLastHostInvited && action == "ARCHIVE_INVITATION")
+        {
+            if (await db.Set<InviteMe.Domain.CheckIn.GuestCheckIn>().IgnoreQueryFilters().AnyAsync(c => c.Guest.ReceptionInvitationId == partyId, ct))
+                throw Rule("GUEST_ALREADY_CHECKED_IN", "Không thể lưu trữ thiệp khi đã có khách check-in.");
+            var allIds = activeMembers.Select(g => g.Id).ToArray();
+            var seats = await db.Set<InviteMe.Domain.Seating.SeatAssignment>().IgnoreQueryFilters().Where(s => allIds.Contains(s.GuestId)).ToListAsync(ct);
+            if (seats.Count > 0) db.RemoveRange(seats);
+            foreach (var m in activeMembers) { m.ArchivedAt = now; m.Version++; }
+            party.ArchivedAt = now;
+            party.InvitationToken = null;
+            party.Version++;
+            party.UpdatedAt = now;
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", partyId, "PARTY_ARCHIVED_WITH_PLUS_ONES", actorId,
+                metadata: JsonSerializer.Serialize(new { triggerMemberId = memberId, archivedCount = activeMembers.Count })));
+            await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
+            return;
+        }
+
+        if (person.AttendanceStatus != "PENDING" && !(removingLastHostInvited && action == "PROMOTE"))
             throw Rule("MEMBER_ALREADY_RESPONDED", "Thành viên đã phản hồi RSVP. Hãy bỏ mời người này trước khi xóa khỏi nhóm.");
-        person.ArchivedAt = DateTimeOffset.UtcNow; person.Version++; party.Version++; party.UpdatedAt = DateTimeOffset.UtcNow;
+
+        if (removingLastHostInvited && action == "PROMOTE")
+        {
+            foreach (var plusOne in remaining)
+            {
+                plusOne.Origin = GuestOrigin.HostInvited;
+                plusOne.Version++;
+            }
+            db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_invitations", partyId, "PLUS_ONES_PROMOTED_TO_HOST_INVITED", actorId,
+                metadata: JsonSerializer.Serialize(new { promotedGuestIds = remaining.Select(x => x.Id).ToArray() })));
+        }
+
+        person.ArchivedAt = now; person.Version++; party.Version++; party.UpdatedAt = now;
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guests", memberId, "PARTY_MEMBER_ARCHIVED", actorId));
         await db.SaveChangesAsync(ct); await tx.CommitAsync(ct);
     }

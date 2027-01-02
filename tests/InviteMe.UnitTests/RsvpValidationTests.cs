@@ -216,14 +216,15 @@ public sealed class RsvpValidationTests
     }
 
     private static RsvpDashboardGuest G(string name, string side, string? status, int maybe = 0, bool request = false, bool over = false,
-        params (string Role, string Attendance, string? Diet)[] people) =>
+        params (string Origin, string Attendance, string? Diet)[] people) =>
         new(Guid.NewGuid(), name, side, null, null, "+84", "a@b.c", status, people.Count(p => p.Attendance == "ATTENDING"), maybe, 4, over, null, null, null,
-            false, request, people.Select(p => new RsvpDashboardPerson(Guid.NewGuid(), p.Role, p.Attendance, p.Diet)).ToList());
+            false, request, people.Select(p => new RsvpDashboardPerson(Guid.NewGuid(), "MEMBER", p.Attendance, p.Diet,
+                Origin: InviteMe.Domain.Guests.GuestOrigin.Allowed.Contains(p.Origin) ? p.Origin : InviteMe.Domain.Guests.GuestOrigin.HostInvited)).ToList());
 
     [Fact]
     public void DashboardCsvHasOneLinePerInvitationEscapesCellsAndBlocksSpreadsheetFormulas()
     {
-        var guest = G("=HYPERLINK(\"x\")", "BRIDE", "ATTENDING", people: [("PRIMARY", "ATTENDING", "Chay\nít dầu"), ("COMPANION", "ATTENDING", null)]);
+        var guest = G("=HYPERLINK(\"x\")", "BRIDE", "ATTENDING", people: [("HOST_INVITED", "ATTENDING", "Chay\nít dầu"), ("GUEST_PLUS_ONE", "ATTENDING", null)]);
         var text = System.Text.Encoding.UTF8.GetString(RsvpDashboardMath.Csv([guest], contacts: true)[3..]);
         var line = text.Split("\r\n")[1];
         Assert.StartsWith("\"'=HYPERLINK(\"\"x\"\")\",BRIDE,,'+84,a@b.c,ATTENDING,4,2,0,,\"Chay\nít dầu\",", line);
@@ -235,16 +236,17 @@ public sealed class RsvpValidationTests
     public void DashboardCountsInvitationsByAnswerAndPeopleExpected()
     {
         var data = new RsvpDashboardData(Guid.NewGuid(), 6, 5, null, [
-            G("Khoa", "GROOM", "ATTENDING", over: true, people: [("MEMBER", "ATTENDING", null), ("MEMBER", "ATTENDING", null), ("MEMBER", "ATTENDING", null)]),
-            G("Lan", "BRIDE", "DECLINED", people: [("MEMBER", "DECLINED", null)]),
-            G("Mai", "BRIDE", "MAYBE", maybe: 3, people: [("MEMBER", "PENDING", null)]),
-            G("Bao", "BRIDE", "ATTENDING", request: true, people: [("MEMBER", "ATTENDING", "Chay")]),
-            G("Tu", "BRIDE", null, people: [("MEMBER", "PENDING", null)])]);
+            G("Khoa", "GROOM", "ATTENDING", over: true, people: [("HOST_INVITED", "ATTENDING", null), ("GUEST_PLUS_ONE", "ATTENDING", null), ("HOST_APPROVED_EXTRA", "ATTENDING", null)]),
+            G("Lan", "BRIDE", "DECLINED", people: [("HOST_INVITED", "DECLINED", null)]),
+            G("Mai", "BRIDE", "MAYBE", maybe: 3, people: [("HOST_INVITED", "PENDING", null)]),
+            G("Bao", "BRIDE", "ATTENDING", request: true, people: [("HOST_INVITED", "ATTENDING", "Chay")]),
+            G("Tu", "BRIDE", null, people: [("HOST_INVITED", "PENDING", null)])]);
         var d = RsvpDashboardMath.Summarize(data, new RsvpDashboardFilter(), DateTimeOffset.UtcNow);
         Assert.Equal((5, 2, 1, 1, 1, 60.0m), (d.Invitations.Invited, d.Invitations.Attending, d.Invitations.Maybe, d.Invitations.Declined,
             d.Invitations.NotResponded, d.Invitations.ResponseRate));
         Assert.Equal((2, 1, 1), (d.NeedsAction.Invitations, d.NeedsAction.OverLimit, d.NeedsAction.ChangeRequests));
         Assert.Equal((4, 2, 3), (d.People.Expected, d.People.Companions, d.People.Maybe));
+        Assert.Equal((2, 2, 1, 1), (d.People.ConfirmedInvitations, d.People.HostInvitedConfirmed, d.People.GuestPlusOneConfirmed, d.People.HostApprovedExtraConfirmed));
         Assert.Equal((1L, false, true), (d.Capacity.Remaining!.Value, d.Capacity.OverCapacity, d.Capacity.MaybeMayExceed)); // 5 coming + 3 maybe > 6
         Assert.Equal(1, d.Notes.InvitationsWithDietaryNote);
         Assert.Equal(4, RsvpDashboardMath.Summarize(data, new RsvpDashboardFilter(Side: "BRIDE"), DateTimeOffset.UtcNow).Invitations.Invited);
