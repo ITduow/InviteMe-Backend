@@ -179,20 +179,8 @@ public sealed partial class ReceptionManagementStore(InviteMeDbContext db, TimeP
                 now,
                 false,
                 ct);
-            var reserveTables = await db.Set<InviteMe.Domain.Seating.SeatingTable>().IgnoreQueryFilters()
-                .Where(t => t.WeddingId == weddingId && EF.Property<Guid?>(t, "ReceptionId") == receptionId && t.IsReserve && t.ReserveOpenedAt == null)
-                .ToListAsync(ct);
-            foreach (var table in reserveTables)
-            {
-                table.ReserveOpenedAt = now;
-                db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "seating_tables", table.Id, "RESERVE_TABLE_OPENED", actorId));
-            }
-            if (reserveTables.Count > 0)
-            {
-                var plan = await db.Set<InviteMe.Domain.Seating.SeatingPlan>().IgnoreQueryFilters()
-                    .SingleAsync(p => p.WeddingId == weddingId && EF.Property<Guid?>(p, "ReceptionId") == receptionId, ct);
-                plan.Version++;
-            }
+            // Reserve tables stay closed until explicitly opened on demand via OpenTableAsync
+            // so post-reception restaurant table reconciliation accurately reflects opened reserve tables.
             db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "wedding_receptions", receptionId, "RECEPTION_STARTED", actorId));
             await db.SaveChangesAsync(ct);
         }

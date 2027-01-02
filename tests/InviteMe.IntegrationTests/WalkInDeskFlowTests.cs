@@ -80,6 +80,8 @@ public sealed class WalkInDeskFlowTests
         plan = await Read<PlanningSeatingDto>(await desk.Owner.PatchAsJsonAsync(desk.Seating, new ChangePlanningSeating(plan.Version, "SET_RESERVE_TABLES", Capacity: 8, TableCount: 2)));
         var reserve = plan.Tables.Where(t => t.IsReserve).ToArray();
         await desk.Start();
+        foreach (var table in reserve)
+            Assert.Equal(HttpStatusCode.NoContent, (await desk.Owner.PostAsync($"{desk.Planning}/reserve-tables/{table.Id}/open", null)).StatusCode);
         var waiting = await desk.Waiting("Chưa Vào");
         Task<HttpResponseMessage> Seat(HttpClient client, ArrivalDto row, Guid table) =>
             client.PutAsJsonAsync($"{desk.Arrivals}/{row.Id}/table", new AssignArrivalTable(row.Version, table));

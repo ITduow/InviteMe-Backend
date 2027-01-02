@@ -26,7 +26,38 @@ public sealed record ReceptionGuestDto(Guid ReceptionInvitationId, string Recipi
 /// Confirm arrival of places of one invitation: Code (scanned QR link or token) or ReceptionInvitationId (found by search), not both.
 /// The BE always validates the latest per-place RSVP and wedding policy inside the write transaction.
 /// </summary>
-public sealed record CheckInGuests(string? Code, Guid? ReceptionInvitationId, IReadOnlyList<Guid> GuestIds, string? CapacityOverrideReason = null);
+public sealed record CheckInGuests(string? Code, Guid? ReceptionInvitationId, IReadOnlyList<Guid> GuestIds,
+    string? CapacityOverrideReason = null, string? DeclinedOverrideReason = null);
+
+public static class CheckInStatusRules
+{
+    /// <summary>
+    /// Maps an individual guest's attendance status at check-in time to one of the values permitted by
+    /// ck_planning_check_ins_original_rsvp ('ATTENDING', 'MAYBE', 'DECLINED', 'NOT_RESPONDED').
+    /// Never returns 'PENDING', even when the party-level RSVP row has status 'PENDING'.
+    /// </summary>
+    public static string ResolveGuestOriginalRsvpStatus(string? personAttendanceStatus, string? partyRsvpStatus) =>
+        personAttendanceStatus switch
+        {
+            "ATTENDING" => "ATTENDING",
+            "MAYBE" => "MAYBE",
+            "DECLINED" => "DECLINED",
+            _ => "NOT_RESPONDED"
+        };
+
+    /// <summary>
+    /// Maps the party-level RSVP status for a counter-added companion to a valid OriginalRsvpStatus.
+    /// Never returns 'PENDING'.
+    /// </summary>
+    public static string ResolveCompanionOriginalRsvpStatus(string? partyRsvpStatus) =>
+        partyRsvpStatus switch
+        {
+            "ATTENDING" => "ATTENDING",
+            "MAYBE" => "MAYBE",
+            "DECLINED" => "DECLINED",
+            _ => "NOT_RESPONDED"
+        };
+}
 public static class CheckInOutcome
 {
     public const string CheckedIn = "CHECKED_IN", AlreadyCheckedIn = "ALREADY_CHECKED_IN";
@@ -85,6 +116,9 @@ public interface IReceptionStore
     Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid receptionInvitationId, IReadOnlyList<Guid> guestIds, Guid actor, CancellationToken ct);
     Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid receptionInvitationId, IReadOnlyList<Guid> guestIds, Guid actor, string? capacityOverrideReason, CancellationToken ct) =>
         CheckInAsync(weddingId, receptionInvitationId, guestIds, actor, ct);
+    Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid receptionInvitationId, IReadOnlyList<Guid> guestIds, Guid actor,
+        string? capacityOverrideReason, string? declinedOverrideReason, CancellationToken ct) =>
+        CheckInAsync(weddingId, receptionInvitationId, guestIds, actor, capacityOverrideReason, ct);
     // How many people inside exceed the capacity of the hall; 0 when they fit or no capacity is set.
     Task<int> OverCapacityAsync(Guid weddingId, CancellationToken ct) => Task.FromResult(0);
     Task<IReadOnlyList<CheckInGuestStats>> GuestStatsAsync(Guid weddingId, CancellationToken ct);
@@ -149,6 +183,8 @@ public sealed class CheckInGuestsValidator : AbstractValidator<CheckInGuests>
             .WithMessage("Choose 1 to 50 different guests.");
         RuleFor(x => x.CapacityOverrideReason).Must(x => PlanningText.Valid(x, 500))
             .WithMessage("Reason is at most 500 characters.");
+        RuleFor(x => x.DeclinedOverrideReason).Must(x => PlanningText.Valid(x, 500))
+            .WithMessage("Declined override reason is at most 500 characters.");
     }
 }
 
@@ -188,7 +224,8 @@ public sealed partial class ReceptionHandler(IReceptionStore store, IGuestAccess
         await checkInValidation.ValidateAsync(input, ct);
         var actor = Actor();
         var guest = await Guest(weddingId, input, ct);
-        var inserted = await store.CheckInAsync(weddingId, guest.ReceptionInvitationId, input.GuestIds, actor, input.CapacityOverrideReason, ct);
+        var inserted = await store.CheckInAsync(weddingId, guest.ReceptionInvitationId, input.GuestIds, actor,
+            input.CapacityOverrideReason, input.DeclinedOverrideReason, ct);
         if (inserted.Count > 0) await changes.PublishAsync(weddingId, new("GuestCheckedIn", guest.ReceptionInvitationId), ct);
 
         var after = (await access.SeatsAsync(guest.ReceptionInvitationId, ct)).ToDictionary(x => x.GuestId);

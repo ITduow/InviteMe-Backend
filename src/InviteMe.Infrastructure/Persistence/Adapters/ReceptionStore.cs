@@ -78,7 +78,11 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
 
     // ON CONFLICT keeps the first check-in of a place when two counters confirm it at once; only new rows get an audit entry.
     public Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid receptionInvitationId, IReadOnlyList<Guid> guestIds, Guid actor,
-        CancellationToken ct) => CheckInAsync(weddingId, receptionInvitationId, guestIds, actor, null, ct);
+        CancellationToken ct) => CheckInAsync(weddingId, receptionInvitationId, guestIds, actor, null, null, ct);
+
+    public Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid receptionInvitationId, IReadOnlyList<Guid> guestIds, Guid actor,
+        string? capacityOverrideReason, CancellationToken ct) =>
+        CheckInAsync(weddingId, receptionInvitationId, guestIds, actor, capacityOverrideReason, null, ct);
 
     public async Task<int> OverCapacityAsync(Guid weddingId, CancellationToken ct)
     {
@@ -87,7 +91,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
     }
 
     public async Task<IReadOnlyCollection<Guid>> CheckInAsync(Guid weddingId, Guid receptionInvitationId, IReadOnlyList<Guid> guestIds, Guid actor,
-        string? capacityOverrideReason, CancellationToken ct)
+        string? capacityOverrideReason, string? declinedOverrideReason, CancellationToken ct)
     {
         await using var tx = db.Database.CurrentTransaction is null ? await db.Database.BeginTransactionAsync(ct) : null;
         await LockWedding(db, weddingId, ct);
@@ -103,6 +107,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 p.ArchivedAt == null && requestedIds.Contains(p.Id)).Select(p => new
                 {
                     p.Id,
+                    p.AttendanceStatus,
                     Attending = p.AttendanceStatus == Attending,
                     Declined = p.AttendanceStatus == "DECLINED",
                     Undecided = p.AttendanceStatus == "PENDING" || p.AttendanceStatus == "MAYBE",
@@ -112,35 +117,41 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 }).ToListAsync(ct);
         if (currentPlaces.Count != guestIds.Count || requestedIds.Length != guestIds.Count)
             throw Rule("PLACE_NOT_IN_INVITATION", "Some places do not belong to this invitation.");
-        var toCheckIn = new List<(Guid Id, string Status, bool HasDemoCheckIn, bool Released)>();
+        var cleanDeclinedOverride = string.IsNullOrWhiteSpace(declinedOverrideReason) ? null : PlanningText.Clean(declinedOverrideReason);
+        var toCheckIn = new List<(Guid Id, string Status, string AttendanceStatus, bool HasDemoCheckIn, bool Released, bool IsDeclinedOverride)>();
         foreach (var place in currentPlaces)
         {
             if (place.AlreadyRealCheckedIn) continue;
             var status = RsvpPlaceStatus.Of(answered && !place.Undecided, place.Attending, place.Declined);
             if (status == RsvpPlaceStatus.Unused)
-                throw Rule(rsvp?.Status == RsvpResponse.Declined ? "RSVP_DECLINED" : "RSVP_PLACE_NOT_ATTENDING",
-                    rsvp?.Status == RsvpResponse.Declined
-                        ? "Khách đã báo không tham dự trước đó. Nếu khách vẫn đến, hãy ghi nhận phát sinh tại quầy đón khách để xếp ghế."
-                        : "Khách mời này chưa xác nhận tham dự nên chưa thể check-in chính thức.");
+            {
+                if (cleanDeclinedOverride is null)
+                    throw Rule(rsvp?.Status == RsvpResponse.Declined || place.Declined ? "RSVP_DECLINED" : "RSVP_PLACE_NOT_ATTENDING",
+                        rsvp?.Status == RsvpResponse.Declined || place.Declined
+                            ? "Khách đã báo không tham dự trước đó. Nhập lý do xác nhận tại quầy để tiếp nhận khách này vào tiệc."
+                            : "Khách mời này chưa xác nhận tham dự nên chưa thể check-in chính thức.");
+                toCheckIn.Add((place.Id, status, place.AttendanceStatus, place.HasDemoCheckIn, place.Released, true));
+                continue;
+            }
             if (status == RsvpPlaceStatus.Pending && policy == ReceptionRsvpPolicy.CheckInRequired)
                 throw Rule("RSVP_CONFIRMATION_REQUIRED", "This wedding requires an RSVP response before check-in.");
-            toCheckIn.Add((place.Id, status, place.HasDemoCheckIn, place.Released));
+            toCheckIn.Add((place.Id, status, place.AttendanceStatus, place.HasDemoCheckIn, place.Released, false));
         }
         // Confirmed guests always get in: their place was kept, and if someone else was given it the counter only sees how
-        // many people are over. Unanswered / MAYBE people use the places that are left, together with walk-ins:
+        // many people are over. Unanswered / MAYBE / declined-override people use the places that are left, together with walk-ins:
         // - Hard-block when the people inside already fill the hall.
         // - Soft-block (require capacityOverrideReason) when only places kept for confirmed guests remain.
         // A demo check-in being replaced is already counted inside.
         var entering = toCheckIn.Where(x => !x.HasDemoCheckIn).ToArray();
-        var pendingNew = entering.Count(x => x.Status == RsvpPlaceStatus.Pending);
+        var unplannedNew = entering.Count(x => x.Status == RsvpPlaceStatus.Pending || x.IsDeclinedOverride);
         string? usedCapacityOverride = null;
         var overCapacityBy = 0;
         if (entering.Length > 0 && await ReceptionGuestPersistence.HallUsageAsync(db, weddingId, ct) is { Max: { } max } hall)
         {
             overCapacityBy = Math.Max(0, hall.Entered + entering.Length - max);
             // Confirmed people who were marked absent gave their place back, so they need one again.
-            var needed = pendingNew + entering.Count(x => x.Status != RsvpPlaceStatus.Pending && x.Released);
-            if (pendingNew > 0 && (overCapacityBy > 0 || hall.Kept + needed > max))
+            var needed = unplannedNew + entering.Count(x => x.Status != RsvpPlaceStatus.Pending && !x.IsDeclinedOverride && x.Released);
+            if (unplannedNew > 0 && (overCapacityBy > 0 || hall.Kept + needed > max))
             {
                 var canOverride = overCapacityBy == 0;
                 usedCapacityOverride = string.IsNullOrWhiteSpace(capacityOverrideReason) ? null : PlanningText.Clean(capacityOverrideReason);
@@ -164,20 +175,23 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         var inserted = new List<Guid>();
         foreach (var place in toCheckIn)
         {
-            var method = place.Status == RsvpPlaceStatus.Pending
+            var method = place.Status == RsvpPlaceStatus.Pending || place.IsDeclinedOverride
                 ? CheckInMethod.CounterVerified
                 : CheckInMethod.Normal;
-            var rawRsvpStatus = rsvp?.Status ?? "NOT_RESPONDED";
+            var rawRsvpStatus = place.IsDeclinedOverride
+                ? "DECLINED"
+                : CheckInStatusRules.ResolveGuestOriginalRsvpStatus(place.AttendanceStatus, rsvp?.Status);
+            var exceptionReason = place.IsDeclinedOverride ? cleanDeclinedOverride : null;
             var rows = await db.Database.ExecuteSqlInterpolatedAsync($"""
                 INSERT INTO inviteme.guest_check_ins
                     ("Id", "WeddingId", "GuestId", "CheckedInAt", "CheckedInBy", "ExceptionReason", "Kind", "CheckInMethod", "OriginalRsvpStatus", reception_id)
                 VALUES
-                    ({Guid.NewGuid()}, {weddingId}, {place.Id}, {now}, {actor}, NULL,
+                    ({Guid.NewGuid()}, {weddingId}, {place.Id}, {now}, {actor}, {exceptionReason},
                      {CheckInKind.Invited}, {method}, {rawRsvpStatus}, {db.CurrentReceptionId})
                 ON CONFLICT ("GuestId") DO UPDATE SET
                     "CheckedInAt" = EXCLUDED."CheckedInAt",
                     "CheckedInBy" = EXCLUDED."CheckedInBy",
-                    "ExceptionReason" = NULL,
+                    "ExceptionReason" = EXCLUDED."ExceptionReason",
                     "Kind" = EXCLUDED."Kind",
                     "CheckInMethod" = EXCLUDED."CheckInMethod",
                     "OriginalRsvpStatus" = EXCLUDED."OriginalRsvpStatus",
@@ -191,7 +205,8 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                 {
                     receptionInvitationId, guestId = place.Id, placeStatus = place.Status,
                     checkInMethod = method, originalRsvpStatus = rawRsvpStatus,
-                    capacityOverrideReason = place.Status == RsvpPlaceStatus.Pending ? usedCapacityOverride : null,
+                    capacityOverrideReason = (place.Status == RsvpPlaceStatus.Pending || place.IsDeclinedOverride) ? usedCapacityOverride : null,
+                    declinedOverrideReason = exceptionReason,
                     overCapacityBy
                 }, AuditJson)));
         }
@@ -201,8 +216,8 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
             // A released person came after all: they count again and need a seat again.
             await db.Set<Guest>().Where(p => inserted.Contains(p.Id) && p.SeatReleasedAt != null)
                 .ExecuteUpdateAsync(p => p.SetProperty(x => x.SeatReleasedAt, (DateTimeOffset?)null), ct);
-            var releasedArrived = toCheckIn.Any(x => x.Released && inserted.Contains(x.Id));
-            await EmitCheckInNotificationsAsync(weddingId, receptionInvitationId, inserted, overCapacityBy, !hadPriorRealCheckIn, releasedArrived, ct);
+            var isExceptionArrival = toCheckIn.Any(x => (x.Released || x.IsDeclinedOverride) && inserted.Contains(x.Id));
+            await EmitCheckInNotificationsAsync(weddingId, receptionInvitationId, inserted, overCapacityBy, !hadPriorRealCheckIn, isExceptionArrival, ct);
         }
         else if (currentPlaces.Count > 0 && currentPlaces.All(p => p.AlreadyRealCheckedIn))
         {
@@ -449,7 +464,7 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
         else
         {
             var rsvp = await db.Set<RsvpResponse>().AsNoTracking().SingleOrDefaultAsync(x => x.ReceptionInvitationId == guest!.Id, ct);
-            originalRsvpStatus = rsvp?.Status ?? "NOT_RESPONDED";
+            originalRsvpStatus = CheckInStatusRules.ResolveCompanionOriginalRsvpStatus(rsvp?.Status);
             if (rsvp?.Status == RsvpResponse.Declined)
                 throw Rule("RSVP_DECLINED", "This guest declined the invitation. Companions cannot be added to bypass that response.");
             var pending = rsvp is null || rsvp.Status is RsvpResponse.Maybe or "PENDING";
@@ -715,6 +730,30 @@ public sealed class ReceptionStore(InviteMeDbContext db, TimeProvider clock, Inv
                     db.Add(new InviteMe.Domain.Weddings.RevokedInvitationToken { TokenDigest = PublicTokenPersistence.Digest(token), SourceReceptionId = db.CurrentReceptionId ?? Guid.Empty, RevokedAt = now });
                 guest.InvitationToken = null;
                 guest.ArchivedAt = now;
+            }
+        }
+        // Keep ReceptionArrivalRecord synchronized when voiding check-ins created via the arrival ledger.
+        var linkedArrivals = await db.Set<ReceptionArrivalRecord>()
+            .Where(a => a.WeddingId == weddingId && a.DeletedAt == null && a.Status == ReceptionArrivalRecord.Official)
+            .ToListAsync(ct);
+        foreach (var arrival in linkedArrivals.Where(a => a.OfficialGuestIds.Contains(guestId)))
+        {
+            var remainingIds = arrival.OfficialGuestIds.Where(id => id != guestId).ToArray();
+            var anyStillCheckedIn = remainingIds.Length > 0 && await db.Set<GuestCheckIn>().AsNoTracking()
+                .AnyAsync(c => c.WeddingId == weddingId && remainingIds.Contains(c.GuestId), ct);
+            if (!anyStillCheckedIn)
+            {
+                arrival.Status = ReceptionArrivalRecord.NotAdmitted;
+                arrival.TableId = null;
+                arrival.SeatNumbers = [];
+                var voidNote = $"Đã hủy check-in: {reason}";
+                var combined = string.IsNullOrWhiteSpace(arrival.Note) ? voidNote : $"{arrival.Note} | {voidNote}";
+                arrival.Note = combined.Length > 500 ? combined[..500] : combined;
+                arrival.DecidedBy = actor;
+                arrival.DecidedAt = now;
+                arrival.Version++;
+                db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "reception_arrivals", arrival.Id, "ARRIVAL_VOIDED_BY_CHECKIN", actor,
+                    JsonSerializer.Serialize(new { arrivalId = arrival.Id, voidedGuestId = guestId, reason }, AuditJson)));
             }
         }
         db.AuditLogs.Add(AuditLog.ForEntity(weddingId, "guest_check_ins", guestId, "GUEST_CHECK_IN_VOIDED", actor, JsonSerializer.Serialize(new

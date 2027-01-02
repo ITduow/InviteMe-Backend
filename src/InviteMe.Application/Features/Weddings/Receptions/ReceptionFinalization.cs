@@ -14,7 +14,10 @@ public sealed record ReceptionFinalizationPreviewDto(
     int PendingArrivalRecords,
     int PendingArrivalPeople,
     int PendingInvitationJobs,
-    string? InvitationTitle = null);
+    string? InvitationTitle = null,
+    int CheckedInWithoutSeat = 0,
+    int DemoCheckInCount = 0,
+    bool ReceptionHasStarted = true);
 
 public sealed record PostReceptionHeaderDto(
     Guid Id,
@@ -115,7 +118,8 @@ public sealed record PostReceptionSeatingDto(
     int ReserveTables = 0,
     int OpenReserveTables = 0,
     int ExtraEmergencyReserveTables = 0,
-    InviteMe.Application.Features.Seating.Planning.SeatingComparisonSummaryDto? BaselineComparison = null);
+    InviteMe.Application.Features.Seating.Planning.SeatingComparisonSummaryDto? BaselineComparison = null,
+    int ActiveTablesWithCheckedIn = 0);
 
 public sealed record PostReceptionGroupRowDto(
     GuestGroupKind Group,
@@ -126,7 +130,8 @@ public sealed record PostReceptionGroupRowDto(
     int NotRespondedPlaces,
     int CheckedInInvited,
     double? CheckInRate,
-    int VarianceVsConfirmed);
+    int VarianceVsConfirmed,
+    int ConfirmedAndCheckedIn = 0);
 
 public sealed record PostReceptionGiftDto(
     int ReceptionTransactions,

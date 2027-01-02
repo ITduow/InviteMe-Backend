@@ -158,7 +158,12 @@ public sealed class ReceptionArrivalTests
         Assert.NotNull(first.LinkedReceptionInvitationId);
         Assert.Equal("OFFICIAL", first.Status);
         var afterStart = (await owner.GetFromJsonAsync<ArrivalPage>(arrivals))!;
-        Assert.True(Assert.Single(afterStart.ReserveTables!).IsOpen);
+        Assert.False(Assert.Single(afterStart.ReserveTables!).IsOpen);
+        // Seating on a closed reserve table is refused until explicitly opened.
+        Assert.Equal(HttpStatusCode.UnprocessableEntity,
+            (await owner.PutAsJsonAsync($"{arrivals}/{first.Id}/table", new AssignArrivalTable(first.Version, table.Id))).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await owner.PostAsync($"{reserves}/{table.Id}/open", null)).StatusCode);
+        Assert.True(Assert.Single((await owner.GetFromJsonAsync<ArrivalPage>(arrivals))!.ReserveTables!).IsOpen);
         var attempts = await Task.WhenAll(new[] { first, second }.Select(r => owner.PutAsJsonAsync($"{arrivals}/{r.Id}/table", new AssignArrivalTable(r.Version, table.Id))));
         var seated = await Read<ArrivalDto>(Assert.Single(attempts, response => response.IsSuccessStatusCode));
         Assert.Contains("TABLE_FULL", await Assert.Single(attempts, response => !response.IsSuccessStatusCode).Content.ReadAsStringAsync());
@@ -177,7 +182,7 @@ public sealed class ReceptionArrivalTests
         var report = (await owner.GetFromJsonAsync<PostReceptionSummaryDto>($"{root}/{rec.Id}/summary"))!;
         Assert.Equal(0, report.CheckInAndArrival.ArrivalOnlyPeople);
         Assert.Equal(1, report.SeatingAndCapacity.OpenReserveTables);
-        Assert.Equal(0, Assert.Single(report.SeatingAndCapacity.Tables, t => t.IsReserve).WalkInSeats);
+        Assert.Equal(5, Assert.Single(report.SeatingAndCapacity.Tables, t => t.IsReserve).WalkInSeats);
         Assert.Equal(HttpStatusCode.UnprocessableEntity,
             (await owner.PutAsJsonAsync($"{arrivals}/{second.Id}/table", new AssignArrivalTable(second.Version, table.Id))).StatusCode);
     });

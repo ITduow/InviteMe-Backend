@@ -224,7 +224,8 @@ internal static class SeatingBaselinePersistence
                     new PlanningPersonDto(p.Id, p.FullName, "MEMBER", p.AttendanceStatus),
                     p.AttendanceStatus == RsvpResponse.Declined,
                     checkedInKeys.Contains((p.Id, i.Id)),
-                    p.SeatReleasedAt != null)))
+                    p.SeatReleasedAt != null,
+                    p.Origin == GuestOrigin.WalkIn)))
             .ToList();
 
         var visibleGuestIds = places.Select(p => p.Id).ToHashSet();
